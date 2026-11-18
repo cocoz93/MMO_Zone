@@ -51,6 +51,7 @@
 <script src="proto-lobby.js"></script>
 <script src="assets/assetsB.js"></script>
 <script src="assets/lpc/anim.js"></script>
+<script src="assets/warrior88/anim.js"></script>
 <script src="assets/monsters.js"></script>
 <script src="assets/items.js"></script>
 <script src="assets/town.js"></script>
@@ -667,6 +668,9 @@ const LPC_ANIMS = Object.keys(ANIM).filter(k=>ANIM[k] && ANIM[k].cols);   // 그
 const LAYER = Object.fromEntries(LPC_ANIMS.map(a=>[a,{}]));                 // 동작 -> 부위 이름 -> Image
 // 무기 그림 — 동작 -> 겉모습 이름(ItemTable.csv look 칸 · 장면 표 weapons) -> {front, behind}. behind = 몸 뒤에 깔리는 몫(위를 볼 때 칼이 몸에 가린다)
 const WEAPON_IMG = Object.fromEntries(LPC_ANIMS.map(a=>[a,{}]));
+// 새 전사는 내 캐릭터만 시험 표시한다. 네 그림이 모두 있어야 전환하며 ?lpc 로 기존 외형을 비교한다.
+const WARRIOR = window.WARRIOR88, WARRIOR_IMG = {};
+function isWarrior(o){ return !!(o && o===self && !q.has('lpc') && WARRIOR && Object.keys(WARRIOR.images).every(k=>WARRIOR_IMG[k])); }
 // 이 캐릭터가 손에 든 무기의 겉모습 이름 — 없으면 ''. 경우가 셋이라 차례대로:
 //   나 = 가방 착용 칸(900 — 서버가 내 겉모습은 안 보낸다 · Protocol.h 겉모습 절) · 남 = S2C_ACTOR_LOOK 이 담은 번호(o.look) · 몬스터·NPC = 늘 맨손(서버가 안 보낸다)
 //   번호 → 그림 이름은 아이템 표 look 칸(표를 못 받았으면 '' — 맨손으로 그린다)
@@ -679,7 +683,8 @@ function weaponLookOf(o){
   return (it && it.look) || '';
 }
 // 베는 동작 한 번의 길이(초) = 장 수 × 장당 시간. 장면 표에 베기가 없으면 0(안 벤다)
-function slashLen(){ const S=ANIM.slash; return S ? S.frames.length*S.frameMs/1000 : 0; }
+function slashLen(o){ if(isWarrior(o) && WARRIOR.slash.sheets[rowOf(o.dir)]) return WARRIOR.slash.durationMs/1000;
+  const S=ANIM.slash; return S ? S.frames.length*S.frameMs/1000 : 0; }
 // 쓰러지는 동작 한 번의 길이(초) · 그 뒤 옅어짐까지 더한 길이. 장면 표에 쓰러짐이 없으면 0(옛 그대로 바로 흐린 시체)
 function fallLen(){ const H=ANIM.hurt; return H ? H.frames.length*H.frameMs/1000 : 0; }
 function dieLen(){ return ANIM.hurt ? fallLen()+DIE_FADE_LIFE : 0; }
@@ -877,7 +882,7 @@ function onPacket(p){
     case P.MSG.S2C_ATTACK: {
       const a=actorOf(p.attackerId);
       // castSkill 을 지운다 — 뒤따르는 DAMAGE 는 일반 공격 결과다(서버가 ATTACK 을 먼저 보낸다: OnSwing → FindFrontTarget → ApplyHit)
-      if(a){ a.dir=p.direction; a.swingT=SWING_LIFE; a.atkT=monMeta(a) ? MON_ATK_LIFE : slashLen(); a.castSkill=0; }   // 헛스윙도 온다 — 휘두르는 호 · 베는(몬스터는 무는·주문) 동작을 그린다
+      if(a){ a.dir=p.direction; a.swingT=SWING_LIFE; a.atkT=monMeta(a) ? MON_ATK_LIFE : slashLen(a); a.castSkill=0; }   // 헛스윙도 온다 — 휘두르는 호 · 베는(몬스터는 무는·주문) 동작을 그린다
       break; }
     case P.MSG.S2C_DAMAGE: {
       const a=actorOf(p.targetId);
@@ -915,7 +920,7 @@ function onPacket(p){
         const harmless = !!(s && (s.effect==='heal' || s.effect==='buff'));   // 회복·버프 — 베는 동작이 없다 · DAMAGE 도 안 온다(대상은 S2C_SKILL_EFFECT)
         a.dir=p.direction; a.castSkill=(selfCast || harmless) ? 0 : p.skillId;
         a.castCells=null; a.castSelf=false; a.castAround=0;
-        if(!selfCast && !harmless) a.atkT=slashLen();   // 앞·범위 스킬은 베는 동작 · 자기 시전(이중공격 · 몬스터 격노·되살리기)은 안 벤다
+        if(!selfCast && !harmless) a.atkT=slashLen(a);   // 앞·범위 스킬은 베는 동작 · 자기 시전(이중공격 · 몬스터 격노·되살리기)은 안 벤다
         const fx=SKILL_FX.get(p.skillId);                                 // 표에 줄이 있으면 그림이 칸·고리를 대신한다 — 주변 기술의 반경 원만 남는다(그림에 반경을 안 담아서 범위는 원이 보여 준다)
         if(s && s.target==='shape' && s.shape.length){ if(!fx){ a.castT=CAST_LIFE; a.castCells=s.shape; } }
         else if(s && s.target==='around'){ a.castT=CAST_LIFE; a.castAround=s.radius; }
@@ -1403,8 +1408,27 @@ function drawProp(pr){
 //   그 밖의 사람 = 걸으면 걷기 시트의 loop 를 장당 frameMs 로 돌고(번호마다 어긋나게 id 를 더한다),
 //     서 있으면 숨쉬기 시트(ANIM.idle)의 loop 를 같은 식으로 되풀이 — 서 있는지는 서버가 준 moveState 그대로 · 쓰러진 사람은 숨 안 쉼
 //   베기·숨쉬기 그림이 없으면(장면 표·PNG 를 못 받음) 걷기 시트로 그린다(서 있으면 walk.idle 한 장)
+function warriorPose(o,row,t){
+  const pose={ sheet:WARRIOR_IMG.idle, frame:row, frameSize:WARRIOR.frame,
+    sizeTiles:WARRIOR.sizeTiles, foot:WARRIOR.foot, head:WARRIOR.top };
+  if(o.dead) return {...pose, alpha:0.32};
+  if(o.atkT>0){
+    const sl=WARRIOR.slash.sheets[row]; if(!sl) return pose;   // 공격 그림이 있는 방향만 — 없는 방향은 정지 그림 + 기본 호
+    const S=WARRIOR.slash, elapsed=Math.max(0,S.durationMs-o.atkT*1000);
+    let frame=0, end=S.frameDurationsMs[0];
+    while(frame<S.frames.length-1 && elapsed>=end) end+=S.frameDurationsMs[++frame];
+    const tr=WARRIOR.trail.find(p=>elapsed>=p.startMs && elapsed<p.endMs);
+    return {...pose, sheet:WARRIOR_IMG[sl.body], frame:S.frames[frame], slashing:true,
+      trail:tr && {...tr, sheet:WARRIOR_IMG[sl.trail], behind:!!sl.behind} };
+  }
+  const walk=WARRIOR.walk.sheets[row];   // 걷기 그림이 있는 방향만 — 없는 방향은 정지 그림
+  if(o.moveState===1 && walk) return {...pose, sheet:WARRIOR_IMG[walk],
+    frame:Math.floor(t*1000/((WARRIOR.walk.frameMsByRow||{})[row]||WARRIOR.walk.frameMs))%WARRIOR.walk.frames };   // 방향별 장 시간이 있으면 그것(앞·뒤는 더 빠르게)
+  return pose;
+}
 function charPose(o,row,t,mon){
   if(mon) return monPose(mon,o,row,t);
+  if(isWarrior(o)) return warriorPose(o,row,t);
   const H=ANIM.hurt;
   if(o.dead && H){ const sheet=sheetFor(o,0,'hurt');
     if(sheet){ const el=dieLen()-o.dieT, k=Math.max(0,Math.min(H.frames.length-1,Math.floor(el*1000/H.frameMs)));
@@ -1420,10 +1444,11 @@ function charPose(o,row,t,mon){
 function drawChar(o,isMe,t,fade=1){
   const row=rowOf(o.dir);
   const mon=monMeta(o);
-  const { sheet, frame, slashing, drop=0, alpha, top } = charPose(o,row,t,mon); if(!sheet) return;
+  const { sheet, frame, slashing, drop=0, alpha, top, frameSize=64, sizeTiles=3,
+    foot, head, trail } = charPose(o,row,t,mon); if(!sheet) return;
   const px=sx(o.rx), py=sy(o.ry);
   const sc=(mon && mon.scale) || 1;   // 보스는 그림만 키운다 — 발 위치(py)는 그대로, 판정은 서버의 점
-  const H0=3.0*ZOOM*sc, dw=H0, dh=H0;   // 몬스터도 같은 크기 — 시트 여백이 이미 뱀을 사람의 0.69배로 만든다
+  const H0=sizeTiles*ZOOM*sc, dw=H0, dh=H0;   // 몬스터도 같은 크기 — 시트 여백이 이미 뱀을 사람의 0.69배로 만든다
   const monA=(mon && alpha!==undefined) ? alpha : 1;   // 죽는 몬스터는 그림자·이름표·막대도 몸과 같이 옅어진다(사람 시체는 이름표를 남긴다)
   shadow(px,py,0.75*ZOOM*sc,fade*monA);
   ctx.imageSmoothingEnabled=false;
@@ -1439,9 +1464,13 @@ function drawChar(o,isMe,t,fade=1){
   ctx.globalAlpha=(alpha!==undefined ? alpha : o.dead ? 0.32 : 1)*fade;   // alpha = 쓰러지는 사람(charPose) · 그 밖의 시체는 옛 그대로 0.32
   const shake = hit ? Math.sin(o.hitT*55)*2.5 : 0;
   // 발 위치: 사람은 칸 바닥(y=62)에 발이 닿아 0.92, 뱀은 발 끝이 y=47 이라 그대로 두면 15px 뜬다 → 메타의 footAdj(0.69)
-  const dx=px-dw/2+shake, dy=py-dh*(mon ? mon.footAdj : 0.92);
-  if(hit && !o.dead) drawTinted(sheet, frame, dx, dy, dw, dh, 0.25+0.5*(o.hitT/HIT_LIFE));
-  else ctx.drawImage(sheet, frame*64, 0, 64,64, dx, dy, dw,dh);
+  const dx=px-dw/2+shake, dy=py-dh*(foot!==undefined ? foot : mon ? mon.footAdj : 0.92);
+  const drawTrail=()=>{ const a0=ctx.globalAlpha; ctx.globalAlpha=a0*trail.alpha;
+    ctx.drawImage(trail.sheet,trail.frame*frameSize,0,frameSize,frameSize,dx,dy,dw,dh); ctx.globalAlpha=a0; };
+  if(trail && trail.behind) drawTrail();   // 위(등을 보임)를 벨 때 — 칼이 몸 앞(화면 안쪽)을 지나므로 몸이 호를 가린다
+  if(hit && !o.dead) drawTinted(sheet, frame, dx, dy, dw, dh, 0.25+0.5*(o.hitT/HIT_LIFE), frameSize);
+  else ctx.drawImage(sheet, frame*frameSize, 0, frameSize,frameSize, dx, dy, dw,dh);
+  if(trail && !trail.behind) drawTrail();
   ctx.restore();
 
   if(o.spawnT>0) drawSpawnRing(o,px,py);
@@ -1450,7 +1479,7 @@ function drawChar(o,isMe,t,fade=1){
   //   높이는 "머리 끝 위 같은 간격" — 사람 머리 끝은 칸 안 y=12, 몬스터는 방향(행)마다 top 이 달라
   //   그만큼 내린다(뱀은 옆을 볼 때 머리가 6px 낮다).
   //   NPC 는 표의 이름(NPC 부류 값은 글리프가 없는 제어문자다) — 사람 이름표와 바탕색을 달리한다(누르면 말 걸기). 표를 못 받았으면 「NPC」
-  const ny = mon ? dy + dh*((top!==undefined ? top : mon.top[row])-12)/64 - 4 : py-dh*0.92-4 + dh*drop/64;   // 쓰러진 사람은 머리 끝이 내려간 만큼(drop) 내린다 · 쓰러지는 몬스터는 그 장의 머리 끝(top)
+  const ny = head!==undefined ? dy+dh*head-20 : mon ? dy + dh*((top!==undefined ? top : mon.top[row])-12)/64 - 4 : py-dh*0.92-4 + dh*drop/64;   // 쓰러진 사람은 머리 끝이 내려간 만큼(drop) 내린다 · 쓰러지는 몬스터는 그 장의 머리 끝(top)
   const isNpc = o.disp===P.DISPLAY_NPC, npc = isNpc ? npcOf(o) : null;
   const tag = mon ? mon.label : isNpc ? (npc ? npc.name : 'NPC') : nameText(o===self ? selfName : o.name, o.disp);
   ctx.save(); ctx.globalAlpha=fade*monA;  // 이름표·막대도 몸과 같이 흐려진다
@@ -1474,17 +1503,17 @@ function drawChar(o,isMe,t,fade=1){
 // 피격 붉은 물들이기 — 오프스크린에 한 프레임만 그리고 source-atop 으로 색을 덮는다.
 //   캔버스에 바로 덮으면 배경까지 물드므로 반드시 별도 캔버스를 거쳐야 한다.
 //   시트 캐시를 한 벌 더 만들지 않는 이유 = 피격은 0.5초짜리라 캐시가 거의 적중하지 않는다.
-const TINT = document.createElement('canvas'); TINT.width=64; TINT.height=64;
+const TINT = document.createElement('canvas'); TINT.width=160; TINT.height=160;
 const tctx = TINT.getContext('2d');
-function drawTinted(sheet, frame, dx, dy, dw, dh, amt){
-  tctx.clearRect(0,0,64,64);
+function drawTinted(sheet, frame, dx, dy, dw, dh, amt, F=64){
+  tctx.clearRect(0,0,F,F);
   tctx.imageSmoothingEnabled=false;
-  tctx.drawImage(sheet, frame*64,0,64,64, 0,0,64,64);
+  tctx.drawImage(sheet, frame*F,0,F,F, 0,0,F,F);
   tctx.globalCompositeOperation='source-atop';          // 그려진 픽셀 위에만 색이 얹힌다
   tctx.fillStyle='rgba(255,64,48,'+Math.min(0.85,amt)+')';
-  tctx.fillRect(0,0,64,64);
+  tctx.fillRect(0,0,F,F);
   tctx.globalCompositeOperation='source-over';
-  ctx.drawImage(TINT, 0,0,64,64, dx,dy,dw,dh);
+  ctx.drawImage(TINT, 0,0,F,F, dx,dy,dw,dh);
 }
 // HP 는 서버가 CREATE(등장) / S2C_ACTOR_STATS / S2C_DAMAGE 로만 준다. 값이 없으면 안 그린다 —
 //   0 으로 두면 "아직 안 왔다"와 "죽었다"가 화면에서 똑같아 보인다. 전투가 꺼진 서버는 maxHp 0 을 보낸다.
@@ -3072,7 +3101,8 @@ function loadAssets(){
   // 무기 — 장면 표의 weapons 마다 동작 × 앞·뒤 한 장씩(weapon_<이름>_<동작>_<front|behind>.png)
   const weapons=LPC_ANIMS.flatMap(a=>(ANIM.weapons||[]).flatMap(wn=>{ const box=(WEAPON_IMG[a][wn]={});
     return load({ front:'assets/lpc/weapon_'+wn+'_'+a+'_front.png', behind:'assets/lpc/weapon_'+wn+'_'+a+'_behind.png' }, box); }));
-  return Promise.all([...load(window.IMG,IMG), ...lpc, ...weapons, ...load(window.MON,MONIMG)]);   // 타일(IMG) + LPC 부위(LAYER) + 무기(WEAPON_IMG) + 몬스터(MONIMG)
+  return Promise.all([...load(window.IMG,IMG), ...lpc, ...weapons, ...load(window.MON,MONIMG),
+    ...load(WARRIOR && WARRIOR.images,WARRIOR_IMG)]);   // 타일(IMG) + LPC 부위(LAYER) + 무기(WEAPON_IMG) + 몬스터(MONIMG)
 }
 // 조합이 쓰는 레이어가 실제로 다 실렸는지 확인. 하나라도 없으면 sheetFor 가 조용히 건너뛰어
 // 그 부위가 통째로 안 그려진다(머리 레이어 누락으로 얼굴이 안 보이던 사고와 같은 형태).

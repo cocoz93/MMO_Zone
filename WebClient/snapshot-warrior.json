@@ -1,0 +1,10 @@
+{
+  "_note": "전사 왼쪽 공격과 굵은 검 궤적의 화면 배치 확인용. ?snap&file=snapshot-warrior.json",
+  "zone": { "mapId": 1, "mapWidth": 120, "mapHeight": 120, "sectorSize": 20 },
+  "self": { "id": 101, "x": 60, "y": 58, "dir": 3, "moveState": 0, "disp": 87, "color": 0, "speed": 30,
+    "hp": 100, "maxHp": 100, "atkT": 0.16 },
+  "players": [
+    { "id": 102, "x": 56, "y": 58, "dir": 4, "moveState": 0, "disp": 66, "color": 1, "speed": 30, "hp": 100, "maxHp": 100 }
+  ],
+  "chats": []
+}
