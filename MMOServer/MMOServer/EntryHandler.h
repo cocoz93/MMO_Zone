@@ -247,8 +247,8 @@ private:
 
     // ── 표시 속성 ── (액터 번호 발급은 세션 허브 — CSessionHub::AllocActorId)
 
-    static uint8_t CalcDisplayChar(ActorId playerId);
-    static uint8_t CalcColorIndex(ActorId playerId);
+    static uint8_t CalcDisplayChar(CharacterId characterId);   // 재료 = 영구 번호 — 재접속해도 같은 글자·색
+    static uint8_t CalcColorIndex(CharacterId characterId);
 
     // 존 이동 요청 · 포털 요청 — 목적지를 고르고(맵 관리자 · 포털 표) 배치의 TransferPlayer 로 옮긴다. 거절은 S2C_ZONE_CHANGE_FAIL.
     void RecvZoneChange(CPlayer* player, CSerialBuffer* pMsg);

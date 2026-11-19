@@ -375,8 +375,8 @@ CPlayer* CEntryHandler::SpawnPlayer(SessionId sessionId, ActorId actorId, Charac
     auto owned = std::make_unique<CPlayer>();
     CPlayer* player = owned.get();
     player->_actorId = actorId;
-    player->_displayChar = CalcDisplayChar(player->_actorId);
-    player->_colorIndex = CalcColorIndex(player->_actorId);
+    player->_displayChar = CalcDisplayChar(characterId);
+    player->_colorIndex = CalcColorIndex(characterId);
     if (_playerSpeed > 0)
         player->_baseSpeed = player->_speed = _playerSpeed;   // 게임용 속도 — 0 이면 생성자의 25~50 무작위(부하 시험 기준) 그대로
 #if USE_SKILL
@@ -729,18 +729,21 @@ void CEntryHandler::RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg)
 }
 #endif
 
-// playerId → 고유 표시 문자 (A-Z, a-z, 0-9 = 62종)
-uint8_t CEntryHandler::CalcDisplayChar(ActorId playerId)
+// 캐릭터 번호 → 고유 표시 문자 (A-Z, a-z, 0-9 = 62종)
+//   재료가 캐릭터 번호인 까닭: 액터 번호는 접속마다 새로 나와서 같은 캐릭터도 들어올 때마다 글자·색이 바뀌었다(11-19).
+//   캐릭터 번호는 영구라 저장 없이 늘 같은 값이 나온다. 자동 번호 접속(부하 더미)은 캐릭터 번호 = 액터 번호라 결과가 전과 같다.
+//   ★ 글자는 이 62종만 — 0x20 미만은 몬스터·NPC 부류 값 자리다(Protocol.h DISPLAY_MONSTER).
+uint8_t CEntryHandler::CalcDisplayChar(CharacterId characterId)
 {
     static constexpr char CHARS[] =
         "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    return static_cast<uint8_t>(CHARS[static_cast<uint32_t>(playerId) % 62]);
+    return static_cast<uint8_t>(CHARS[static_cast<uint64_t>(ToInt(characterId)) % 62]);
 }
 
-// playerId → 고유 색상 인덱스 (0-6, 7종)
-uint8_t CEntryHandler::CalcColorIndex(ActorId playerId)
+// 캐릭터 번호 → 고유 색상 인덱스 (0-6, 7종)
+uint8_t CEntryHandler::CalcColorIndex(CharacterId characterId)
 {
-    return static_cast<uint8_t>((static_cast<uint32_t>(playerId) / 62) % 7);
+    return static_cast<uint8_t>((static_cast<uint64_t>(ToInt(characterId)) / 62) % 7);
 }
 
 void CEntryHandler::RecvZoneChange(CPlayer* player, CSerialBuffer* pMsg)
