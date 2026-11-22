@@ -8,7 +8,8 @@
 #            (no channel 0, never auto-assigned). It needs >= 1 spawn region with regenSec 0 (spawned once per room).
 #   startX0,startY0,startX1,startY1 : start area - where you appear when you enter this map without a given spot
 #                    (new character, unusable saved spot, moved here from another map). Inside the map, start <= end.
-#                    A town must have one. Leave all four empty for a dungeon to use the whole map at random (old behavior).
+#                    A town must have one, and so must any map with BlockTable.csv rows (BlockTable.cpp - a random spot could be a blocked cell).
+#                    Leave all four empty only for a dungeon without blocked cells to use the whole map at random (old behavior).
 #   lockoutSec : instance only, and required (1..86400) - after a reward, that account cannot enter this map again for this long
 #                    (server memory only - a restart clears it). Leave it empty for town and dungeon.
 #   Sector size and channel capacity are server operation values - MMOServerConfig.ini [MapDefault] / [MapN].
@@ -19,14 +20,16 @@
 #   map 3 = party room (instance), entered from the south end of map 2 (2026-10-17, sizes are placeholders).
 #     The boss was a placeholder Guryungi until 10-18; now the Snake King (SpawnRegion.csv). There is no map name cell - the web names it by kind.
 #   map 0 (town) grew 60x60 -> 84x84 on 2026-11-18 so the shops could spread out (layout: WebClient/tools/town/town0.js; 84 = a multiple of the 1.5-tile ground grid).
-#   2026-11-22 hunting grounds (baram-hunt-plan.md piece 5): five grounds x three floors = 15 maps. Maps 1-2 stay as they were (snake cave floors 1-2 - tests pin their coordinates),
+#   2026-11-22 hunting grounds (baram-hunt-plan.md piece 5): five grounds x three floors = 15 maps. Maps 1-2 keep their size, portals and spawn regions (snake cave floors 1-2 - tests pin their coordinates),
 #     4 = snake cave floor 3 (the party room entrance moved here) · 5-7 field · 8-10 forest · 11-13 cave · 14-16 ruins. New maps: floor 1 = 100, floor 2 = 110, floor 3 = 120 tiles.
-#     Layout of a new map: a 6-tile border (props that block) · a 12-tile cross through the middle = the road (portals, start area) · the four corners = monster regions
-#     (a blocked cell must not touch a spawn region). Entrance at the north end of the cross (N/2, 8), the way down at the south end (N/2, N-9); the start area is just south of the entrance.
+#     Entrance at (N/2, 8), the way down at (N/2, N-9); the start area is just south of the entrance.
+#     2026-11-23 (piece 5-c): the props are laid by WebClient/tools/hunt/layout.js and written by tools/hunt/build.js (BlockTable.csv rows + the SpawnRegion.csv rectangles of maps 4-16):
+#     a winding road joins the portals, six clearings beside it = the monster regions, blocking props only outside road, clearings, portals and start area.
+#     Maps 1-2 got blocking props only in a 5-tile edge band, plus a start area (needed once a map has blocked cells): map 1 = 58,64~62,67 on the corridor, map 2 = 38,7~42,10 below the entrance.
 mapId,width,height,kind,startX0,startY0,startX1,startY1,lockoutSec
 0,84,84,town,39,39,45,45
-1,120,120,dungeon
-2,80,80,dungeon
+1,120,120,dungeon,58,64,62,67
+2,80,80,dungeon,38,7,42,10
 3,30,30,instance,13,21,17,23,1800
 4,120,120,dungeon,58,10,62,13
 5,100,100,dungeon,48,10,52,13
