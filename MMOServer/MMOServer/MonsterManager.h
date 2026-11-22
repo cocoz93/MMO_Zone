@@ -142,8 +142,11 @@ private:
     // 몬스터 하나의 판단 — 대상 찾기·상태 적용·알림은 여기가, "무엇을 할까"는 MonsterAI 가.
     void Think(const MonsterContext& ctx, CMonster* monster, uint64_t frame);
 
-    // 시야 안에서 가장 가까운 산 플레이어 (없으면 nullptr). 플레이어 목록만 돈다.
-    CCharacter* FindAITarget(CMonster* monster) const;
+    // 쫓을 대상 (없으면 nullptr). 플레이어 목록만 돈다.
+    //   ⑴ 시야(MonsterAI::SightOf — 0 이면 안 훑음) 안에서 가장 가까운 산 플레이어
+    //   ⑵ 시야 안에 아무도 없으면 나를 때린 사람(CMonster::_lastAttackerId)이 살아서 추적 포기 거리 안에 있을 때 그 사람(맞으면 반격)
+    //   attackerLost — ⑵ 에서 때린 사람을 찾다가 못 찾았으면 true(판단이 기록을 지운다). ⑴ 에서 골랐으면 false(기록을 안 봤다)
+    CCharacter* FindAITarget(CMonster* monster, bool& attackerLost) const;
 
     // 태어날 자리 — 그 점의 범위(스폰 표가 읽을 때 계산해 둔 칸 안쪽) 안 균등 무작위. 난수 두 번이 전부다.
     void PickSpawnPos(int32_t regionIndex, int32_t point, float& outX, float& outY) const;

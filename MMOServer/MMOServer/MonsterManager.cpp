@@ -113,7 +113,14 @@ void CMonsterManager::Think(const MonsterContext& ctx, CMonster* monster, uint64
 
     ctx.monitor._monster._thinkCalls.Inc();
 
-    CCharacter* target = FindAITarget(monster);
+    bool attackerLost = false;
+    CCharacter* target = FindAITarget(monster, attackerLost);
+    // 때린 사람을 찾다가 못 찾았으면 놓는다 — 죽음 · 존을 떠남 · 추적 포기 거리 밖(FindAITarget ⑵). 시야 안 사람을 골랐으면 안 찾았으니 그대로 든다
+    if (attackerLost)
+    {
+        monster->_lastAttackerId = NO_TARGET_ACTOR;
+        ctx.monitor._monster._retaliateDropped.Inc();
+    }
 #if USE_SKILL
     // 이 몬스터가 쓰는 스킬 규칙 — 몬스터 번호로 꺼내 AI 에 넘긴다(AI 는 표를 모른다). 규칙 없는 몬스터(뱀)는 빈 목록이다.
     //   되살리기 줄은 되살릴 빈 점 수를 같이 넘긴다(AI 는 존·구역을 모른다) — 0 이면 AI 가 그 줄을 건너뛴다. 다른 줄의 칸은 0 그대로 둔다(안 읽는다)
@@ -177,41 +184,75 @@ void CMonsterManager::Think(const MonsterContext& ctx, CMonster* monster, uint64
 #endif
 }
 
-// AI 가 쫓을 대상 하나를 고른다 — 시야 안에서 가장 가까운 "산 플레이어".
+// AI 가 쫓을 대상 하나를 고른다 — ⑴ 시야 안에서 가장 가까운 "산 플레이어" ⑵ 시야 안에 아무도 없으면 나를 때린 사람(맞으면 반격 — 사냥터 조각 6, 11-23).
+//   순서가 이렇다 — 때린 사람을 먼저 보면 여럿이 때릴 때 대상이 매번 바뀌고, 곁에 사람이 붙은 보스가 멀리 선 사람에게 걸어가
+//   기존 싸움이 달라진다(11-23 뱀왕 방 시험 r4 가 그래서 무너짐). 반격이 꼭 필요한 것은 시야 0(먼저 안 덤빔) 몬스터 — ⑴ 이 늘 비어 ⑵ 로 온다.
+//   시야 있는 몬스터는 아무도 안 보일 때만 ⑵ — 때리고 시야 밖으로 물러난 사람을 추적 포기 거리까지 쫓는다.
 //   ★ 플레이어 목록만 돈다. 섞인 목록에서 종류로 거르던 시절엔 안 거르면 뱀이 옆의 뱀을 쫓아가 물었다.
 //     플레이어 목록만 도는 자리가 둘이다 — 여기(누구를 쫓을까)와 CCombatSystem::PerformAttack(실제로 누구를 무나).
 //     여기만 그러면 플레이어를 쫓아간 뱀이 정면에 선 다른 뱀을 문다(실측으로 확인).
 //     CCombatSystem::PerformAttack 쪽은 "때리는 쪽이 몬스터일 때만" 플레이어 목록이므로 플레이어는 뱀을 그대로 때린다.
-CCharacter* CMonsterManager::FindAITarget(CMonster* monster) const
+CCharacter* CMonsterManager::FindAITarget(CMonster* monster, bool& attackerLost) const
 {
+    attackerLost = false;
+
     // 시야(6타일)가 걸치는 섹터만 참조로 훑는다 — GetAroundPlayers(3×3, 60×60타일)를
     //   쓰지 않는 이유는 공격 본체와 같다(그건 브로드캐스트용이라 후보를 벡터에 전부 복사한다).
     //   어느 섹터를 도나는 섹터 관리자(ForEachSectorInRange), 그 칸에서 무엇을 보나는 여기.
     const CSectorManager& sectors = _zone.GetSectorManager();
 
-    CCharacter* best = nullptr;
-    float bestDistSq = 0.0f;
-
-    sectors.ForEachSectorInRange(monster->_x, monster->_y, MonsterAI::SIGHT_RANGE, [&](int32_t sx, int32_t sy)
+    // ⑴ 시야 — 시야 0(먼저 안 덤빔 — 몬스터 표 sightRange)이면 훑지 않는다
+    const float sight = MonsterAI::SightOf(*monster);
+    if (sight > 0.0f)
     {
-        for (CPlayer* candidate : sectors.GetSectorPlayers(sx, sy))   // 플레이어만 — 몬스터끼리 싸우지 않고, 자기 자신도 여기 없다
+        CCharacter* best = nullptr;
+        float bestDistSq = 0.0f;
+
+        sectors.ForEachSectorInRange(monster->_x, monster->_y, sight, [&](int32_t sx, int32_t sy)
         {
-            if (candidate->_health.IsDead())
-                continue;   // 시체는 쫓지 않는다
-
-            float distSq = 0.0f;
-            if (!MonsterAI::IsInSight(*monster, *candidate, distSq))
-                continue;
-
-            if (best == nullptr || distSq < bestDistSq)
+            for (CPlayer* candidate : sectors.GetSectorPlayers(sx, sy))   // 플레이어만 — 몬스터끼리 싸우지 않고, 자기 자신도 여기 없다
             {
-                best = candidate;
-                bestDistSq = distSq;
+                if (candidate->_health.IsDead())
+                    continue;   // 시체는 쫓지 않는다
+
+                float distSq = 0.0f;
+                if (!MonsterAI::IsInSight(*monster, *candidate, distSq))
+                    continue;
+
+                if (best == nullptr || distSq < bestDistSq)
+                {
+                    best = candidate;
+                    bestDistSq = distSq;
+                }
             }
+        });
+
+        if (best != nullptr)
+            return best;   // 때린 사람 기록은 건드리지 않는다 — 시야가 비는 날 ⑵ 가 다시 본다
+    }
+
+    // ⑵ 때린 사람 — 시야가 아니라 추적 포기 거리(LEASH_RANGE)로 훑는다. 때린 사람은 사거리 안에 있었으니 대개 곁이지만
+    //   때리고 물러났으면 시야 밖일 수 있다. 이 거리를 벗어나거나 죽었거나 존을 떠났으면 못 찾고 → attackerLost(판단 Think 가 놓는다).
+    //   번호로 찾는 역색인이 없어(Actor.h) 섹터를 훑는다 — 때린 사람을 든 몬스터만 이 값을 낸다
+    if (monster->_lastAttackerId == NO_TARGET_ACTOR)
+        return nullptr;
+
+    CCharacter* attacker = nullptr;
+    sectors.ForEachSectorInRange(monster->_x, monster->_y, MonsterAI::LEASH_RANGE, [&](int32_t sx, int32_t sy)
+    {
+        if (attacker != nullptr)
+            return;
+        for (CPlayer* candidate : sectors.GetSectorPlayers(sx, sy))
+        {
+            if (candidate->_actorId != monster->_lastAttackerId)
+                continue;
+            if (!candidate->_health.IsDead() && !MonsterAI::IsTooFar(*monster, *candidate))
+                attacker = candidate;
+            return;   // 번호는 하나뿐이다
         }
     });
-
-    return best;
+    attackerLost = (attacker == nullptr);
+    return attacker;
 }
 
 // 리젠 — 주기가 된 구역마다 빈 점에 하나씩 한꺼번에 깐다. 구역 수만큼 매 틱 비교 하나씩이다.

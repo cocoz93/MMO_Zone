@@ -23,7 +23,7 @@
 //        (10-21 전에는 display 칸 = 표시 문자 값 0x01~0x0F 였다 — 종류 15 상한이 있었다)
 //
 // [속도 상한은 여기서 안 본다] 판단 주기가 전제하는 상한(MonsterAI::MAX_SPEED)은 AI 사정이라
-//        게임 서버가 표를 읽은 직후 대조한다(CheckSpeed).
+//        게임 서버가 표를 읽은 직후 대조한다(CheckSpeed). 시야 상한(MonsterAI::SIGHT_RANGE)도 같다(CheckSight).
 // ==========================================================================
 struct MonsterDef
 {
@@ -37,7 +37,11 @@ struct MonsterDef
     float       bodyRadius = 0.0f;   // 몸 반지름(칸) — 0 이면 점. 사거리 판정이 중심 거리에서 이만큼 뺀다. 표의 아홉째 칸(옛 줄은 없어도 0)
     bool        boss      = false;   // 방 보스 — 방 맵에서 죽으면 그 방이 클리어된다(CCombatHandler::OnDeath — 방 안 전원 보상 · 잠금 · 나머지 몬스터 사라짐).
                                      //   표의 열째 칸(없거나 비면 0). 「방 맵에만 · 방 맵마다 하나 · count 1」은 스폰 표 읽기가 본다(CSpawnRegionTable::Load)
-    int32_t     fileLine  = 0;   // 대조(CheckSpeed)에서 틀렸을 때 가리킬 줄
+    float       sightRange = SIGHT_DEFAULT;   // 시야(칸) — 이 안의 산 플레이어를 먼저 쫓는다. 0 = 먼저 안 덤빔(맞으면 반격만 — CMonster::_lastAttackerId).
+                                              //   표의 열한째 칸(없거나 비면 SIGHT_DEFAULT = AI 기본 시야 MonsterAI::SIGHT_RANGE). 위쪽 한도는 AI 사정이라 CheckSight
+    int32_t     fileLine  = 0;   // 대조(CheckSpeed · CheckSight)에서 틀렸을 때 가리킬 줄
+
+    static constexpr float SIGHT_DEFAULT = -1.0f;   // 칸이 비었다 — AI 기본 시야를 쓴다(MonsterAI::SightOf). 표는 AI 를 모른다(헤더 [속도 상한])
 };
 
 class CMonsterTable
@@ -60,6 +64,11 @@ public:
 
     // 속도 대조 — 모든 몬스터가 maxSpeed 이하인가. 넘는 줄마다 로그를 남기고 false.
     bool CheckSpeed(int32_t maxSpeed) const;
+
+    // 시야 대조 — 시야 칸을 적은 몬스터가 모두 maxSight 이하인가(빈 칸은 기본 시야라 안 본다). 넘는 줄마다 로그를 남기고 false.
+    //   한도는 AI 사정이다 — 판단 주기 × 최고 속도 ≤ 시야(MonsterAI.h 단언) · 몬스터 스킬 사거리 ≤ 시야(MonsterSkillTable.cpp 단언)가
+    //   기본 시야를 전제로 짜여, 그보다 넓은 시야는 그 전제를 다시 따져야 한다.
+    bool CheckSight(float maxSight) const;
 
     int32_t Count() const { return _count; }
 

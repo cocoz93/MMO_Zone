@@ -108,6 +108,9 @@ bool CGameServer::LoadGameDataFiles(const std::string& dir)
     // 몬스터 속도는 AI 판단 주기가 전제하는 상한 안이어야 한다 — 상한은 AI 사정이라 표만으로는 못 본다(MonsterAI.h MAX_SPEED).
     if (!_gameDataFiles.Monsters().CheckSpeed(MonsterAI::MAX_SPEED))
         return false;
+    // 시야 칸도 같다 — 판단 주기·몬스터 스킬 사거리가 기본 시야(MonsterAI::SIGHT_RANGE)를 전제로 짜였다(CMonsterTable::CheckSight 주석)
+    if (!_gameDataFiles.Monsters().CheckSight(MonsterAI::SIGHT_RANGE))
+        return false;
 #endif
     return true;
 }

@@ -6,6 +6,7 @@
 #include <random>
 
 #include "Combat.h"   // CanAttack · AttackReach · 쿨타임 — 공격 판정은 플레이어와 같은 값을 쓴다
+#include "MonsterTable.h"   // MonsterDef::sightRange — 몬스터마다 다른 시야(SightOf)
 
 namespace MonsterAI
 {
@@ -108,6 +109,12 @@ namespace
 #endif
 }
 
+float SightOf(const CMonster& monster)
+{
+    const float s = monster._def.sightRange;
+    return (s == MonsterDef::SIGHT_DEFAULT) ? SIGHT_RANGE : s;
+}
+
 bool IsInSight(const CMonster& monster, const CCharacter& target, float& outDistSq)
 {
     const float dx = target._x - monster._x;
@@ -115,7 +122,8 @@ bool IsInSight(const CMonster& monster, const CCharacter& target, float& outDist
     const float distSq = dx * dx + dy * dy;
 
     outDistSq = distSq;
-    return distSq <= SIGHT_RANGE_SQ;
+    const float sight = SightOf(monster);
+    return sight > 0.0f && distSq <= sight * sight;   // 시야 0 = 먼저 안 덤빔 — 거리 0(겹쳐 선 사람)도 안 본다
 }
 
 bool IsTooFar(const CMonster& monster, const CCharacter& target)

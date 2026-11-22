@@ -36,7 +36,7 @@ bool CMonsterTable::Load(const std::string& path)
         SplitCsv(dl.text, cell);
         if (cell.size() < 8)
         {
-            SLOG_ERROR("[MonsterTable] {}줄: 칸이 {}개입니다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite 여덟(+ bodyRadius, boss)이 필요합니다",
+            SLOG_ERROR("[MonsterTable] {}줄: 칸이 {}개입니다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite 여덟(+ bodyRadius, boss, sightRange)이 필요합니다",
                        dl.fileLine, cell.size());
             return false;
         }
@@ -45,12 +45,15 @@ bool CMonsterTable::Load(const std::string& path)
         //   열째 boss 칸도 같다(없거나 비면 0) — 보스가 아닌 줄은 아홉 칸 그대로 둔다
         const std::string radiusText = (cell.size() > 8) ? cell[8] : std::string();
         const std::string bossText   = (cell.size() > 9) ? cell[9] : std::string();
+        //   열한째 sightRange 칸도 같다(없거나 비면 기본 시야 — MonsterDef::SIGHT_DEFAULT). 시야를 적는 줄은 사이 칸(bodyRadius·boss)을 비워 둘 수 있다
+        const std::string sightText  = (cell.size() > 10) ? cell[10] : std::string();
         // 여덟째 sprite 칸(웹 그림 이름)은 서버가 안 읽는다 — 헤더 [겉모습]
         int64_t monsterId = 0, maxHp = 0, attack = 0, defense = 0, speed = 0, exp = 0, boss = 0;
-        double  bodyRadius = 0.0;
+        double  bodyRadius = 0.0, sightRange = static_cast<double>(MonsterDef::SIGHT_DEFAULT);
         if (!ParseInt(cell[0], monsterId) || !ParseInt(cell[2], maxHp) || !ParseInt(cell[3], attack) ||
             !ParseInt(cell[4], defense) || !ParseInt(cell[5], speed) || !ParseInt(cell[6], exp) ||
-            (!radiusText.empty() && !ParseFloat(radiusText, bodyRadius)) || (!bossText.empty() && !ParseInt(bossText, boss)))
+            (!radiusText.empty() && !ParseFloat(radiusText, bodyRadius)) || (!bossText.empty() && !ParseInt(bossText, boss)) ||
+            (!sightText.empty() && !ParseFloat(sightText, sightRange)))
         {
             SLOG_ERROR("[MonsterTable] {}줄: 숫자여야 하는 칸이 숫자가 아닙니다 — \"{}\"", dl.fileLine, dl.text);
             return false;
@@ -114,6 +117,13 @@ bool CMonsterTable::Load(const std::string& path)
             return false;
         }
 
+        // ⑼ 시야 — 적었으면 0 이상(0 = 먼저 안 덤빔). 위쪽 한도는 AI 사정이라 게임 서버가 따로 본다(CheckSight — 헤더 주석)
+        if (!sightText.empty() && !(sightRange >= 0.0))
+        {
+            SLOG_ERROR("[MonsterTable] {}줄: sightRange {} 는 0 이상이거나 비워야 합니다 (몬스터 {})", dl.fileLine, sightText, monsterId);
+            return false;
+        }
+
         if (static_cast<int64_t>(_rows.size()) <= monsterId)
             _rows.resize(static_cast<size_t>(monsterId) + 1);
 
@@ -127,6 +137,7 @@ bool CMonsterTable::Load(const std::string& path)
         d.exp       = static_cast<int32_t>(exp);
         d.bodyRadius = static_cast<float>(bodyRadius);
         d.boss      = (boss == 1);
+        d.sightRange = static_cast<float>(sightRange);
         d.fileLine  = dl.fileLine;
         ++_count;
     }
@@ -144,6 +155,20 @@ bool CMonsterTable::CheckSpeed(int32_t maxSpeed) const
             continue;
         SLOG_ERROR("[MonsterTable] {}줄: speed {} 는 {} 이하여야 합니다 (몬스터 {}) — 판단 주기가 이 속도를 전제로 계산돼 있다(MonsterAI.h MAX_SPEED)",
                    d.fileLine, d.speed, maxSpeed, d.monsterId);
+        ok = false;
+    }
+    return ok;
+}
+
+bool CMonsterTable::CheckSight(float maxSight) const
+{
+    bool ok = true;
+    for (const MonsterDef& d : _rows)
+    {
+        if (d.monsterId == 0 || d.sightRange == MonsterDef::SIGHT_DEFAULT || d.sightRange <= maxSight)
+            continue;
+        SLOG_ERROR("[MonsterTable] {}줄: sightRange {} 는 {} 이하여야 합니다 (몬스터 {}) — 판단 주기·몬스터 스킬 사거리가 이 시야를 전제로 계산돼 있다(MonsterAI.h SIGHT_RANGE)",
+                   d.fileLine, d.sightRange, maxSight, d.monsterId);
         ok = false;
     }
     return ok;

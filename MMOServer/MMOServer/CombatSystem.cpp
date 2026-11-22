@@ -273,7 +273,25 @@ void CCombatSystem::ApplyHit(CZone* zone, CCharacter* attacker, CCharacter* targ
     _events.OnHit(zone, attacker, target, damage, remainHp);
 
     if (!died)
+    {
+#if USE_MONSTER
+        // 맞으면 반격 — 몬스터가 플레이어에게 맞고 살았는데 든 사람이 없으면 그 사람을 적는다(CMonster::_lastAttackerId — 처음 때린 사람).
+        //   다음 판단(CMonsterManager::FindAITarget)이 시야 안에 아무도 없을 때 그 사람을 쫓는다 — 시야 0(먼저 안 덤빔) 몬스터가 맞고도
+        //   가만히 있지 않게(사냥터 조각 6, 11-23). 일반 공격·스킬이 다 여기를 지난다. 때린 쪽이 몬스터면(몬스터 스킬이 플레이어를 맞힌 것)
+        //   대상이 플레이어라 여기 안 걸린다
+        CMonster* hitMonster = As<CMonster>(target);
+        if (hitMonster != nullptr && As<CPlayer>(attacker) != nullptr && hitMonster->_lastAttackerId == NO_TARGET_ACTOR)
+        {
+            _gameMonitor._monster._retaliateStarted.Inc();
+            hitMonster->_lastAttackerId = attacker->_actorId;
+            // 쫓는 사람이 없으면 다음 판단을 이 틱으로 당긴다 — 쉬는 몬스터는 쉬는 시간 끝(최대 3초 — MonsterAI::IDLE_MAX_FRAMES)에만 보므로
+            //   안 당기면 맞고도 몇 초 서 있다. 이미 누군가를 쫓는 중이면 판단 주기를 안 건드린다(공격 쿨타임에 맞춰 잡은 다음 판단 — MonsterAI ATTACK)
+            if (hitMonster->_targetActorId == NO_TARGET_ACTOR && hitMonster->_nextThinkFrame > frame)
+                hitMonster->_nextThinkFrame = frame;
+        }
+#endif
         return;
+    }
 
     // ── 5) 죽음 ── ★ 마지막 줄이어야 한다 — 몬스터면 이 안에서 target 이 해제된다
     Die(zone, attacker, target);

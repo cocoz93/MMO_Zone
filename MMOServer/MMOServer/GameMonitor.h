@@ -676,6 +676,13 @@ public:
                                         //   지운 수는 따로 안 센다 — 죽는 순간 지우므로 죽은 수와 늘 같다
                                         //   (사람 근처를 피해 다시 뽑던 카운터 둘은 그 검사와 함께 없앴다 — 10-09)
         Counter _revivedTotal;          // 되살리기 스킬(SkillEffect::REVIVE)로 깐 수 — _spawnedTotal 에도 든다. 세는 곳은 몬스터 관리자의 리젠(RegenDue)
+
+        // 맞으면 반격(사냥터 조각 6, 11-23) — CMonster::_lastAttackerId 를 드는 수와 놓는 수.
+        //   든 수 = 때린 사람이 없던 몬스터가 플레이어에게 맞고 산 수(맞힌 뒤 처리 CCombatSystem::ApplyHit). 든 동안 다른 사람이 때려도 안 바뀐다
+        //   놓은 수 = 판단(CMonsterManager::Think)이 시야가 비어 그 사람을 찾다가 못 찾아 지운 수 — 죽음 · 존을 떠남 · 추적 포기 거리 밖.
+        //   든 수 − 놓은 수 ≠ 지금 든 몬스터 수 — 든 채 죽은 몬스터(대개 그 사람이 잡은 것)는 놓지 않고 사라진다
+        Counter _retaliateStarted;
+        Counter _retaliateDropped;
     } _monster;
 #endif
 

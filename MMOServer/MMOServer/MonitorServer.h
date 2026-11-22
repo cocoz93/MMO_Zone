@@ -467,6 +467,12 @@ private:
         WriteCounter(ss, "mmo_monster_revived_total",
                      "Monsters spawned by a revive skill (also counted in mmo_monster_spawned_total)",
                      _gameMonitor._monster._revivedTotal);
+        WriteCounter(ss, "mmo_monster_retaliate_started_total",
+                     "Monsters that started holding the player who hit them (none -> someone; they chase that player when nobody is in sight)",
+                     _gameMonitor._monster._retaliateStarted);
+        WriteCounter(ss, "mmo_monster_retaliate_dropped_total",
+                     "Monsters that let go of the player who hit them (dead, left the zone or beyond the leash range)",
+                     _gameMonitor._monster._retaliateDropped);
 #endif
 
         // NPC — 토글 없음. 존의 첫 틱마다 그 맵의 NPC 표 줄 수만큼(안 죽고 다시 안 깔린다 — 새 채널마다 그만큼 는다)

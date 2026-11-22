@@ -93,7 +93,11 @@ namespace MonsterAI
 #endif
     };
 
-    // 대상이 시야 안인가 (거리만 본다 — 방향은 안 본다. 뒤에서 다가와도 알아챈다)
+    // 이 몬스터의 시야(칸) — 몬스터 표의 시야 칸(sightRange). 비었으면 기본 시야 SIGHT_RANGE, 0 이면 먼저 안 덤빈다(맞으면 반격만 — CMonster::_lastAttackerId).
+    //   표가 SIGHT_RANGE 보다 넓은 값을 못 넣게 게임 서버가 기동 때 막는다(CMonsterTable::CheckSight) — 위 단언·스킬 사거리 단언의 전제가 그대로 선다
+    float SightOf(const CMonster& monster);
+
+    // 대상이 시야 안인가 (거리만 본다 — 방향은 안 본다. 뒤에서 다가와도 알아챈다). 시야 = SightOf — 0 이면 늘 아니다
     bool IsInSight(const CMonster& monster, const CCharacter& target, float& outDistSq);
 
     // 추적을 포기할 거리인가 (시야 2배 밖)

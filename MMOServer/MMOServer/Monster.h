@@ -73,6 +73,12 @@ public:
                                     //   한 값으로 묶었더니 "1~3초 배회"가 곧 "1~3초 동안 주변을 안 봄"이 돼서,
                                     //   시야 안에 들어온 뱀의 절반이 플레이어를 못 알아채고 지나갔다.
     ActorId  _targetActorId  = NO_TARGET_ACTOR;  // 추적 대상 (-1: 없음). [대상] 참조
+    // 나를 때린 사람 — 맞으면 반격(사냥터 조각 6, 11-23). 비어 있을 때 플레이어에게 맞으면 맞힌 뒤 처리(CCombatSystem::ApplyHit)가 적는다
+    //   (처음 때린 사람 — 여럿이 번갈아 때려도 대상이 매번 바뀌지 않게. 놓은 뒤 다음에 때린 사람이 새로 적힌다).
+    //   대상 찾기(CMonsterManager::FindAITarget)는 시야 안에 아무도 없을 때만 본다 — 시야 0(먼저 안 덤빔) 몬스터가 맞으면 쫓아오고,
+    //   시야 6 몬스터는 때리고 시야 밖으로 물러난 사람을 쫓는다. 대상처럼 번호로 든다([대상] 참조).
+    //   찾다가 죽었거나 존을 떠났거나 추적 포기 거리(MonsterAI::LEASH_RANGE) 밖이면 그 판단이 지운다(CMonsterManager::Think).
+    ActorId  _lastAttackerId = NO_TARGET_ACTOR;
 
     // 스폰 지점 — 귀환(RETURN 상태)을 넣을 때 쓴다. 지금은 기록만 한다.
     float _spawnX = 0.0f;

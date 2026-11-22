@@ -11,6 +11,11 @@
 #             rewarded (exp + DropTable.csv rolled per player), re-entry is locked, and the other monsters there vanish.
 #             Other monsters in a room give the last hitter their own exp and drops, as in a field (0 exp and no drop rows = nothing).
 #             Checked at startup (SpawnRegion.csv): a boss is born only in an instance map, and every instance map has exactly one boss region of count 1.
+#   sightRange : tiles in which the monster goes for the nearest live player, 0..6 (optional - a blank or missing cell is the AI default 6).
+#             0 = never starts a fight. Any monster hit by a player remembers the first one who hit it (CMonster::_lastAttackerId) and goes after
+#             that player when nobody is in its sight, up to the leash range 12 - so a sight-0 monster fights back instead of standing still.
+#             Above 6 the server refuses to start - the AI think interval and the monster skill ranges assume it (MonsterAI.h SIGHT_RANGE).
+#             To set it on a row without bodyRadius or boss, leave those cells blank (e.g. 5,name,10,1,0,3,5,sprite,,,0).
 #   The first cell must be a number - GameDataCsv treats a line whose first cell is not a number as the header.
 #   snake: maxHp 30 = 3 hits of a level-1 player (attack 10) / speed 5 = slower than players so they can run / exp 10 = level 2 needs 100, ten snakes.
 #   (snake values come from the plan monster-snake.md decision 9; speed was 15 in code and 5 via MMOServerConfig.ini [Game] until 10-08 - 5 is what ran)
@@ -23,7 +28,7 @@
 #     bodyRadius 1.3 = the sprite's body half width (14px of a 64px cell) x its drawn height (3 tiles x scale 2) - the guryungi rule (picture ~ radius).
 #   fake snake king (4, 2026-10-18): exp 0 and no DropTable.csv rows - no reward (user decision). Born next to the snake king. sprite fakeking.
 #     bodyRadius 1.0 = the same sprite rule at scale 1.5.
-monsterId,name,maxHp,attack,defense,speed,exp,sprite,bodyRadius,boss
+monsterId,name,maxHp,attack,defense,speed,exp,sprite,bodyRadius,boss,sightRange
 1,뱀,30,5,0,5,10,snake
 2,구렁이,300,10,0,5,1000,guryungi,2.0
 3,뱀왕,1000,15,0,5,1500,snakeking,1.3,1
