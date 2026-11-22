@@ -694,7 +694,7 @@ static bool BindLoadInventory(MYSQL_STMT* st, DBWorkerSlot& slot)
 }
 #endif
 
-// ── 소유 표 불러오기 (불러오기 잡의 마지막 문장 — 입장 번호 길만) ──────────
+// ── 소유 표 불러오기 (불러오기 잡의 마지막 문장 — 정식 입장만) ──────────
 static bool BindLoadRoster(MYSQL_STMT* st, DBWorkerSlot& slot)
 {
     return BindSelect(st, &slot.bRoster, &slot.bRoster.characterId, kRosterColumns, kRosterColCount);
@@ -1127,7 +1127,7 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadBody(DBWorkerSlot& slot, const DBLoadJo
 {
     // 첫 문장 — 주인 잠금. 주인이 내가 아니면 나로 바꾸고 번호를 올린다. 나면 그대로 둔다 — 같은 존 서버로 다시 불러올 때 번호를 올리면
     //   그 존 서버의 확정 전 짝 기록이 자기 불러오기 때문에 거절되어 거래 한쪽만 남는다(world-server-plan.md 2절 3번).
-    //   행이 없으면(시험 입장 길의 새 번호) 고칠 행이 없다 — (나, 0)을 들고 첫 저장이 적는다(2절 10번).
+    //   행이 없으면(개발용 입장의 새 번호) 고칠 행이 없다 — (나, 0)을 들고 첫 저장이 적는다(2절 10번).
     MYSQL_STMT* stOwner = static_cast<MYSQL_STMT*>(slot.stmt[kOwnerSelectIdx]);
     bool ownerRow = false;
     if (!ReadOwnerLocked(stOwner, slot, ToInt(job.characterId), ownerRow))
@@ -1685,7 +1685,7 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
 
     // 주인 맞춰 보기 — 머리 전부를 쓰기 앞에 본다. 짝이면 한쪽이라도 다르면 묶음 전체를 되감는다(남은 사람 메모리에 거래 결과가 남으면 복제다).
     //   작은 번호부터 잠근다 — 두 존 서버의 짝 묶음이 같은 사람을 반대 순서로 잡아 서로 기다리지 않게.
-    //   행이 없으면 통과한다 — 시험 입장 길의 새 번호뿐이다(world-server-plan.md 2절 10번).
+    //   행이 없으면 통과한다 — 개발용 입장의 새 번호뿐이다(world-server-plan.md 2절 10번).
     bool rowMissing[MAX_BUNDLE_HEADS] = {};
     MYSQL_STMT* stOwner = static_cast<MYSQL_STMT*>(slot.stmt[kOwnerSelectIdx]);
     const int first = (n > 1 && heads[1]->row.characterId < heads[0]->row.characterId) ? 1 : 0;

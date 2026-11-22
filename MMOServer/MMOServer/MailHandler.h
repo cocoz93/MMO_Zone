@@ -69,7 +69,7 @@ public:
     // 월드 서버가 넘기는 도착 신호 둘(3032 · 3033) — 월드 서버 처리표에 등록한다. 등록은 Start 전(CWorldLink::Routes)
     bool RegisterWorldRoutes();
 
-    // 입장 — 탭마다 수 한 장(캐릭터 우편 = COUNT_PENDING 잡의 회신 · 계정 우편 = COUNT_REQ 의 답). 시험 입장 길은 안 보낸다.
+    // 입장 — 탭마다 수 한 장(캐릭터 우편 = COUNT_PENDING 잡의 회신 · 계정 우편 = COUNT_REQ 의 답). 개발용 입장은 안 보낸다.
     //   계정 우편 답에 이 캐릭터가 받는 중인 행이 있으면 이어서 처리한다(action=RESUME).
     //   CEntryHandler 가 스폰 끝에 부른다(월드 서버에 입장을 알린 뒤).
     void OnEntered(CPlayer* player);
@@ -131,7 +131,7 @@ private:
 
     // 도착 신호 — 보내기 문장이 확정됐다(사람이 없어도 · 떠난 기록으로 확정돼도). 월드 서버 연결이 없으면 못 보낸 수만 센다
     void SendArrived(int64_t receiverCharacterId);
-    // 월드 서버가 넘긴 신호 — 캐릭터 번호 / 계정 번호(0 = 전원)로 사람을 찾아 그 탭에 ARRIVED 한 장. 시험 입장 길 사람은 안 보낸다(OnEntered 와 같다)
+    // 월드 서버가 넘긴 신호 — 캐릭터 번호 / 계정 번호(0 = 전원)로 사람을 찾아 그 탭에 ARRIVED 한 장. 개발용 입장으로 들어온 사람은 안 보낸다(OnEntered 와 같다)
     void OnMailArrived(CSerialBuffer* msg);
     void OnAccMailArrived(CSerialBuffer* msg);
     void ShowArrived(CPlayer* player, MailTab tab);

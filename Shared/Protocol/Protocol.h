@@ -211,7 +211,7 @@ enum class MsgType : uint16_t
     S2C_SKILL_EFFECT,           // 서버 → 클라이언트: 이 기술의 효과가 이 대상에게 났다 (대상 주변 — 회복 · 남에게 건 버프)
 
     //--------------------------------------------------
-    // 이름 · 몸 겉모습 (토글 없음 — 입장 번호 길로 들어온 캐릭터만 값이 있다)
+    // 이름 · 몸 겉모습 (토글 없음 — 정식 입장으로 들어온 캐릭터만 값이 있다)
     //--------------------------------------------------
     S2C_MY_NAME,                // 서버 → 클라이언트: 내 캐릭터 이름 (본인에게만 — 처음 입장 때 한 번)
     S2C_ACTOR_NAME,             // 서버 → 클라이언트: 남의 이름 (남이 화면에 나타날 때 겉모습 바로 뒤 — 이름이 있는 사람만)
@@ -743,7 +743,7 @@ struct MSG_S2C_ACTOR_STATS
 
 // 입장 번호 칸 — 캐릭터 서버가 캐릭터 고르기 때 낸 일회용 번호를 웹이 싣는다. 존 서버는 이 번호를
 //   입장 대기 명단(CEnterGate)에서 찾아 캐릭터 번호를 얻는다 — 일회용이라 쓰면 지운다.
-//   비어 있으면 시험 입장 길([Zone] AllowDevEnter=1)일 때만 devCharacterId 로 들어온다 — 콘솔·부하 더미가 이 길이다.
+//   비어 있으면 개발용 입장([Zone] AllowDevEnter=1)일 때만 devCharacterId 로 들어온다 — 콘솔·부하 더미가 이렇게 들어온다.
 //   칸 크기는 CEnterGate::CODE_BYTES 와 같아야 한다(EntryHandler.cpp 의 static_assert).
 constexpr int32_t ENTER_TICKET_MAX_LEN = 64;
 
@@ -752,7 +752,7 @@ struct MSG_C2S_ENTER_GAME
 {
     MsgHeader header;
     int64_t   devCharacterId;                 // 0 = "번호를 지정하지 않음"(서버가 붙인다). "새 캐릭터"라는 뜻은 아니다
-    char      ticket[ENTER_TICKET_MAX_LEN];   // 입장 번호 — 전부 0 이면 시험 입장 길(위 주석)
+    char      ticket[ENTER_TICKET_MAX_LEN];   // 입장 번호 — 전부 0 이면 개발용 입장(위 주석)
 };
 
 //==================================================
@@ -1789,7 +1789,7 @@ static_assert(sizeof(MSG_S2C_SKILL_EFFECT) == 14, "SKILL_EFFECT 는 14B (proto.j
 static_assert(static_cast<uint16_t>(MsgType::S2C_SKILL_EFFECT) == 1079, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 //==================================================
-// 이름 · 몸 겉모습 (토글 없음 — 값은 입장 번호 길로 들어온 캐릭터만 있다)
+// 이름 · 몸 겉모습 (토글 없음 — 값은 정식 입장으로 들어온 캐릭터만 있다)
 //==================================================
 // 이름도 등장 패킷에 안 싣는다 — 까닭은 겉모습 절과 같다(묶음이 패킷 상한에 꼭 차 있다 · 더미 바이트가 그대로여야 한다).
 //   남의 이름 = 등장 → 겉모습 → 이름 순서로 같은 송신 큐에 넣는다. 이름이 없는 사람에게는 안 보낸다.
@@ -1834,7 +1834,7 @@ static_assert(static_cast<uint16_t>(MsgType::S2C_MY_LOOK) == 1082, "새 타입 �
 // 탭 둘 — 계정 우편(운영자가 계정에 준다 · accountdb · 계정 서버가 읽고 쓴다) · 캐릭터 우편(플레이어끼리 · gamedb · 존 서버가 읽고 쓴다).
 //   규칙의 몸은 서버 CMailSystem(MailSystem.h) — 여기는 와이어만. 존 서버는 우편 목록을 메모리에 두지 않는다 — 요청마다 DB 에서 읽는다.
 //   글자 칸은 UTF-16(ChatChar) 고정 칸이고 글자가 끝난 뒤 칸은 전부 0 이다. 칸 수 = 글자 수 상한(maxlength 와 같은 단위 · 대리쌍은 2칸).
-//   ★ 부하 더미는 시험 입장 길이라 우편이 전부 거절되고 입장 때 수도 안 온다. 그래도 S2C 넷을 다 등록할 것(전례 · DummyClient.cpp · GameClient/ClientNetwork.cpp).
+//   ★ 부하 더미는 개발용 입장으로 들어와 우편이 전부 거절되고 입장 때 수도 안 온다. 그래도 S2C 넷을 다 등록할 것(전례 · DummyClient.cpp · GameClient/ClientNetwork.cpp).
 constexpr int MAIL_MAX_ITEMS = 8;     // 첨부 칸 상한 — 사용자 결정(11-05)
 constexpr int MAIL_TITLE_MAX = 20;    // 제목 칸 — 사용자 결정(11-05). 1자 이상 · 줄바꿈 안 됨
 constexpr int MAIL_BODY_MAX  = 200;   // 본문 칸 — 사용자 결정(11-05). 비어도 됨 · 줄바꿈은 1자로 센다(11-10)
@@ -1871,7 +1871,7 @@ enum class MailResult : uint8_t
     BUSY,              // 앞 우편 동작이 진행 중 · 거래 신청이나 거래창 · 거래 저장(짝 고리)이 아직 · DB 잡 큐 가득
     NOT_HERE,          // 파티 방 — 우편은 마을 · 사냥터에서만(거래와 같은 규칙)
     DEAD,              // 쓰러져 있다
-    NO_CHARACTER,      // 시험 입장 길(캐릭터 번호 · 이름이 없다)
+    NO_CHARACTER,      // 개발용 입장(캐릭터 번호 · 이름이 없다)
     DB_ERROR,          // DB 실패
     BAD_NAME,          // 받는 이름이 이름 글자 규칙에 어긋난다
     BAD_TEXT,          // 제목이 비었거나 공백뿐 · 제어 문자 · 깨진 글자(홀로 남은 대리쌍) · 글자가 끝난 뒤 칸에 값

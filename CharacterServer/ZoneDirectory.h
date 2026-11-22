@@ -43,7 +43,7 @@ public:
     const Zone* FindById(ZoneServerId id) const;
 
     // 접속 통지 · 재등록 명단. 입장 대기였다면 접속 중으로 바뀐다
-    //   accountId 가 NO_ACCOUNT 면 시험 입장 길의 사람이다 — 계정으로 찾는 표에 안 넣는다(중복 판정 밖)
+    //   accountId 가 NO_ACCOUNT 면 개발용 입장으로 들어온 사람이다 — 계정으로 찾는 표에 안 넣는다(중복 판정 밖)
     void Enter(SessionId session, CharacterId characterId, AccountId accountId);
     void Leave(SessionId session, CharacterId characterId);
 
@@ -84,7 +84,7 @@ private:
     {
         Zone zone;
         std::unordered_map<int64_t, int64_t> online;   // 캐릭터 번호 → 계정 번호
-        std::unordered_map<int64_t, int64_t> accounts; // 계정 번호 → 캐릭터 번호 — 시험 입장 길(NO_ACCOUNT)의 사람은 없다
+        std::unordered_map<int64_t, int64_t> accounts; // 계정 번호 → 캐릭터 번호 — 개발용 입장(NO_ACCOUNT)으로 들어온 사람은 없다
     };
 
     void EraseEntering(int64_t characterId);

@@ -70,7 +70,7 @@ ChannelMoveResult CChannelMoveFlow::Check(const CPlayer* player, int32_t visible
     if (_mapManager.FindFieldMap(CMapManager::GetMapIdFromZoneId(player->_zoneId)) == nullptr)
         return ChannelMoveResult::NOT_HERE;      // 방 맵 — 번호에 뜻이 없다
     if (player->_accountId == NO_ACCOUNT)
-        return ChannelMoveResult::NOT_ALLOWED;   // 시험 입장 길 — 입장 번호를 받을 계정이 없다
+        return ChannelMoveResult::NOT_ALLOWED;   // 개발용 입장 — 입장 번호를 받을 계정이 없다
 #if USE_COMBAT
     if (player->_health.IsDead())
         return ChannelMoveResult::DEAD;

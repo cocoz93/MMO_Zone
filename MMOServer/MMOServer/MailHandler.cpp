@@ -426,7 +426,7 @@ bool CMailHandler::Ask(CPlayer* player, DBMailJob& job)
 void CMailHandler::OnEntered(CPlayer* player)
 {
     if (player->_accountId == NO_ACCOUNT)
-        return;   // 시험 입장 길 — 우편이 전부 거절되는 사람이라 수도 안 보낸다(부하 측정 조건을 안 바꾼다 · Protocol.h 우편 절 머리)
+        return;   // 개발용 입장 — 우편이 전부 거절되는 사람이라 수도 안 보낸다(부하 측정 조건을 안 바꾼다 · Protocol.h 우편 절 머리)
 
     // 계정 우편 탭 — 월드 서버를 거쳐 계정 서버에 묻는다. 답에 이 캐릭터가 받는 중인 행이 있으면 이어서 처리한다(OnAccCountAck)
     AskAccCount(player, 0);
@@ -938,7 +938,7 @@ void CMailHandler::OnAccMailArrived(CSerialBuffer* msg)
 void CMailHandler::ShowArrived(CPlayer* player, MailTab tab)
 {
     if (player->_accountId == NO_ACCOUNT)
-        return;   // 시험 입장 길 — 입장 때 수도 안 보낸 사람이다(OnEntered)
+        return;   // 개발용 입장 — 입장 때 수도 안 보낸 사람이다(OnEntered)
     _gameMonitor._mail._arrivedShown[static_cast<int>(tab)].Inc();
     SendCount(player, tab, MailCountKind::ARRIVED, 0);   // count 는 안 본다(9절 S2C_MAIL_COUNT)
 }

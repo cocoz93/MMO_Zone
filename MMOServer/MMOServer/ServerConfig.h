@@ -107,7 +107,7 @@ struct ServerConfig
 
     MapOps      mapDefault = DEFAULT_MAP_OPS;   // [MapDefault] — [MapN] 이 없는 맵의 운영 값
 
-    // [Zone] 입장 규칙 — 시험 길 둘의 코드 기본은 「닫힘」이다. INI 가 없으면 입장 번호 없는 접속도 /test 도 안 받는다.
+    // [Zone] 입장 규칙 — 개발용 설정 둘의 코드 기본은 「닫힘」이다. INI 가 없으면 입장 번호 없는 접속도 /test 도 안 받는다.
     //   유효 시간 2분은 사용자 결정(11-04) — mmo_enter_code_total{result="expired"} 가 쌓이면 5분으로 올린다.
     int         enterCodeTtlSec = CEnterGate::TTL_SEC_DEFAULT;
     bool        allowDevEnter   = false;   // 입장 번호 없이 들어오는 길(부하 더미 · 콘솔 · 시험 대본)

@@ -313,7 +313,7 @@ enum class ChannelMoveResult : uint8_t
     NOT_HERE,      // 방 맵
     NOT_FOUND,     // 모르는 번호
     SAME_ZONE,     // 같은 존 서버 — 그 길은 C2S_ZONE_CHANGE 다
-    NOT_ALLOWED,   // 시험 입장 길 — 입장 번호를 받을 계정이 없다
+    NOT_ALLOWED,   // 개발용 입장 — 입장 번호를 받을 계정이 없다
     SAVE_FAILED,
     TIMEOUT,       // 저장 확정이 시한 안에 안 왔다
     FULL,          // 목적지 존 서버 정원

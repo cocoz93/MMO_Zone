@@ -150,7 +150,7 @@ struct DBLoadJob
     CharacterId characterId;
     SessionId sessionId;   // 결과의 주인. 게임 스레드가 세션 번호 "전체"로 대조한다(자리 재사용 방어)
     int64_t requestNs;   // 요청 시각(steady_clock, ns) — 요청→결과 수령 지연을 재는 기준
-    bool    readRoster;  // 소유 표(이름·몸)도 읽나 — 입장 번호 길만 true. 시험 입장 길은 소유 구간이 막혀 행이 있을 수 없고 더미 DB 왕복이 그대로여야 한다
+    bool    readRoster;  // 소유 표(이름·몸)도 읽나 — 정식 입장만 true. 개발용 입장은 소유 구간이 막혀 행이 있을 수 없고 더미 DB 왕복이 그대로여야 한다
 };
 
 #if USE_INVENTORY
@@ -338,7 +338,7 @@ enum class DBStmt : uint8_t
     SLOT_UPSERT,       // inventory 칸 UPSERT — 저장 묶음의 칸 문장
     INV_SELECT,        // inventory 줄 SELECT — 불러오기의 둘째 문장
 #endif
-    ROSTER_SELECT,     // character_roster 이름·몸 SELECT — 불러오기의 마지막 문장(입장 번호 길만)
+    ROSTER_SELECT,     // character_roster 이름·몸 SELECT — 불러오기의 마지막 문장(정식 입장만)
     OWNER_SELECT,      // 주인 열 잠금 읽기(FOR UPDATE) — 불러오기·저장 묶음의 첫 문장
     OWNER_UPDATE,      // 주인 열 적기 — 불러올 때 주인이 바뀌었으면 · 행 없던 캐릭터의 첫 저장 뒤
 #if USE_MAIL
@@ -535,7 +535,7 @@ private:
     // 불러오기의 둘째 문장 — 가방 줄을 out.inv 에 채운다. 결말은 LoadOutcome 로(FOUND = 성공, 줄이 0 이어도).
     LoadOutcome RunInventoryLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out);
 #endif
-    // 불러오기의 마지막 문장 — 소유 표의 이름·몸을 out 에 채운다(입장 번호 길만). FOUND = 성공 — 행이 없어도 성공이다(rosterFound 가 가른다)
+    // 불러오기의 마지막 문장 — 소유 표의 이름·몸을 out 에 채운다(정식 입장만). FOUND = 성공 — 행이 없어도 성공이다(rosterFound 가 가른다)
     LoadOutcome RunRosterLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out);
     // 가방·소유 표 문장의 오류 분류(유실 / 그 밖). stmt 는 MYSQL_STMT* — 헤더를 mysql.h 로 더럽히지 않으려고 void*
     static LoadOutcome ClassifyStmtError(void* stmt, const char* what, CharacterId characterId);

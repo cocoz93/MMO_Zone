@@ -55,7 +55,7 @@
     C2S_CHOOSE_JOB:1077, S2C_MY_JOB:1078,
     // 기술 효과 대상 (USE_SKILL) — 피해 없는 기술(회복 · 남에게 건 버프)의 대상. 대상 주변에 대상마다 한 장
     S2C_SKILL_EFFECT:1079,
-    // 이름 · 몸 겉모습 — 입장 번호 길로 들어온 캐릭터만. MY_* 는 처음 입장 때 본인에게 한 번, ACTOR_NAME 은 남이 나타날 때 겉모습 바로 뒤
+    // 이름 · 몸 겉모습 — 정식 입장으로 들어온 캐릭터만. MY_* 는 처음 입장 때 본인에게 한 번, ACTOR_NAME 은 남이 나타날 때 겉모습 바로 뒤
     S2C_MY_NAME:1080, S2C_ACTOR_NAME:1081, S2C_MY_LOOK:1082,
     // 우편 (USE_MAIL) — 탭 둘(MAIL_TAB). 존 서버는 목록을 안 들고 요청마다 DB 에서 읽는다. 결과는 MAIL_RESULT 한 장(본인)
     C2S_MAIL_LIST:1083, C2S_MAIL_READ:1084, C2S_MAIL_SEND:1085, C2S_MAIL_TAKE:1086, C2S_ACCMAIL_TAKE:1087, C2S_MAIL_DELETE:1088,
@@ -463,7 +463,7 @@
     heartbeat(){ return hdr(4, MSG.C2S_HEARTBEAT).b; },
     // C2S_ENTER_GAME: header(4) + int64 devCharacterId + char ticket[64] = 76B.
     //   devCharacterId 0 = "번호를 지정하지 않음" → 서버가 새 번호를 붙인다(새로고침마다 다른 캐릭터).
-    // ticket = 캐릭터 서버가 준 입장 번호(64바이트) — 없으면 0 칸 그대로(시험 입장 길. ArrayBuffer 가 0 으로 채워져 나온다)
+    // ticket = 캐릭터 서버가 준 입장 번호(64바이트) — 없으면 0 칸 그대로(개발용 입장. ArrayBuffer 가 0 으로 채워져 나온다)
     enterGame(devCharacterId, ticket){ const {b,d}=hdr(76,MSG.C2S_ENTER_GAME); d.setBigInt64(4, BigInt(devCharacterId||0), true); if(ticket) new Uint8Array(d.buffer, d.byteOffset+12, 64).set(ticket.subarray(0,64)); return b; },
     // C2S_CHANNEL_LIST_REQ: header(4) + mapId i32 = 8B
     channelListReq(mapId){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_LIST_REQ); d.setInt32(4, mapId, true); return b; },

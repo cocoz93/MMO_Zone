@@ -369,7 +369,7 @@ namespace
         Check(ids(zones.Candidates(ZoneServerId{ 2 })) == V{ 3, 1 }, "주인이 꺼짐 → 다음 번호부터");
     }
 
-    // 중복 판정 — 접속 중 · 입장 대기 · 둘 다 · 없음 · 시험 입장 길 · 만료
+    // 중복 판정 — 접속 중 · 입장 대기 · 둘 다 · 없음 · 개발용 입장 · 만료
     void TestDuplicateFind()
     {
         const SessionId z1{ 21 };
@@ -408,7 +408,7 @@ namespace
         zones.EraseEnteringAccount(a1);
 
         zones.Enter(z1, c1, NO_ACCOUNT);
-        Check(zones.FindAccountZones(NO_ACCOUNT, 0).empty(), "시험 입장 길은 판정 밖");
+        Check(zones.FindAccountZones(NO_ACCOUNT, 0).empty(), "개발용 입장은 판정 밖");
         zones.Leave(z1, c1);
 
         // 같은 계정의 다음 캐릭터가 먼저 적힌 뒤 앞 캐릭터가 나가도 줄이 남는다

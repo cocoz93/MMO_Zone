@@ -138,7 +138,7 @@ CMailSystem::CMailSystem(const CGameDataFiles& tables,
 MailResult CMailSystem::CheckReadDoor(const CPlayer* p) const
 {
     if (p->_accountId == NO_ACCOUNT)
-        return MailResult::NO_CHARACTER;   // 시험 입장 길 — 이름이 없고 부하 측정 조건이 바뀌면 안 된다(mail-plan.md 2절 · 더미는 이번 플랜에서 뺌)
+        return MailResult::NO_CHARACTER;   // 개발용 입장 — 이름이 없고 부하 측정 조건이 바뀌면 안 된다(mail-plan.md 2절 · 더미는 이번 플랜에서 뺌)
     const MapDef* map = _tables.Maps().Find(CMapManager::GetMapIdFromZoneId(p->_zoneId));
     if (map == nullptr || !MailAllowedOn(map->kind))
         return MailResult::NOT_HERE;

@@ -78,7 +78,7 @@ struct LINK_ZONE_REGISTER
 struct LinkOnlineEntry
 {
     int64_t  characterId;
-    int64_t  accountId;     // 시험 입장 길의 사람은 0(NO_ACCOUNT) — 중복 판정 밖이다
+    int64_t  accountId;     // 개발용 입장으로 들어온 사람은 0(NO_ACCOUNT) — 중복 판정 밖이다
     int32_t  level;
     int32_t  job;
     uint8_t  displayChar;

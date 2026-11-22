@@ -67,7 +67,7 @@ public:
 
     // USE_DB_WORKER: 캐릭터 식별자 (1단계는 스폰 시 서버가 임시 부여, 2단계는 접속 핸드셰이크로 수신)
     CharacterId _characterId = NO_CHARACTER;
-    // 진짜 계정 번호 — 입장 번호로 들어온 사람만 값이 있다(입장 대기 명단에서 얻는다). 시험 입장 길은 NO_ACCOUNT.
+    // 진짜 계정 번호 — 입장 번호로 들어온 사람만 값이 있다(입장 대기 명단에서 얻는다). 개발용 입장은 NO_ACCOUNT.
     //   저장 열쇠가 아니다(저장은 위 캐릭터 번호) — 한 계정 한 캐릭터 판정(CEntryHandler)에 쓴다.
     AccountId _accountId = NO_ACCOUNT;
     // USE_DB_WORKER: 마지막 저장 이후 위치가 바뀌었는지 (주기 저장 대상 선별, 저장 후 리셋)
@@ -183,7 +183,7 @@ public:
     //   CCharacter 에 안 올리는 이유는 레벨과 같다. 직업이 가르는 값은 표에 있고 이 칸은 번호뿐이다(JobTable.h [클래스 없음]).
     int32_t _job = 0;
 
-    // ── 이름 · 몸 겉모습 ── 입장 번호 길로 들어온 캐릭터만 값이 있다(character_roster 를 읽어 세운다 · EntryHandler).
+    // ── 이름 · 몸 겉모습 ── 정식 입장으로 들어온 캐릭터만 값이 있다(character_roster 를 읽어 세운다 · EntryHandler).
     //   둘 다 입장 뒤 안 바뀐다. 비어 있으면(첫 칸 0 · gender 0) 이름·몸 패킷을 안 보낸다 — 옛 행과 더미의 바이트가 그대로다.
     //   와이어 칸(Protocol.h BodyLook)을 직접 안 드는 까닭 — DB 칸을 읽는 형식은 CharacterLookBlob 한 곳이 안다.
     char16_t _name[CHAR_NAME_MAX_LEN] = {};

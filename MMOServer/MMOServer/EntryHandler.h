@@ -124,7 +124,7 @@ public:
     static constexpr int IN_GAME_GAUGE_INTERVAL_FRAMES = 13;
 
     // 캐릭터 서버의 내보내기(3042) — 같은 계정의 앞 접속을 내보낸다(게임 중 · 불러오는 중). 게임 스레드
-    //   입장 번호 길이 꺼진 빌드(USE_LOGIN 0 — 리눅스)에는 계정 번호를 가진 사람이 없다(EntryHandler.cpp 입장 · NO_ACCOUNT) — 할 일이 없다
+    //   정식 입장이 꺼진 빌드(USE_LOGIN 0 — 리눅스)에는 계정 번호를 가진 사람이 없다(EntryHandler.cpp 입장 · NO_ACCOUNT) — 할 일이 없다
 #if USE_LOGIN
     void KickAccount(AccountId accountId) { KickDuplicateAccount(accountId, NO_SESSION); }
 #else
@@ -210,19 +210,19 @@ private:
     //   플레이어가 없어서, 문턱 뒤에 두면 영영 여기까지 못 온다.
     void RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg);
 
-    // 입장 요청이 누구인가 — 입장 번호 길이면 계정 번호까지, 시험 입장 길이면 든 번호만(0 = 자동).
+    // 입장 요청이 누구인가 — 정식 입장이면 계정 번호까지, 개발용 입장이면 든 번호만(0 = 자동).
     struct EnterIdentity
     {
         CharacterId characterId = NO_CHARACTER;
         AccountId   accountId   = NO_ACCOUNT;
         int32_t     targetChannelIndex = -1;
     };
-    // 판정 — false 면 부르는 쪽이 끊는다(갈래 지표·로그는 안에서 남긴다). 입장 번호가 비었고 시험 입장 길이 켜져 있을 때만 시험 입장 길이다.
+    // 판정 — false 면 부르는 쪽이 끊는다(갈래 지표·로그는 안에서 남긴다). 입장 번호가 비었고 개발용 입장이 켜져 있을 때만 개발용 입장이다.
     bool ResolveEnterCode(const char (&ticket)[CEnterGate::CODE_BYTES], SessionId sessionId, EnterIdentity& out);
     bool ResolveDevEnter(int64_t devCharacterId, SessionId sessionId, EnterIdentity& out);
 
     // 같은 사람으로 이미 들어와 있는 세션을 걷어낸다 (게임 중 / 불러오는 중 양쪽).
-    //   입장 번호 길 = 같은 계정(다른 캐릭터로 갈아타도 앞 캐릭터가 나간다) · 시험 입장 길 = 같은 캐릭터.
+    //   정식 입장 = 같은 계정(다른 캐릭터로 갈아타도 앞 캐릭터가 나간다) · 개발용 입장 = 같은 캐릭터.
     //   새 조회를 던지기 "전"에 불러야 한다 — 정리가 넣는 최종 저장이 그 조회보다 큐에서 앞서야
     //   새 접속이 방금 저장한 자리를 읽는다(같은 캐릭터는 같은 워커를 탄다).
     void KickDuplicateAccount(AccountId accountId, SessionId exceptSessionId);
@@ -235,14 +235,14 @@ private:
     //   0 으로 들어온 남의 접속과 같은 행을 쓰게 된다. 노션의 "100억 이상"은 운용 권장이고 서버가 강제하는 값이 아니다.
     static constexpr int64_t DEV_CHARACTER_ID_MIN = int64_t{ 1 } << 31;
 
-    // 소유 표(character_roster)가 발급하는 구간 = 1조 ~ 1000조 — 시험 입장 길은 이 구간을 거절한다.
+    // 소유 표(character_roster)가 발급하는 구간 = 1조 ~ 1000조 — 개발용 입장은 이 구간을 거절한다.
     //   진짜 캐릭터에 입장 번호 없이 들어가는 길을 막는다. 월드 N = N × 1조 라서 1000조면 월드 999 까지다.
     //   구간은 번호가 안 겹치게 하는 수단이다 — 번호로 월드를 판정하는 코드를 만들지 말 것(플랜 3절).
     static constexpr int64_t ROSTER_CHARACTER_ID_FIRST = 1000000000000;
     static constexpr int64_t ROSTER_CHARACTER_ID_END   = 1000000000000000;
 #endif
 
-    // 시험 입장 길 — 액터 번호를 저장 열쇠로 쓴다. 번호 사이의 이 변환은 이 함수 한 곳에만 둔다
+    // 개발용 입장 — 액터 번호를 저장 열쇠로 쓴다. 번호 사이의 이 변환은 이 함수 한 곳에만 둔다
     static CharacterId MakeDevCharacterId(ActorId actorId) { return CharacterId{ ToInt(actorId) }; }
 
     // ── 표시 속성 ── (액터 번호 발급은 세션 허브 — CSessionHub::AllocActorId)

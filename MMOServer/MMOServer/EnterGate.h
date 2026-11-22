@@ -24,7 +24,7 @@
 enum class EnterCodeResult : uint8_t
 {
     Ok,         // 명단에 있고 시간 안이다 — 지웠다
-    BadSize,    // 칸 모양이 틀렸다(뒤쪽 칸에 값이 있거나 앞이 비었다) · 빈 번호인데 시험 입장 길이 꺼져 있다
+    BadSize,    // 칸 모양이 틀렸다(뒤쪽 칸에 값이 있거나 앞이 비었다) · 빈 번호인데 개발용 입장이 꺼져 있다
     NotFound,   // 명단에 없다 — 위조 · 이미 씀 · 만료 뒤 보관도 끝남 · 다른 존 서버 번호 · 존 서버 재시작 전 번호
     Expired,    // 명단에 있지만 시간이 지났다 — 쌓이면 2분을 5분으로 올리는 근거다(사용자 결정 11-04)
     COUNT
@@ -65,7 +65,7 @@ public:
     // 코드 이곳저곳이 같은 시계를 쓰게 한 자리에 둔다 — 벽시계가 아니라 단조 시계다(시간을 고쳐도 만료가 안 흔들린다)
     static int64_t NowMs();
 
-    // 칸 전체가 0 인가 — 입장 번호를 안 낸 접속(시험 입장 길 후보)
+    // 칸 전체가 0 인가 — 입장 번호를 안 낸 접속(개발용 입장 후보)
     static bool IsEmptyCode(const char (&code)[CODE_BYTES]);
 
     void SetTtlSec(int ttlSec) { _ttlMs = int64_t{ ttlSec } * 1000; }

@@ -270,7 +270,7 @@ void CEntryHandler::OnCharacterLoaded(const DBResult& result, int64_t nowNs)
 #if USE_INVENTORY
         place.loaded = &result;   // 가방 줄 — 검사와 적재는 SpawnPlayer 가 한다(이 함수 안에서 동기로 불리므로 가리켜도 안전)
 #endif
-        place.roster = &result;              // 이름·몸 — 입장 번호 길만 값이 있다(rosterFound)
+        place.roster = &result;              // 이름·몸 — 정식 입장만 값이 있다(rosterFound)
         place.cooldownsAndBuffs = &result;   // 쿨타임·버프 묶음 — 풀기·검사·칸 채우기도 SpawnPlayer 가 한다(같은 수명)
 
 #if USE_COMBAT
@@ -410,7 +410,7 @@ CPlayer* CEntryHandler::SpawnPlayer(SessionId sessionId, ActorId actorId, Charac
     // 캐릭터 번호 — USE_LOGIN=1 이면 입장 요청(C2S_ENTER_GAME)에서 받은 값(0 이면 actorId 로 자동 발급),
     //   USE_LOGIN=0 이면 접속 때 뽑은 actorId 와 같은 값(OnConnected)
     player->_characterId = characterId;
-    player->_accountId   = accountId;   // 입장 번호 길만 값이 있다 — 시험 입장 길은 NO_ACCOUNT
+    player->_accountId   = accountId;   // 정식 입장만 값이 있다 — 개발용 입장은 NO_ACCOUNT
     player->_ownerZone   = place.ownerZone;
     player->_ownerSeq    = place.ownerSeq;
     // 이름·몸 — 패킷을 보내기 "전"에 세운다(남의 화면에 나갈 값이다)
@@ -486,7 +486,7 @@ CPlayer* CEntryHandler::SpawnPlayer(SessionId sessionId, ActorId actorId, Charac
 #endif
     _worldLink.NotifyEnter(*player);
 #if USE_MAIL
-    _mailHandler.OnEntered(player);   // 입장 때 우편 수 — 탭마다 한 장(시험 입장 길은 안 보낸다)
+    _mailHandler.OnEntered(player);   // 입장 때 우편 수 — 탭마다 한 장(개발용 입장은 안 보낸다)
 #endif
 
     return player;
@@ -605,8 +605,8 @@ void CEntryHandler::KickDuplicateCharacter(CharacterId characterId, SessionId ex
                        [&](const PendingEnter& slot) { return slot.characterId == characterId; });
 }
 
-// 입장 번호 길 — 명단에서 확인하고 지운다. 갈래마다 지표 한 칸 · 로그 한 줄.
-//   빈 번호가 여기 오는 것은 시험 입장 길이 꺼져 있을 때뿐이다 — 명단이 BadSize 로 답한다.
+// 정식 입장(로그인 → 캐릭터 선택에서 받은 입장 번호로 들어옴) — 명단에서 확인하고 지운다. 갈래마다 지표 한 칸 · 로그 한 줄.
+//   빈 번호가 여기 오는 것은 개발용 입장이 꺼져 있을 때뿐이다 — 명단이 BadSize 로 답한다.
 bool CEntryHandler::ResolveEnterCode(const char (&ticket)[CEnterGate::CODE_BYTES], SessionId sessionId, EnterIdentity& out)
 {
     CEnterGate::Ticket passed;
@@ -632,13 +632,13 @@ bool CEntryHandler::ResolveEnterCode(const char (&ticket)[CEnterGate::CODE_BYTES
     return false;
 }
 
-// 시험 입장 길 — AllowDevEnter 일 때만 온다. 번호 0(자동)과 2^31 이상을 받되 소유 표 구간은 거절한다.
+// 개발용 입장(로그인 없이 캐릭터 번호만 들고 들어옴) — AllowDevEnter 일 때만 온다. 번호 0(자동)과 2^31 이상을 받되 소유 표 구간은 거절한다.
 bool CEntryHandler::ResolveDevEnter(int64_t devCharacterId, SessionId sessionId, EnterIdentity& out)
 {
     // 캐릭터 번호 범위 — 0(미지정)이거나 DEV_CHARACTER_ID_MIN 이상이어야 한다.
     //    지정 번호가 자동 번호 구간(int32 카운터, 2^31 미만)으로 내려오면 0 으로 들어온 남의 접속과 같은 행을 서로 덮어쓰고,
     //    중복 정리가 그 접속을 끊는다. 음수(-1 등)도 여기서 걸린다.
-    //    ※ 범위 검사일 뿐 본인 확인이 아니다 — 범위 안의 남의 번호는 못 거른다. 그래서 시험 길이다.
+    //    ※ 범위 검사일 뿐 본인 확인이 아니다 — 범위 안의 남의 번호는 못 거른다. 그래서 개발용 입장이다.
     if (devCharacterId != 0 && devCharacterId < DEV_CHARACTER_ID_MIN)
     {
         SLOG_WARN("[LOGIN] enter rejected: character out of range -> disconnect (character={}, session={})", devCharacterId, sessionId);
@@ -669,7 +669,7 @@ void CEntryHandler::RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg)
             return;
     }
 
-    // ⑴-2 누구인가 — 입장 번호가 있으면 명단, 비었고 시험 입장 길이 켜져 있으면 들고 온 번호. 걸리면 액터 번호도 안 뽑고 끊는다.
+    // ⑴-2 누구인가 — 입장 번호가 있으면 명단, 비었고 개발용 입장이 켜져 있으면 들고 온 번호. 걸리면 액터 번호도 안 뽑고 끊는다.
     //    입장 번호를 냈으면 devCharacterId 는 안 본다 — 진짜 캐릭터 번호는 명단에서만 얻는다.
     static_assert(ENTER_TICKET_MAX_LEN == CEnterGate::CODE_BYTES, "입장 번호 칸 크기가 어긋났다");
     EnterIdentity who;
@@ -700,14 +700,14 @@ void CEntryHandler::RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg)
     // ⑶ 같은 캐릭터 정리 — 반드시 조회를 던지기 "전"이다. 정리가 넣는 최종 저장과 이 조회는 같은
     //    워커 큐를 타고(캐릭터 번호 % 워커 수) 앞에서부터 실행되므로, 순서가 뒤집히면 방금 저장한
     //    자리를 못 읽는다. 번호를 안 들고 온 접속은 새 번호라 겹칠 수가 없어 아예 안 훑는다.
-    //    입장 번호 길은 같은 계정을 찾는다 — 다른 캐릭터로 갈아타도 저장 순서 문제가 없다(서로 다른 행이라 순서가 얽히지 않는다).
+    //    정식 입장은 같은 계정을 찾는다 — 다른 캐릭터로 갈아타도 저장 순서 문제가 없다(서로 다른 행이라 순서가 얽히지 않는다).
     if (who.accountId != NO_ACCOUNT)
         KickDuplicateAccount(who.accountId, sessionId);
     else if (who.characterId != NO_CHARACTER)
         KickDuplicateCharacter(characterId, sessionId);
 
     // ⑷ 조회를 던진다. 거절되면 결과가 안 오므로 매달아 두지 않고 끊는다(rejected 는 안에서 셌다).
-    //    소유 표는 입장 번호 길만 읽는다 — 시험 입장 길은 소유 구간이 막혀 행이 있을 수 없고, 더미의 DB 왕복이 그대로여야 한다.
+    //    소유 표는 정식 입장만 읽는다 — 개발용 입장은 소유 구간이 막혀 행이 있을 수 없고, 더미의 DB 왕복이 그대로여야 한다.
     const bool readRoster = (who.accountId != NO_ACCOUNT);
     if (!_characterStore.RequestCharacterLoad(sessionId, characterId, readRoster))
     {
