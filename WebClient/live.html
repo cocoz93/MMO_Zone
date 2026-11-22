@@ -55,6 +55,7 @@
 <script src="assets/monsters.js"></script>
 <script src="assets/items.js"></script>
 <script src="assets/town.js"></script>
+<script src="assets/town_ground.js"></script>
 <script>
 (()=>{
 "use strict";
@@ -1339,21 +1340,51 @@ function shadow(x,y,r,fade=1){ ctx.save(); ctx.globalAlpha=.26*fade; ctx.fillSty
 //   맵 번호마다 땅 칸 번호·집·소품·나무 자리가 들어 있다. 그 맵 번호의 배치가 있으면 그 그림으로, 없으면(던전) 예전 땅·나무로 그린다.
 //   town.js 가 없거나 그림이 안 실려도 멈추지 않는다 — 예전 흙 땅·나무·포털 고리로 떨어진다(콘솔 경고만).
 //   크기: 원본 32px = 월드 TOWN.tile(1.5)칸 — 캐릭터(64px = 3칸)와 같은 비율
-const TOWN_SPRITE = {};                 // 그림 이름 → {im, w, h, foot(발밑 줄 — 이 줄을 그 자리 y 에 맞춘다)}
+const TOWN_SPRITE = {};                 // 그림 이름 → {im, w, h, foot(발밑 줄 — 이 줄을 그 자리 y 에 맞춘다), ppu(있으면 월드 1칸 점 수), flat(바닥에 깔림)}
 let TOWN_ATLAS = null, TOWN_PORTAL = null;
 const TOWN_GROUND = new Map();          // 맵 번호 → 땅 전체를 한 번 그려 둔 캔버스(처음 그릴 때 만든다)
+// 새 땅 그림(assets/town_ground.js — tools/town/paint.js 가 만든다): 흙·풀 무늬 둘 + 맵마다 가리개(R = 흙/풀 · G = 풀 가장자리 그늘)
+//   이 맵의 가리개가 있으면 옛 LPC 땅 칸 대신 이것으로 칠한다. 크기: 무늬 32점 = 월드 1칸(전사 88점 그림의 1칸 36점과 거의 같은 점 굵기)
+const TOWN_PAINT_IM = { dirt:null, grass:null, water:null, mask:{}, edge:{}, wmask:{} };   // edge = 시안 경계 조각을 덮은 투명 그림(있으면 합친 땅 위에 얹음) · water/wmask = 개울 무늬·가리개(11-18, 있으면 맨 위에)
+function paintReady(id){ const P=TOWN_PAINT_IM; return !!(P.dirt && P.grass && P.mask[id]); }
 function townMap(){ return (window.TOWN && window.TOWN.maps[ZONE.mapId]) || null; }
 function loadTown(){
   const T=window.TOWN; if(!T){ console.warn('[town] assets/town.js 가 없다 — 마을을 예전 흙 땅으로 그린다'); return Promise.resolve(); }
   const img=(b64,ok)=>new Promise(res=>{ const im=new Image(); im.onload=()=>{ ok(im); res(); }; im.onerror=()=>{ console.warn('[town] 그림 로드 실패'); res(); }; im.src='data:image/png;base64,'+b64; });
+  const P=window.TOWN_PAINT, PI=TOWN_PAINT_IM;
+  if(!P) console.warn('[town] assets/town_ground.js 가 없다 — 마을 땅을 옛 LPC 칸으로 그린다');
   return Promise.all([
     img(T.atlas, im=>{ TOWN_ATLAS=im; }),
     img(T.portal.png, im=>{ TOWN_PORTAL=im; }),
-    ...Object.entries(T.sprites).map(([n,s])=>img(s.png, im=>{ TOWN_SPRITE[n]={im, w:s.w, h:s.h, foot:s.foot}; })),
+    ...Object.entries(T.sprites).map(([n,s])=>img(s.png, im=>{ TOWN_SPRITE[n]={im, w:s.w, h:s.h, foot:s.foot, ppu:s.ppu, flat:!!s.flat}; })),
+    ...(P ? [img(P.tex.dirt, im=>{ PI.dirt=im; }), img(P.tex.grass, im=>{ PI.grass=im; }),
+             ...Object.entries(P.maps).map(([id,mp])=>img(mp.mask, im=>{ PI.mask[id]=im; })),
+             ...Object.entries(P.maps).filter(([,mp])=>mp.edge).map(([id,mp])=>img(mp.edge, im=>{ PI.edge[id]=im; })),
+             ...(P.tex.water ? [img(P.tex.water, im=>{ PI.water=im; })] : []),
+             ...Object.entries(P.maps).filter(([,mp])=>mp.water).map(([id,mp])=>img(mp.water, im=>{ PI.wmask[id]=im; }))] : []),
   ]);
+}
+// 새 땅 한 장: 풀 무늬·흙 무늬를 맵 크기로 깔고 가리개 R 로 고른 뒤 G 만큼 어둡게(풀이 흙을 덮은 가장자리 그늘)
+function paintGround(id){
+  const P=TOWN_PAINT_IM, mk=P.mask[id], S=mk.width, shade=window.TOWN_PAINT.shade/255;
+  const pix=draw=>{ const c=document.createElement('canvas'); c.width=c.height=S; const x=c.getContext('2d'); draw(x); return [c, x, x.getImageData(0,0,S,S)]; };
+  const fill=im=>x=>{ x.fillStyle=x.createPattern(im,'repeat'); x.fillRect(0,0,S,S); };
+  const [c, x, g]=pix(fill(P.grass)), d=pix(fill(P.dirt))[2], m=pix(x2=>x2.drawImage(mk,0,0))[2];
+  const o=g.data, dd=d.data, md=m.data;
+  for(let i=0;i<o.length;i+=4){ const s=md[i]>127?dd:o, f=1-md[i+1]*shade; o[i]=s[i]*f; o[i+1]=s[i+1]*f; o[i+2]=s[i+2]*f; }
+  x.putImageData(g,0,0); if(P.edge[id]) x.drawImage(P.edge[id],0,0);
+  // 개울(11-18) — 경계 조각 위에 물 무늬를 가리개대로: R 물 덮임 · G 어둡게(물 안 둑 그늘 · 물 밖 젖은 흙) · B 밝게(물가 물살 한 줄)
+  if(P.water && P.wmask[id]){
+    const gd=x.getImageData(0,0,S,S), q=gd.data, wt=pix(fill(P.water))[2].data, wm=pix(x2=>x2.drawImage(P.wmask[id],0,0))[2].data;
+    for(let i=0;i<q.length;i+=4){ const r=wm[i]/255, k=wm[i+1]/255, b=wm[i+2]/255; if(!r && !k) continue;
+      for(let ch=0;ch<3;ch++){ let w=wt[i+ch]*(1-k); w+= (255-w)*b; q[i+ch]= r ? q[i+ch]*(1-r)+w*r : q[i+ch]*(1-k); } }
+    x.putImageData(gd,0,0);
+  }
+  return c;
 }
 function townGround(m){
   let c=TOWN_GROUND.get(ZONE.mapId); if(c) return c;
+  if(paintReady(ZONE.mapId)){ c=paintGround(ZONE.mapId); TOWN_GROUND.set(ZONE.mapId,c); return c; }
   c=document.createElement('canvas'); c.width=c.height=m.cells*32; const x=c.getContext('2d'); x.imageSmoothingEnabled=false;
   for(const row of m.layers) for(let i=0;i<row.length;i++){ const a=row[i]; if(a<0) continue;   // 층 순서대로(뒤 층이 위) · -1 = 그 층에 칸 없음
     x.drawImage(TOWN_ATLAS,(a%m.atlasCols)*32,Math.floor(a/m.atlasCols)*32,32,32,(i%m.cells)*32,Math.floor(i/m.cells)*32,32,32); }
@@ -1362,32 +1393,65 @@ function townGround(m){
 // 나무·캐릭터와 같이 깊이 정렬되는 것 — 집이 커서(가로 24칸까지) 화면 밖 16칸까지 넣는다
 function townProps(m){
   const hw=VW/2/ZOOM+16, hh=VH/2/ZOOM+16, out=[];
-  for(const [name,x,y] of m.objects) if(Math.abs(x-cam.x)<=hw && Math.abs(y-cam.y)<=hh) out.push({x,y,kind:'town',name});
+  // flat(다리·징검돌·멍석·연잎 — 11-18) = 바닥에 깔리는 것: 정렬 값 z 를 맨 앞으로 — 위를 걷는 캐릭터가 난간에 가려지지 않게
+  for(const [name,x,y] of m.objects) if(Math.abs(x-cam.x)<=hw && Math.abs(y-cam.y)<=hh) out.push({x,y,kind:'town',name,z:(TOWN_SPRITE[name]||{}).flat ? -1e9 : y});
   for(const [kind,x,y,v] of m.trees) if(Math.abs(x-cam.x)<=hw && Math.abs(y-cam.y)<=hh) out.push({x,y,kind,v});
   return out;
 }
-function drawTownObject(pr){
+function drawTownObject(pr,see){
   const s=TOWN_SPRITE[pr.name]; if(!s) return;
-  const k=window.TOWN.tile/32*ZOOM;       // 원본 1px → 화면 px
+  const k=s.ppu ? ZOOM/s.ppu : window.TOWN.tile/32*ZOOM;   // 원본 1px → 화면 px · 새 그림(11-18 코덱스 시트)은 ppu 점 = 1칸, 옛 LPC 그림은 32점 = TOWN.tile 칸
+  if(see){ ctx.save(); ctx.globalAlpha=SEE_ALPHA; }
   ctx.drawImage(s.im, sx(pr.x)-s.w*k/2, sy(pr.y)-(s.foot+1)*k, s.w*k, s.h*k);   // 발밑 줄을 y 에 · 그 아래는 그림자
+  if(see) ctx.restore();
+}
+// 나를 가리는 마을 물건은 반투명으로(11-18 검수 — 집 뒤·정자나무 잎 뒤에 서면 캐릭터가 통째로 묻혔다). 다른 캐릭터는 안 보고 내 캐릭터만 본다
+//   몸 다섯 점(발·허리·가슴 좌우·머리 — 전사 키 2.44칸) 중 하나라도 그 그림의 불투명 점(알파 > 128) 위면 가린다고 본다.
+//   그림 네모로만 보면 잎 사이·지붕 옆 투명한 모서리에 서도 흐려진다. 점 알파는 그림마다 처음 필요할 때 한 번 읽어 둔다.
+//   파일로 연 창(file://)은 캔버스를 못 읽어(보안 오류) 그림 네모 안이면 가린다고 본다
+const SEE_ALPHA = 0.45, SEE_BODY = [[0,-0.3],[0,-1.0],[-0.35,-1.3],[0.35,-1.3],[0,-1.9]];
+function spriteAlpha(s){
+  if(s.alpha!==undefined) return s.alpha;
+  try{ const c=document.createElement('canvas'); c.width=s.w; c.height=s.h; const x=c.getContext('2d'); x.drawImage(s.im,0,0,s.w,s.h);
+    const d=x.getImageData(0,0,s.w,s.h).data, a=new Uint8Array(s.w*s.h); for(let i=0;i<a.length;i++) a[i]=d[i*4+3]; s.alpha=a; }
+  catch(e){ s.alpha=null; }
+  return s.alpha;
+}
+function coversMe(pr){
+  const s=TOWN_SPRITE[pr.name]; if(!s || s.flat || !self) return false;
+  const ppc=s.ppu || 32/window.TOWN.tile;   // 그림 점 / 월드 1칸 — drawTownObject 의 k 를 ZOOM 으로 나눈 것의 역수
+  for(const [dx,dy] of SEE_BODY){
+    const px=Math.floor(s.w/2+(self.rx+dx-pr.x)*ppc), py=Math.floor(s.foot+1+(self.ry+dy-pr.y)*ppc);
+    if(px<0 || py<0 || px>=s.w || py>=s.h) continue;
+    const a=spriteAlpha(s); if(!a || a[py*s.w+px]>128) return true;
+  }
+  return false;
 }
 
 function drawGround(){
   ctx.imageSmoothingEnabled=false;
   // 마을(맵 표 kind = town)은 흙, 그 밖(던전·표를 못 받음)은 풀 — 두 시트가 같은 꼴(96×192, 아래 칸이 채움 무늬)이라 칸 자리를 같이 쓴다
   const town=(MAPS.get(ZONE.mapId)||{}).kind==='town';
-  const g=(town && IMG.dirt) ? IMG.dirt : IMG.grass;
-  const step=2; // world units per grass cell
-  const u0=Math.floor((cam.x - VW/2/ZOOM)/step)*step - step, u1=cam.x + VW/2/ZOOM + step;
-  const v0=Math.floor((cam.y - VH/2/ZOOM)/step)*step - step, v1=cam.y + VH/2/ZOOM + step;
-  const cell=[[32,160],[64,160],[0,160]];
-  if(g) for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step){
-    const h=hash(u/step|0,v/step|0), c=cell[h%3];
-    ctx.drawImage(g,c[0],c[1],32,32, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
+  const m=townMap(), painted=!!m && paintReady(ZONE.mapId);
+  if(painted){
+    // 새 땅 그림이 있는 맵은 맵 밖도 그 풀 무늬로(맵 안 바탕이 풀이라 경계에서 옛 흙이 보이지 않게) — 무늬 한 장 = 512점 = 16칸, 맵 원점에 맞춤
+    const P=TOWN_PAINT_IM.grass, step=P.width/window.TOWN_PAINT.unit;
+    const u0=Math.floor((cam.x - VW/2/ZOOM)/step)*step, u1=cam.x + VW/2/ZOOM;
+    const v0=Math.floor((cam.y - VH/2/ZOOM)/step)*step, v1=cam.y + VH/2/ZOOM;
+    for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step) ctx.drawImage(P, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
+  } else {
+    const g=(town && IMG.dirt) ? IMG.dirt : IMG.grass;
+    const step=2; // world units per grass cell
+    const u0=Math.floor((cam.x - VW/2/ZOOM)/step)*step - step, u1=cam.x + VW/2/ZOOM + step;
+    const v0=Math.floor((cam.y - VH/2/ZOOM)/step)*step - step, v1=cam.y + VH/2/ZOOM + step;
+    const cell=[[32,160],[64,160],[0,160]];
+    if(g) for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step){
+      const h=hash(u/step|0,v/step|0), c=cell[h%3];
+      ctx.drawImage(g,c[0],c[1],32,32, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
+    }
   }
   // 마을 그림이 있는 맵은 그 땅을 위에 덮는다 — 예전 땅을 먼저 까는 건 맵 밖까지 보이는 창(?rows=0 등)에서 빈칸이 안 생기게
-  const m=townMap();
-  if(m && TOWN_ATLAS){ const size=m.cells*window.TOWN.tile*ZOOM; ctx.drawImage(townGround(m), sx(0), sy(0), size, size); }
+  if(m && (TOWN_ATLAS || painted)){ const size=m.cells*window.TOWN.tile*ZOOM; ctx.drawImage(townGround(m), sx(0), sy(0), size, size); }
 }
 function propsInView(){
   const m=townMap(); if(m) return townProps(m);   // 마을 그림이 있는 맵은 정해 둔 집·소품·나무만(저절로 깔리는 나무·바위 없음)
@@ -1401,8 +1465,8 @@ function propsInView(){
   }
   return out;
 }
-function drawProp(pr){
-  if(pr.kind==='town') return drawTownObject(pr);
+function drawProp(pr,see){
+  if(pr.kind==='town') return drawTownObject(pr,see);
   const X=sx(pr.x), Y=sy(pr.y);
   if(pr.kind==='pine') ctx.drawImage(IMG.treetop, pr.v?96:0,96,96,128, X-2.6*ZOOM, Y-3.4*ZOOM, 2.6*ZOOM*2, 3.4*ZOOM*2);
   else if(pr.kind==='bush') ctx.drawImage(IMG.treetop, pr.v?96:0,0,96,96, X-1.8*ZOOM, Y-2.2*ZOOM, 1.8*ZOOM*2, 2.2*ZOOM*2);
@@ -3025,12 +3089,13 @@ function render(t){
   pruneFx();
   drawFxLayer('under',near);   // 이펙트 뒤 층 — 땅 갈라짐·그림자처럼 몹 뒤에 깔리는 것
   const view=[];
-  propsInView().forEach(pr=>view.push({y:pr.y,kind:'prop',pr}));
+  propsInView().forEach(pr=>view.push({y:pr.z!==undefined ? pr.z : pr.y,kind:'prop',pr}));   // z = 정렬만 따로(바닥에 깔리는 마을 물건)
   others.forEach((o,id)=>{ if(near(o)) view.push({y:o.ry,kind:'char',o:Object.assign(o,{id}),isMe:false,fade:1}); });
   fading.forEach((o,id)=>{ if(near(o)) view.push({y:o.ry,kind:'char',o:Object.assign(o,{id}),isMe:false,fade:o.fadeLife ? o.fadeT/o.fadeLife : 1}); });
   if(self) view.push({y:self.ry,kind:'char',o:self,isMe:true,fade:1});
   view.sort((a,b)=>a.y-b.y);
-  for(const it of view){ if(it.kind==='prop') drawProp(it.pr); else drawChar(it.o,it.isMe,t,it.fade); }
+  // 내 뒤에 정렬된(= 나보다 나중에 그려 나를 덮을 수 있는) 마을 물건만 가리는지 본다 — coversMe
+  for(const it of view){ if(it.kind==='prop') drawProp(it.pr, !!self && it.pr.kind==='town' && it.y>self.ry && coversMe(it.pr)); else drawChar(it.o,it.isMe,t,it.fade); }
   drawFxLayer('over',near);    // 이펙트 앞 층 — 번쩍임·불꽃처럼 몹을 덮는 것
   drawTargetBox();             // 고른 대상 네모 — 이펙트 위(시전 중에도 누가 대상인지 보인다)
   drawPortalLabels();   // 포털 이름·안내 — 캐릭터 뒤(몸에 안 가리게), 말풍선 앞

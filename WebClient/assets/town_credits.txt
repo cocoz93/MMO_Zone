@@ -109,6 +109,13 @@ License: CC-BY-SA 3.0 / GPL 3.0
 https://opengameart.org/content/liberated-pixel-cup-lpc-base-assets-sprites-map-tiles
 File used here: barrel.png
 
+==== CREDITS-obj.txt ====
+src/objects/ — 마을 가게·집·소품·나무 그림 91장(2026-11-18)
+  이 프로젝트가 직접 만든 그림이다(외부 에셋 아님). Codex CLI 의 그림 생성으로 마을 원화를 그린 뒤, 같은 방식으로 물건 시트 4장
+  (큰 가게 2 · 가게 3 · 사는 집 4 · 소품 20)을 그려 하나씩 잘라 게임 크기(월드 1칸 = 36점)로 줄이고 256색으로 저장했다.
+  같은 날 2차로 시트 4장(집 8 · 담·다리 16 · 생활 소품 20 · 나무·덤불 18)과 물 무늬(src/ground/tex_water.png)를 같은 방식으로 더 그렸다.
+  배치는 tools/town/town0.js, 크기·발밑 줄·막힌 폭은 src/objects/obj.json.
+
 ==== CREDITS-teleporter-circle.txt ====
 "Teleporter Circle" by Clint Bellanger
 License: CC-BY 3.0

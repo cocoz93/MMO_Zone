@@ -8,8 +8,8 @@
 #   Zero rows is fine - a world without portals.
 #   The first cell must be a number - GameDataCsv treats a line whose first cell is not a number as the header.
 portalId,mapId,x,y,radius,targetMapId,targetX,targetY,name
-1,0,55,30,2,1,60,63,던전 입구
-2,1,60,60,2,0,52,30,마을로
+1,0,79,42,2,1,60,63,던전 입구
+2,1,60,60,2,0,76,42,마을로
 3,1,60,100,2,2,40,6,뱀굴 2
 4,2,40,3,2,1,60,97,뱀굴 1로
 5,2,40,76,2,3,15,22,구렁이 굴(파티)

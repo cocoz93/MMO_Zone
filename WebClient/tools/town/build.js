@@ -10,6 +10,7 @@
 //            + 작은 초가 한 채는 조각(cottage.png · thatched-roof.png · windows-doors.png)으로 조립
 //     소품 — Medieval Village Decorations 시트 칸 · 견본 장면(deco-med.tmx)의 조립된 좌판·수레 · LPC 통
 //     포털 — Teleporter Circle 시트 그대로(256×128 다섯 장: 꺼짐 + 켜짐 넷)
+//     새 물건 — src/objects/ 의 가게·집·소품·나무 PNG(11-18 코덱스 시트에서 잘라 둔 것) · 배치에 쓴 그림만 town.js 에 싣는다
 //     막힌 칸 — 끝에 blocks.js 를 불러 Run/bin/BlockTable.csv 의 마을 줄을 다시 쓴다(크롬 없이 따로 돌려도 된다)
 //   그림 출처·크레딧 = src/CREDITS-*.txt (assets/town_credits.txt 로 모아 둔다)
 const fs = require('fs'), path = require('path'), zlib = require('zlib'), { execFileSync } = require('child_process');
@@ -213,10 +214,22 @@ const res = JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').repla
 if (res.report.error) fail(res.report.error);
 if (!(res.report.groundMatch >= 0.9)) fail(`미리보기 땅 격자가 안 맞는다 — 일치율 ${res.report.groundMatch}`);
 
+// ---- 새 물건 그림(11-18) — 코덱스 시트에서 잘라 게임 크기로 줄여 둔 PNG(src/objects/) 를 크롬 작업 없이 그대로 싣는다 ----
+//   자르기·줄이기 = MyDocs/claude-plans/art-tone/town-obj-20261118/cut.py · obj.json = {이름: {w, h, foot, ppu(월드 1칸 점 수), span·depth(막는 것 — blocks.js), flat(바닥에 깔림 — 다리·징검돌)}}
+//   옛 LPC 그림은 32점 = 1.5칸(ppu 없음)이고 새 그림은 36점 = 1칸(전사 88점 그림과 같은 점 굵기) — 웹이 ppu 로 크기를 맞춘다
+const OBJ_DIR = path.join(SRC, 'objects');
+const OBJ = JSON.parse(fs.readFileSync(path.join(OBJ_DIR, 'obj.json'), 'utf8'));
+for (const [k, v] of Object.entries(OBJ)) {
+  if (res.sprites[k]) fail(`새 그림 이름이 옛 그림과 겹친다: ${k}`);
+  res.sprites[k] = { png: 'data:image/png;base64,' + fs.readFileSync(path.join(OBJ_DIR, k + '.png')).toString('base64'), w: v.w, h: v.h, foot: v.foot, ppu: v.ppu, flat: v.flat };
+}
+
 // ---- 배치 검사 · 쓰기 ----
 for (const [name] of LAYOUT.objects) if (!res.sprites[name]) fail(`town0.js 의 그림 이름이 없다: ${name}`);
 const strip = s => s.replace(/^data:image\/png;base64,/, '');
-const sprites = Object.fromEntries(Object.entries(res.sprites).map(([k, v]) => [k, { png: strip(v.png), w: v.w, h: v.h, foot: v.foot }]));
+const usedNames = new Set(LAYOUT.objects.map(([name]) => name));   // 배치에 쓴 그림만 싣는다(안 쓰는 옛 LPC 집·소품으로 town.js 가 무거워지지 않게)
+const sprites = Object.fromEntries(Object.entries(res.sprites).filter(([k]) => usedNames.has(k))
+  .map(([k, v]) => [k, { png: strip(v.png), w: v.w, h: v.h, foot: v.foot, ...(v.ppu ? { ppu: v.ppu } : {}), ...(v.flat ? { flat: 1 } : {}) }]));
 const [pw, ph] = pngSize('teleporter-circle_4.png');
 const TOWN = {
   tile: U,

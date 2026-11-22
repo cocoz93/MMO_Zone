@@ -18,8 +18,9 @@
 #   Guryungi (monster 2) is born only in map 2 (SpawnRegion.csv), so map 1 stays a beginner field (2026-10-15).
 #   map 3 = party room (instance), entered from the south end of map 2 (2026-10-17, sizes are placeholders).
 #     The boss was a placeholder Guryungi until 10-18; now the Snake King (SpawnRegion.csv). There is no map name cell - the web names it by kind.
+#   map 0 (town) grew 60x60 -> 84x84 on 2026-11-18 so the shops could spread out (layout: WebClient/tools/town/town0.js; 84 = a multiple of the 1.5-tile ground grid).
 mapId,width,height,kind,startX0,startY0,startX1,startY1,lockoutSec
-0,60,60,town,27,27,33,33
+0,84,84,town,39,39,45,45
 1,120,120,dungeon
 2,80,80,dungeon
 3,30,30,instance,13,21,17,23,1800
