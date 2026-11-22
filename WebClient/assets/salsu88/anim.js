@@ -1,0 +1,19 @@
+// 살수 시험 그림(?salsu) — warrior88/anim.js 와 같은 꼴. 칸 160px, 발 기준점 (80,133).
+//   그림 = MyDocs/claude-plans/art-tone/salsu-20261119/build_game_s3n.py 가 만든다(쿠나이 F 묶음 s3n_kunai_final_f → 정지 네 방향 + 걷기 네 방향 여섯 장씩).
+//     (11-22) 그 전 그림(원화 s3i · 칼 없음 · 아래 걷기만)은 같은 폴더 s3n/game_backup_1122/ 에 있다. 더 전(s5)은 s5/game_backup/.
+//   쿠나이는 왼손 역수 — 앞은 날이 등 뒤라 주먹 · 고리만. 오른쪽은 왼쪽을 칸마다 좌우로 뒤집은 것이라 칼이 오른손에 있다(11-22 「좌우 대칭으로 통일」).
+//   걷기에는 몸 들썩임을 구워 넣었다 — 앞 · 뒤 = 검사와 같은 [0,-2,-1,0,-2,-1], 옆 = [-2,-1,0,-2,-1,0](두 발이 겹치는 0 · 3번이 가장 높음, 11-22 저녁).
+//   공격 = 던지기 세 장(준비 · 놓기 · 마무리). 장 시간 180/60/120 — 놓는 장이 검사처럼 20ms 면 눈에 안 띈다. 합 360 은 검사와 같다(slashLen).
+//     궤적(trail)은 없다 — 쿠나이가 날아가는 그림은 아직 없음(live.html 에 날아가는 물체 그리기가 없다).
+window.SALSU88 = {
+  frame:160, sizeTiles:160/36, foot:133/160, top:46/160,
+  images:{ idle:'assets/salsu88/idle.png',
+    walkNorth:'assets/salsu88/walk-north.png', walkWest:'assets/salsu88/walk-west.png',
+    walkSouth:'assets/salsu88/walk-south.png', walkEast:'assets/salsu88/walk-east.png',
+    slashNorth:'assets/salsu88/attack-north.png', slashWest:'assets/salsu88/attack-west.png',
+    slashSouth:'assets/salsu88/attack-south.png', slashEast:'assets/salsu88/attack-east.png' },
+  walk:{ frames:6, frameMs:100, sheets:{ 0:'walkNorth', 1:'walkWest', 2:'walkSouth', 3:'walkEast' } },
+  slash:{ durationMs:360, frames:[0,1,2], frameDurationsMs:[180,60,120],
+    sheets:{ 0:{ body:'slashNorth' }, 1:{ body:'slashWest' }, 2:{ body:'slashSouth' }, 3:{ body:'slashEast' } } },
+  trail:[]
+};

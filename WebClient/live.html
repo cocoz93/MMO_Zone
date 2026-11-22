@@ -52,6 +52,7 @@
 <script src="assets/assetsB.js"></script>
 <script src="assets/lpc/anim.js"></script>
 <script src="assets/warrior88/anim.js"></script>
+<script src="assets/salsu88/anim.js"></script>
 <script src="assets/monsters.js"></script>
 <script src="assets/items.js"></script>
 <script src="assets/town.js"></script>
@@ -679,7 +680,8 @@ const LAYER = Object.fromEntries(LPC_ANIMS.map(a=>[a,{}]));                 // �
 // 무기 그림 — 동작 -> 겉모습 이름(ItemTable.csv look 칸 · 장면 표 weapons) -> {front, behind}. behind = 몸 뒤에 깔리는 몫(위를 볼 때 칼이 몸에 가린다)
 const WEAPON_IMG = Object.fromEntries(LPC_ANIMS.map(a=>[a,{}]));
 // 새 전사는 내 캐릭터만 시험 표시한다. 네 그림이 모두 있어야 전환하며 ?lpc 로 기존 외형을 비교한다.
-const WARRIOR = window.WARRIOR88, WARRIOR_IMG = {};
+//   (?salsu 시험) 내 캐릭터를 살수 시험 그림(assets/salsu88/anim.js — 아래 걷기만 있음)으로 바꿔 본다. 꼴이 같아 아래 그리는 길은 그대로 쓴다
+const WARRIOR = (q.has('salsu') && window.SALSU88) || window.WARRIOR88, WARRIOR_IMG = {};
 function isWarrior(o){ return !!(o && o===self && !q.has('lpc') && WARRIOR && Object.keys(WARRIOR.images).every(k=>WARRIOR_IMG[k])); }
 // 이 캐릭터가 손에 든 무기의 겉모습 이름 — 없으면 ''. 경우가 셋이라 차례대로:
 //   나 = 가방 착용 칸(900 — 서버가 내 겉모습은 안 보낸다 · Protocol.h 겉모습 절) · 남 = S2C_ACTOR_LOOK 이 담은 번호(o.look) · 몬스터·NPC = 늘 맨손(서버가 안 보낸다)
