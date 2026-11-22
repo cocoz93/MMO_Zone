@@ -120,7 +120,7 @@ enum class SkillTarget : uint8_t
     FRONT,   // 앞의 한 명 — 일반 공격과 같은 사거리·정면 판정(CCombatSystem::FindFrontTarget), 단 사람이 쓰면 몬스터만·몬스터가 쓰면 사람만
     SHAPE,   // 칸 목록 — 표의 area 칸(시전자 기준 앞:옆)에 선 상대 전부(IsInShape). 한 칸에 여럿이면 다 맞는다. 상대 종류는 FRONT 와 같다
     SELF,    // 자기 자신 — 후보를 안 찾는다(비는 일이 없어 NO_TARGET 이 안 난다). 지속 효과(버프)가 쓴다
-    AROUND,  // 시전자 둘레 반경 안의 상대 전부(IsInAround) — 반경은 표의 area 칸. 방향을 안 본다. 상대 종류는 FRONT 와 같다. 사람 스킬만(표 읽기가 막는다)
+    AROUND,  // 시전자 둘레 반경 안의 상대 전부(IsInAround) — 반경은 표의 area 칸. 방향을 안 본다. 상대 종류는 FRONT 와 같다. 사람·몬스터 둘 다(몬스터는 11-23 필드 보스부터 — maxDist ≤ 반경은 MonsterSkillTable 이 본다)
     AROUND_ALLY, // 시전자 자신 + 둘레 반경 안의 같은 파티원(살아 있는 사람) — 반경은 표의 area 칸. 파티가 없으면 자신만. 회복·버프가 쓴다. 사람 스킬만(표 읽기가 막는다)
     TARGET,  // 화면에서 고른 상대 하나(C2S_USE_SKILL 의 번호) — 사거리는 표의 area 칸, 재는 법은 AROUND 와 같다. 방향을 안 본다. 사람 스킬만(표 읽기가 막는다)
     COUNT

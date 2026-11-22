@@ -341,8 +341,10 @@ bool CSkillTable::Load(const std::string& path, const CLevelTable& levels, const
                 SLOG_ERROR("[SkillTable] {}줄: target {} 의 area 칸은 반경·사거리 1~{} 이어야 합니다 — \"{}\" (스킬 {})", dl.fileLine, cell[2], MAX_AROUND_RADIUS, areaText, skillId);
                 return false;
             }
-            // 몬스터 쓰임은 막는다 — 몬스터 규칙의 maxDist 검사(MonsterSkillTable.cpp)가 칸 거리로만 짜여 있다. 쓰는 곳이 생기면 그때 연다
-            if (user == SkillUser::MONSTER)
+            // 몬스터 쓰임은 around 만 연다(11-23 조각 7 — 필드 보스의 앞발 내리치기 · 둘레 치기). 몬스터 규칙의 maxDist 가 반경 이하인지는
+            //   MonsterSkillTable.cpp 가 본다(둘 다 두 몸 가장자리 사이 거리 — IsInAround · PickSkill). 맞는 쪽은 시전자 종류로 갈린다(SkillSystem SelectTargets — 몬스터가 쓰면 사람)
+            //   around_ally(파티원) · target(사람이 화면에서 고른 몬스터)은 몬스터에게 뜻이 없어 그대로 막는다
+            if (user == SkillUser::MONSTER && target != SkillTarget::AROUND)
             {
                 SLOG_ERROR("[SkillTable] {}줄: target {} 는 user monster 와 짝지을 수 없습니다 (스킬 {})", dl.fileLine, cell[2], skillId);
                 return false;

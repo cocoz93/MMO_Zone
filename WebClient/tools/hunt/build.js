@@ -12,7 +12,9 @@
 //     + 입구에서 걸어서(네 방향) 포털 · 도착점 · 시작 구역 · 빈터 · 시험 자리(layout.js TEST_SPOTS)에 다 닿는가. 하나라도 어긋나면 아무것도 안 쓰고 멈춘다
 const fs = require('fs'), path = require('path');
 const png = require('../lpc/png.js');
-const { makeLayout, FLOORS, KEEP_REGIONS, TEST_SPOTS, MASK_PX } = require('./layout.js');
+const { makeLayout, FLOORS, KEEP_REGIONS, TEST_SPOTS, MASK_PX, bossRect } = require('./layout.js');
+// 보스 무리(필드 보스 · 부하) 번호 — 줄은 Tools/balance/hunt_curves.js monster 가 쓴다. 여기서는 빈터 나누기에서 빼고 네모만 bossRect 로 맞춘다(조각 7, 11-23)
+const GROUP = new Set(require('../../../Tools/balance/hunt_curves.js').huntMonsters().filter(m => m.boss || m.minion).map(m => m.id));
 const OBJ = require('./src/objects/obj.json');
 const BIN = path.join(__dirname, '..', '..', '..', 'Run', 'bin');
 const ASSETS = path.join(__dirname, '..', '..', 'assets');
@@ -50,7 +52,8 @@ for (const id of Object.keys(FLOORS).map(Number)) {
 const newRegions = new Map();   // mapId → [[x0,y0,x1,y1,mon,count,regen]] — [x0,x1) 꼴
 for (const { L } of layouts) {
   if (KEEP_REGIONS.has(L.mapId)) continue;
-  const old = REGIONS.filter(g => g.map === L.mapId), C = L.clearings;
+  const old = REGIONS.filter(g => g.map === L.mapId && !GROUP.has(g.mon)), C = L.clearings;
+  const group = REGIONS.filter(g => g.map === L.mapId && GROUP.has(g.mon)).map(g => [...bossRect(L.N), g.mon, g.count, g.regen]);   // 빈터 줄 뒤에 그대로
   if (!old.length) fail(`맵 ${L.mapId} 에 몬스터 구역이 없다 — 던전 맵은 하나 이상 있어야 한다(SpawnRegion.csv 머리 주석)`);
   let rows;
   if (old.length === C.length) rows = C.map((c, i) => [c[0], c[1], c[2] + 1, c[3] + 1, old[i].mon, old[i].count, old[i].regen]);
@@ -58,7 +61,7 @@ for (const { L } of layouts) {
     const total = old.reduce((s, g) => s + g.count, 0);
     rows = C.map((c, i) => [c[0], c[1], c[2] + 1, c[3] + 1, old[0].mon, Math.floor(total / C.length) + (i < total % C.length ? 1 : 0), old[0].regen]);
   }
-  newRegions.set(L.mapId, rows);
+  newRegions.set(L.mapId, [...rows, ...group]);
 }
 
 // ---- 서버 기동 검사와 같은 것 + 걸어서 닿기 ----

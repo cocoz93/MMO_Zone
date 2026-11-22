@@ -77,6 +77,9 @@ const ZONES = {
 const TREE = /^(f_tree|w_(pine|pine_pair|grove|oak_old|tree_hollow|tree_vine|bamboo|maple))$/;   // 잎이 겹쳐도 되는 것(빽빽한 숲) — 간격 검사를 느슨하게
 
 const WALK_R = 3, SPUR_R = 2;   // 막는 물건을 안 두는 반경(칸) — 길 · 샛길
+// 필드 보스 자리(조각 7, 11-23) — 맨 끝 층 길 끝 (N/2, N−12)(아래 ⑴) 둘레 3×3 칸 · [x0,y0,x1,y1) 꼴(SpawnRegion.csv 칸 그대로).
+//   칸 중심이 길 끝에서 많아야 2.12칸 ≤ WALK_R + 0.5 라 막는 물건이 안 선다(⑶ keep). 보스 · 부하 줄의 네모는 이것 하나 — hunt_curves.js 가 줄을 쓰고 build.js 가 다시 맞춘다
+const bossRect = N => [N / 2 - 1, N - 13, N / 2 + 2, N - 10];
 const PATH_TEX_R = 1.9;         // 덧 무늬 길 반경(칸) — 걷는 폭(WALK_R)보다 좁게: 길 가장자리에 바탕 무늬가 남아 길처럼 보이게
 const MASK_PX = 4;              // 가리개 칸당 점 — 웹이 8배로 늘려 32점/칸 무늬 위에서 128 로 가른다(늘리는 사이 값이 둥근 경계를 만든다)
 
@@ -249,4 +252,4 @@ function makeLayout(ctx) {
   return { mapId, N, zone, floor, base, patch, path, clearings, objects, rows, mask, maskSize: S, blocked };
 }
 
-module.exports = { makeLayout, FLOORS, KEEP_REGIONS, TEST_SPOTS, MASK_PX, blockRects };
+module.exports = { makeLayout, FLOORS, KEEP_REGIONS, TEST_SPOTS, MASK_PX, blockRects, bossRect };

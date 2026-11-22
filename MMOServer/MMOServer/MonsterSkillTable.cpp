@@ -116,9 +116,18 @@ bool CMonsterSkillTable::Load(const std::string& path, const CMonsterTable& mons
                 return false;
             }
             break;
+        case SkillTarget::AROUND:
+            // 둘레 — maxDist 가 반경보다 크면 닿지 않는 거리에서 써서 헛손질만 한다(FRONT·SHAPE 와 같은 뜻). 둘 다 두 몸 가장자리 사이 거리라 그대로 견준다
+            //   (반경 = IsInAround 의 「중심 거리 − 두 반지름」 · maxDist = PickSkill 이 두 반지름을 더해 중심 거리로 봄). 11-23 조각 7 에서 몬스터에게 열었다(SkillTable.cpp)
+            if (maxDist > static_cast<double>(def->aroundRadius))
+            {
+                SLOG_ERROR("[MonsterSkillTable] {}줄: 스킬 {} 은 around 라 maxDist 가 반경 {} 이하여야 합니다 — {}",
+                           dl.fileLine, skillId, def->aroundRadius, cell[2]);
+                return false;
+            }
+            break;
         case SkillTarget::SELF:   // 대상을 안 찾는 스킬 — 「대상이 시야 안에 있을 때만 쓴다」 뜻이라 위 시야 상한만 본다
-        case SkillTarget::AROUND: // 사람 스킬만이라 여기 오지 않는다 — 스킬 표 읽기가 user monster 를 막고, 위에서 몬스터 줄인지 봤다
-        case SkillTarget::AROUND_ALLY:   // 위와 같다
+        case SkillTarget::AROUND_ALLY:   // 사람 스킬만이라 여기 오지 않는다 — 스킬 표 읽기가 user monster 를 막고, 위에서 몬스터 줄인지 봤다
         case SkillTarget::TARGET:        // 위와 같다
         case SkillTarget::COUNT:
             break;

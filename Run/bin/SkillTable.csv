@@ -7,7 +7,7 @@
 #   target     : front = the nearest monster in front, same range and facing as a normal attack. Players are never hit.
 #                shape = every monster standing on a cell listed in the area column - several can be hit, and two on one cell are both hit.
 #                self  = the caster (no target search, so never NO_TARGET) - what buffs use.
-#                around = every monster within the radius in the area column, any direction (player rows only).
+#                around = every monster within the radius in the area column, any direction. A monster row may use it too (2026-11-23 field bosses) - then it hits every player in the radius.
 #                around_ally = the caster and every party member within the radius in the area column (alive, same zone). No party = the caster only. Player rows only.
 #                target = the one monster the player picked on screen, any direction (player rows only). The client sends its number; the server checks it
 #                         is alive, a monster, in this zone and within the range in the area column. Too far is refused as OUT_OF_RANGE, gone as NO_TARGET.
@@ -48,6 +48,10 @@
 #   4 and 7 names are working names (2026-10-31) - to be decided with the skill rename. costMp 10 is a placeholder, same as the other skills.
 #   8 and 11-34 (2026-11-03): names and every number are PLACEHOLDERS - balance comes later. Warrior skills pay hp and scale with it (damage), the other jobs scale with attack (damage_attack).
 #   7 moved from warrior to taoist on 2026-11-03 and now also covers party members in range.
+#   41-44 field bosses (2026-11-23, hunting grounds piece 7) - only kinds that already exist (around damage_attack, revive). Who casts what: MonsterSkill.csv.
+#     41 Forepaw Slam (forest boss 129) = around 180% radius 3, 8s - the same as the taoist Thunder Burst 23 (the lightest around damage row in this table).
+#     42 Sweep (cave boss 139 and ruins boss 149) = around 150% radius 4, 6s - a little wider and weaker than 41. A boss normal hit is already 2 bites (MonsterTable.csv note).
+#     43 / 44 Revive minions = revive 138 (goblin lackey) / 148 (ghost soldier), 20s - the same cooldown as the Snake King's 6.
 skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job
 1,백호참,front,damage,50,100,480,10,,player,1
 2,어검술,shape,damage,50,50,20000,10,1:0;2:-1;2:0;2:1,player,1
@@ -71,3 +75,7 @@ skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job
 33,속박,target,buff,0,6,10000,15,7,player,4
 34,대치유,around_ally,heal,0,70,60000,40,12,player,4
 7,체력·마나 버프,around_ally,buff,0,3,180000,10,8,player,4
+41,앞발 내리치기,around,damage_attack,0,180,8000,0,3,monster
+42,둘레 치기,around,damage_attack,0,150,6000,0,4,monster
+43,부하 되살리기,self,revive,0,138,20000,0,,monster
+44,망령 되살리기,self,revive,0,148,20000,0,,monster

@@ -26,6 +26,8 @@
 #   Maps 4..16 (hunting grounds): the rectangles are the clearings of WebClient/tools/hunt/layout.js - build.js rewrites x0,y0,x1,y1 only (monster, count, regen kept row by row).
 #   [hunt_curves] 2026-11-23 piece 6: the monsterId cell of maps 1, 2, 4-16 is written by Tools/balance/hunt_curves.js monster - the two kinds of that floor, row by row in turn.
 #   [hunt_curves]   Counts, rectangles and regen are left as they are (rectangles: WebClient/tools/hunt/build.js). The Guryungi row (monster 2) stays.
+#   [hunt_curves] 2026-11-23 piece 7: field boss rows (129 · 139 · 149, one each) and minion rows (138 · 148, three each - brought back by their boss's revive) right after
+#   [hunt_curves]   the rows of maps 10 · 13 · 16 - the 3x3 cells at the south end of the path (WebClient/tools/hunt/layout.js bossRect), regen 1800 (as the Guryungi above).
 mapId,x0,y0,x1,y1,monsterId,count,regenSec
 1,5,5,55,55,111,23,3
 1,65,5,115,55,112,23,3
@@ -80,6 +82,7 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 10,70,51,103,71,126,13,3
 10,13,79,46,99,125,13,3
 10,57,79,90,99,126,13,3
+10,59,107,62,110,129,1,1800
 11,12,18,40,35,131,9,3
 11,51,18,79,35,132,9,3
 11,23,44,51,61,131,9,3
@@ -98,6 +101,8 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 13,73,49,106,69,136,13,3
 13,10,79,43,99,135,13,3
 13,54,79,87,99,136,13,3
+13,59,107,62,110,139,1,1800
+13,59,107,62,110,138,3,1800
 14,7,16,35,33,141,9,3
 14,46,16,74,33,142,9,3
 14,24,42,52,59,141,9,3
@@ -116,3 +121,5 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 16,72,51,105,71,146,13,3
 16,12,80,45,100,145,13,3
 16,56,80,89,100,146,13,3
+16,59,107,62,110,149,1,1800
+16,59,107,62,110,148,3,1800

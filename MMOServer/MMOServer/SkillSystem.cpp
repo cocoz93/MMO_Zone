@@ -170,7 +170,8 @@ SkillReject CSkillSystem::SelectTargets(CZone* zone, CCharacter* caster, const S
     case SkillTarget::AROUND:
     {
         // 둘레 원 안의 후보 전부 — SHAPE 와 같이 넉넉한 반경으로 모은 뒤 밖을 버린다. 맞히기는 ApplyEffect(다 고른 뒤)다.
-        //   훑는 반경 = 반경 + 시전자 반지름 + 맞는 쪽 반지름 상한. 시전자는 사람뿐이라(표 읽기가 막는다) 후보는 HITTABLES 다.
+        //   훑는 반경 = 반경 + 시전자 반지름 + 맞는 쪽 반지름 상한. 후보는 위 which — 사람이 쓰면 HITTABLES, 몬스터(필드 보스, 11-23)가 쓰면 PLAYERS.
+        //   PLAYERS 는 사람뿐이라 반지름이 0 이어서 상한을 더해도 더 넓게 훑을 뿐 결과는 같다(밖은 아래에서 버림)
         const float scanRadius = static_cast<float>(def.aroundRadius) + caster->_bodyRadius + Combat::MAX_BODY_RADIUS;
         _combat.CollectCandidates(zone, caster->_x, caster->_y, scanRadius, which, caster, _targets);
         const float casterX = caster->_x;

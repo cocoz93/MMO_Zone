@@ -5,6 +5,7 @@
 #   monsterId  : MonsterTable.csv. skillId : SkillTable.csv, and that row must have user = monster.
 #   maxDist    : tiles, > 0 and <= 6 (the monster sight). A front skill needs <= 1.5 (the normal attack range);
 #                a shape skill needs <= the distance its cells reach (the server prints it when a value is too big);
+#                an around skill needs <= its radius (the area cell of SkillTable.csv) - beyond it the cast would hit nobody;
 #                a self skill (buff) just means "only while a target is within maxDist".
 #   hpBelowPct : 1..100 - the caster hp percentage at or below which the row is allowed (100 = always).
 #   A monster skill row in SkillTable.csv must have costMp 0 and costHpPct 0 (monsters have no mana and must not pay hp).
@@ -15,7 +16,17 @@
 #     of that kind in the caster's zone and passes the count to the AI. Without it the cast would come every cooldown and do nothing.
 #   Guryungi (monster 2, 2026-10-15, rough): Rage only at hp 50% or below (within sight 6). No damage skill - a beginner boss.
 #   Snake King (monster 3, 2026-10-18, rough): Revive first (any hp, while a fake snake king is dead), then Rage at hp 50% or below - both within sight 6.
+#   Field bosses (2026-11-23, hunting grounds piece 7) - same order as the Snake King: revive first, then Rage at hp 50% or below, then the around hit:
+#     129 Vine Bear: Rage (50%) · Forepaw Slam 41 within 3 / 139 Goblin Chief: Revive lackeys 43 · Rage (50%) · Sweep 42 within 4 /
+#     149 Ghost General: Revive soldiers 44 · Sweep 42 within 4. maxDist of an around row = its radius (the largest that still hits).
 monsterId,skillId,maxDist,hpBelowPct
 2,5,6,50
 3,6,6,100
 3,5,6,50
+129,5,6,50
+129,41,3,100
+139,43,6,100
+139,5,6,50
+139,42,4,100
+149,44,6,100
+149,42,4,100
