@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#eef1f5; --card:#ffffff; --ink:#1a1e2a; --sub:#3a4254; --muted:#6f788a; --faint:#9aa3b2;
+    --line:#e6e9ef; --red:#d7263d; --deep:#b3122a; --red-bg:#fdeef0; --red-line:#f4c4cc;
+    --blue:#3a78b8; --blue-ink:#2b6aa8; --blue-bg:#e7f0fa; --blue-line:#c5daf0;
+    --green-ink:#15805a; --green-bg:#e7f6ef; --green-line:#bfe4d2;
+    --mono:"SF Mono",ui-monospace,"Cascadia Mono","Consolas",monospace;
+    --sh:0 1px 3px rgba(30,40,70,.05),0 14px 44px rgba(30,40,70,.075);
+  }
+  html,body{width:1200px;height:675px;overflow:hidden;background:var(--bg);
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;color:var(--ink);
+    word-break:keep-all;font-feature-settings:"tnum" 1,"kern" 1;-webkit-font-smoothing:antialiased}
+  .card{position:absolute;inset:22px;border-radius:28px;border:1px solid var(--line);
+    background:var(--card);box-shadow:var(--sh);padding:34px 48px 26px;display:flex;flex-direction:column}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:800;letter-spacing:2px;color:var(--muted)}
+  .eyebrow .d{width:7px;height:7px;border-radius:50%;background:var(--red)}
+  .title{margin-top:8px;font-size:32px;font-weight:800;letter-spacing:-.8px;line-height:1.12}
+  .title .b{color:var(--blue-ink)} .title .r{color:var(--red)}
+  .uline{width:68px;height:5px;border-radius:3px;margin:10px 0 8px;background:var(--red)}
+  .sub{font-size:16.5px;font-weight:500;color:var(--muted);line-height:1.4}
+  .mono{font-family:var(--mono)}
+
+  .compare{margin-top:18px;display:grid;grid-template-columns:1fr;gap:18px;flex:1;justify-content:center}
+
+  /* 상단: 일반 배열 밀기 O(N) */
+  .box-panel{border-radius:20px;border:1.5px solid #e4e8f0;background:#f8fafc;padding:18px 24px;
+    display:flex;flex-direction:column;gap:14px}
+  .box-panel.good{border-color:var(--blue-line);background:#f5f9fe}
+  .bp-head{display:flex;align-items:center;justify-content:space-between}
+  .bp-badge{font-size:13.5px;font-weight:800;padding:5px 14px;border-radius:999px}
+  .bp-badge.bad{background:#e9edf3;color:var(--sub)}
+  .bp-badge.good{background:var(--blue-ink);color:#fff}
+  .bp-cost{font-size:18px;font-weight:800}
+  .bp-cost.bad{color:var(--muted)}
+  .bp-cost.good{color:var(--blue-ink)}
+
+  .slots-row{display:flex;align-items:center;gap:14px}
+  .s-label{width:86px;font-size:14px;font-weight:800;color:var(--sub);flex:0 0 auto}
+  .slots{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;flex:1}
+  .slot{border-radius:14px;padding:12px 14px;background:#fff;border:1.5px solid #dbe2ec;
+    display:flex;align-items:center;justify-content:space-between;position:relative}
+  .slot .id{font-family:var(--mono);font-size:17px;font-weight:800;color:var(--ink)}
+  .slot .tag{font-size:12px;font-weight:700;color:var(--muted)}
+  .slot.del{background:var(--red-bg);border:2px solid var(--red)}
+  .slot.del .id,.slot.del .tag{color:var(--deep)}
+  .slot.last{background:var(--blue-bg);border:2px solid var(--blue-ink)}
+  .slot.last .id,.slot.last .tag{color:var(--blue-ink)}
+  .slot.shifted{background:#f1f4f9;border:1.5px dashed #b7c2d2}
+  .slot.shifted .id{color:var(--sub)}
+  .slot.popped{background:transparent;border:1.5px dashed #cfd6e2}
+  .slot.popped .id,.slot.popped .tag{color:var(--faint)}
+
+  .swap-wrap{position:relative;height:52px;margin-left:100px}
+
+  .foot{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);
+    display:flex;align-items:center;justify-content:space-between;font-size:13.5px;color:var(--muted);font-weight:500}
+  .foot b{color:var(--sub);font-weight:700}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="eyebrow"><span class="d"></span>Sector Removal · Swap &amp; Pop</div>
+    <div class="title">뒤 원소를 다 밀지 않고 <span class="b">끝 원소만</span> 덮어써 <span class="r mono">O(1)</span> 로 제거한다</div>
+    <div class="uline"></div>
+    <div class="sub">캐릭터마다 자신이 벡터 몇 번째 칸에 있는지(<span class="mono">_sectorIndex</span>) 기억해 두어, 빈칸 메우기를 상수 시간에 끝낸다</div>
+
+    <div class="compare">
+      <!-- 상단: 일반 방식 O(N) -->
+      <div class="box-panel">
+        <div class="bp-head">
+          <span class="bp-badge bad">일반적인 중간 삭제 — 빈칸 뒤를 전부 한 칸씩 당김</span>
+          <span class="bp-cost bad">이동 비용 <span class="mono">O(N)</span></span>
+        </div>
+        <div class="slots-row">
+          <div class="s-label">한 칸씩 이동</div>
+          <div class="slots">
+            <div class="slot"><span class="id">A</span><span class="tag mono">[0]</span></div>
+            <div class="slot del"><span class="id">✕ B</span><span class="tag">삭제</span></div>
+            <div class="slot shifted"><span class="id">← C</span><span class="tag">앞으로</span></div>
+            <div class="slot shifted"><span class="id">← D</span><span class="tag">앞으로</span></div>
+            <div class="slot shifted"><span class="id">← E</span><span class="tag">앞으로…</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 하단: 이 서버 방식 O(1) -->
+      <div class="box-panel good">
+        <div class="bp-head">
+          <span class="bp-badge good">이 서버의 RemoveCharacter — 끝 원소 하나만 빈자리로 옮김</span>
+          <span class="bp-cost good">이동 비용 <span class="mono">O(1)</span></span>
+        </div>
+
+        <div class="slots-row">
+          <div class="s-label">제거 전</div>
+          <div class="slots">
+            <div class="slot"><span class="id">A</span><span class="tag mono">idx 0</span></div>
+            <div class="slot del"><span class="id">✕ B</span><span class="tag mono">idx 1</span></div>
+            <div class="slot"><span class="id">C</span><span class="tag mono">idx 2</span></div>
+            <div class="slot"><span class="id">D</span><span class="tag mono">idx 3</span></div>
+            <div class="slot last"><span class="id">★ E</span><span class="tag">끝 · <span class="mono">idx 4</span></span></div>
+          </div>
+        </div>
+
+        <!-- 끝 [4] -> [1] 로 점프하는 깔끔한 직교 라운드 화살표 -->
+        <div class="swap-wrap">
+          <svg width="912" height="52" viewBox="0 0 912 52" style="display:block">
+            <defs><marker id="ab" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+              <path d="M0,0 L8,4 L0,8 Z" fill="#2b6aa8"/></marker></defs>
+            <path d="M 826 2 V 16 Q 826 24 818 24 H 279 Q 271 24 271 32 V 43" fill="none" stroke="#2b6aa8" stroke-width="2.6" marker-end="url(#ab)"/>
+            <rect x="382" y="10" width="332" height="28" rx="14" fill="#ffffff" stroke="#c5daf0" stroke-width="1.5"/>
+            <text x="548" y="29" font-size="13.5" font-weight="800" fill="#2b6aa8" text-anchor="middle" font-family="Pretendard,sans-serif">끝 원소 E 를 1번에 덮어쓰고 idx = 1 갱신</text>
+          </svg>
+        </div>
+
+        <div class="slots-row">
+          <div class="s-label">제거 후</div>
+          <div class="slots">
+            <div class="slot"><span class="id">A</span><span class="tag mono">idx 0</span></div>
+            <div class="slot last"><span class="id">★ E</span><span class="tag mono">idx 1</span></div>
+            <div class="slot"><span class="id">C</span><span class="tag mono">idx 2</span></div>
+            <div class="slot"><span class="id">D</span><span class="tag mono">idx 3</span></div>
+            <div class="slot popped"><span class="id mono" style="font-size:15px">pop_back</span><span class="tag">여유분 유지</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span><b>전제:</b> 섹터는 시야·공격 후보 목록이라 <b>순서를 보장할 필요가 없음</b> · <span class="mono">AddCharacter</span> 는 넣은 인덱스를 기록하고 <span class="mono">capacity</span> 재사용</span>
+      <span>적용: <span class="mono">_players · _hittables · _nonHittables</span></span>
+    </div>
+  </div>
+</body>
+</html>

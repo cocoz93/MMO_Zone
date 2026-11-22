@@ -1,0 +1,55 @@
+/* img/1. SendQ LockFree 전환 시 성능 10% 저하/_src/04.html 의 톤을 그대로 옮김 — DB 왕복 페이지 그림 공용 */
+@font-face{font-family:'Pretendard';
+  src:url('fonts/PretendardVariable.woff2') format('woff2');
+  font-weight:100 900;font-style:normal;font-display:block}
+:root{
+  --bg:#eef1f5; --card:#fff; --ink:#1f2330; --muted:#7c8597;
+  --red:#d7263d; --red-d:#b3122a; --red-l:#fde7ea;
+  --blue:#3a78b8; --blue-ink:#2b6aa8; --blue-l:#e7f0fa;
+  --slate:#566072; --grey-l:#f3f5f9;
+  --mono:"Cascadia Mono",Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;overflow:hidden;background:var(--bg);
+  font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;text-rendering:optimizeLegibility}
+.card{position:absolute;top:24px;left:24px;right:24px;bottom:24px;background:var(--card);
+  border:1px solid #eef0f3;border-radius:30px;box-shadow:0 1px 3px rgba(30,40,70,.05),0 14px 44px rgba(30,40,70,.075);
+  padding:32px 52px 0}
+.title{font-size:38px;font-weight:800;color:var(--ink);letter-spacing:-.6px;line-height:1.08}
+.title .r{color:var(--red)} .title .b{color:var(--blue-ink)}
+.uline{width:84px;height:6px;border-radius:3px;background:var(--red);margin-top:12px}
+.sub{margin-top:12px;font-size:20px;font-weight:500;color:var(--muted)}
+.code{font-family:var(--mono);font-weight:600}
+
+/* node — 위 띠 색으로 역할 */
+.node{border-radius:18px;border:1.5px solid #e7ebf1;background:#fff;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  box-shadow:0 5px 16px rgba(30,40,70,.05);position:relative;overflow:hidden}
+.node::before{content:"";position:absolute;top:0;left:0;right:0;height:5px;background:#c2c9d6}
+.node.b::before{background:var(--blue)} .node.r::before{background:var(--red)}
+.node .tg{font-size:14px;font-weight:800;padding:3px 13px;border-radius:999px;letter-spacing:-.2px;background:#eef1f5;color:var(--slate)}
+.node.b .tg{background:var(--blue-l);color:var(--blue-ink)}
+.node.r .tg{background:var(--red-l);color:var(--red)}
+.node .t{font-size:25px;font-weight:800;color:var(--ink);letter-spacing:-.5px}
+.node .s{font-size:16px;color:#8a93a5;font-weight:600;letter-spacing:-.2px}
+
+/* 큐·칸 */
+.lane{border-radius:18px;border:1.6px dashed #c2d0e2;background:#f6f9fc;display:flex;align-items:center;gap:12px;padding:0 16px}
+.lane .ln{font-size:16px;font-weight:800;color:#2b4a72;width:64px;line-height:1.25}
+.lane .ln small{display:block;font-size:13px;font-weight:700;color:#8089a0}
+.job{padding:12px 18px;border-radius:12px;font-size:22px;font-weight:800;letter-spacing:-.4px;white-space:nowrap}
+.job.save{background:var(--blue-l);color:var(--blue-ink);border:1.5px solid #c9dcf0}
+.job.load{background:var(--red-l);color:var(--red);border:1.5px solid #f4c4cc}
+.job.dim{background:#f3f5f9;color:#9aa3b2;border:1.5px solid #e3e7ee}
+
+/* 원인 → 결과 사슬 */
+.chain{display:flex;align-items:center;justify-content:center;gap:14px}
+.chip{padding:16px 26px;border-radius:14px;font-size:21px;font-weight:600;background:var(--grey-l);color:#46506a;letter-spacing:-.3px;white-space:nowrap}
+.chip b{font-weight:800;color:var(--ink)}
+.chip.concl{background:#fdeef0;color:var(--red-d);border:1.5px solid #f4c4cc}
+.chip.concl b{color:var(--red)}
+.chev{color:#c2c9d6;font-size:24px;font-weight:900}
+
+.foot{position:absolute;left:52px;right:52px;bottom:17px;padding-top:12px;border-top:1px solid #eef0f3;
+  font-size:15.5px;color:#9aa3b2;font-weight:500;letter-spacing:-.2px}
+.foot b{color:#6b7484;font-weight:700}

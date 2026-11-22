@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#eef1f5; --card:#ffffff; --ink:#1a1e2a; --sub:#3a4254; --muted:#6f788a; --faint:#9aa3b2;
+    --line:#e6e9ef; --red:#d7263d; --deep:#b3122a; --red-bg:#fdeef0; --red-line:#f4c4cc;
+    --blue:#3a78b8; --blue-ink:#2b6aa8; --blue-bg:#e7f0fa; --blue-line:#c5daf0;
+    --green-ink:#15805a; --green-bg:#e7f6ef; --green-line:#bfe4d2;
+    --amber-ink:#b45309; --amber-bg:#fef3c7; --amber-line:#f59e0b;
+    --mono:"SF Mono",ui-monospace,"Cascadia Mono","Consolas",monospace;
+    --sh:0 1px 3px rgba(30,40,70,.05),0 14px 44px rgba(30,40,70,.075);
+  }
+  html,body{width:1200px;height:675px;overflow:hidden;background:var(--bg);
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;color:var(--ink);
+    word-break:keep-all;font-feature-settings:"tnum" 1,"kern" 1;-webkit-font-smoothing:antialiased}
+  .card{position:absolute;inset:22px;border-radius:28px;border:1px solid var(--line);
+    background:var(--card);box-shadow:var(--sh);padding:30px 44px 22px;display:flex;flex-direction:column}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;letter-spacing:2px;color:var(--muted)}
+  .eyebrow .d{width:7px;height:7px;border-radius:50%;background:var(--red)}
+  .title{margin-top:6px;font-size:31px;font-weight:800;letter-spacing:-.8px;line-height:1.12}
+  .title .b{color:var(--blue-ink)} .title .r{color:var(--red)}
+  .uline{width:68px;height:5px;border-radius:3px;margin:9px 0 10px;background:var(--red)}
+  .mono{font-family:var(--mono)}
+
+  /* 시각 아이콘 범례 바 */
+  .legend{display:flex;align-items:center;gap:14px;flex-wrap:nowrap}
+  .lg-item{display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;font-size:13px;font-weight:700}
+  .lg-item.p{background:var(--blue-bg);color:var(--blue-ink);border:1px solid var(--blue-line)}
+  .lg-item.m{background:var(--red-bg);color:var(--deep);border:1px solid var(--red-line)}
+  .lg-item.n{background:var(--green-bg);color:var(--green-ink);border:1px solid var(--green-line)}
+  .lg-item.g{background:var(--amber-bg);color:var(--amber-ink);border:1px dashed var(--amber-line);margin-left:auto}
+  .lg-item .code{font-family:var(--mono);font-size:11.5px;opacity:.85}
+
+  /* 3단 동일 카드 */
+  .cols{margin-top:16px;display:grid;grid-template-columns:repeat(3,1fr);gap:20px;flex:1;min-height:0}
+  .col{border-radius:20px;border:1.5px solid #e3e8f0;background:#f8fafc;padding:16px 18px;
+    display:flex;flex-direction:column;gap:12px;box-shadow:0 4px 14px rgba(30,40,70,.035)}
+  .col.hl{border-color:var(--blue-line);background:#f4f8fe}
+
+  .col-head{display:flex;align-items:center;justify-content:space-between}
+  .col-title{font-size:20px;font-weight:800;letter-spacing:-.4px;color:var(--ink)}
+  .col-fn{font-family:var(--mono);font-size:11.5px;font-weight:800;color:var(--sub);
+    background:#fff;border:1px solid #dce3ee;padding:4px 10px;border-radius:999px}
+  .col.hl .col-fn{background:var(--blue-bg);border-color:var(--blue-line);color:var(--blue-ink)}
+
+  .grid-wrap{flex:1;display:flex;align-items:center;justify-content:center;min-height:0}
+  .grid-wrap svg{width:100%;height:100%;max-height:262px;display:block}
+
+  .col-foot{background:#fff;border:1.5px solid #e4e9f2;border-radius:14px;padding:10px 14px;
+    display:flex;align-items:center;justify-content:space-between}
+  .col.hl .col-foot{border-color:var(--blue-line)}
+  .cf-big{font-size:18px;font-weight:800;color:var(--ink);letter-spacing:-.3px}
+  .col.hl .cf-big{color:var(--blue-ink)}
+  .cf-sub{font-size:12.5px;font-weight:700;color:var(--muted)}
+
+  .foot{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);
+    display:flex;align-items:center;justify-content:space-between;font-size:13px;color:var(--muted);font-weight:500}
+  .foot b{color:var(--sub);font-weight:700}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="eyebrow"><span class="d"></span>Sector · Target Filter</div>
+    <div class="title">한 섹터 안에서도 <span class="b">상황에 맞는 대상만</span> 골라 본다</div>
+    <div class="uline"></div>
+
+    <!-- 아이콘 범례 (한 번만 표기) -->
+    <div class="legend">
+      <span class="lg-item p">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2b6aa8" stroke-width="2.5"><circle cx="12" cy="7" r="4"/><path d="M5 21c0-4 3-6 7-6s7 2 7 6"/></svg>
+        플레이어 <span class="code">_players</span>
+      </span>
+      <span class="lg-item m">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#d7263d" stroke-width="2.5"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.3" fill="#d7263d"/><circle cx="14.5" cy="12" r="1.3" fill="#d7263d"/></svg>
+        몬스터 · HP 있음 <span class="code">_hittables</span>
+      </span>
+      <span class="lg-item n">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#15805a" stroke-width="2.5"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></svg>
+        마을 NPC · HP 없음 <span class="code">_nonHittables</span>
+      </span>
+      <span class="lg-item g">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="2.3"><polygon points="12,3 20,9 12,21 4,9"/></svg>
+        땅 아이템 = 섹터 밖 (<span class="code">_items</span>)
+      </span>
+    </div>
+
+    <!-- 3개의 동일한 섹터 맵 비교 -->
+    <div class="cols">
+      <!-- ① 시야 (셋 다) -->
+      <div class="col">
+        <div class="col-head">
+          <span class="col-title">① 시야 처리</span>
+          <span class="col-fn">ForEachInSector</span>
+        </div>
+        <div class="grid-wrap">
+          <svg viewBox="0 0 300 240">
+            <!-- 섹터 배경 격자 -->
+            <rect x="6" y="6" width="288" height="228" rx="16" fill="#ffffff" stroke="#2b3445" stroke-width="2"/>
+            <path d="M78 6V234 M150 6V234 M222 6V234 M6 63H294 M6 120H294 M6 177H294" stroke="#eef2f7" stroke-width="1.2"/>
+            <!-- 시야 범위 하이라이트 -->
+            <rect x="16" y="16" width="268" height="208" rx="12" fill="none" stroke="#9aa8bd" stroke-width="1.6" stroke-dasharray="6 4"/>
+
+            <!-- 플레이어 1 (70, 64) -->
+            <circle cx="70" cy="64" r="22" fill="#e7f0fa" stroke="#2b6aa8" stroke-width="2"/>
+            <g transform="translate(58,52)" fill="none" stroke="#2b6aa8" stroke-width="2.2"><circle cx="12" cy="7" r="4"/><path d="M5 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/></g>
+            <!-- 플레이어 2 (226, 174) -->
+            <circle cx="226" cy="174" r="22" fill="#e7f0fa" stroke="#2b6aa8" stroke-width="2"/>
+            <g transform="translate(214,162)" fill="none" stroke="#2b6aa8" stroke-width="2.2"><circle cx="12" cy="7" r="4"/><path d="M5 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/></g>
+
+            <!-- 몬스터 1 (226, 64) + HP바 -->
+            <rect x="206" y="26" width="40" height="6" rx="3" fill="#f4c4cc"/><rect x="206" y="26" width="28" height="6" rx="3" fill="#d7263d"/>
+            <circle cx="226" cy="64" r="22" fill="#fdeef0" stroke="#d7263d" stroke-width="2"/>
+            <g transform="translate(214,52)" fill="none" stroke="#d7263d" stroke-width="2.2"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.3" fill="#d7263d"/><circle cx="14.5" cy="12" r="1.3" fill="#d7263d"/></g>
+            <!-- 몬스터 2 (70, 174) + HP바 -->
+            <rect x="50" y="136" width="40" height="6" rx="3" fill="#f4c4cc"/><rect x="50" y="136" width="32" height="6" rx="3" fill="#d7263d"/>
+            <circle cx="70" cy="174" r="22" fill="#fdeef0" stroke="#d7263d" stroke-width="2"/>
+            <g transform="translate(58,162)" fill="none" stroke="#d7263d" stroke-width="2.2"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.3" fill="#d7263d"/><circle cx="14.5" cy="12" r="1.3" fill="#d7263d"/></g>
+
+            <!-- NPC (148, 120) -->
+            <circle cx="148" cy="120" r="22" fill="#e7f6ef" stroke="#15805a" stroke-width="2"/>
+            <g transform="translate(136,108)" fill="none" stroke="#15805a" stroke-width="2.2"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></g>
+          </svg>
+        </div>
+        <div class="col-foot">
+          <span class="cf-big">셋 다 보임</span>
+          <span class="cf-sub">플레이어 · 몬스터 · NPC</span>
+        </div>
+      </div>
+
+      <!-- ② 공격 (HP 있음만 — NPC 제외) -->
+      <div class="col">
+        <div class="col-head">
+          <span class="col-title">② 공격 대상</span>
+          <span class="col-fn">ForEachHittableInSector</span>
+        </div>
+        <div class="grid-wrap">
+          <svg viewBox="0 0 300 240">
+            <rect x="6" y="6" width="288" height="228" rx="16" fill="#ffffff" stroke="#2b3445" stroke-width="2"/>
+            <path d="M78 6V234 M150 6V234 M222 6V234 M6 63H294 M6 120H294 M6 177H294" stroke="#eef2f7" stroke-width="1.2"/>
+
+            <!-- 플레이어 1 + 타깃 링 -->
+            <circle cx="70" cy="64" r="27" fill="none" stroke="#2b6aa8" stroke-width="1.6" stroke-dasharray="4 3"/>
+            <circle cx="70" cy="64" r="22" fill="#e7f0fa" stroke="#2b6aa8" stroke-width="2"/>
+            <g transform="translate(58,52)" fill="none" stroke="#2b6aa8" stroke-width="2.2"><circle cx="12" cy="7" r="4"/><path d="M5 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/></g>
+            <!-- 플레이어 2 + 타깃 링 -->
+            <circle cx="226" cy="174" r="27" fill="none" stroke="#2b6aa8" stroke-width="1.6" stroke-dasharray="4 3"/>
+            <circle cx="226" cy="174" r="22" fill="#e7f0fa" stroke="#2b6aa8" stroke-width="2"/>
+            <g transform="translate(214,162)" fill="none" stroke="#2b6aa8" stroke-width="2.2"><circle cx="12" cy="7" r="4"/><path d="M5 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/></g>
+
+            <!-- 몬스터 1 + 타깃 링 -->
+            <circle cx="226" cy="64" r="27" fill="none" stroke="#d7263d" stroke-width="1.6" stroke-dasharray="4 3"/>
+            <rect x="206" y="26" width="40" height="6" rx="3" fill="#f4c4cc"/><rect x="206" y="26" width="28" height="6" rx="3" fill="#d7263d"/>
+            <circle cx="226" cy="64" r="22" fill="#fdeef0" stroke="#d7263d" stroke-width="2"/>
+            <g transform="translate(214,52)" fill="none" stroke="#d7263d" stroke-width="2.2"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.3" fill="#d7263d"/><circle cx="14.5" cy="12" r="1.3" fill="#d7263d"/></g>
+            <!-- 몬스터 2 + 타깃 링 -->
+            <circle cx="70" cy="174" r="27" fill="none" stroke="#d7263d" stroke-width="1.6" stroke-dasharray="4 3"/>
+            <rect x="50" y="136" width="40" height="6" rx="3" fill="#f4c4cc"/><rect x="50" y="136" width="32" height="6" rx="3" fill="#d7263d"/>
+            <circle cx="70" cy="174" r="22" fill="#fdeef0" stroke="#d7263d" stroke-width="2"/>
+            <g transform="translate(58,162)" fill="none" stroke="#d7263d" stroke-width="2.2"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.3" fill="#d7263d"/><circle cx="14.5" cy="12" r="1.3" fill="#d7263d"/></g>
+
+            <!-- NPC 제외 (흐림 + X) -->
+            <g opacity=".32">
+              <circle cx="148" cy="120" r="22" fill="#eef1f5" stroke="#9aa3b2" stroke-width="1.5" stroke-dasharray="3 3"/>
+              <g transform="translate(136,108)" fill="none" stroke="#7c8597" stroke-width="2"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></g>
+            </g>
+            <rect x="122" y="146" width="52" height="19" rx="9.5" fill="#eef1f5" stroke="#d3dae6"/>
+            <text x="148" y="159.5" font-size="10.5" font-weight="800" fill="#6f788a" text-anchor="middle" font-family="Pretendard,sans-serif">NPC 제외</text>
+          </svg>
+        </div>
+        <div class="col-foot">
+          <span class="cf-big">HP 있음만</span>
+          <span class="cf-sub">NPC 자동 제외</span>
+        </div>
+      </div>
+
+      <!-- ③ 방송 · 몬스터 추적 (플레이어만) -->
+      <div class="col">
+        <div class="col-head">
+          <span class="col-title">③ 방송 · 추적</span>
+          <span class="col-fn">_players</span>
+        </div>
+        <div class="grid-wrap">
+          <svg viewBox="0 0 300 240">
+            <defs>
+              <marker id="agb" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+                <path d="M0,0 L7,3.5 L0,7 Z" fill="#9aa3b2"/></marker>
+            </defs>
+            <rect x="6" y="6" width="288" height="228" rx="16" fill="#ffffff" stroke="#2b3445" stroke-width="2"/>
+            <path d="M78 6V234 M150 6V234 M222 6V234 M6 63H294 M6 120H294 M6 177H294" stroke="#eef2f7" stroke-width="1.2"/>
+
+            <!-- 몬스터 & NPC 흐림 -->
+            <g opacity=".28">
+              <circle cx="226" cy="64" r="22" fill="#f1f4f8" stroke="#9aa3b2" stroke-width="1.5" stroke-dasharray="3 3"/>
+              <g transform="translate(214,52)" fill="none" stroke="#7c8597" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.3" fill="#7c8597"/><circle cx="14.5" cy="12" r="1.3" fill="#7c8597"/></g>
+
+              <circle cx="70" cy="174" r="22" fill="#f1f4f8" stroke="#9aa3b2" stroke-width="1.5" stroke-dasharray="3 3"/>
+              <g transform="translate(58,162)" fill="none" stroke="#7c8597" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.3" fill="#7c8597"/><circle cx="14.5" cy="12" r="1.3" fill="#7c8597"/></g>
+
+              <circle cx="148" cy="120" r="22" fill="#f1f4f8" stroke="#9aa3b2" stroke-width="1.5" stroke-dasharray="3 3"/>
+              <g transform="translate(136,108)" fill="none" stroke="#7c8597" stroke-width="2"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></g>
+            </g>
+
+            <!-- 몬스터가 플레이어만 쫓는 점선 화살표 -->
+            <line x1="202" y1="64" x2="104" y2="64" stroke="#9aa3b2" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#agb)"/>
+            <line x1="94" y1="174" x2="192" y2="174" stroke="#9aa3b2" stroke-width="1.8" stroke-dasharray="4 3" marker-end="url(#agb)"/>
+
+            <!-- 플레이어 1 + 전파 파동 -->
+            <circle cx="70" cy="64" r="32" fill="none" stroke="#cfe0f2" stroke-width="2"/>
+            <circle cx="70" cy="64" r="26" fill="none" stroke="#3a78b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <circle cx="70" cy="64" r="22" fill="#e7f0fa" stroke="#2b6aa8" stroke-width="2.4"/>
+            <g transform="translate(58,52)" fill="none" stroke="#2b6aa8" stroke-width="2.2"><circle cx="12" cy="7" r="4"/><path d="M5 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/></g>
+
+            <!-- 플레이어 2 + 전파 파동 -->
+            <circle cx="226" cy="174" r="32" fill="none" stroke="#cfe0f2" stroke-width="2"/>
+            <circle cx="226" cy="174" r="26" fill="none" stroke="#3a78b8" stroke-width="1.5" stroke-dasharray="4 3"/>
+            <circle cx="226" cy="174" r="22" fill="#e7f0fa" stroke="#2b6aa8" stroke-width="2.4"/>
+            <g transform="translate(214,162)" fill="none" stroke="#2b6aa8" stroke-width="2.2"><circle cx="12" cy="7" r="4"/><path d="M5 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/></g>
+          </svg>
+        </div>
+        <div class="col-foot">
+          <span class="cf-big">플레이어만</span>
+          <span class="cf-sub">몬스터끼리 안 싸움</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span><b>땅 아이템 분리:</b> 섹터 캐릭터 벡터에 두지 않고 <span class="mono">CGroundItemManager::_items</span> 가 같은 칸 번호로 값 보관</span>
+      <span>소유: <span class="mono">CSessionHub</span> · <span class="mono">CMonsterManager</span> · <span class="mono">CNpcManager</span></span>
+    </div>
+  </div>
+</body>
+</html>

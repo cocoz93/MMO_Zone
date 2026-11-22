@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="flat.css">
+<style>
+/* 그림 1 (2절 「요청 큐」) — 캐릭터 번호 % 워커 수로 큐를 고르므로 같은 캐릭터의 저장·조회는 같은 줄에서 넣은 차례대로 실행된다 */
+html,body{width:1160px;height:610px}
+.pipe{margin-top:58px;display:flex;align-items:center;justify-content:space-between}
+.pipe .node{height:194px}
+.cols{position:relative;width:460px;display:flex;flex-direction:column;gap:18px}
+.cols .hd{position:absolute;top:-30px;left:2px;font-size:15px;font-weight:700;color:#8089a0;letter-spacing:-.2px}
+.cols .lane{height:88px}
+.lane .job{font-size:21px;padding:10px 14px}
+.lane .to{color:#9aa3b2;font-size:20px;font-weight:900}
+.chain{margin-top:44px}
+</style></head>
+<body><div class="card">
+  <div class="title">같은 캐릭터는 <span class="b">같은 큐</span> — 조회는 <span class="r">저장 뒤</span>에 선다</div>
+  <div class="uline"></div>
+  <div class="sub">캐릭터 번호를 워커 수로 나눈 나머지로 큐를 고른다</div>
+
+  <div class="pipe">
+    <div class="node b" style="width:180px">
+      <div class="tg">넣은 차례</div>
+      <div class="t">게임 스레드</div>
+      <div class="s">① → ② → ③</div>
+    </div>
+
+    <svg width="96" height="194" viewBox="0 0 96 194">
+      <text x="20" y="86" font-size="14" font-weight="800" fill="#2b6aa8" text-anchor="middle" font-family="Pretendard">% 2</text>
+      <path d="M2 97 H40 M40 44 V150 M40 44 H80 M40 150 H80" stroke="#2b6aa8" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M78 37 L92 44 L78 51 Z M78 143 L92 150 L78 157 Z" fill="#2b6aa8"/>
+    </svg>
+
+    <div class="cols">
+      <div class="hd">워커마다 큐 하나 · 왼쪽부터 실행</div>
+      <div class="lane">
+        <div class="ln">워커 0<small>나머지 0</small></div>
+        <div class="job save">① 12번 저장</div>
+        <div class="to">→</div>
+        <div class="job load">③ 12번 조회</div>
+      </div>
+      <div class="lane">
+        <div class="ln">워커 1<small>나머지 1</small></div>
+        <div class="job dim">② 7번 저장</div>
+      </div>
+    </div>
+
+    <svg width="96" height="194" viewBox="0 0 96 194">
+      <path d="M4 44 H40 M4 150 H40 M40 44 V150 M40 97 H80" stroke="#9aa3b2" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      <path d="M78 90 L92 97 L78 104 Z" fill="#9aa3b2"/>
+    </svg>
+
+    <div class="node" style="width:160px">
+      <div class="tg">DB</div>
+      <div class="t">MySQL</div>
+      <div class="s"><span class="code">characters</span></div>
+    </div>
+  </div>
+
+  <div class="chain">
+    <div class="chip"><b>같은 번호</b> → 같은 큐</div>
+    <div class="chev">→</div>
+    <div class="chip"><b>넣은 차례</b>대로 실행</div>
+    <div class="chev">→</div>
+    <div class="chip concl">재접속 조회는 늘 <b>마지막 저장 뒤</b></div>
+  </div>
+
+  <div class="foot">저장 큐와 조회 큐를 따로 두면 이 차례를 다른 방법으로 지켜야 한다 · 워커 둘·번호는 예시</div>
+</div></body></html>

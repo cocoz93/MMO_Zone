@@ -1,0 +1,54 @@
+/* DB 왕복 페이지 그림 공용 — 시안 D 「도면」(11-19 사용자 선택: 「D가 젤나아」).
+   흰 바탕 · 각진 모서리 · 검정 실선 1.2px · 강조는 빨강 한 색 · 숫자·코드 글자만 고정폭(한글은 Pretendard) */
+@font-face{font-family:'Pretendard';
+  src:url('fonts/PretendardVariable.woff2') format('woff2');
+  font-weight:100 900;font-style:normal;font-display:block}
+:root{--ink:#22262f;--muted:#69707c;--line:#22262f;--soft:#9aa1ad;--faint:#c9ccd3;--red:#d7263d;--red-l:#ef8f9c;
+  --mono:"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;overflow:hidden;background:#fff;color:var(--ink);
+  font-family:'Pretendard',"Malgun Gothic",sans-serif;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums}
+.card{position:absolute;inset:0;padding:44px 70px 0}
+.title{font-size:36px;font-weight:800;letter-spacing:-.6px;line-height:1.1}
+.title .r{color:var(--red)}
+.title .u{text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:7px}
+.sub{margin-top:16px;font-size:19px;font-weight:500;color:var(--muted);letter-spacing:-.2px}
+.mono{font-family:var(--mono);font-weight:700}
+
+/* 둘로 나눈 비교 — 왼쪽 ✕(가정) / 오른쪽 ✓(지금) */
+.halves{display:grid;grid-template-columns:1fr 1fr;position:relative}
+.halves::after{content:"";position:absolute;left:50%;top:0;bottom:0;border-left:1.2px dashed #b9bec8}
+.half{display:flex;flex-direction:column;align-items:center}
+
+/* 머리표 — 왼쪽 칸에 ✕/✓ */
+.hd{display:flex;align-items:center;gap:10px;height:42px;padding:0 16px 0 0;border:1.2px solid var(--line);
+  font-size:20px;font-weight:800;letter-spacing:-.4px;background:#fff;white-space:nowrap}
+.hd .mk{width:42px;height:42px;margin:-1.2px 4px -1.2px -1.2px;display:flex;align-items:center;justify-content:center;background:var(--red)}
+.hd .tg{font-size:15px;font-weight:700;color:var(--muted)}
+.hd.ok{background:var(--ink);color:#fff}
+.hd.ok .mk{background:var(--ink);border-right:1.2px solid var(--muted)}
+.hd.ok .tg{color:var(--faint)}
+
+/* 작업 칸 — 왼쪽 번호 칸 + 글 */
+.tk{height:40px;display:flex;align-items:center;gap:10px;padding:0 12px 0 0;white-space:nowrap;
+  font-size:19px;font-weight:700;color:var(--muted);background:#fff;border:1.2px solid var(--soft)}
+.tk i{font-style:normal;width:38px;height:38px;margin-left:-1.2px;border-right:1.2px solid var(--soft);color:var(--muted);
+  font-family:var(--mono);font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}
+.tk .lv{margin-left:auto;font-family:var(--mono);font-size:14px;font-weight:700;padding:1px 6px;border:1px solid #fff;color:#fff}
+.tk.k{background:var(--ink);border-color:var(--ink);color:#fff;font-weight:800}
+.tk.k i{color:#fff;border-right-color:var(--muted)}
+.tk.r{background:var(--red);border-color:var(--red);color:#fff;font-weight:800}
+.tk.r i{color:#fff;border-right-color:var(--red-l)}
+.tk.line{border-color:var(--line);color:var(--ink)}
+.tk.line i{border-right-color:var(--line);color:var(--ink)}
+
+/* 결과 줄 */
+.res{display:flex;align-items:center;gap:14px;padding:6px 18px;border:1.2px solid var(--line);background:#fff;white-space:nowrap}
+.res .k{font-size:16px;font-weight:600;color:var(--muted)}
+.res .v{font-size:34px;font-weight:900;color:var(--red);letter-spacing:-.5px}
+.res .vk{font-size:24px;font-weight:800;color:var(--red);letter-spacing:-.4px}
+.res .p{font-size:15px;font-weight:800;color:#fff;background:var(--red);padding:3px 10px}
+.res.ok .v,.res.ok .vk{color:var(--ink)}
+.res.ok .p{background:var(--ink)}
+
+.note{font-size:15px;color:var(--muted);font-weight:500}

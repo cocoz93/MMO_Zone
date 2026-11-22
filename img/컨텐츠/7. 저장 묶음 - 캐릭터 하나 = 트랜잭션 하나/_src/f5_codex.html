@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>재접속하면 마지막 저장부터 다시 보낸다</title>
+  <link rel="stylesheet" href="draw.css">
+  <style>
+    html, body { width: 1160px; height: 680px; }
+    svg.fl { display: block; margin-top: 26px; }
+    svg text { font-family: Pretendard, "Malgun Gothic", sans-serif; }
+  </style>
+</head>
+<body>
+<main class="card">
+  <div class="title">재접속하면 마지막 저장부터 다시 보낸다</div>
+  <div class="sub">보스 방 보상을 받고 나간 뒤 마지막 저장이 실패했다. 서버가 보관한 기록에는 아이템 1개, DB에는 0개가 있다. (값은 예시)</div>
+  <svg class="fl" width="1020" height="500" viewBox="0 0 1020 500" xmlns="http://www.w3.org/2000/svg">
+    <path d="M510 0 V500" fill="none" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="6 6"/>
+    <rect x="0.6" y="0.6" width="488.8" height="40.8" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <rect x="0" y="0" width="42" height="42" fill="#d7263d"/>
+    <text x="21" y="31" text-anchor="middle" font-size="31" font-weight="700" fill="#fff">×</text>
+    <text x="56" y="28" text-anchor="start" font-size="20" font-weight="800" fill="#22262f">저장 결과를 기다리지 않고 입장</text>
+    <text x="476" y="27" text-anchor="end" font-size="15" font-weight="700" fill="#69707c">(가정)</text>
+    <rect x="530" y="0" width="490" height="42" fill="#22262f"/>
+    <path d="M572 0 V42" fill="none" stroke="#69707c" stroke-width="1.2"/>
+    <text x="551" y="30" text-anchor="middle" font-size="24" font-weight="800" fill="#fff">✓</text>
+    <text x="586" y="28" text-anchor="start" font-size="20" font-weight="800" fill="#fff">지금 — 마지막 저장을 먼저 처리</text>
+    <rect x="35" y="76" width="420" height="50" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="245" y="107.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">같은 캐릭터로 다시 접속</text>
+    <path d="M245 126 V157" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="238,154 245,168 252,154" fill="#22262f"/>
+    <rect x="35" y="168" width="420" height="50" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="245" y="199.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">DB에서 캐릭터 불러오기</text>
+    <path d="M245 218 V253" fill="none" stroke="#d7263d" stroke-width="2.4"/>
+    <polygon points="238,250 245,264 252,250" fill="#d7263d"/>
+    <rect x="35" y="264" width="420" height="56" fill="#fff" stroke="#d7263d" stroke-width="1.2"/>
+    <text x="245" y="298.12" text-anchor="middle" font-size="18" font-weight="800" fill="#d7263d">보상 아이템 0개로 입장</text>
+    <path d="M1 387 h488" fill="none" stroke="#d7263d" stroke-width="2"/>
+    <text x="2" y="415" text-anchor="start" font-size="16" font-weight="700" fill="#69707c">플레이어의 가방</text>
+    <text x="2" y="453" text-anchor="start" font-size="27" font-weight="900" fill="#d7263d">다시 접속하니 받은 보상이 사라짐</text>
+    <text x="533" y="82" text-anchor="start" font-size="18" font-weight="800" fill="#22262f">같은 캐릭터의 DB 작업 큐</text>
+    <rect x="532" y="101" width="205" height="50" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="634.5" y="132.12" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">①  마지막 저장 재전송</text>
+    <path d="M737 126 H789" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="786,119 802,126 786,133" fill="#22262f"/>
+    <rect x="803" y="101" width="214" height="50" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="910" y="132.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">②  캐릭터 불러오기</text>
+    <path d="M634.5 151 V197 H670" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="667,190 683,197 667,204" fill="#22262f"/>
+    <rect x="683" y="180" width="184" height="34" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="775" y="204" text-anchor="middle" font-size="20" font-weight="800" fill="#22262f">저장 회신부터 처리</text>
+    <path d="M775 214 V231 M654 231 H896" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M654 231 V241" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="647,238 654,252 661,238" fill="#22262f"/>
+    <path d="M896 231 V241" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="889,238 896,252 903,238" fill="#22262f"/>
+    <rect x="541" y="252" width="226" height="44" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="654" y="280.12" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">저장 성공</text>
+    <rect x="783" y="252" width="226" height="44" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="896" y="280.12" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">다시 실패</text>
+    <text x="654" y="327" text-anchor="middle" font-size="17" font-weight="700" fill="#22262f">마지막 저장 기록 삭제</text>
+    <text x="896" y="327" text-anchor="middle" font-size="17" font-weight="700" fill="#22262f">마지막 저장 기록 보관</text>
+    <path d="M654 345 V371" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="647,368 654,382 661,368" fill="#22262f"/>
+    <path d="M896 345 V371" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="889,368 896,382 903,368" fill="#22262f"/>
+    <rect x="541" y="382" width="226" height="46" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="654" y="411.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">불러오기 성공</text>
+    <rect x="783" y="382" width="226" height="46" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="896" y="410.44" text-anchor="middle" font-size="16" font-weight="800" fill="#22262f">불러오기 결과를 실패로 변경</text>
+    <text x="654" y="472" text-anchor="middle" font-size="23" font-weight="900" fill="#22262f">보상 아이템 1개로 입장</text>
+    <text x="896" y="472" text-anchor="middle" font-size="23" font-weight="900" fill="#22262f">접속 종료</text>
+  </svg>
+</main>
+</body>
+</html>

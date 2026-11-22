@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1200px;height:680px;overflow:hidden;background:#f8fafc;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;fill:#131b26}
+  .mono{font-family:"SF Mono",ui-monospace,"Cascadia Mono","Consolas",monospace}
+</style>
+</head>
+<body>
+<svg width="1200" height="680" viewBox="0 0 1200 680" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#0d9488"/>
+    </marker>
+    <marker id="arrAmber" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#d97706"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#dc2626"/>
+    </marker>
+    <marker id="arrSlate" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <!-- Header -->
+  <text x="48" y="48" font-size="26" font-weight="800" letter-spacing="-0.6">채널 배정과 존 이동 — <tspan fill="#2563eb">누가</tspan> <tspan fill="#0d9488">어느 방</tspan>으로 들어갈 수 있나</text>
+  <text x="48" y="75" font-size="14" font-weight="500" fill="#526071">자동 배정은 0번부터 채우고 빈 최소 번호를 재사용하며, 존 이동은 요청자(일반·운영자)와 맵 종류에 따라 문이 갈린다</text>
+  <line x1="48" y1="92" x2="1152" y2="92" stroke="#e2e8f0" stroke-width="1.3"/>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       LEFT PANEL: 채널 배정과 번호 재사용 (x=48..454, y=110..566)
+       ══════════════════════════════════════════════════════════════════ -->
+  <rect x="48" y="110" width="406" height="456" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6"/>
+  <rect x="48" y="110" width="406" height="44" rx="18" fill="#eff6ff"/>
+  <path d="M48 138 H454 V154 H48 Z" fill="#eff6ff"/>
+  <text x="70" y="138" font-size="15.5" font-weight="800" fill="#1e40af">1. 빈자리 찾고 번호 재사용 (일반 맵 · 인던)</text>
+
+  <!-- Incoming player badge -->
+  <g transform="translate(70, 174)">
+    <rect x="0" y="0" width="114" height="52" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+    <!-- person icon -->
+    <circle cx="24" cy="20" r="6" fill="#2563eb"/>
+    <path d="M14 38 C14 31 34 31 34 38" fill="#2563eb"/>
+    <text x="42" y="23" font-size="13" font-weight="800" fill="#1e3a8a">입장 요청</text>
+    <text x="42" y="40" font-size="11" font-weight="600" fill="#3b82f6">자동 배정</text>
+  </g>
+  <line x1="184" y1="200" x2="218" y2="200" stroke="#2563eb" stroke-width="2" marker-end="url(#arrBlue)"/>
+
+  <!-- Channel 0 room (Full, fixed) -->
+  <g transform="translate(226, 168)">
+    <rect x="0" y="0" width="206" height="66" rx="12" fill="#f1f5f9" stroke="#64748b" stroke-width="1.8"/>
+    <text x="14" y="24" font-size="14" font-weight="800" fill="#0f172a">채널 0</text>
+    <rect x="64" y="10" width="66" height="19" rx="5" fill="#dbeafe"/>
+    <text x="97" y="23" font-size="11" font-weight="800" fill="#1d4ed8" text-anchor="middle">기본 · 고정</text>
+    <!-- 4 full player dots -->
+    <circle cx="22" cy="46" r="6" fill="#3b82f6"/>
+    <circle cx="39" cy="46" r="6" fill="#3b82f6"/>
+    <circle cx="56" cy="46" r="6" fill="#3b82f6"/>
+    <circle cx="73" cy="46" r="6" fill="#3b82f6"/>
+    <text x="89" y="50" font-size="11.5" font-weight="700" fill="#dc2626">정원 참</text>
+    <text x="192" y="50" font-size="11" font-weight="700" fill="#64748b" text-anchor="end">삭제 안 함</text>
+  </g>
+
+  <!-- Bounce arrow from Channel 0 down to Channel 1 -->
+  <path d="M 329 234 V 256" stroke="#0d9488" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#arrGreen)"/>
+  <rect x="338" y="236" width="94" height="19" rx="5" fill="#f0fdfa"/>
+  <text x="385" y="249" font-size="10.5" font-weight="700" fill="#0f766e" text-anchor="middle">동적 채널 탐색</text>
+
+  <!-- Channel 1 room (Reused lowest free!) -->
+  <g transform="translate(70, 264)">
+    <rect x="0" y="0" width="362" height="86" rx="13" fill="#f0fdfa" stroke="#0d9488" stroke-width="2"/>
+    <text x="16" y="26" font-size="14.5" font-weight="800" fill="#115e59">채널 1 (동적 채널)</text>
+    <rect x="148" y="11" width="90" height="20" rx="6" fill="#ccfbf1"/>
+    <text x="193" y="25" font-size="11" font-weight="800" fill="#0f766e" text-anchor="middle">1부터 빈 번호</text>
+    <text x="346" y="25" font-size="11.5" font-weight="800" fill="#0f766e" text-anchor="end">존 30001</text>
+
+    <!-- Slot reuse visual: ghost deleted slot -> filled again -->
+    <rect x="16" y="42" width="72" height="32" rx="8" fill="#ffffff" stroke="#5eead4" stroke-width="1.3" stroke-dasharray="4 3"/>
+    <text x="52" y="62" font-size="11.5" font-weight="700" fill="#64748b" text-anchor="middle">예전 1 삭제</text>
+
+    <path d="M 92 58 H 124" stroke="#0d9488" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+    <rect x="132" y="42" width="214" height="32" rx="8" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+    <circle cx="150" cy="58" r="5.5" fill="#0d9488"/>
+    <circle cx="165" cy="58" r="5.5" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1"/>
+    <circle cx="180" cy="58" r="5.5" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1"/>
+    <text x="195" y="62" font-size="11.2" font-weight="700" fill="#115e59">CreateLowestFree 재사용</text>
+  </g>
+
+  <!-- Channel 2 & Formula strip -->
+  <g transform="translate(70, 366)">
+    <rect x="0" y="0" width="362" height="72" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+    <text x="16" y="24" font-size="13.5" font-weight="800" fill="#1e293b">번호 규칙 (<tspan class="mono" font-size="12.5" fill="#2563eb">MakeZoneId</tspan>)</text>
+    <text x="346" y="24" font-size="12" font-weight="800" fill="#dc2626" text-anchor="end">상한 9999 (10000↑ 금지)</text>
+    <text x="16" y="49" font-size="13" font-weight="700" fill="#334155">맵 × 10000 + 채널</text>
+    <text x="150" y="49" font-size="12" font-weight="600" fill="#64748b">→ 예: 맵 3, 채널 2 =</text>
+    <rect x="278" y="34" width="68" height="24" rx="6" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.2"/>
+    <text x="312" y="50" font-size="13" font-weight="800" fill="#1d4ed8" text-anchor="middle">30002</text>
+  </g>
+
+  <!-- Instance note box -->
+  <g transform="translate(70, 452)">
+    <rect x="0" y="0" width="362" height="94" rx="12" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+    <text x="16" y="25" font-size="13.5" font-weight="800" fill="#4c1d95">인던 (<tspan class="mono" font-size="12">instance</tspan>) — 채널 0 없음</text>
+    <!-- 2 mini party rooms -->
+    <rect x="16" y="38" width="154" height="42" rx="8" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+    <circle cx="32" cy="59" r="5" fill="#7c3aed"/>
+    <circle cx="46" cy="59" r="5" fill="#7c3aed"/>
+    <text x="60" y="63" font-size="11.5" font-weight="700" fill="#4c1d95">채널 1 = 파티 A 방</text>
+
+    <rect x="184" y="38" width="162" height="42" rx="8" fill="#ffffff" stroke="#a78bfa" stroke-width="1.3"/>
+    <circle cx="200" cy="59" r="5" fill="#7c3aed"/>
+    <circle cx="214" cy="59" r="5" fill="#7c3aed"/>
+    <text x="228" y="63" font-size="11.5" font-weight="700" fill="#4c1d95">채널 2 = 파티 B 방</text>
+  </g>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       RIGHT PANEL: 존 이동 갈래 PickZoneChangeTarget (x=478..1152, y=110..566)
+       ══════════════════════════════════════════════════════════════════ -->
+  <rect x="478" y="110" width="674" height="456" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6"/>
+  <rect x="478" y="110" width="674" height="44" rx="18" fill="#fef3c7"/>
+  <path d="M478 138 H1152 V154 H478 Z" fill="#fef3c7"/>
+  <text x="500" y="138" font-size="15.5" font-weight="800" fill="#92400e">2. 존 이동 요청 갈래 (PickZoneChangeTarget)</text>
+
+  <!-- BRANCH 1: 채널 지정 (Top half of Right Panel) -->
+  <rect x="500" y="170" width="446" height="190" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4"/>
+  <rect x="514" y="182" width="144" height="24" rx="7" fill="#dbeafe"/>
+  <text x="586" y="198" font-size="12.5" font-weight="800" fill="#1e40af" text-anchor="middle">A. 채널 번호 지정</text>
+  <text x="670" y="198" font-size="12" font-weight="600" fill="#475569">같은 존 서버 · 같은 맵 안에서만</text>
+
+  <!-- Sub-branch A1: Normal map -->
+  <g transform="translate(516, 218)">
+    <rect x="0" y="0" width="414" height="60" rx="10" fill="#ffffff" stroke="#93c5fd" stroke-width="1.5"/>
+    <circle cx="24" cy="24" r="6.5" fill="#2563eb"/>
+    <path d="M13 43 C13 35 35 35 35 43" fill="#2563eb"/>
+    <text x="48" y="25" font-size="13.5" font-weight="800" fill="#1e293b">일반 맵 (마을 · 사냥터)</text>
+    <text x="48" y="45" font-size="12" font-weight="600" fill="#475569">누구나 요청 가능 (단, 정원 차면 <tspan font-weight="800" fill="#dc2626">FULL</tspan> · 운영자는 무시)</text>
+    <rect x="356" y="16" width="46" height="28" rx="7" fill="#dcfce7" stroke="#16a34a" stroke-width="1.2"/>
+    <text x="379" y="34" font-size="12" font-weight="800" fill="#15803d" text-anchor="middle">통과</text>
+  </g>
+
+  <!-- Sub-branch A2: Instance map -->
+  <g transform="translate(516, 288)">
+    <rect x="0" y="0" width="414" height="60" rx="10" fill="#ffffff" stroke="#ddd6fe" stroke-width="1.5"/>
+    <!-- crown icon for admin -->
+    <path d="M13 36 L16 22 L24 29 L32 22 L35 36 Z" fill="#f59e0b" stroke="#b45309" stroke-width="1.2"/>
+    <text x="48" y="25" font-size="13.5" font-weight="800" fill="#1e293b">인던 (파티 전용 방)</text>
+    <text x="48" y="45" font-size="12" font-weight="600" fill="#475569">운영자만 허용 — 일반 유저 남의 방 지정은 <tspan font-weight="800" fill="#dc2626">NOT_ALLOWED</tspan></text>
+    <rect x="342" y="16" width="60" height="28" rx="7" fill="#fef3c7" stroke="#d97706" stroke-width="1.2"/>
+    <text x="372" y="34" font-size="11.5" font-weight="800" fill="#b45309" text-anchor="middle">운영자</text>
+  </g>
+
+  <!-- BRANCH 2: 채널 없이 맵 지정 (Bottom half of Right Panel) -->
+  <rect x="500" y="374" width="446" height="116" rx="14" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>
+  <rect x="514" y="386" width="174" height="24" rx="7" fill="#fde68a"/>
+  <text x="601" y="402" font-size="12.5" font-weight="800" fill="#92400e" text-anchor="middle">B. 채널 없이 맵만 지정</text>
+  <text x="698" y="402" font-size="12" font-weight="700" fill="#b45309">운영자 전용</text>
+
+  <g transform="translate(516, 420)">
+    <!-- Admin allowed -->
+    <rect x="0" y="0" width="214" height="56" rx="10" fill="#ffffff" stroke="#f59e0b" stroke-width="1.4"/>
+    <path d="M11 35 L14 21 L21 28 L28 21 L31 35 Z" fill="#f59e0b" stroke="#b45309" stroke-width="1.2"/>
+    <text x="40" y="24" font-size="12.8" font-weight="800" fill="#1e293b">목적지 맵 자동 배정</text>
+    <text x="40" y="43" font-size="11" font-weight="600" fill="#475569">맵 -1 = 현재 맵 뺀 무작위</text>
+
+    <!-- Player blocked -->
+    <rect x="224" y="0" width="190" height="56" rx="10" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.4"/>
+    <circle cx="242" cy="28" r="9" fill="#fee2e2" stroke="#dc2626" stroke-width="1.6"/>
+    <line x1="236.5" y1="22.5" x2="247.5" y2="33.5" stroke="#dc2626" stroke-width="2"/>
+    <text x="259" y="24" font-size="12.5" font-weight="800" fill="#b91c1c">일반 유저 거절</text>
+    <text x="259" y="43" font-size="10.5" font-weight="700" fill="#dc2626">포털 이용 · NOT_ALLOWED</text>
+  </g>
+
+  <!-- Common Reject strip -->
+  <rect x="500" y="502" width="446" height="46" rx="10" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="518" y="530" font-size="12.5" font-weight="800" fill="#991b1b">공통 검사</text>
+  <text x="590" y="530" font-size="12.5" font-weight="600" fill="#7f1d1d">목적지 없음 → <tspan font-weight="800">NOT_FOUND</tspan>  ·  지금 있는 존 → <tspan font-weight="800">SAME_ZONE</tspan></text>
+
+  <!-- Converging Gate Arrows -> TransferPlayer Gate -->
+  <path d="M 946 248 H 972 V 330 H 988" fill="none" stroke="#2563eb" stroke-width="2.2"/>
+  <path d="M 946 448 H 972 V 330" fill="none" stroke="#d97706" stroke-width="2.2"/>
+  <line x1="972" y1="330" x2="990" y2="330" stroke="#1e293b" stroke-width="2.4" marker-end="url(#arrSlate)"/>
+
+  <!-- Single Gate Door: TransferPlayer -->
+  <g transform="translate(996, 224)">
+    <rect x="0" y="0" width="136" height="226" rx="14" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2.2"/>
+    <!-- doorway arch graphic -->
+    <path d="M36 92 V46 A32 32 0 0 1 100 46 V92 Z" fill="#ffffff" stroke="#2563eb" stroke-width="2.4"/>
+    <circle cx="68" cy="56" r="9" fill="#2563eb"/>
+    <path d="M54 84 C54 71 82 71 82 84" fill="#2563eb"/>
+    <text x="68" y="120" font-size="14" font-weight="800" fill="#1e3a8a" text-anchor="middle">통과 문</text>
+    <text x="68" y="142" font-size="12.5" font-weight="800" fill="#2563eb" text-anchor="middle" class="mono">TransferPlayer</text>
+    <line x1="16" y1="158" x2="120" y2="158" stroke="#bfdbfe" stroke-width="1.2"/>
+    <text x="68" y="180" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">기존 존 퇴장</text>
+    <text x="68" y="198" font-size="11.5" font-weight="700" fill="#334155" text-anchor="middle">→ 새 존 입장</text>
+  </g>
+
+  <!-- Other Zone Server note under TransferPlayer -->
+  <g transform="translate(996, 466)">
+    <rect x="0" y="0" width="136" height="82" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="4 3"/>
+    <text x="68" y="22" font-size="11.5" font-weight="800" fill="#334155" text-anchor="middle">다른 존 서버 채널?</text>
+    <text x="68" y="42" font-size="10.5" font-weight="600" fill="#475569" text-anchor="middle">넘기기 요청 → 저장 확정</text>
+    <text x="68" y="59" font-size="10.5" font-weight="600" fill="#475569" text-anchor="middle">→ 입장 번호 → 다시 접속</text>
+  </g>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       BOTTOM STRIP: 채널 목록 — 존 서버 여럿 (x=48..1152, y=584..656)
+       ══════════════════════════════════════════════════════════════════ -->
+  <rect x="48" y="584" width="1104" height="72" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+  <text x="72" y="616" font-size="14.5" font-weight="800" fill="#0f172a">채널 목록 한 장 (서버 여럿)</text>
+  <text x="72" y="638" font-size="12" font-weight="600" fill="#64748b">(존 서버 − 1) × ChannelBlock(100) + 채널 + 1</text>
+
+  <!-- Visual blocks for Server 1 & Server 2 -->
+  <rect x="380" y="598" width="196" height="44" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+  <text x="412" y="618" font-size="12" font-weight="800" fill="#1e40af">존 서버 1 (0~99)</text>
+  <text x="412" y="634" font-size="13" font-weight="800" fill="#2563eb">목록 1 ~ 100</text>
+
+  <text x="588" y="626" font-size="18" font-weight="800" fill="#64748b">+</text>
+
+  <rect x="610" y="598" width="208" height="44" rx="10" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5"/>
+  <text x="634" y="618" font-size="12" font-weight="800" fill="#115e59">존 서버 2 (0~99)</text>
+  <text x="634" y="634" font-size="13" font-weight="800" fill="#0d9488">목록 101 ~ 200</text>
+
+  <rect x="838" y="598" width="294" height="44" rx="10" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="985" y="617" font-size="12" font-weight="800" fill="#b91c1c" text-anchor="middle">내부 100 ~ 9999 는 목록에서 제외</text>
+  <text x="985" y="634" font-size="11" font-weight="600" fill="#dc2626" text-anchor="middle">표시하면 다음 존 서버 번호(101~)와 겹침</text>
+</svg>
+</body>
+</html>

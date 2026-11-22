@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="draw.css">
+<style>
+/* 그림 (10절 「조회 결과 뒤에 스폰」) — 결과를 꺼내 주인부터 확인하고, 찾음·없음은 같은 SpawnPlayer 로 모인다.
+   빨강 = 들여보내지 않는 길(주인 없음 버림 · 실패 끊음). 세부 위치 규칙은 아래 표가 맡는다 — 그림에 되풀이하지 않음.
+   코드 근거: CharacterStore.cpp 1246-1300(ProcessDbResults) · EntryHandler.h 185-196 */
+html,body{width:1160px;height:596px}
+svg.fl{display:block;margin-top:30px}
+svg text{font-family:Pretendard}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+  <marker id="ak" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#22262f"/></marker>
+  <marker id="ar" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" refX="11" refY="6" orient="auto"><path d="M0 0 L12 6 L0 12 Z" fill="#d7263d"/></marker>
+</defs></svg>
+<div class="card">
+  <div class="title">들여보내는 길은 <span class="u">SpawnPlayer</span> 하나 — <span class="r">빨강</span>은 들여보내지 않는 길</div>
+  <div class="sub">게임 스레드가 틱마다 조회 결과를 꺼내 판정하는 차례 · 기다리는 동안은 플레이어를 만들지 않는다</div>
+
+  <svg class="fl" width="1020" height="410" viewBox="0 0 1020 410">
+    <!-- A 조회 결과 -->
+    <rect x="0" y="176" width="140" height="64" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+    <text x="70" y="214" font-size="19" font-weight="800" fill="#22262f" text-anchor="middle">조회 결과</text>
+    <path d="M140 208 H188" stroke="#22262f" stroke-width="1.6" marker-end="url(#ak)"/>
+
+    <!-- B 주인 확인 -->
+    <rect x="190" y="156" width="180" height="104" fill="#22262f"/>
+    <text x="280" y="196" font-size="20" font-weight="800" fill="#fff" text-anchor="middle">주인 확인</text>
+    <text x="280" y="222" font-size="14" font-weight="600" fill="#c9ccd3" text-anchor="middle">대기표의 세션 번호와</text>
+    <text x="280" y="242" font-size="14" font-weight="600" fill="#c9ccd3" text-anchor="middle">결과의 세션 번호 대조</text>
+
+    <!-- 주인 없음 → 버림 -->
+    <path d="M280 156 V60 H598" fill="none" stroke="#d7263d" stroke-width="2.2" marker-end="url(#ar)"/>
+    <text x="440" y="48" font-size="16" font-weight="800" fill="#d7263d" text-anchor="middle">주인 없음 · 이미 나감</text>
+    <rect x="600" y="32" width="230" height="56" fill="#fff" stroke="#d7263d" stroke-width="1.8"/>
+    <text x="715" y="58" font-size="19" font-weight="800" fill="#d7263d" text-anchor="middle">버림</text>
+    <text x="715" y="78" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">플레이어를 만들지 않음</text>
+
+    <!-- 주인 있음 → 결과 종류 셋 -->
+    <path d="M370 208 H410 M410 150 V360" fill="none" stroke="#22262f" stroke-width="1.6"/>
+    <text x="390" y="198" font-size="14" font-weight="700" fill="#69707c" text-anchor="middle">있음</text>
+    <path d="M410 150 H438" stroke="#22262f" stroke-width="1.6" marker-end="url(#ak)"/>
+    <path d="M410 255 H438" stroke="#22262f" stroke-width="1.6" marker-end="url(#ak)"/>
+    <path d="M410 360 H438" stroke="#d7263d" stroke-width="2.2" marker-end="url(#ar)"/>
+
+    <rect x="440" y="128" width="120" height="44" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+    <text x="500" y="157" font-size="19" font-weight="800" fill="#22262f" text-anchor="middle">찾음</text>
+    <rect x="440" y="233" width="120" height="44" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+    <text x="500" y="262" font-size="19" font-weight="800" fill="#22262f" text-anchor="middle">없음</text>
+    <rect x="440" y="338" width="120" height="44" fill="#fff" stroke="#d7263d" stroke-width="1.8"/>
+    <text x="500" y="367" font-size="19" font-weight="800" fill="#d7263d" text-anchor="middle">실패</text>
+
+    <path d="M560 150 H598" stroke="#22262f" stroke-width="1.6" marker-end="url(#ak)"/>
+    <path d="M560 255 H598" stroke="#22262f" stroke-width="1.6" marker-end="url(#ak)"/>
+    <path d="M560 360 H598" stroke="#d7263d" stroke-width="2.2" marker-end="url(#ar)"/>
+
+    <rect x="600" y="122" width="230" height="56" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+    <text x="715" y="148" font-size="19" font-weight="800" fill="#22262f" text-anchor="middle">저장된 맵 · 자리</text>
+    <text x="715" y="168" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">못 쓰는 값이면 시작 구역</text>
+    <rect x="600" y="227" width="230" height="56" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+    <text x="715" y="253" font-size="19" font-weight="800" fill="#22262f" text-anchor="middle">새 캐릭터</text>
+    <text x="715" y="273" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">마을 시작 구역</text>
+    <rect x="600" y="332" width="230" height="56" fill="#fff" stroke="#d7263d" stroke-width="1.8"/>
+    <text x="715" y="358" font-size="19" font-weight="800" fill="#d7263d" text-anchor="middle">접속 끊음</text>
+    <text x="715" y="378" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">워커가 이미 재시도함</text>
+
+    <!-- 찾음·없음 → SpawnPlayer -->
+    <path d="M830 150 H858 V255 H830 M858 202 H878" fill="none" stroke="#22262f" stroke-width="1.6" marker-end="url(#ak)"/>
+    <rect x="880" y="176" width="140" height="56" fill="#22262f"/>
+    <text x="950" y="210" font-size="16" font-weight="700" fill="#fff" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace">SpawnPlayer</text>
+    <text x="950" y="256" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">존에 넣고</text>
+    <text x="950" y="276" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">캐릭터 생성 패킷</text>
+  </svg>
+</div></body></html>

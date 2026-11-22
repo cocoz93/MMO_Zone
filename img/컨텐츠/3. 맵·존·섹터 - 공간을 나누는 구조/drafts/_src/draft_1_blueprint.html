@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1140px;height:620px;overflow:hidden;background:#ffffff;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;fill:#151922}
+  .title{font-size:23px;font-weight:800;letter-spacing:-0.4px}
+  .sub{font-size:13.5px;font-weight:500;fill:#525b68}
+  .sec{font-size:13px;font-weight:800;fill:#525b68;letter-spacing:0.3px}
+  .h{font-size:15px;font-weight:750;fill:#151922}
+  .s{font-size:12.5px;font-weight:500;fill:#4a5360}
+  .cap{font-size:12px;font-weight:500;fill:#667080}
+  .red{fill:#c92a2a}
+  .redstroke{stroke:#c92a2a}
+  .box{fill:#ffffff;stroke:#27303f;stroke-width:1.4}
+  .soft{fill:#f8fafc;stroke:#94a3b8;stroke-width:1.2}
+</style>
+</head>
+<body>
+<svg width="1140" height="620" viewBox="0 0 1140 620" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrDark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#27303f"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#c92a2a"/>
+    </marker>
+  </defs>
+
+  <!-- Header -->
+  <text class="title" x="44" y="44">존을 바꾸는 이동은 모두 <tspan class="red">한 문</tspan>을 지난다</text>
+  <text class="sub" x="44" y="70">출발 이유(포털·부활·방 입장·존 이동)는 달라도, 서버의 CPlayerPlacement::TransferPlayer 한 곳에서 퇴장·입장과 지표를 처리한다</text>
+  <line x1="44" y1="88" x2="1096" y2="88" stroke="#e2e8f0" stroke-width="1.2"/>
+
+  <!-- Column headers -->
+  <text class="sec" x="44" y="118">1. 출발 경로 (4가지 이동 요청)</text>
+  <text class="sec red" x="556" y="118" text-anchor="middle">2. 단일 이동 관문</text>
+  <text class="sec" x="748" y="118">3. 도착 후 서는 자리 (CalcSpawnPos)</text>
+
+  <!-- LEFT: 4 triggers (y: 138, 224, 310, 396; height 70 each, gap 16) -->
+  <!-- 1. 포털 -->
+  <rect class="box" x="44" y="138" width="290" height="70"/>
+  <rect x="44" y="138" width="5" height="70" fill="#27303f"/>
+  <text class="h" x="64" y="166">포털 타기</text>
+  <text class="s" x="64" y="190">생존 · 현재 맵 · 거리 검사 통과</text>
+
+  <!-- 2. 던전 사망 -->
+  <rect class="box" x="44" y="224" width="290" height="70"/>
+  <rect x="44" y="224" width="5" height="70" fill="#27303f"/>
+  <text class="h" x="64" y="252">던전 사망 → 마을 부활</text>
+  <text class="s" x="64" y="276">MapTable 첫 줄 기본 마을로 복귀</text>
+
+  <!-- 3. 파티 방 입장 -->
+  <rect class="box" x="44" y="310" width="290" height="70"/>
+  <rect x="44" y="310" width="5" height="70" fill="#27303f"/>
+  <text class="h" x="64" y="338">파티 전용 방 입장</text>
+  <text class="s" x="64" y="362">인던(instance) 파티 검사 후 진입</text>
+
+  <!-- 4. 존 이동 요청 -->
+  <rect class="box" x="44" y="396" width="290" height="70"/>
+  <rect x="44" y="396" width="5" height="70" fill="#27303f"/>
+  <text class="h" x="64" y="424">존·채널 이동 요청</text>
+  <text class="s" x="64" y="448">같은 맵 채널 지정 / 운영자 맵 이동</text>
+
+  <!-- Orthogonal merge bus: x=334 -> x=392 -> vertical trunk -> x=444 -->
+  <path d="M334 173 H392 M334 259 H392 M334 345 H392 M334 431 H392" stroke="#27303f" stroke-width="1.5" fill="none"/>
+  <line x1="392" y1="173" x2="392" y2="431" stroke="#27303f" stroke-width="1.8"/>
+  <circle cx="392" cy="173" r="3" fill="#27303f"/>
+  <circle cx="392" cy="259" r="3" fill="#27303f"/>
+  <circle cx="392" cy="345" r="3" fill="#27303f"/>
+  <circle cx="392" cy="431" r="3" fill="#27303f"/>
+  <line x1="392" y1="302" x2="443" y2="302" stroke="#c92a2a" stroke-width="2.6" marker-end="url(#arrRed)"/>
+
+  <!-- CENTER: Single Gate (x=452..660, y=138..466) -->
+  <rect x="452" y="138" width="208" height="328" fill="#fff5f5" stroke="#c92a2a" stroke-width="2.2"/>
+  <rect x="452" y="138" width="208" height="44" fill="#c92a2a"/>
+  <text x="556" y="166" font-size="15.5" font-weight="800" fill="#ffffff" text-anchor="middle">TransferPlayer</text>
+
+  <text class="cap red" x="556" y="210" text-anchor="middle" font-weight="700">모든 존 이동의 단일 관문</text>
+
+  <rect x="472" y="228" width="168" height="58" fill="#ffffff" stroke="#e5a0a0" stroke-width="1.2"/>
+  <text class="h" x="556" y="253" text-anchor="middle">1. 기존 존 퇴장</text>
+  <text class="cap" x="556" y="273" text-anchor="middle">섹터 · 시야 정리</text>
+
+  <line x1="556" y1="286" x2="556" y2="306" stroke="#c92a2a" stroke-width="1.5" marker-end="url(#arrRed)"/>
+
+  <rect x="472" y="310" width="168" height="58" fill="#ffffff" stroke="#e5a0a0" stroke-width="1.2"/>
+  <text class="h" x="556" y="335" text-anchor="middle">2. 새 존 입장</text>
+  <text class="cap" x="556" y="355" text-anchor="middle">위치 결정 후 배치</text>
+
+  <line x1="556" y1="368" x2="556" y2="388" stroke="#c92a2a" stroke-width="1.5" marker-end="url(#arrRed)"/>
+
+  <rect x="472" y="392" width="168" height="54" fill="#ffffff" stroke="#c92a2a" stroke-width="1.3"/>
+  <text x="556" y="416" font-size="13" font-weight="800" fill="#c92a2a" text-anchor="middle">mmo_zone_change_total</text>
+  <text class="cap" x="556" y="435" text-anchor="middle">이동 이유 구분 없이 +1</text>
+
+  <!-- Orthogonal split from Gate -> Right column -->
+  <line x1="660" y1="302" x2="704" y2="302" stroke="#27303f" stroke-width="1.8"/>
+  <line x1="704" y1="188" x2="704" y2="416" stroke="#27303f" stroke-width="1.8"/>
+  <path d="M704 188 H742" stroke="#27303f" stroke-width="1.6" fill="none" marker-end="url(#arrDark)"/>
+  <path d="M704 302 H742" stroke="#27303f" stroke-width="1.6" fill="none" marker-end="url(#arrDark)"/>
+  <path d="M704 416 H742" stroke="#27303f" stroke-width="1.6" fill="none" marker-end="url(#arrDark)"/>
+
+  <!-- RIGHT: 3 spawn position rules with mini blueprint diagrams -->
+  <!-- Rule A: Fixed position (y=138, h=100) -->
+  <rect class="box" x="748" y="138" width="348" height="100"/>
+  <!-- mini map diagram -->
+  <rect x="764" y="152" width="76" height="72" fill="#f8fafc" stroke="#475569" stroke-width="1.2"/>
+  <line x1="789" y1="152" x2="789" y2="224" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="815" y1="152" x2="815" y2="224" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="764" y1="176" x2="840" y2="176" stroke="#e2e8f0" stroke-width="1"/>
+  <line x1="764" y1="200" x2="840" y2="200" stroke="#e2e8f0" stroke-width="1"/>
+  <circle cx="814" cy="184" r="6" fill="#c92a2a"/>
+  <circle cx="814" cy="184" r="10.5" fill="none" stroke="#c92a2a" stroke-width="1.2"/>
+  <text class="h" x="858" y="170">정해진 자리 → 그 좌표</text>
+  <text class="s" x="858" y="193">포털 도착 자리 · 재접속 저장 자리</text>
+  <text class="cap" x="858" y="213">파티방 입장 위치 포함</text>
+
+  <!-- Rule B: Start zone random (y=252, h=100) -->
+  <rect class="box" x="748" y="252" width="348" height="100"/>
+  <rect x="764" y="266" width="76" height="72" fill="#f8fafc" stroke="#475569" stroke-width="1.2"/>
+  <rect x="774" y="278" width="38" height="36" fill="#edf2f7" stroke="#27303f" stroke-width="1.3" stroke-dasharray="3 2"/>
+  <circle cx="783" cy="289" r="3" fill="#27303f"/>
+  <circle cx="799" cy="287" r="3" fill="#27303f"/>
+  <circle cx="791" cy="303" r="3" fill="#27303f"/>
+  <circle cx="804" cy="305" r="3" fill="#27303f"/>
+  <text class="h" x="858" y="284">자리 없음 → 시작 구역 무작위</text>
+  <text class="s" x="858" y="307">마을: 새 캐릭터 · 마을 밖 사망</text>
+  <text class="cap" x="858" y="327">그 맵: 저장 자리 막힘 · 메뉴 이동</text>
+
+  <!-- Rule C: Whole map random (y=366, h=100) -->
+  <rect class="box" x="748" y="366" width="348" height="100"/>
+  <rect x="764" y="380" width="76" height="72" fill="#f8fafc" stroke="#475569" stroke-width="1.2"/>
+  <circle cx="778" cy="395" r="3" fill="#27303f"/>
+  <circle cx="819" cy="393" r="3" fill="#27303f"/>
+  <circle cx="796" cy="414" r="3" fill="#27303f"/>
+  <circle cx="779" cy="436" r="3" fill="#27303f"/>
+  <circle cx="824" cy="434" r="3" fill="#27303f"/>
+  <circle cx="805" cy="442" r="3" fill="#27303f"/>
+  <text class="h" x="858" y="398">시작 구역 없는 던전</text>
+  <text class="s" x="858" y="421">맵 전체 아무 칸에 배치</text>
+  <text class="cap" x="858" y="441">마을은 시작 구역 필수 (모두 무작위)</text>
+
+  <!-- Footer -->
+  <line x1="44" y1="504" x2="1096" y2="504" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text class="s" x="44" y="534"><tspan font-weight="750" fill="#151922">포털 실패</tspan> — 죽은 상태 · 다른 맵의 포털 · 거리 멂 · 파티 조건 미달이면 이동 실패 패킷으로 거절 (TransferPlayer 진입 전 차단)</text>
+  <text class="s" x="44" y="560"><tspan font-weight="750" fill="#151922">맵 종류 구분</tspan> — MapTable.csv의 kind: town(마을, 첫 줄 기본 맵) · dungeon(사냥터, 구역 ≥ 1) · instance(파티 전용 방)</text>
+  <text class="cap" x="44" y="588">빨강 = 모든 존 이동이 반드시 지나는 단일 관문 및 고정 도착점 · 검정 = 분기 경로 및 구역 내 랜덤 배치</text>
+</svg>
+</body>
+</html>

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1200px;height:600px;overflow:hidden;background:#ffffff;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif}
+  .mono{font-family:"SF Mono",ui-monospace,"Cascadia Mono","Consolas",monospace}
+</style>
+</head>
+<body>
+<svg width="1200" height="600" viewBox="0 0 1200 600" fill="#131720" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="glowBlue" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowTeal" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#0d9488" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#0d9488" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gradArrow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <filter id="softShadow" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#1e293b" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#0d9488"/>
+    </marker>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <!-- Header -->
+  <text x="52" y="54" font-size="28" font-weight="800" letter-spacing="-0.6">맵 · 존 — <tspan fill="#2563eb">10000칸</tspan>으로 나누고, <tspan fill="#0d9488">빈 번호부터</tspan> 다시 채운다</text>
+  <text x="52" y="84" font-size="15.5" font-weight="500" fill="#596372">세부 규칙은 본문에 두고, 글을 읽을 때 머릿속에 먼저 그려야 할 핵심 3장면</text>
+  <line x1="52" y1="106" x2="1148" y2="106" stroke="#e5e7eb" stroke-width="1.3"/>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       PANEL 1: 번호 띄우기 (x=52..392)
+       ══════════════════════════════════════════════════════════════════ -->
+  <text x="222" y="146" font-size="14.5" font-weight="800" fill="#2563eb" text-anchor="middle">1 · 번호는 맵마다 10000칸</text>
+
+  <!-- Soft tinted canvas -->
+  <rect x="66" y="164" width="312" height="236" rx="22" fill="#f8fafc" stroke="#dbeafe" stroke-width="1.8" filter="url(#softShadow)"/>
+
+  <!-- Formula highlight blocks -->
+  <rect x="80" y="188" width="52" height="58" rx="14" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.8"/>
+  <text x="106" y="226" font-size="25" font-weight="800" fill="#1d4ed8" text-anchor="middle">3</text>
+  <text x="167" y="223" font-size="14" font-weight="800" fill="#64748b" text-anchor="middle">× 10000 +</text>
+
+  <rect x="202" y="188" width="48" height="58" rx="14" fill="#ccfbf1" stroke="#0d9488" stroke-width="1.8"/>
+  <text x="226" y="226" font-size="25" font-weight="800" fill="#0f766e" text-anchor="middle">2</text>
+
+  <text x="262" y="224" font-size="16" font-weight="800" fill="#64748b" text-anchor="middle">=</text>
+
+  <!-- Resulting Zone ID pill with subtle halo -->
+  <circle cx="318" cy="217" r="46" fill="url(#glowBlue)"/>
+  <rect x="274" y="188" width="88" height="58" rx="14" fill="#2563eb"/>
+  <text x="318" y="225" font-size="20" font-weight="800" fill="#ffffff" text-anchor="middle" class="mono">30002</text>
+
+  <!-- Number strip 0..9999 | 10000 stop -->
+  <rect x="88" y="274" width="66" height="56" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+  <text x="121" y="302" font-size="18" font-weight="800" fill="#1d4ed8" text-anchor="middle">0</text>
+  <text x="121" y="321" font-size="12" font-weight="700" fill="#2563eb" text-anchor="middle">기본</text>
+
+  <rect x="162" y="274" width="66" height="56" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="195" y="306" font-size="16" font-weight="800" fill="#334155" text-anchor="middle">1 · 2</text>
+
+  <text x="244" y="308" font-size="18" font-weight="800" fill="#94a3b8" text-anchor="middle">···</text>
+
+  <rect x="260" y="274" width="76" height="56" rx="12" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="298" y="306" font-size="16" font-weight="800" fill="#334155" text-anchor="middle">9999</text>
+
+  <!-- Red stop barrier -->
+  <line x1="348" y1="264" x2="348" y2="340" stroke="#e11d48" stroke-width="3.5" stroke-linecap="round"/>
+  <rect x="242" y="348" width="120" height="32" rx="10" fill="#fff1f2" stroke="#fda4af" stroke-width="1.3"/>
+  <text x="302" y="369" font-size="13.5" font-weight="800" fill="#be123c" text-anchor="middle">10000↑ 금지</text>
+
+  <!-- Big clear takeaway -->
+  <text x="222" y="440" font-size="21" font-weight="800" text-anchor="middle">맵끼리 절대 안 겹침</text>
+  <text x="222" y="470" font-size="15" font-weight="500" fill="#475569" text-anchor="middle">채널이 10000에 닿지 않게 막아</text>
+  <text x="222" y="493" font-size="15" font-weight="500" fill="#64748b" text-anchor="middle">다음 맵 번호를 침범하지 않는다</text>
+
+  <!-- Separator 1 -->
+  <line x1="406" y1="136" x2="406" y2="508" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       PANEL 2: 채우기와 재사용 (x=420..780)
+       ══════════════════════════════════════════════════════════════════ -->
+  <text x="600" y="146" font-size="14.5" font-weight="800" fill="#0d9488" text-anchor="middle">2 · 0번 채우고, 빈 번호 재사용</text>
+
+  <rect x="444" y="164" width="312" height="236" rx="22" fill="#f8fafc" stroke="#ccfbf1" stroke-width="1.8" filter="url(#softShadow)"/>
+
+  <!-- Top: Channel 0 full room -->
+  <rect x="470" y="184" width="260" height="66" rx="14" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+  <text x="490" y="213" font-size="17" font-weight="800" fill="#1d4ed8">채널 0</text>
+  <text x="490" y="235" font-size="13.5" font-weight="700" fill="#3b82f6">고정 · 삭제 안 함</text>
+  <!-- 4 dots -->
+  <circle cx="628" cy="217" r="8" fill="#2563eb"/>
+  <circle cx="650" cy="217" r="8" fill="#2563eb"/>
+  <circle cx="672" cy="217" r="8" fill="#2563eb"/>
+  <circle cx="694" cy="217" r="8" fill="#2563eb"/>
+
+  <!-- Curved jump arrow from Channel 0 full -> Slot 1 empty! -->
+  <path d="M 600 250 C 600 278, 502 272, 502 302" fill="none" stroke="url(#gradArrow)" stroke-width="2.6" marker-end="url(#arrTeal)"/>
+  <rect x="576" y="262" width="114" height="26" rx="13" fill="#ffffff" stroke="#99f6e4" stroke-width="1.3"/>
+  <text x="633" y="280" font-size="13.5" font-weight="800" fill="#0f766e" text-anchor="middle">차면 1부터</text>
+
+  <!-- Slots 1 (glowing target!), 2, 3 -->
+  <circle cx="502" cy="342" r="46" fill="url(#glowTeal)"/>
+  <rect x="468" y="308" width="68" height="68" rx="15" fill="#ccfbf1" stroke="#0d9488" stroke-width="2.4" stroke-dasharray="5 3"/>
+  <text x="502" y="344" font-size="22" font-weight="800" fill="#0f766e" text-anchor="middle">1</text>
+  <text x="502" y="366" font-size="12.5" font-weight="800" fill="#0f766e" text-anchor="middle">비었음</text>
+
+  <rect x="550" y="308" width="66" height="68" rx="15" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="583" y="344" font-size="20" font-weight="800" fill="#475569" text-anchor="middle">2</text>
+  <circle cx="583" cy="361" r="5" fill="#64748b"/>
+
+  <rect x="630" y="308" width="66" height="68" rx="15" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="663" y="344" font-size="20" font-weight="800" fill="#475569" text-anchor="middle">3</text>
+  <circle cx="663" cy="361" r="5" fill="#64748b"/>
+
+  <text x="718" y="348" font-size="18" font-weight="800" fill="#94a3b8" text-anchor="middle">···</text>
+
+  <!-- Big clear takeaway -->
+  <text x="600" y="440" font-size="21" font-weight="800" text-anchor="middle">빈 최소 번호를 재사용</text>
+  <text x="600" y="470" font-size="15" font-weight="500" fill="#475569" text-anchor="middle">채널·방이 지워졌다 다시 생겨도</text>
+  <text x="600" y="493" font-size="15" font-weight="500" fill="#64748b" text-anchor="middle">1번부터 채워 상한(9999)을 넘지 않는다</text>
+
+  <!-- Separator 2 -->
+  <line x1="794" y1="136" x2="794" y2="508" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       PANEL 3: 유저 채널 목록 100단위 (x=808..1148)
+       ══════════════════════════════════════════════════════════════════ -->
+  <text x="978" y="146" font-size="14.5" font-weight="800" fill="#e11d48" text-anchor="middle">3 · 화면 목록은 서버마다 100칸</text>
+
+  <rect x="822" y="164" width="312" height="236" rx="22" fill="#f8fafc" stroke="#fecdd3" stroke-width="1.8" filter="url(#softShadow)"/>
+
+  <!-- Clean UI window look for Channel List -->
+  <rect x="850" y="186" width="256" height="148" rx="16" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.6"/>
+  <text x="978" y="213" font-size="14.5" font-weight="800" fill="#334155" text-anchor="middle">채널 목록 한 장</text>
+
+  <!-- Server 1 bar -->
+  <rect x="868" y="226" width="220" height="44" rx="11" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="884" y="253" font-size="15" font-weight="800" fill="#1d4ed8">서버 1</text>
+  <text x="1072" y="254" font-size="17" font-weight="800" fill="#1e3a8a" text-anchor="end">1 ~ 100</text>
+
+  <!-- Server 2 bar -->
+  <rect x="868" y="278" width="220" height="44" rx="11" fill="#fff1f2" stroke="#fda4af" stroke-width="1.5"/>
+  <text x="884" y="305" font-size="15" font-weight="800" fill="#be123c">서버 2</text>
+  <text x="1072" y="306" font-size="17" font-weight="800" fill="#be123c" text-anchor="end">101 ~ 200</text>
+
+  <!-- Excluded note pill -->
+  <rect x="864" y="348" width="228" height="32" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.3" stroke-dasharray="4 3"/>
+  <text x="978" y="369" font-size="13.5" font-weight="700" fill="#64748b" text-anchor="middle">내부 100~9999는 목록 제외</text>
+
+  <!-- Big clear takeaway -->
+  <text x="978" y="440" font-size="21" font-weight="800" text-anchor="middle">여럿 합쳐도 번호 유지</text>
+  <text x="978" y="470" font-size="15" font-weight="500" fill="#475569" text-anchor="middle">존 서버마다 100번씩 자리를 나눠</text>
+  <text x="978" y="493" font-size="15" font-weight="500" fill="#64748b" text-anchor="middle">한 장의 목록에서 겹치지 않는다</text>
+
+  <!-- Footer -->
+  <line x1="52" y1="532" x2="1148" y2="532" stroke="#e5e7eb" stroke-width="1.2"/>
+  <text x="52" y="566" font-size="14.5" font-weight="500" fill="#475569"><tspan font-weight="800" fill="#131720">핵심</tspan>  각 맵은 <tspan font-weight="700" fill="#2563eb">10000단위</tspan>, 각 서버는 <tspan font-weight="700" fill="#e11d48">100단위</tspan>로 칸을 나누고, 중간에 비운 채널은 <tspan font-weight="700" fill="#0d9488">1번부터</tspan> 다시 채운다.</text>
+</svg>
+</body>
+</html>

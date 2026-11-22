@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="draw.css">
+<style>
+/* 그림 (핵심 요약) 2안 — 굵은 길 하나가 주인공. 정거장 넷은 모양 + 두 낱말 이하.
+   1안(d0_overview)이 글 27조각·상자 14개로 「글 위주·눈에 안 들어옴」 반려 → 글을 요약 네 줄에 맡기고 모양만 남김.
+   번호 = 요약 네 항목(1 순서 · 2 결과 · 3 수명 · 4 측정). 빨강 = 들여보내지 않는 길 · 줄에서 따라갈 조회 칸(그림1과 같은 약속)
+   3안: 빠진 것 중 가장 중요한 둘만 — 칸 번호 12(같은 캐릭터) · 버림(나간 세션). 「저장 회신 전이면 실패」는 요약 글·저장 묶음 페이지에 맡김 */
+html,body{width:1160px;height:660px}
+svg.fl{display:block;margin-top:24px}
+svg text{font-family:Pretendard}
+.sub .k{display:inline-flex;width:22px;height:22px;margin:0 3px 0 2px;background:var(--ink);color:#fff;font-size:14px;font-weight:800;align-items:center;justify-content:center;vertical-align:2px}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+  <g id="mk"><rect x="-15" y="-15" width="30" height="30" fill="#22262f"/></g>
+  <g id="pp"><circle cx="11" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2 22 V19 Q2 13 11 13 Q20 13 20 19 V22" fill="none" stroke="currentColor" stroke-width="1.8"/></g>
+</defs></svg>
+<div class="card">
+  <div class="title">캐릭터 불러오기 한 바퀴 — <span class="r">결과가 온 뒤에</span> 스폰한다</div>
+  <div class="sub">번호는 위 요약의 네 항목 — <span class="k">1</span>순서 · <span class="k">2</span>결과 · <span class="k">3</span>수명 · <span class="k">4</span>측정</div>
+
+  <svg class="fl" width="1020" height="470" viewBox="0 0 1020 470">
+    <!-- 스레드 이름 -->
+    <rect x="200" y="6" width="112" height="28" fill="#22262f"/>
+    <text x="256" y="25" font-size="14" font-weight="800" fill="#fff" text-anchor="middle">게임 스레드</text>
+    <rect x="858" y="6" width="84" height="28" fill="#22262f"/>
+    <text x="900" y="25" font-size="14" font-weight="800" fill="#fff" text-anchor="middle">DB 워커</text>
+
+    <!-- 길 (주인공) — 대기표에서 출발해 DB 를 돌아 판정으로 -->
+    <path d="M360 100 H900 V370 H360" fill="none" stroke="#22262f" stroke-width="6" stroke-linejoin="miter"/>
+    <path d="M412 88 L436 100 L412 112 Z" fill="#22262f"/>
+    <path d="M888 140 L900 164 L912 140 Z" fill="#22262f"/>
+    <path d="M640 358 L616 370 L640 382 Z" fill="#22262f"/>
+    <path d="M364 358 L340 370 L364 382 Z" fill="#22262f"/>
+
+    <!-- 3 수명 — 대기표(빈 자리)와 판정을 잇는 점선 -->
+    <path d="M280 140 V344" stroke="#22262f" stroke-width="2" stroke-dasharray="7 6"/>
+    <use href="#mk" x="280" y="242"/>
+    <text x="280" y="248" font-size="17" font-weight="800" fill="#fff" text-anchor="middle">3</text>
+    <text x="304" y="249" font-size="19" font-weight="800" fill="#22262f">대조</text>
+
+    <rect x="200" y="60" width="160" height="80" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <svg x="218" y="76" width="44" height="46" viewBox="0 0 22 23" style="color:#c9ccd3"><use href="#pp"/></svg>
+    <text x="276" y="96" font-size="21" font-weight="800" fill="#22262f">대기표</text>
+    <text x="276" y="119" font-size="15" font-weight="600" fill="#69707c">빈 자리</text>
+
+    <!-- 1 순서 — 같은 줄: 조회가 저장 뒤에 -->
+    <rect x="490" y="72" width="240" height="56" fill="#fff"/>
+    <path d="M490 72 H730 M490 128 H730" stroke="#22262f" stroke-width="2"/>
+    <rect x="506" y="82" width="100" height="36" fill="#d7263d"/>
+    <text x="556" y="106" font-size="17" font-weight="800" fill="#fff" text-anchor="middle">12 조회</text>
+    <rect x="614" y="82" width="100" height="36" fill="#22262f"/>
+    <text x="664" y="106" font-size="17" font-weight="800" fill="#fff" text-anchor="middle">12 저장</text>
+    <use href="#mk" x="505" y="46"/>
+    <text x="505" y="52" font-size="17" font-weight="800" fill="#fff" text-anchor="middle">1</text>
+    <text x="530" y="53" font-size="19" font-weight="800" fill="#22262f">같은 줄</text>
+
+    <!-- DB -->
+    <path d="M830 205 V262 A70 13 0 0 0 970 262 V205" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <ellipse cx="900" cy="205" rx="70" ry="13" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="900" y="252" font-size="22" font-weight="800" fill="#22262f" text-anchor="middle">DB</text>
+
+    <!-- 2 결과 — 판정에서 갈라짐 -->
+    <rect x="220" y="344" width="120" height="52" fill="#22262f"/>
+    <text x="280" y="377" font-size="19" font-weight="800" fill="#fff" text-anchor="middle">판정</text>
+    <use href="#mk" x="340" y="338"/>
+    <text x="340" y="344" font-size="17" font-weight="800" fill="#fff" text-anchor="middle">2</text>
+
+    <path d="M220 370 H186 V318 H136" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M140 308 L120 318 L140 328 Z" fill="#22262f"/>
+    <text x="160" y="301" font-size="15" font-weight="800" fill="#22262f" text-anchor="middle">찾음·없음</text>
+    <rect x="50" y="292" width="68" height="52" fill="#22262f"/>
+    <svg x="68" y="302" width="32" height="34" viewBox="0 0 22 23" style="color:#fff"><use href="#pp"/></svg>
+    <text x="84" y="366" font-size="15" font-weight="800" fill="#22262f" text-anchor="middle">스폰</text>
+
+    <path d="M186 370 V424 H136" fill="none" stroke="#d7263d" stroke-width="2.4"/>
+    <path d="M140 414 L120 424 L140 434 Z" fill="#d7263d"/>
+    <text x="160" y="407" font-size="15" font-weight="800" fill="#d7263d" text-anchor="middle">실패</text>
+    <rect x="50" y="398" width="68" height="52" fill="#fff" stroke="#d7263d" stroke-width="2"/>
+    <path d="M72 412 L96 436 M96 412 L72 436" stroke="#d7263d" stroke-width="3.2"/>
+    <text x="84" y="468" font-size="15" font-weight="800" fill="#d7263d" text-anchor="middle">끊음</text>
+
+    <!-- 나간 세션의 결과 → 버림 -->
+    <path d="M262 396 V420 H374" fill="none" stroke="#d7263d" stroke-width="2.4"/>
+    <path d="M372 410 L392 420 L372 430 Z" fill="#d7263d"/>
+    <text x="318" y="442" font-size="15" font-weight="800" fill="#d7263d" text-anchor="middle">나간 세션</text>
+    <rect x="394" y="394" width="68" height="52" fill="#fff" stroke="#d7263d" stroke-width="2"/>
+    <path d="M414 407 H442 M424 407 V403 H432 V407 M418 411 L421 436 H435 L438 411 M425.5 416 V431 M430.5 416 V431" fill="none" stroke="#d7263d" stroke-width="2.2" stroke-linejoin="round"/>
+    <text x="428" y="468" font-size="15" font-weight="800" fill="#d7263d" text-anchor="middle">버림</text>
+
+    <!-- 4 측정 — 한 바퀴 -->
+    <use href="#mk" x="556" y="196"/>
+    <text x="556" y="202" font-size="17" font-weight="800" fill="#fff" text-anchor="middle">4</text>
+    <text x="581" y="203" font-size="19" font-weight="800" fill="#22262f">한 바퀴</text>
+    <text x="590" y="290" font-size="76" font-weight="900" fill="#22262f" letter-spacing="-2" text-anchor="middle">50ms<tspan font-size="26" font-weight="800" letter-spacing="0" dx="10">이하</tspan></text>
+  </svg>
+</div></body></html>

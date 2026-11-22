@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="draw.css">
+<style>
+/* 그림 (13절 「유령 플레이어」) — 왼쪽 ✕ 끊김 때 대기표를 안 비우게 일부러 틀린 빌드 / 오른쪽 ✓ 지금 빌드.
+   기존 검사 셋(주인 없음+찾음 · 대기 0 · 요청/결과 등식)은 둘 다 통과하고, 인원 등식만 왼쪽에서 깨진다.
+   인원 등식 = GameMonitor.h _inGame 주석: 동접(mmo_session_count) = _inGame + _pending + _waiting. 수는 예시(옛 그림의 실측 값과 다름) */
+html,body{width:1160px;height:612px}
+.halves{margin-top:30px}
+.ck{margin-top:18px;display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;color:var(--muted)}
+.ck .c{width:26px;height:26px;border:1.2px solid var(--line);display:flex;align-items:center;justify-content:center}
+.ck b{color:var(--ink);font-weight:800;margin-left:4px}
+.bal{margin-top:20px;height:236px;display:flex;align-items:flex-end;gap:22px}
+.st{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.bk{width:46px;height:40px;border:1.2px solid var(--line);display:flex;align-items:center;justify-content:center;background:#fff;flex:none}
+.bk.in{background:var(--ink)}
+.bk.dash{border-style:dashed}
+.bk.gh{background:var(--red);border-color:var(--red)}
+.rowb{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;color:var(--muted);white-space:nowrap}
+.rowb.gh{color:var(--red);font-weight:800}
+.sg{font-family:var(--mono);font-size:40px;font-weight:700;padding-bottom:58px}
+.sg.r{color:var(--red)}
+.cap{margin-top:8px;font-size:16px;font-weight:800;text-align:center}
+.res{margin-top:16px}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute"><defs>
+  <g id="pp"><circle cx="11" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2 22 V19 Q2 13 11 13 Q20 13 20 19 V22" fill="none" stroke="currentColor" stroke-width="1.8"/></g>
+  <g id="ok"><path d="M4 10.5 L8.5 15 L17 5.5" stroke="#22262f" stroke-width="2.4" fill="none"/></g>
+</defs></svg>
+<div class="card">
+  <div class="title">유령 플레이어는 <span class="r">인원 등식</span>으로만 보인다</div>
+  <div class="sub">동접 = 게임 중 + 불러오는 중 + 입장 대기 · 결과 수가 아니라 사람 수를 맞춘다 · 수는 예시</div>
+
+  <div class="halves">
+    <div class="half">
+      <div class="hd">
+        <span class="mk"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M3 3 L15 15 M15 3 L3 15" stroke="#fff" stroke-width="2.6"/></svg></span>
+        끊김 때 대기표를 안 비우면 <span class="tg">(일부러 틀린 빌드)</span>
+      </div>
+      <div class="ck">기존 검사 셋
+        <span class="c"><svg width="20" height="20"><use href="#ok"/></svg></span><span class="c"><svg width="20" height="20"><use href="#ok"/></svg></span><span class="c"><svg width="20" height="20"><use href="#ok"/></svg></span><b>모두 통과</b></div>
+      <div class="bal">
+        <div>
+          <div class="st">
+            <div class="bk" style="color:#22262f"><svg width="22" height="23"><use href="#pp"/></svg></div>
+            <div class="bk" style="color:#22262f"><svg width="22" height="23"><use href="#pp"/></svg></div>
+            <div class="bk" style="color:#22262f"><svg width="22" height="23"><use href="#pp"/></svg></div>
+          </div>
+          <div class="cap">동접</div>
+        </div>
+        <div class="sg r">≠</div>
+        <div>
+          <div class="st">
+            <div class="rowb gh"><div class="bk gh" style="color:#fff"><svg width="22" height="23"><use href="#pp"/></svg></div>유령 — 세션 없이 존에 남음</div>
+            <div class="rowb"><div class="bk in" style="color:#fff"><svg width="22" height="23"><use href="#pp"/></svg></div>게임 중</div>
+            <div class="rowb"><div class="bk" style="color:#22262f"><svg width="22" height="23"><use href="#pp"/></svg></div>불러오는 중</div>
+            <div class="rowb"><div class="bk dash" style="color:#69707c"><svg width="22" height="23"><use href="#pp"/></svg></div>입장 대기</div>
+          </div>
+          <div class="cap" style="text-align:left">셋을 더한 수</div>
+        </div>
+      </div>
+      <div class="res"><span class="k">인원 등식</span><span class="v">3 ≠ 4</span><span class="p">깨짐</span></div>
+    </div>
+
+    <div class="half">
+      <div class="hd ok">
+        <span class="mk"><svg width="20" height="18" viewBox="0 0 20 18"><path d="M2 9.5 L7.5 15 L18 3.5" stroke="#fff" stroke-width="2.6" fill="none"/></svg></span>
+        끊김 때 대기표를 비우면 <span class="tg">(지금)</span>
+      </div>
+      <div class="ck">기존 검사 셋
+        <span class="c"><svg width="20" height="20"><use href="#ok"/></svg></span><span class="c"><svg width="20" height="20"><use href="#ok"/></svg></span><span class="c"><svg width="20" height="20"><use href="#ok"/></svg></span><b>모두 통과</b></div>
+      <div class="bal">
+        <div>
+          <div class="st">
+            <div class="bk" style="color:#22262f"><svg width="22" height="23"><use href="#pp"/></svg></div>
+            <div class="bk" style="color:#22262f"><svg width="22" height="23"><use href="#pp"/></svg></div>
+            <div class="bk" style="color:#22262f"><svg width="22" height="23"><use href="#pp"/></svg></div>
+          </div>
+          <div class="cap">동접</div>
+        </div>
+        <div class="sg">=</div>
+        <div>
+          <div class="st">
+            <div class="rowb"><div class="bk in" style="color:#fff"><svg width="22" height="23"><use href="#pp"/></svg></div>게임 중</div>
+            <div class="rowb"><div class="bk" style="color:#22262f"><svg width="22" height="23"><use href="#pp"/></svg></div>불러오는 중</div>
+            <div class="rowb"><div class="bk dash" style="color:#69707c"><svg width="22" height="23"><use href="#pp"/></svg></div>입장 대기</div>
+          </div>
+          <div class="cap" style="text-align:left">셋을 더한 수</div>
+        </div>
+      </div>
+      <div class="res ok"><span class="k">인원 등식</span><span class="v">3 = 3</span><span class="p">성립</span></div>
+    </div>
+  </div>
+</div></body></html>

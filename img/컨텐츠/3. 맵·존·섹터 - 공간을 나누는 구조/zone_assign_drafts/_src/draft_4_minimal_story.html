@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1200px;height:620px;overflow:hidden;background:#ffffff;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif}
+  .mono{font-family:"SF Mono",ui-monospace,"Cascadia Mono","Consolas",monospace}
+</style>
+</head>
+<body>
+<svg width="1200" height="620" viewBox="0 0 1200 620" fill="#131720" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrB" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#1d6fd6"/>
+    </marker>
+    <marker id="arrT" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#0f766e"/>
+    </marker>
+    <marker id="arrD" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#334155"/>
+    </marker>
+  </defs>
+
+  <!-- Minimal Header -->
+  <text x="48" y="48" font-size="25" font-weight="800" letter-spacing="-0.5">맵·존 번호와 채널 배정 — <tspan fill="#1d6fd6">겹치지 않는 칸</tspan>, <tspan fill="#0f766e">빈 번호 재사용</tspan></text>
+  <text x="48" y="75" font-size="13.5" font-weight="500" fill="#596372">한눈에 보는 3단계 그림 요약: ① 존 번호 짓기 · ② 채널 채우기와 이동 · ③ 서버별 목록 합치기</text>
+  <line x1="48" y1="93" x2="1152" y2="93" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       COLUMN 1: ① 번호 규칙과 재사용 (x=48..388)
+       ══════════════════════════════════════════════════════════════════ -->
+  <text x="218" y="128" font-size="13.5" font-weight="800" fill="#1d6fd6" text-anchor="middle">1 · 번호 규칙과 재사용</text>
+
+  <!-- Address Formula Visual (Split Plate) -->
+  <g transform="translate(64, 150)">
+    <rect x="0" y="0" width="308" height="96" rx="14" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+    <!-- digit blocks -->
+    <rect x="16" y="18" width="54" height="44" rx="8" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+    <text x="43" y="47" font-size="22" font-weight="800" fill="#1d4ed8" text-anchor="middle">3</text>
+    <text x="43" y="78" font-size="11" font-weight="700" fill="#1e40af" text-anchor="middle">맵 번호</text>
+
+    <text x="82" y="46" font-size="14" font-weight="800" fill="#64748b" text-anchor="middle">×</text>
+    <text x="114" y="46" font-size="13" font-weight="800" fill="#334155" text-anchor="middle" class="mono">10000</text>
+    <text x="146" y="46" font-size="14" font-weight="800" fill="#64748b" text-anchor="middle">+</text>
+
+    <rect x="158" y="18" width="50" height="44" rx="8" fill="#ccfbf1" stroke="#0d9488" stroke-width="1.5"/>
+    <text x="183" y="47" font-size="22" font-weight="800" fill="#0f766e" text-anchor="middle">2</text>
+    <text x="183" y="78" font-size="11" font-weight="700" fill="#0f766e" text-anchor="middle">채널</text>
+
+    <text x="219" y="46" font-size="16" font-weight="800" fill="#334155" text-anchor="middle">=</text>
+
+    <rect x="230" y="18" width="66" height="44" rx="8" fill="#eff6ff" stroke="#1d6fd6" stroke-width="2"/>
+    <text x="263" y="47" font-size="18" font-weight="800" fill="#1d4ed8" text-anchor="middle" class="mono">30002</text>
+    <text x="263" y="78" font-size="11" font-weight="700" fill="#334155" text-anchor="middle">존 번호</text>
+  </g>
+
+  <!-- Visual Slot Ruler (0 .. 1 .. 9999 | 10000 STOP) -->
+  <g transform="translate(64, 266)">
+    <text x="0" y="14" font-size="12.5" font-weight="800" fill="#334155">한 맵의 채널 칸 (0 ~ 9999)</text>
+
+    <!-- Slot 0 -->
+    <rect x="0" y="28" width="64" height="72" rx="10" fill="#eff6ff" stroke="#1d6fd6" stroke-width="2"/>
+    <text x="32" y="58" font-size="19" font-weight="800" fill="#1d6fd6" text-anchor="middle">0</text>
+    <text x="32" y="80" font-size="10.5" font-weight="800" fill="#1e40af" text-anchor="middle">기본·유지</text>
+
+    <!-- Slot 1 (reusable) -->
+    <rect x="74" y="28" width="68" height="72" rx="10" fill="#f0fdfa" stroke="#0f766e" stroke-width="2" stroke-dasharray="5 3"/>
+    <text x="108" y="58" font-size="19" font-weight="800" fill="#0f766e" text-anchor="middle">1</text>
+    <text x="108" y="80" font-size="10.5" font-weight="800" fill="#0f766e" text-anchor="middle">빈자리 재사용</text>
+
+    <!-- Slot 2 -->
+    <rect x="152" y="28" width="54" height="72" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="179" y="58" font-size="18" font-weight="800" fill="#334155" text-anchor="middle">2</text>
+    <text x="179" y="80" font-size="10.5" font-weight="700" fill="#64748b" text-anchor="middle">동적</text>
+
+    <!-- ... 9999 -->
+    <text x="220" y="68" font-size="16" font-weight="800" fill="#94a3b8" text-anchor="middle">···</text>
+    <rect x="234" y="28" width="56" height="72" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="262" y="58" font-size="14" font-weight="800" fill="#334155" text-anchor="middle">9999</text>
+    <text x="262" y="80" font-size="10.5" font-weight="700" fill="#64748b" text-anchor="middle">상한</text>
+
+    <!-- Red Stop Wall before 10000 -->
+    <line x1="302" y1="18" x2="302" y2="106" stroke="#dc2626" stroke-width="3" stroke-dasharray="4 3"/>
+    <rect x="256" y="112" width="88" height="22" rx="6" fill="#fef2f2" stroke="#fca5a5" stroke-width="1"/>
+    <text x="300" y="127" font-size="10.5" font-weight="800" fill="#dc2626" text-anchor="middle">10000↑ 금지</text>
+
+    <!-- Curved recycle arrow under 1..2 -->
+    <path d="M 179 102 C 179 128, 108 128, 108 104" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#arrT)"/>
+    <text x="112" y="144" font-size="11.2" font-weight="700" fill="#0f766e" text-anchor="middle">CreateLowestFree: 1부터 재사용</text>
+  </g>
+
+  <text x="218" y="454" font-size="17" font-weight="800" text-anchor="middle">번호가 상한에 안 닿게 재사용</text>
+  <text x="218" y="482" font-size="12.5" font-weight="600" fill="#475569" text-anchor="middle">채널 10000 이상은 다음 맵 번호와 겹쳐</text>
+  <text x="218" y="502" font-size="12.5" font-weight="500" fill="#64748b" text-anchor="middle">생성하지 않고, 1부터 빈 번호를 재활용한다</text>
+
+  <!-- Vertical separator 1 -->
+  <line x1="404" y1="116" x2="404" y2="520" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       COLUMN 2: ② 자동 배정과 존 이동 (x=420..780)
+       ══════════════════════════════════════════════════════════════════ -->
+  <text x="600" y="128" font-size="13.5" font-weight="800" fill="#0f766e" text-anchor="middle">2 · 자동 배정과 이동 규칙</text>
+
+  <!-- Visual Room Filling -->
+  <g transform="translate(432, 150)">
+    <!-- Room 0 -->
+    <rect x="0" y="0" width="336" height="62" rx="12" fill="#eff6ff" stroke="#1d6fd6" stroke-width="1.8"/>
+    <text x="16" y="25" font-size="13.5" font-weight="800" fill="#1e3a8a">기본 채널 0 먼저 배정</text>
+    <circle cx="24" cy="44" r="5.5" fill="#1d6fd6"/>
+    <circle cx="40" cy="44" r="5.5" fill="#1d6fd6"/>
+    <circle cx="56" cy="44" r="5.5" fill="#1d6fd6"/>
+    <circle cx="72" cy="44" r="5.5" fill="#1d6fd6"/>
+    <text x="90" y="48" font-size="11.5" font-weight="700" fill="#dc2626">정원 차면 다음 채널로</text>
+    <text x="320" y="25" font-size="11" font-weight="700" fill="#1d6fd6" text-anchor="end">운영자는 정원 무시</text>
+
+    <!-- Overflow arrow -->
+    <path d="M 168 62 V 82" stroke="#0f766e" stroke-width="2" marker-end="url(#arrT)"/>
+
+    <!-- Dynamic Channel -->
+    <rect x="0" y="88" width="336" height="62" rx="12" fill="#f0fdfa" stroke="#0f766e" stroke-width="1.8"/>
+    <text x="16" y="113" font-size="13.5" font-weight="800" fill="#115e59">동적 채널 탐색 · 생성</text>
+    <circle cx="24" cy="132" r="5.5" fill="#0f766e"/>
+    <circle cx="40" cy="132" r="5.5" fill="#cbd5e1"/>
+    <text x="58" y="136" font-size="11.5" font-weight="600" fill="#115e59">빈자리 찾거나 새 채널 (인던 = 1파티 1방)</text>
+
+    <!-- Zone Move Visual Pill Comparison -->
+    <rect x="0" y="168" width="336" height="104" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4"/>
+    <text x="16" y="191" font-size="13" font-weight="800" fill="#1e293b">존 이동 (<tspan class="mono" font-size="12" fill="#334155">PickZoneChangeTarget</tspan>)</text>
+
+    <!-- General player pill -->
+    <rect x="14" y="203" width="148" height="56" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.3"/>
+    <text x="88" y="222" font-size="12" font-weight="800" fill="#1d4ed8" text-anchor="middle">일반 플레이어</text>
+    <text x="88" y="240" font-size="11" font-weight="600" fill="#475569" text-anchor="middle">일반 맵 채널 지정만</text>
+    <text x="88" y="253" font-size="10.5" font-weight="600" fill="#dc2626" text-anchor="middle">(다른 맵은 포털)</text>
+
+    <!-- Admin pill -->
+    <rect x="174" y="203" width="148" height="56" rx="8" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.3"/>
+    <text x="248" y="222" font-size="12" font-weight="800" fill="#b45309" text-anchor="middle">운영자</text>
+    <text x="248" y="240" font-size="11" font-weight="600" fill="#475569" text-anchor="middle">인던 채널 · 맵 지정</text>
+    <text x="248" y="253" font-size="10.5" font-weight="600" fill="#b45309" text-anchor="middle">무작위(-1) · 정원 무시</text>
+  </g>
+
+  <text x="600" y="454" font-size="17" font-weight="800" text-anchor="middle">0번 채우고 넘치면 동적 채널</text>
+  <text x="600" y="482" font-size="12.5" font-weight="600" fill="#475569" text-anchor="middle">통과한 모든 이동은 TransferPlayer 하나로,</text>
+  <text x="600" y="502" font-size="12.5" font-weight="500" fill="#64748b" text-anchor="middle">다른 존 서버 채널은 넘기기→저장→재접속 순</text>
+
+  <!-- Vertical separator 2 -->
+  <line x1="796" y1="116" x2="796" y2="520" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       COLUMN 3: ③ 여러 존 서버의 채널 목록 (x=812..1152)
+       ══════════════════════════════════════════════════════════════════ -->
+  <text x="982" y="128" font-size="13.5" font-weight="800" fill="#c2410c" text-anchor="middle">3 · 여러 서버 채널 목록</text>
+
+  <g transform="translate(824, 150)">
+    <!-- Server 1 -->
+    <rect x="0" y="0" width="154" height="106" rx="12" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.8"/>
+    <text x="14" y="24" font-size="13.5" font-weight="800" fill="#1e3a8a">존 서버 1</text>
+    <rect x="14" y="34" width="126" height="28" rx="6" fill="#ffffff" stroke="#93c5fd" stroke-width="1.2"/>
+    <text x="77" y="53" font-size="13" font-weight="800" fill="#1d4ed8" text-anchor="middle">내부 0 ~ 99</text>
+    <text x="77" y="84" font-size="11.5" font-weight="700" fill="#dc2626" text-anchor="middle">100~9999 제외</text>
+
+    <!-- Server 2 -->
+    <rect x="0" y="122" width="154" height="106" rx="12" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.8"/>
+    <text x="14" y="146" font-size="13.5" font-weight="800" fill="#115e59">존 서버 2</text>
+    <rect x="14" y="156" width="126" height="28" rx="6" fill="#ffffff" stroke="#5eead4" stroke-width="1.2"/>
+    <text x="77" y="175" font-size="13" font-weight="800" fill="#0f766e" text-anchor="middle">내부 0 ~ 99</text>
+    <text x="77" y="206" font-size="11.5" font-weight="700" fill="#dc2626" text-anchor="middle">100~9999 제외</text>
+
+    <!-- Arrows to Unified List Window -->
+    <path d="M 154 50 H 188" stroke="#1d6fd6" stroke-width="2" marker-end="url(#arrB)"/>
+    <path d="M 154 172 H 188" stroke="#0f766e" stroke-width="2" marker-end="url(#arrT)"/>
+
+    <!-- Unified Game Channel List Window -->
+    <rect x="196" y="10" width="132" height="208" rx="14" fill="#ffffff" stroke="#1e293b" stroke-width="2"/>
+    <rect x="196" y="10" width="132" height="36" rx="14" fill="#eff6ff"/>
+    <path d="M196 34 H328 V46 H196 Z" fill="#eff6ff"/>
+    <line x1="196" y1="46" x2="328" y2="46" stroke="#cbd5e1" stroke-width="1.2"/>
+    <text x="262" y="34" font-size="12.5" font-weight="800" fill="#1e293b" text-anchor="middle">채널 목록 한 장</text>
+
+    <rect x="210" y="58" width="104" height="62" rx="9" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3"/>
+    <text x="262" y="83" font-size="15.5" font-weight="800" fill="#1d4ed8" text-anchor="middle">1 ~ 100</text>
+    <text x="262" y="104" font-size="11" font-weight="700" fill="#1e40af" text-anchor="middle">서버 1 구간</text>
+
+    <rect x="210" y="136" width="104" height="62" rx="9" fill="#ccfbf1" stroke="#0d9488" stroke-width="1.3"/>
+    <text x="262" y="161" font-size="15.5" font-weight="800" fill="#0f766e" text-anchor="middle">101 ~ 200</text>
+    <text x="262" y="182" font-size="11" font-weight="700" fill="#115e59" text-anchor="middle">서버 2 구간</text>
+
+    <!-- Formula bar -->
+    <rect x="0" y="242" width="328" height="30" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.2"/>
+    <text x="164" y="261" font-size="11.5" font-weight="800" fill="#9a3412" text-anchor="middle">(서버 − 1) × ChannelBlock(100) + 채널 + 1</text>
+  </g>
+
+  <text x="982" y="454" font-size="17" font-weight="800" text-anchor="middle">100단위로 나눠 겹치지 않음</text>
+  <text x="982" y="482" font-size="12.5" font-weight="600" fill="#475569" text-anchor="middle">월드 서버가 합쳐 한 장의 목록으로 보여주며,</text>
+  <text x="982" y="502" font-size="12.5" font-weight="500" fill="#64748b" text-anchor="middle">100 이상은 다음 서버 번호와 겹쳐 숨긴다</text>
+
+  <!-- Footer -->
+  <line x1="48" y1="546" x2="1152" y2="546" stroke="#e5e7eb" stroke-width="1.2"/>
+  <text x="48" y="578" font-size="13" font-weight="800" fill="#1e293b">핵심</text>
+  <text x="86" y="578" font-size="13" font-weight="500" fill="#475569">내부 존 번호는 <tspan font-weight="700" fill="#1d6fd6">10000단위</tspan>(맵 구분) · 동적 번호는 <tspan font-weight="700" fill="#0f766e">1부터 재사용</tspan> · 유저 채널 목록은 <tspan font-weight="700" fill="#c2410c">100단위</tspan>(서버 구분)로 겹침 없이 동작한다.</text>
+</svg>
+</body>
+</html>

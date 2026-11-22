@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1140px;height:580px;overflow:hidden;background:#ffffff;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;fill:#131720}
+  .title{font-size:24px;font-weight:800;letter-spacing:-0.4px}
+  .sub{font-size:13.5px;font-weight:500;fill:#596372}
+  .biglabel{font-size:18px;font-weight:800}
+  .when{font-size:13px;font-weight:600;fill:#3b4452}
+  .cap{font-size:12px;font-weight:500;fill:#677180}
+</style>
+</head>
+<body>
+<svg width="1140" height="580" viewBox="0 0 1140 580" xmlns="http://www.w3.org/2000/svg">
+
+  <!-- Header -->
+  <text class="title" x="48" y="46">들어오는 자리 — <tspan fill="#1d6fd6">찍어둔 점</tspan>인가, <tspan fill="#0f766e">영역 안 무작위</tspan>인가</text>
+  <text class="sub" x="48" y="72">CZone::CalcSpawnPos 가 존에 들어오는 캐릭터를 세우는 3가지 방식 (1칸 = 1개 개념 극단 단순화)</text>
+  <line x1="48" y1="90" x2="1092" y2="90" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════ CASE 1: Fixed Point ══════ -->
+  <text x="208" y="128" font-size="13" font-weight="800" fill="#1d6fd6" text-anchor="middle">CASE 1 · 자리가 정해짐</text>
+  <!-- 230x230 crisp grid (x=93, y=144) -->
+  <rect x="93" y="144" width="230" height="230" fill="#f8fafc" stroke="#1e293b" stroke-width="2"/>
+  <path d="M139 144 V374 M185 144 V374 M231 144 V374 M277 144 V374" stroke="#e2e8f0" stroke-width="1"/>
+  <path d="M93 190 H323 M93 236 H323 M93 282 H323 M93 328 H323" stroke="#e2e8f0" stroke-width="1"/>
+  <!-- Crosshair + single pinpoint -->
+  <line x1="254" y1="144" x2="254" y2="374" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <line x1="93" y1="213" x2="323" y2="213" stroke="#93c5fd" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <circle cx="254" cy="213" r="20" fill="#1d6fd6" fill-opacity="0.14"/>
+  <circle cx="254" cy="213" r="9.5" fill="#1d6fd6" stroke="#ffffff" stroke-width="2.5"/>
+  <text x="254" y="246" font-size="12" font-weight="800" fill="#1d6fd6" text-anchor="middle">정확히 이 좌표</text>
+
+  <text class="biglabel" x="208" y="414" text-anchor="middle">그 자리 그대로</text>
+  <text class="when" x="208" y="442" text-anchor="middle">재접속 저장 자리 · 포털 도착 자리</text>
+  <text class="cap" x="208" y="464" text-anchor="middle">파티 전용 방 입장 자리</text>
+
+  <!-- Vertical separator -->
+  <line x1="382" y1="118" x2="382" y2="478" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════ CASE 2: Start Zone Random ══════ -->
+  <text x="570" y="128" font-size="13" font-weight="800" fill="#0f766e" text-anchor="middle">CASE 2 · 정해진 자리 없음</text>
+  <!-- 230x230 crisp grid (x=455, y=144) -->
+  <rect x="455" y="144" width="230" height="230" fill="#f8fafc" stroke="#1e293b" stroke-width="2"/>
+  <path d="M501 144 V374 M547 144 V374 M593 144 V374 M639 144 V374" stroke="#e2e8f0" stroke-width="1"/>
+  <path d="M455 190 H685 M455 236 H685 M455 282 H685 M455 328 H685" stroke="#e2e8f0" stroke-width="1"/>
+  <!-- Start Zone highlight box -->
+  <rect x="478" y="213" width="115" height="115" fill="#ccfbf1" fill-opacity="0.72" stroke="#0f766e" stroke-width="2.2" stroke-dasharray="6 4"/>
+  <text x="535" y="236" font-size="11.5" font-weight="800" fill="#0f766e" text-anchor="middle">시작 구역</text>
+  <!-- Random dots inside box -->
+  <circle cx="502" cy="259" r="6" fill="#0f766e"/>
+  <circle cx="556" cy="256" r="6" fill="#0f766e"/>
+  <circle cx="525" cy="284" r="6" fill="#0f766e"/>
+  <circle cx="570" cy="296" r="6" fill="#0f766e"/>
+  <circle cx="506" cy="310" r="6" fill="#0f766e"/>
+  <circle cx="546" cy="314" r="6" fill="#0f766e"/>
+
+  <text class="biglabel" x="570" y="414" text-anchor="middle">시작 구역 안 무작위</text>
+  <text class="when" x="570" y="442" text-anchor="middle">마을로: 새 캐릭터 · 마을 밖 사망</text>
+  <text class="cap" x="570" y="464" text-anchor="middle">그 맵으로: 저장 자리 막힘 · 메뉴 이동</text>
+
+  <!-- Vertical separator -->
+  <line x1="758" y1="118" x2="758" y2="478" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════ CASE 3: Whole Map Random (Dungeon without start zone) ══════ -->
+  <text x="932" y="128" font-size="13" font-weight="800" fill="#c2410c" text-anchor="middle">CASE 3 · 시작 구역도 없는 던전</text>
+  <!-- 230x230 crisp grid (x=817, y=144) -->
+  <rect x="817" y="144" width="230" height="230" fill="#fff7ed" stroke="#c2410c" stroke-width="2" stroke-dasharray="6 4"/>
+  <path d="M863 144 V374 M909 144 V374 M955 144 V374 M1001 144 V374" stroke="#fed7aa" stroke-width="1"/>
+  <path d="M817 190 H1047 M817 236 H1047 M817 282 H1047 M817 328 H1047" stroke="#fed7aa" stroke-width="1"/>
+  <!-- Random dots scattered across whole map -->
+  <circle cx="848" cy="176" r="6" fill="#c2410c"/>
+  <circle cx="932" cy="172" r="6" fill="#c2410c"/>
+  <circle cx="1014" cy="192" r="6" fill="#c2410c"/>
+  <circle cx="888" cy="236" r="6" fill="#c2410c"/>
+  <circle cx="984" cy="248" r="6" fill="#c2410c"/>
+  <circle cx="844" cy="296" r="6" fill="#c2410c"/>
+  <circle cx="942" cy="304" r="6" fill="#c2410c"/>
+  <circle cx="1018" cy="322" r="6" fill="#c2410c"/>
+  <circle cx="892" cy="350" r="6" fill="#c2410c"/>
+  <circle cx="976" cy="352" r="6" fill="#c2410c"/>
+
+  <text class="biglabel" x="932" y="414" text-anchor="middle">맵 전체 아무 칸</text>
+  <text class="when" x="932" y="442" text-anchor="middle">시작 구역이 없는 던전으로 진입할 때</text>
+  <text class="cap" x="932" y="464" text-anchor="middle">마을은 시작 구역 필수 (이 갈래 없음)</text>
+
+  <!-- Footer -->
+  <line x1="48" y1="504" x2="1092" y2="504" stroke="#e5e7eb" stroke-width="1.2"/>
+  <text x="48" y="536" font-size="13" font-weight="700" fill="#1e293b">핵심</text>
+  <text x="86" y="536" font-size="13" font-weight:500" fill="#475569">“어느 맵으로 가나”는 이동 경로가 정하고, “그 맵의 어느 칸에 세우나”는 위 3갈래(CalcSpawnPos)가 정한다.</text>
+</svg>
+</body>
+</html>

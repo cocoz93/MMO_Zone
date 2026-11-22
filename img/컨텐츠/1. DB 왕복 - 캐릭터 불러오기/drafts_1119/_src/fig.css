@@ -1,0 +1,25 @@
+/* 입장 요청 페이지 「중복 접속 처리」 그림 시안 — 기존 그림 3장(zone-entry-a · identifier-meaning · ticket-lookup)의 색을 뽑아 맞춤 */
+:root{
+  --bg:#faf9f6; --card:#ffffff; --line:#dde0e5; --ink:#22262f; --sub:#69707c; --slate:#64748b;
+  --pu:#6950d8; --pu-d:#4d3bbc; --pu-l:#f1eefc;
+  --gr:#087f6a; --gr-d:#06614f; --gr-l:#f3f9f6;
+  --rd:#c0392b; --rd-l:#fcf2f1;
+  --mono:"Cascadia Mono", Consolas, monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1600px;height:900px;background:var(--bg);color:var(--ink);overflow:hidden;
+  font-family:"Noto Sans KR", sans-serif;}
+.page{position:relative;width:1600px;height:900px}
+.head{position:absolute;left:80px;top:52px;right:80px}
+.eyebrow{display:flex;align-items:center;gap:14px;color:var(--pu);font-size:22px;font-weight:700}
+.eyebrow::before{content:"";display:block;width:6px;height:28px;background:var(--pu);border-radius:2px}
+.head h1{margin-top:18px;font-size:50px;font-weight:800;letter-spacing:-1px;line-height:1.15}
+.head .lede{margin-top:12px;font-size:22px;color:var(--sub)}
+.code{font-family:var(--mono)}
+.box{position:absolute;background:var(--card);border:2px solid var(--line);border-radius:20px}
+.num{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;
+  color:#fff;font-size:22px;font-weight:800;flex:none}
+.num.pu{background:var(--pu)} .num.gr{background:var(--gr)} .num.ink{background:var(--ink)} .num.rd{background:var(--rd)}
+.foot{position:absolute;left:80px;right:80px;bottom:34px;border-top:2px solid #ebebe9;padding-top:16px;
+  display:flex;justify-content:space-between;font-size:19px;color:var(--sub)}
+svg.wires{position:absolute;left:0;top:0;width:1600px;height:900px;pointer-events:none}

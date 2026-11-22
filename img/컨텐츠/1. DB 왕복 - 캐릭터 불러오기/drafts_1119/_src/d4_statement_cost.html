@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="draw.css">
+<style>
+/* 그림 (9절 「재측정」) — 저장 5,600건 방식별 시간(더미 5,599 부하 중). 막대 축척 1초 = 600px, 0초 = x 350.
+   7.0초 막대만 끊어 그림. 빨강 점선 = 쓰기 없는 대조군 0.75초(문장을 보내고 해석하는 비용).
+   값 출처: 노션 9절 표(부하 중 7.0 / 0.92 / 0.13 / 0.75, 놀 때 6.0 / 0.65 / 0.10 / 0.55) */
+html,body{width:1160px;height:560px}
+svg.ch{display:block;margin-top:26px}
+svg text{font-family:Pretendard}
+.ft{margin-top:6px}
+</style></head>
+<body><div class="card">
+  <div class="title">커밋을 묶어도 <span class="r">0.75초</span>는 남는다 — 줄일 것은 문장 수</div>
+  <div class="sub">저장 5,600건을 DB에 직접 넣어 잰 시간 · 더미 5,599명 부하 중</div>
+
+  <svg class="ch" width="1020" height="340" viewBox="0 0 1020 340">
+    <!-- 대조군 선 -->
+    <text x="800" y="16" font-size="17" font-weight="800" fill="#d7263d" text-anchor="middle">쓰기 없는 대조군 0.75초</text>
+    <text x="800" y="36" font-size="14" font-weight="600" fill="#d7263d" text-anchor="middle">값이 같아 아무것도 안 바뀌는 문장 5,600개</text>
+    <path d="M800 46 V290" stroke="#d7263d" stroke-width="2" stroke-dasharray="7 5"/>
+
+    <!-- 1. 건마다 따로 확정 — 끊어 그림 -->
+    <text x="330" y="84" font-size="20" font-weight="800" fill="#22262f" text-anchor="end">건마다 따로 확정</text>
+    <text x="330" y="106" font-size="15" font-weight="600" fill="#69707c" text-anchor="end">지금 방식 · 확정 5,600번</text>
+    <rect x="350" y="66" width="580" height="36" fill="#22262f"/>
+    <path d="M868 60 L880 60 L872 108 L860 108 Z" fill="#fff"/>
+    <text x="942" y="92" font-size="23" font-weight="800" fill="#22262f">7.0<tspan font-size="16" font-weight="700" dx="3">초</tspan></text>
+
+    <!-- 2. 500건씩 트랜잭션 -->
+    <text x="330" y="164" font-size="20" font-weight="800" fill="#22262f" text-anchor="end">500건씩 묶어 확정</text>
+    <text x="330" y="186" font-size="15" font-weight="600" fill="#69707c" text-anchor="end">확정 횟수만 줄임 · 문장은 5,600개</text>
+    <rect x="350" y="146" width="552" height="36" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+    <text x="914" y="172" font-size="23" font-weight="800" fill="#22262f">0.92<tspan font-size="16" font-weight="700" dx="3">초</tspan></text>
+
+    <!-- 3. 500행을 문장 하나에 -->
+    <text x="330" y="244" font-size="20" font-weight="800" fill="#22262f" text-anchor="end">500행을 문장 하나에</text>
+    <text x="330" y="266" font-size="15" font-weight="600" fill="#69707c" text-anchor="end">문장 수를 줄임 · 한 문장에 500행</text>
+    <rect x="350" y="226" width="78" height="36" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+    <text x="440" y="252" font-size="23" font-weight="800" fill="#22262f">0.13<tspan font-size="16" font-weight="700" dx="3">초</tspan></text>
+
+    <!-- 축 -->
+    <path d="M350 46 V300 M350 300 H950" stroke="#22262f" stroke-width="1.2" fill="none"/>
+    <g stroke="#22262f" stroke-width="1.2"><path d="M350 300 V308"/><path d="M500 300 V306"/><path d="M650 300 V308"/><path d="M800 300 V306"/><path d="M950 300 V308"/></g>
+    <g font-size="14" font-weight="700" fill="#69707c" text-anchor="middle">
+      <text x="350" y="326">0</text><text x="650" y="326">0.5</text><text x="950" y="326">1.0초</text>
+    </g>
+  </svg>
+  <div class="note ft">서버가 놀 때도 차례는 같다 — 6.0 · 0.65 · 0.10초, 대조군 0.55초</div>
+</div></body></html>

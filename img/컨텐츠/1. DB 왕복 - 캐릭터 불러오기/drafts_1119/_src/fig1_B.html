@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="flat.css">
+<style>
+/* 시안 B 「그림말」 — A(fig1_v3)와 배치·내용 같음. 작업 칸에 저장(받침+아래 화살)·조회(돋보기) 그림말,
+   DB는 판이 겹친 원통, 결과는 「12번 캐릭터 + 말풍선」으로 */
+html,body{width:1160px;height:756px}
+.halves{margin-top:30px;display:grid;grid-template-columns:1fr 1fr;position:relative}
+.halves::after{content:"";position:absolute;left:50%;top:6px;bottom:6px;width:1.5px;background:#eef0f3}
+.half{display:flex;flex-direction:column;align-items:center}
+
+.pill{display:flex;align-items:center;gap:10px;height:46px;padding:0 22px 0 8px;border-radius:999px;
+  font-size:21px;font-weight:800;letter-spacing:-.4px;background:#eef1f5;color:#46506a}
+.pill .tg{font-size:15px;font-weight:800;padding:3px 11px;border-radius:999px;background:#fff;color:#8a93a5}
+.pill.now{background:var(--blue);color:#fff}
+.pill.now .tg{background:rgba(255,255,255,.2);color:#fff}
+
+.tubes{margin-top:20px;display:flex;gap:20px}
+.tube{width:202px}
+.th{height:50px;text-align:center;font-size:20px;font-weight:800;color:var(--ink);line-height:1.15;letter-spacing:-.3px}
+.th small{display:block;margin-top:3px;font-size:15px;font-weight:700;color:#97a0b0}
+.th.one{line-height:50px}
+.tb{height:206px;border-radius:20px;background:#f3f5f9;
+  display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding:12px}
+.tk{height:42px;border-radius:12px;display:flex;align-items:center;gap:7px;padding:0 10px;
+  font-size:20px;font-weight:800;letter-spacing:-.3px;background:#e4e8ee;color:#9aa3b2}
+.tk i{font-style:normal;width:28px;height:28px;border-radius:50%;background:#fff;color:#a3abb9;font-size:15px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;flex:none}
+.tk svg{flex:none}
+.tk .lv{margin-left:auto;font-size:14px;font-weight:800;padding:3px 8px;border-radius:8px;background:rgba(255,255,255,.22);color:#fff}
+.tk.s12{background:var(--blue);color:#fff;box-shadow:0 4px 12px rgba(58,120,184,.28)}
+.tk.s12 i{color:var(--blue)}
+.tk.l12{background:var(--red);color:#fff;box-shadow:0 4px 12px rgba(215,38,61,.28)}
+.tk.l12 i{color:var(--red)}
+
+.db{display:block;margin-top:4px}
+.res{margin-top:6px;display:flex;align-items:center;gap:16px}
+.bub{position:relative;display:flex;align-items:center;gap:12px;padding:8px 20px;border-radius:16px;background:#fdeef0}
+.bub::before{content:"";position:absolute;left:-11px;top:50%;margin-top:-9px;border:9px solid transparent;border-right:12px solid #fdeef0;border-left:none}
+.bub .v{font-size:36px;font-weight:900;color:var(--red);letter-spacing:-.8px;line-height:1.1}
+.bub .p{font-size:16px;font-weight:800;color:#fff;background:var(--red);padding:4px 13px;border-radius:999px}
+.ok .bub{background:var(--blue-l)}
+.ok .bub::before{border-right-color:var(--blue-l)}
+.ok .bub .v{color:var(--blue-ink)}
+.ok .bub .p{background:var(--blue)}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <!-- 저장 = 받침에 내려놓기 / 조회 = 돋보기 -->
+    <g id="ic-save"><path d="M10 2.5 V11.5 M6 8 L10 12 L14 8 M3.5 13 V16.5 H16.5 V13" stroke="currentColor" stroke-width="2.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <g id="ic-load"><circle cx="8.5" cy="8.5" r="5.2" stroke="currentColor" stroke-width="2.3" fill="none"/><path d="M12.4 12.4 L16.8 16.8" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></g>
+    <!-- 12번 캐릭터 -->
+    <g id="pc"><circle cx="24" cy="13" r="10" fill="#5b6b86"/><path d="M4 52 Q4 28 24 28 Q44 28 44 52 Z" fill="#5b6b86"/>
+      <text x="24" y="46" font-size="14" font-weight="800" fill="#fff" text-anchor="middle" font-family="Pretendard">12</text></g>
+    <!-- 판이 겹친 DB -->
+    <g id="dbic">
+      <path d="M54 58 V108 A150 16 0 0 0 354 108 V58 Z" fill="#5b6b86"/>
+      <path d="M55.5 76 A148.5 16 0 0 0 352.5 76" stroke="#8391a8" stroke-width="3" fill="none"/>
+      <ellipse cx="204" cy="58" rx="150" ry="16" fill="#8391a8"/>
+      <text x="204" y="114" font-size="20" font-weight="800" fill="#fff" text-anchor="middle" font-family="Pretendard" letter-spacing="1">DB</text>
+    </g>
+  </defs>
+</svg>
+<div class="card">
+  <div class="title">같은 캐릭터는 <span class="b">같은 줄</span> — 조회가 <span class="r">저장을 못 앞지른다</span></div>
+  <div class="uline"></div>
+  <div class="sub">줄마다 맨 아래 작업부터 DB에 들어간다 · 번호·값은 예시</div>
+
+  <div class="halves">
+    <div class="half">
+      <div class="pill">
+        <svg width="30" height="30" viewBox="0 0 30 30"><circle cx="15" cy="15" r="15" fill="#d7263d"/><path d="M10 10 L20 20 M20 10 L10 20" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/></svg>
+        저장 줄 · 조회 줄을 따로 두면 <span class="tg">가정</span>
+      </div>
+      <div class="tubes">
+        <div class="tube">
+          <div class="th one">저장 줄</div>
+          <div class="tb">
+            <div class="tk s12"><i>12</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-save"/></svg>저장<span class="lv">Lv 6</span></div>
+            <div class="tk"><i>9</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-save"/></svg>저장</div>
+            <div class="tk"><i>7</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-save"/></svg>저장</div>
+            <div class="tk"><i>4</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-save"/></svg>저장</div>
+          </div>
+        </div>
+        <div class="tube">
+          <div class="th one">조회 줄</div>
+          <div class="tb">
+            <div class="tk l12"><i>12</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-load"/></svg>조회</div>
+          </div>
+        </div>
+      </div>
+      <svg class="db" width="424" height="128" viewBox="0 0 424 128">
+        <path d="M101 2 V24" stroke="#c2c9d6" stroke-width="5" stroke-linecap="round"/>
+        <path d="M91 22 L101 38 L111 22 Z" fill="#c2c9d6"/>
+        <path d="M323 2 V24" stroke="#d7263d" stroke-width="5" stroke-linecap="round"/>
+        <path d="M313 22 L323 38 L333 22 Z" fill="#d7263d"/>
+        <use href="#dbic" x="8"/>
+      </svg>
+      <div class="res">
+        <svg width="48" height="52" viewBox="0 0 48 52"><use href="#pc"/></svg>
+        <div class="bub"><span class="v">Lv 5</span><span class="p">옛 값</span></div>
+      </div>
+    </div>
+
+    <div class="half ok">
+      <div class="pill now">
+        <svg width="30" height="30" viewBox="0 0 30 30"><circle cx="15" cy="15" r="15" fill="#fff"/><path d="M9 15.5 L13.3 19.8 L21.5 11" stroke="#3a78b8" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+        번호로 줄을 고르면 <span class="tg">지금</span>
+      </div>
+      <div class="tubes">
+        <div class="tube">
+          <div class="th">워커 0<small>번호 % 2 = 0</small></div>
+          <div class="tb">
+            <div class="tk l12"><i>12</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-load"/></svg>조회</div>
+            <div class="tk s12"><i>12</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-save"/></svg>저장<span class="lv">Lv 6</span></div>
+            <div class="tk"><i>4</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-save"/></svg>저장</div>
+          </div>
+        </div>
+        <div class="tube">
+          <div class="th">워커 1<small>번호 % 2 = 1</small></div>
+          <div class="tb">
+            <div class="tk"><i>9</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-save"/></svg>저장</div>
+            <div class="tk"><i>7</i><svg width="20" height="20" viewBox="0 0 20 20"><use href="#ic-save"/></svg>저장</div>
+          </div>
+        </div>
+      </div>
+      <svg class="db" width="424" height="128" viewBox="0 0 424 128">
+        <path d="M101 2 V24" stroke="#c2c9d6" stroke-width="5" stroke-linecap="round"/>
+        <path d="M91 22 L101 38 L111 22 Z" fill="#c2c9d6"/>
+        <path d="M323 2 V24" stroke="#c2c9d6" stroke-width="5" stroke-linecap="round"/>
+        <path d="M313 22 L323 38 L333 22 Z" fill="#c2c9d6"/>
+        <use href="#dbic" x="8"/>
+      </svg>
+      <div class="res">
+        <svg width="48" height="52" viewBox="0 0 48 52"><use href="#pc"/></svg>
+        <div class="bub"><span class="v">Lv 6</span><span class="p">새 값</span></div>
+      </div>
+    </div>
+  </div>
+</div></body></html>

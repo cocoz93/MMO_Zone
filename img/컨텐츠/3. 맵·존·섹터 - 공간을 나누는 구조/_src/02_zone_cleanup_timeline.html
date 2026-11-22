@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#eef1f5; --card:#ffffff; --ink:#1a1e2a; --sub:#3a4254; --muted:#6f788a; --faint:#9aa3b2;
+    --line:#e6e9ef; --red:#d7263d; --deep:#b3122a; --red-bg:#fdeef0; --red-line:#f4c4cc;
+    --blue:#3a78b8; --blue-ink:#2b6aa8; --blue-bg:#e7f0fa; --blue-line:#c5daf0;
+    --amber-ink:#b45309; --amber-bg:#fef3c7; --amber-line:#f59e0b;
+    --mono:"SF Mono",ui-monospace,"Cascadia Mono","Consolas",monospace;
+    --sh:0 1px 3px rgba(30,40,70,.05),0 14px 44px rgba(30,40,70,.075);
+  }
+  html,body{width:1200px;height:675px;overflow:hidden;background:var(--bg);
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;color:var(--ink);
+    word-break:keep-all;font-feature-settings:"tnum" 1,"kern" 1;-webkit-font-smoothing:antialiased}
+  .card{position:absolute;inset:22px;border-radius:28px;border:1px solid var(--line);
+    background:var(--card);box-shadow:var(--sh);padding:34px 48px 26px;display:flex;flex-direction:column}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:800;letter-spacing:2px;color:var(--muted)}
+  .eyebrow .d{width:7px;height:7px;border-radius:50%;background:var(--red)}
+  .title{margin-top:8px;font-size:32px;font-weight:800;letter-spacing:-.8px;line-height:1.12}
+  .title .b{color:var(--blue-ink)} .title .r{color:var(--red)}
+  .uline{width:68px;height:5px;border-radius:3px;margin:10px 0 8px;background:var(--red)}
+  .sub{font-size:16.5px;font-weight:500;color:var(--muted);line-height:1.4}
+  .mono{font-family:var(--mono)}
+
+  .lanes{margin-top:20px;display:flex;flex-direction:column;gap:14px;flex:1;justify-content:center}
+  .lane{border-radius:20px;border:1.5px solid #e4e8f0;background:#f8fafc;padding:16px 22px;
+    display:grid;grid-template-columns:205px 1fr 220px;align-items:center;gap:18px;
+    box-shadow:0 4px 12px rgba(30,40,70,.035)}
+  .lane.b{border-left:6px solid var(--blue-ink)}
+  .lane.a{border-left:6px solid var(--amber-line)}
+  .lane.r{border-left:6px solid var(--red)}
+
+  .l-kind{display:flex;flex-direction:column;gap:5px}
+  .l-tag{display:inline-flex;align-self:flex-start;font-size:12.5px;font-weight:800;padding:3px 10px;border-radius:999px}
+  .lane.b .l-tag{background:var(--blue-bg);color:var(--blue-ink)}
+  .lane.a .l-tag{background:var(--amber-bg);color:var(--amber-ink)}
+  .lane.r .l-tag{background:var(--red-bg);color:var(--deep)}
+  .l-name{font-size:21px;font-weight:800;letter-spacing:-.4px}
+  .l-desc{font-size:13px;font-weight:600;color:var(--muted)}
+
+  .l-mid{display:flex;align-items:center;gap:10px}
+  .step-pill{background:#fff;border:1.5px solid #dfe5ef;border-radius:14px;padding:11px 15px;
+    display:flex;flex-direction:column;gap:3px;flex:1}
+  .step-pill .sh{font-size:15px;font-weight:800;color:var(--ink)}
+  .step-pill .sc{font-size:12.5px;font-weight:600;color:var(--muted)}
+  .step-pill.hold{background:var(--blue-bg);border-color:var(--blue-line);align-items:center;text-align:center}
+  .step-pill.hold .sh{color:var(--blue-ink);font-size:17px}
+  .step-pill.wait{background:var(--amber-bg);border-color:#f6c453}
+  .step-pill.wait .sh{color:var(--amber-ink)}
+
+  .express{flex:1.4;display:flex;align-items:center;gap:8px;padding:0 6px}
+  .express-line{flex:1;height:4px;border-radius:2px;background:var(--red);position:relative}
+  .express-badge{font-size:13.5px;font-weight:800;color:var(--deep);background:var(--red-bg);
+    border:1px solid var(--red-line);border-radius:999px;padding:5px 14px;white-space:nowrap}
+
+  .l-end{border-radius:16px;padding:12px 16px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:3px}
+  .lane.b .l-end{background:var(--blue-bg);border:1.5px solid var(--blue-line)}
+  .lane.a .l-end{background:var(--red-bg);border:1.5px solid var(--red-line)}
+  .lane.r .l-end{background:var(--red);border:1.5px solid var(--red);color:#fff}
+  .end-big{font-size:24px;font-weight:800;letter-spacing:-.6px}
+  .lane.b .end-big{color:var(--blue-ink)}
+  .lane.a .end-big{color:var(--deep)}
+  .lane.r .end-big{color:#fff}
+  .end-sub{font-size:12.5px;font-weight:700}
+  .lane.b .end-sub{color:var(--blue-ink)}
+  .lane.a .end-sub{color:var(--deep)}
+  .lane.r .end-sub{color:rgba(255,255,255,.9)}
+
+  .foot{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);
+    display:flex;align-items:center;justify-content:space-between;font-size:13.5px;color:var(--muted);font-weight:500}
+  .foot b{color:var(--sub);font-weight:700}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="eyebrow"><span class="d"></span>Zone Lifecycle · Cleanup</div>
+    <div class="title"><span class="b">채널 0은 남기고</span>, 동적 채널은 <span class="r">10분 뒤</span>, 방은 비면 <span class="r">바로</span> 지운다</div>
+    <div class="uline"></div>
+    <div class="sub">플레이어가 0명이 됐을 때 존의 성격에 따라 유지·유예·즉시 삭제가 갈리며, 정리는 30초마다 실행된다</div>
+
+    <div class="lanes">
+      <!-- 1. 기본 채널 0 -->
+      <div class="lane b">
+        <div class="l-kind">
+          <span class="l-tag">기본 · 고정</span>
+          <div class="l-name">채널 0</div>
+          <div class="l-desc"><span class="mono">CFieldMap</span> 기본 채널</div>
+        </div>
+        <div class="l-mid">
+          <div class="step-pill hold">
+            <div class="sh">플레이어 0명이어도 정리 대상에서 제외</div>
+            <div class="sc">누구든 바로 들어올 수 있게 기본 채널 하나는 항상 열어둠</div>
+          </div>
+        </div>
+        <div class="l-end">
+          <div class="end-big">영구 유지</div>
+          <div class="end-sub">삭제 안 함</div>
+        </div>
+      </div>
+
+      <!-- 2. 동적 채널 1~ -->
+      <div class="lane a">
+        <div class="l-kind">
+          <span class="l-tag">동적 채널</span>
+          <div class="l-name">채널 1 ~ 9999</div>
+          <div class="l-desc">정원 초과 시 추가 생성</div>
+        </div>
+        <div class="l-mid">
+          <div class="step-pill">
+            <div class="sh">0명 → 쉬는 존 (<span class="mono">IsIdle</span>)</div>
+            <div class="sc">이동·AI 판단 생략 (리젠·수명은 유지)</div>
+          </div>
+          <svg width="24" height="16" viewBox="0 0 24 16"><defs><marker id="aa" markerWidth="6" markerHeight="6" refX="4.5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#6f788a"/></marker></defs><line x1="1" y1="8" x2="18" y2="8" stroke="#6f788a" stroke-width="2" marker-end="url(#aa)"/></svg>
+          <div class="step-pill wait">
+            <div class="sh">10분 유예 (기본 600초)</div>
+            <div class="sc">포털·부활 재진입 대비 대기</div>
+          </div>
+        </div>
+        <div class="l-end">
+          <div class="end-big">유예 후 삭제</div>
+          <div class="end-sub mono">CloseIdleChannels</div>
+        </div>
+      </div>
+
+      <!-- 3. 인던 방 -->
+      <div class="lane r">
+        <div class="l-kind">
+          <span class="l-tag">인던 · 방</span>
+          <div class="l-name">파티 전용 방</div>
+          <div class="l-desc"><span class="mono">CRoomMap</span> · 파티별 생성</div>
+        </div>
+        <div class="l-mid">
+          <div class="step-pill">
+            <div class="sh">0명 → 재사용 불가</div>
+            <div class="sc">몬스터 1회만 스폰 (<span class="mono">regenSec=0</span>)</div>
+          </div>
+          <div class="express">
+            <span class="express-line"></span>
+            <span class="express-badge">유예 없음 · 즉시</span>
+            <span class="express-line"></span>
+            <svg width="10" height="14" viewBox="0 0 10 14"><path d="M0,1 L9,7 L0,13 Z" fill="#d7263d"/></svg>
+          </div>
+        </div>
+        <div class="l-end">
+          <div class="end-big">즉시 삭제</div>
+          <div class="end-sub mono">CloseEmptyRooms</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span><b>삭제 직전 정리 순서:</b> <span class="mono">_zoneCache</span> 제외 → <span class="mono">CGameServer::OnErasingZone</span> (땅 아이템·<span class="mono">ForgetZone</span>·지표) → 존·몬스터·NPC 해제</span>
+      <span>정리 주기: <b>30초 (750틱)</b></span>
+    </div>
+  </div>
+</body>
+</html>

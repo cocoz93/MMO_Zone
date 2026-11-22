@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1160px;height:640px;overflow:hidden;background:#f7f9fc;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;fill:#131b26}
+  .title{font-size:24px;font-weight:800;letter-spacing:-0.4px}
+  .sub{font-size:13.5px;font-weight:500;fill:#566273}
+  .mtitle{font-size:18px;font-weight:800}
+  .mtag{font-size:12px;font-weight:700}
+  .lbl{font-size:12.5px;font-weight:700}
+  .cap{font-size:11.5px;font-weight:500;fill:#556171}
+</style>
+</head>
+<body>
+<svg width="1160" height="640" viewBox="0 0 1160 640" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrBlue" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#1d6fd6"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#d9303e"/>
+    </marker>
+    <marker id="arrIndigo" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#4f46e5"/>
+    </marker>
+  </defs>
+
+  <!-- Title -->
+  <text class="title" x="48" y="46">마을 · 포털 — 맵 사이를 오가는 길</text>
+  <text class="sub" x="48" y="72">일반 플레이어는 포털로만 맵을 옮기고, 던전에서 죽으면 기본 마을(MapTable 첫 줄)의 시작 구역으로 돌아온다</text>
+
+  <!-- ══════ MAP 1: 마을 (town) ══════ -->
+  <rect x="48" y="184" width="286" height="316" rx="16" fill="#edf8f1" stroke="#399966" stroke-width="2.2"/>
+  <rect x="48" y="184" width="286" height="46" rx="16" fill="#d9f0e2"/>
+  <path d="M48 214 H334 V230 H48 Z" fill="#d9f0e2"/>
+  <text class="mtitle" x="68" y="214" fill="#145333">마을</text>
+  <rect x="242" y="196" width="76" height="22" rx="6" fill="#ffffff" stroke="#7ec7a0" stroke-width="1"/>
+  <text class="mtag" x="280" y="211" fill="#1c6e44" text-anchor="middle">town</text>
+
+  <!-- Start Zone inside Town -->
+  <rect x="76" y="250" width="166" height="132" rx="10" fill="#ffffff" fill-opacity="0.72" stroke="#2d8a5a" stroke-width="1.8" stroke-dasharray="6 4"/>
+  <text x="159" y="274" font-size="13" font-weight="800" fill="#18603b" text-anchor="middle">시작 구역 (필수)</text>
+  <circle cx="122" cy="316" r="7" fill="#2d8a5a"/>
+  <circle cx="164" cy="336" r="7" fill="#2d8a5a"/>
+  <circle cx="196" cy="306" r="7" fill="#d9303e"/>
+  <text class="cap" x="159" y="366" text-anchor="middle">새 캐릭터 · 부활 도착</text>
+
+  <!-- Portal node on right edge of Town -->
+  <circle cx="304" cy="346" r="19" fill="#e6f0ff" stroke="#1d6fd6" stroke-width="2.4"/>
+  <circle cx="304" cy="346" r="8" fill="#1d6fd6"/>
+  <text x="304" y="382" font-size="12" font-weight="800" fill="#1557ad" text-anchor="middle">포털</text>
+
+  <text class="cap" x="68" y="458">• 몬스터 구역 0개 (안전 구역)</text>
+  <text class="cap" x="68" y="478">• MapTable.csv 첫 줄 = 기본 마을</text>
+
+  <!-- ══════ MAP 2: 사냥터 (dungeon) ══════ -->
+  <rect x="426" y="184" width="308" height="316" rx="16" fill="#fdf6ea" stroke="#cc8528" stroke-width="2.2"/>
+  <rect x="426" y="184" width="308" height="46" rx="16" fill="#fae9cc"/>
+  <path d="M426 214 H734 V230 H426 Z" fill="#fae9cc"/>
+  <text class="mtitle" x="446" y="214" fill="#6b4009">사냥터</text>
+  <rect x="634" y="196" width="84" height="22" rx="6" fill="#ffffff" stroke="#e4b777" stroke-width="1"/>
+  <text class="mtag" x="676" y="211" fill="#8f550d" text-anchor="middle">dungeon</text>
+
+  <!-- Left Portal -->
+  <circle cx="456" cy="346" r="19" fill="#e6f0ff" stroke="#1d6fd6" stroke-width="2.4"/>
+  <circle cx="456" cy="346" r="8" fill="#1d6fd6"/>
+  <text x="456" y="382" font-size="12" font-weight="800" fill="#1557ad" text-anchor="middle">포털</text>
+
+  <!-- Monster zone -->
+  <rect x="502" y="252" width="156" height="148" rx="12" fill="#fff7ed" stroke="#d97706" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <text x="580" y="275" font-size="12.5" font-weight="800" fill="#9a4e05" text-anchor="middle">몬스터 구역 (≥ 1)</text>
+
+  <!-- Monster triangles -->
+  <polygon points="536,304 528,319 544,319" fill="#d9303e"/>
+  <polygon points="618,308 610,323 626,323" fill="#d9303e"/>
+  <polygon points="562,348 554,363 570,363" fill="#d9303e"/>
+  <polygon points="622,358 614,373 630,373" fill="#d9303e"/>
+
+  <!-- Death origin dot inside Dungeon -->
+  <circle cx="580" cy="240" r="5.5" fill="#d9303e"/>
+
+  <!-- Right Portal -->
+  <circle cx="704" cy="346" r="19" fill="#eef0ff" stroke="#4f46e5" stroke-width="2.4"/>
+  <circle cx="704" cy="346" r="8" fill="#4f46e5"/>
+  <text x="704" y="382" font-size="12" font-weight="800" fill="#4338ca" text-anchor="middle">포털</text>
+
+  <text class="cap" x="446" y="458">• 포털 표(PortalTable)의 도착 자리에 서며</text>
+  <text class="cap" x="446" y="478">• 시작 구역 없으면 맵 전체 아무 칸 스폰</text>
+
+  <!-- ══════ MAP 3: 보스방 (instance) ══════ -->
+  <rect x="826" y="184" width="286" height="316" rx="16" fill="#f1f3fb" stroke="#4f46e5" stroke-width="2.2"/>
+  <rect x="826" y="184" width="286" height="46" rx="16" fill="#e1e6f9"/>
+  <path d="M826 214 H1112 V230 H826 Z" fill="#e1e6f9"/>
+  <text class="mtitle" x="846" y="214" fill="#2e2980">보스방</text>
+  <rect x="1010" y="196" width="84" height="22" rx="6" fill="#ffffff" stroke="#a5b4fc" stroke-width="1"/>
+  <text class="mtag" x="1052" y="211" fill="#4338ca" text-anchor="middle">instance</text>
+
+  <!-- Entry Portal -->
+  <circle cx="856" cy="346" r="19" fill="#eef0ff" stroke="#4f46e5" stroke-width="2.4"/>
+  <circle cx="856" cy="346" r="8" fill="#4f46e5"/>
+  <text x="856" y="382" font-size="12" font-weight="800" fill="#4338ca" text-anchor="middle">입구</text>
+
+  <!-- Boss Arena circle -->
+  <circle cx="992" cy="336" r="64" fill="#ffffff" fill-opacity="0.75" stroke="#4f46e5" stroke-width="1.6"/>
+  <polygon points="992,310 976,342 1008,342" fill="#c92a2a"/>
+  <text x="992" y="366" font-size="12.5" font-weight="800" fill="#312e81" text-anchor="middle">1파티 전용 방</text>
+
+  <text class="cap" x="846" y="458">• 채널 0 없이 파티마다 방 생성</text>
+  <text class="cap" x="846" y="478">• 입장 시 파티 검사 별도 통과</text>
+
+  <!-- ══════ PORTAL BRIDGES BETWEEN MAPS ══════ -->
+  <!-- Town <-> Dungeon -->
+  <line x1="327" y1="346" x2="433" y2="346" stroke="#1d6fd6" stroke-width="2.8" marker-start="url(#arrBlue)" marker-end="url(#arrBlue)"/>
+  <rect x="343" y="308" width="74" height="24" rx="6" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.2"/>
+  <text x="380" y="324" font-size="11.5" font-weight="800" fill="#1557ad" text-anchor="middle">포털 왕복</text>
+
+  <!-- Dungeon -> Boss -->
+  <line x1="727" y1="346" x2="833" y2="346" stroke="#4f46e5" stroke-width="2.8" marker-end="url(#arrIndigo)"/>
+  <rect x="740" y="308" width="80" height="24" rx="6" fill="#ffffff" stroke="#c7d2fe" stroke-width="1.2"/>
+  <text x="780" y="324" font-size="11.5" font-weight="800" fill="#4338ca" text-anchor="middle">+ 파티 검사</text>
+
+  <!-- TOP RETURN ARC (drawn above maps so arrowhead into Start Zone is crisp & unobscured) -->
+  <path d="M 580 234 L 580 184 C 580 106, 178 106, 178 242" fill="none" stroke="#d9303e" stroke-width="2.6" stroke-dasharray="7 5" marker-end="url(#arrRed)"/>
+  <rect x="282" y="102" width="194" height="28" rx="14" fill="#fff1f2" stroke="#f4b6bc" stroke-width="1.3"/>
+  <text x="379" y="121" font-size="12.5" font-weight="800" fill="#c92a2a" text-anchor="middle">던전 사망 → 기본 마을 부활</text>
+
+  <!-- ══════ FOOTER STRIP (Single Gate + Checks) ══════ -->
+  <rect x="48" y="524" width="1064" height="82" rx="12" fill="#ffffff" stroke="#d8e0ea" stroke-width="1.3"/>
+  <text x="72" y="554" font-size="13.5" font-weight="800" fill="#131b26">이동 공통 관문</text>
+  <text x="176" y="554" font-size="13" font-weight:600" fill="#334155">포털 · 부활 · 존 이동 · 방 입장 모두 <tspan font-weight="800" fill="#1d6fd6">CPlayerPlacement::TransferPlayer</tspan> 하나만 통과 (mmo_zone_change_total +1)</text>
+  <line x1="72" y1="569" x2="1088" y2="569" stroke="#eef2f6" stroke-width="1"/>
+  <text x="72" y="591" font-size="12.5" font-weight="750" fill="#475569">포털 검사 순서</text>
+  <text x="176" y="591" font-size="12.5" font-weight:500" fill="#525f70">① 살아 있는가  →  ② 지금 맵의 포털인가  →  ③ 포털에 충분히 가까운가  (실패 시 이동 실패 패킷 응답)</text>
+</svg>
+</body>
+</html>

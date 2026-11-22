@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>여섯 곳에서 바뀐 값을 한 곳에서 비교한다</title>
+<link rel="stylesheet" href="draw.css">
+<style>
+html,body{width:1160px;height:680px}
+svg.fl{display:block;margin-top:26px}
+svg text{font-family:Pretendard;fill:var(--ink)}
+.label{font-size:15px;font-weight:700;fill:var(--muted)}
+.head{font-size:20px;font-weight:800}
+.detail{font-size:17px;font-weight:700}
+.value{font-size:30px;font-weight:900}
+.white{fill:#fff}
+.bad{fill:var(--red)}
+.box{fill:#fff;stroke:var(--ink);stroke-width:1.2}
+.flow{fill:none;stroke:var(--ink);stroke-width:2.4}
+.missing,.broken{stroke:var(--red)}
+.box.missing{stroke-dasharray:5 4}
+.divider{fill:none;stroke:var(--soft);stroke-width:1.2;stroke-dasharray:6 6}
+</style></head>
+<body><main class="card">
+  <div class="title">여섯 곳에서 바뀐 값을 한 곳에서 비교한다</div>
+  <div class="sub">서 있는 동안 여섯 곳 중 한 곳에서 레벨·경험치·체력·마력 값이 바뀐다. 이동 중엔 위치가 바뀌어 더티 플래그를 빠뜨려도 주기마다 저장된다.</div>
+  <svg xmlns="http://www.w3.org/2000/svg" class="fl" width="1020" height="500" viewBox="0 0 1020 500">
+<path d="M510 0 V500" class="divider"/>
+<g transform="translate(0 0)">
+  <rect x="0.6" y="0.6" width="488.8" height="40.8" class="box"/>
+  <rect x="0" y="0" width="42" height="42" fill="#d7263d"/>
+  <text x="21" y="29" class="head white" text-anchor="middle">×</text>
+  <text x="56" y="28" class="head">(가정) 값이 바뀐 곳에서 더티 플래그 설정</text>
+  <text x="0" y="77" class="label">값이 바뀌는 곳</text>
+  <text x="244" y="77" class="label">더티 플래그</text>
+  <text x="0" y="117" class="detail">피해</text>
+  <path d="M100 111 H244" class="flow"/>
+  <rect x="244" y="94" width="245" height="34" class="box"/>
+  <text x="366.5" y="117" class="detail" text-anchor="middle">켬</text>
+  <text x="0" y="163" class="detail">부활</text>
+  <path d="M100 157 H244" class="flow"/>
+  <rect x="244" y="140" width="245" height="34" class="box"/>
+  <text x="366.5" y="163" class="detail" text-anchor="middle">켬</text>
+  <text x="0" y="209" class="detail bad">물약 (예시)</text>
+  <path d="M100 203 H164 m0 -5 v10 M191 198 v10 m0 -5 H244" class="flow missing"/>
+  <rect x="244" y="186" width="245" height="34" class="box missing"/>
+  <text x="366.5" y="209" class="detail bad" text-anchor="middle">켜는 걸 빠뜨림</text>
+  <text x="0" y="255" class="detail">스킬 비용</text>
+  <path d="M100 249 H244" class="flow"/>
+  <rect x="244" y="232" width="245" height="34" class="box"/>
+  <text x="366.5" y="255" class="detail" text-anchor="middle">켬</text>
+  <text x="0" y="301" class="detail">레벨업</text>
+  <path d="M100 295 H244" class="flow"/>
+  <rect x="244" y="278" width="245" height="34" class="box"/>
+  <text x="366.5" y="301" class="detail" text-anchor="middle">켬</text>
+  <text x="0" y="347" class="detail">입장 시 보정</text>
+  <path d="M100 341 H244" class="flow"/>
+  <rect x="244" y="324" width="245" height="34" class="box"/>
+  <text x="366.5" y="347" class="detail" text-anchor="middle">켬</text>
+  <text x="0" y="420" class="label">퇴장·정상 종료 때는 검사 없이 저장한다. 접속 중 서버가 비정상 종료되면</text>
+  <rect x="0.6" y="435" width="488.8" height="59.4" class="box broken"/>
+  <rect x="0.6" y="435" width="6" height="59.4" fill="var(--red)"/>
+  <text x="22" y="474" class="value bad">주기 저장에서 빠진 회복분을 잃는다</text>
+</g>
+<g transform="translate(530 0)">
+  <rect x="0.6" y="0.6" width="488.8" height="40.8" fill="#22262f"/>
+  <path d="M42 0 V42" stroke="#69707c" stroke-width="1.2"/>
+  <text x="21" y="29" class="head white" text-anchor="middle">✓</text>
+  <text x="56" y="28" class="head white">지금 코드 — 한 곳에서 값 비교</text>
+  <text x="0" y="77" class="label">더티 플래그 없이 값만 변경</text>
+  <text x="0" y="117" class="detail">피해</text>
+  <path d="M100 111 H161" class="flow"/>
+  <text x="0" y="163" class="detail">부활</text>
+  <path d="M100 157 H161" class="flow"/>
+  <text x="0" y="209" class="detail">물약</text>
+  <path d="M100 203 H161" class="flow"/>
+  <text x="0" y="255" class="detail">스킬 비용</text>
+  <path d="M100 249 H161" class="flow"/>
+  <text x="0" y="301" class="detail">레벨업</text>
+  <path d="M100 295 H161" class="flow"/>
+  <text x="0" y="347" class="detail">입장 시 보정<tspan x="8" dy="21" class="label">↳ 레벨·경험치는 레벨 표에 맞추고, 체력·마력은 최대치로 제한</tspan></text>
+  <path d="M100 341 H161" class="flow"/>
+  <path d="M161 111 V341 M161 226 H209" class="flow"/>
+  <rect x="209" y="164" width="280" height="124" class="box"/>
+  <rect x="209" y="164" width="280" height="36" fill="var(--ink)"/>
+  <text x="349" y="188" class="detail white" text-anchor="middle">주기 저장 여부 검사</text>
+  <text x="349" y="234" class="head" text-anchor="middle">직전 저장에 담은 값과</text>
+  <text x="349" y="263" class="head" text-anchor="middle">지금 값을 비교</text>
+  <text x="0" y="420" class="label">여섯 곳 중 어디에서 바뀌어도</text>
+  <rect x="0.6" y="435" width="488.8" height="59.4" class="box"/>
+  <rect x="0.6" y="435" width="6" height="59.4" fill="var(--ink)"/>
+  <text x="22" y="474" class="value">값이 다르면 DB에 쓴다</text>
+</g>
+  </svg>
+</main></body></html>

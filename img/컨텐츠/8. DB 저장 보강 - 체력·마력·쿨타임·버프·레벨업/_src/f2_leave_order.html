@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>퇴장할 때는 버프를 지우기 전에 저장한다</title>
+<link rel="stylesheet" href="draw.css">
+<style>
+html,body{width:1160px;height:680px}
+svg.fl{display:block;margin-top:26px}
+svg text{font-family:Pretendard;fill:var(--ink)}
+.label{font-size:15px;font-weight:700;fill:var(--muted)}
+.head{font-size:20px;font-weight:800}
+.detail{font-size:17px;font-weight:700}
+.value{font-size:30px;font-weight:900}
+.white{fill:#fff}
+.bad{fill:var(--red)}
+.box{fill:#fff;stroke:var(--ink);stroke-width:1.2}
+.flow{fill:none;stroke:var(--ink);stroke-width:2.4}
+.divider{fill:none;stroke:var(--soft);stroke-width:1.2;stroke-dasharray:6 6}
+</style></head>
+<body><main class="card">
+  <div class="title">퇴장할 때는 버프를 지우기 전에 저장한다</div>
+  <div class="sub">마지막 저장에는 그때 메모리에 남은 버프가 담긴다. 값은 예시.</div>
+  <svg xmlns="http://www.w3.org/2000/svg" class="fl" width="1020" height="500" viewBox="0 0 1020 500">
+<path d="M510 0 V500" class="divider"/>
+<g transform="translate(0 0)">
+  <rect x="0.6" y="0.6" width="488.8" height="40.8" class="box"/>
+  <rect x="0" y="0" width="42" height="42" fill="#d7263d"/>
+  <text x="21" y="29" class="head white" text-anchor="middle">×</text>
+  <text x="56" y="28" class="head">고치기 전 — 버프 지우기 먼저</text>
+  <text x="0" y="90" class="label">퇴장 직전</text>
+  <text x="118" y="90" class="head">메모리에 ‘증폭’ 버프 1개</text>
+  <path d="M21 104 V117" class="flow"/>
+  <path d="M16 116 L21 126 L26 116 Z" fill="#22262f"/>
+  <rect x="0.6" y="127" width="488.8" height="75" class="box"/>
+  <rect x="0.6" y="127" width="40" height="75" fill="#22262f"/>
+  <text x="20" y="170" class="detail white" text-anchor="middle">1</text>
+  <text x="55" y="171" class="head">버프 목록 비우기</text>
+  <path d="M283 127 v75" stroke="#9aa1ad" stroke-width="1.2"/>
+  <text x="301" y="154" class="label">메모리의 버프</text>
+  <text x="301" y="181" class="head">1개 → 0개</text>
+  <path d="M21 202 V225" class="flow"/>
+  <path d="M16 224 L21 234 L26 224 Z" fill="#22262f"/>
+  <rect x="0.6" y="235" width="488.8" height="75" class="box"/>
+  <rect x="0.6" y="235" width="40" height="75" fill="#22262f"/>
+  <text x="20" y="278" class="detail white" text-anchor="middle">2</text>
+  <text x="55" y="279" class="head">마지막 저장</text>
+  <path d="M283 235 v75" stroke="#9aa1ad" stroke-width="1.2"/>
+  <text x="301" y="262" class="label">저장에 실린 버프</text>
+  <text x="301" y="289" class="head">0개</text>
+  <text x="0" y="358" class="label">DB의 buffs 열</text>
+  <text x="151" y="359" class="head bad">비어 있음</text>
+  <text x="0" y="420" class="label">만료 전에 다시 입장하면</text>
+  <rect x="0.6" y="435" width="488.8" height="59.4" fill="#fff" stroke="#d7263d" stroke-width="1.2"/>
+  <rect x="0.6" y="435" width="6" height="59.4" fill="#d7263d"/>
+  <text x="22" y="474" class="value bad">‘증폭’ 버프가 사라진다</text>
+</g>
+<g transform="translate(530 0)">
+  <rect x="0.6" y="0.6" width="488.8" height="40.8" fill="#22262f"/>
+  <path d="M42 0 V42" stroke="#69707c" stroke-width="1.2"/>
+  <text x="21" y="29" class="head white" text-anchor="middle">✓</text>
+  <text x="56" y="28" class="head white">지금 코드 — 저장 먼저</text>
+  <text x="0" y="90" class="label">퇴장 직전</text>
+  <text x="118" y="90" class="head">메모리에 ‘증폭’ 버프 1개</text>
+  <path d="M21 104 V117" class="flow"/>
+  <path d="M16 116 L21 126 L26 116 Z" fill="#22262f"/>
+  <rect x="0.6" y="127" width="488.8" height="75" class="box"/>
+  <rect x="0.6" y="127" width="40" height="75" fill="#22262f"/>
+  <text x="20" y="170" class="detail white" text-anchor="middle">1</text>
+  <text x="55" y="171" class="head">마지막 저장</text>
+  <path d="M283 127 v75" stroke="#9aa1ad" stroke-width="1.2"/>
+  <text x="301" y="154" class="label">저장에 실린 버프</text>
+  <text x="301" y="181" class="head">‘증폭’ 버프 1개</text>
+  <path d="M21 202 V225" class="flow"/>
+  <path d="M16 224 L21 234 L26 224 Z" fill="#22262f"/>
+  <rect x="0.6" y="235" width="488.8" height="75" class="box"/>
+  <rect x="0.6" y="235" width="40" height="75" fill="#22262f"/>
+  <text x="20" y="278" class="detail white" text-anchor="middle">2</text>
+  <text x="55" y="279" class="head">버프 목록 비우기</text>
+  <path d="M283 235 v75" stroke="#9aa1ad" stroke-width="1.2"/>
+  <text x="301" y="262" class="label">메모리의 버프</text>
+  <text x="301" y="289" class="head">1개 → 0개</text>
+  <text x="0" y="358" class="label">DB의 buffs 열</text>
+  <text x="151" y="359" class="head">‘증폭’ 버프와 만료 시각</text>
+  <text x="0" y="420" class="label">만료 전에 다시 입장하면</text>
+  <rect x="0.6" y="435" width="488.8" height="59.4" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+  <rect x="0.6" y="435" width="6" height="59.4" fill="#22262f"/>
+  <text x="22" y="474" class="value">‘증폭’ 버프가 남아 있다</text>
+</g>
+  </svg>
+</main></body></html>

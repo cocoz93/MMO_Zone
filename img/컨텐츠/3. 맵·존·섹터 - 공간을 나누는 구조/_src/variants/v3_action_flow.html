@@ -1,0 +1,134 @@
+﻿<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#eef1f5; --card:#ffffff; --ink:#1a1e2a; --sub:#3a4254; --muted:#6f788a; --faint:#9aa3b2;
+    --line:#e6e9ef; --red:#d7263d; --deep:#b3122a; --red-bg:#fdeef0; --red-line:#f4c4cc;
+    --blue:#3a78b8; --blue-ink:#2b6aa8; --blue-bg:#e7f0fa; --blue-line:#c5daf0;
+    --green-ink:#15805a; --green-bg:#e7f6ef; --green-line:#bfe4d2;
+    --amber-ink:#b45309; --amber-bg:#fef3c7; --amber-line:#f59e0b;
+    --mono:"SF Mono",ui-monospace,"Cascadia Mono","Consolas",monospace;
+    --sh:0 1px 3px rgba(30,40,70,.05),0 14px 44px rgba(30,40,70,.075);
+  }
+  html,body{width:1200px;height:675px;overflow:hidden;background:var(--bg);
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;color:var(--ink);
+    word-break:keep-all;font-feature-settings:"tnum" 1,"kern" 1;-webkit-font-smoothing:antialiased}
+  .card{position:absolute;inset:22px;border-radius:28px;border:1px solid var(--line);
+    background:var(--card);box-shadow:var(--sh);padding:32px 46px 24px;display:flex;flex-direction:column}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:800;letter-spacing:2px;color:var(--muted)}
+  .eyebrow .d{width:7px;height:7px;border-radius:50%;background:var(--red)}
+  .title{margin-top:6px;font-size:32px;font-weight:800;letter-spacing:-.8px}
+  .title .b{color:var(--blue-ink)} .title .r{color:var(--red)}
+  .uline{width:68px;height:5px;border-radius:3px;margin:9px 0 6px;background:var(--red)}
+  .sub{font-size:16px;font-weight:500;color:var(--muted)}
+  .mono{font-family:var(--mono)}
+
+  .canvas{margin-top:18px;flex:1;position:relative;display:grid;grid-template-columns:280px 1fr 330px;align-items:center}
+
+  .left-col,.right-col{display:flex;flex-direction:column;gap:18px;z-index:2}
+  .act-card{border-radius:18px;border:1.5px solid #e2e7f0;background:#f8fafc;padding:18px 20px;
+    box-shadow:0 6px 18px rgba(30,40,70,.04);display:flex;flex-direction:column;gap:4px}
+  .act-card.a1{border-left:5px solid var(--green-ink)}
+  .act-card.a2{border-left:5px solid var(--red)}
+  .act-card.a3{border-left:5px solid var(--blue-ink)}
+  .act-title{font-size:19px;font-weight:800;color:var(--ink)}
+  .act-fn{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--muted)}
+
+  .tgt-card{border-radius:16px;padding:15px 18px;display:flex;align-items:center;gap:14px;
+    box-shadow:0 4px 14px rgba(30,40,70,.04)}
+  .tgt-card.p{background:var(--blue-bg);border:1.8px solid var(--blue-ink)}
+  .tgt-card.m{background:var(--red-bg);border:1.8px solid var(--red)}
+  .tgt-card.n{background:var(--green-bg);border:1.8px solid var(--green-ink)}
+  .tgt-card.g{background:var(--amber-bg);border:1.5px dashed var(--amber-line);margin-top:6px}
+  .t-ico{width:38px;height:38px;border-radius:11px;background:#fff;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .t-name{font-size:15.5px;font-weight:800;white-space:nowrap}
+  .tgt-card.p .t-name{color:var(--blue-ink)}
+  .tgt-card.m .t-name{color:var(--deep)}
+  .tgt-card.n .t-name{color:var(--green-ink)}
+  .tgt-card.g .t-name{color:var(--amber-ink)}
+  .t-code{margin-left:auto;font-family:var(--mono);font-size:12px;font-weight:800;background:#fff;padding:4px 10px;border-radius:8px}
+
+  .wires{width:100%;height:380px;display:block}
+
+  .foot{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);
+    display:flex;justify-content:space-between;font-size:13px;color:var(--muted);font-weight:500}
+  .foot b{color:var(--sub);font-weight:700}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="eyebrow"><span class="d"></span>Sector · Interaction Map</div>
+    <div class="title">무엇을 하느냐에 따라 <span class="b">연결되는 줄</span>이 다르다</div>
+    <div class="uline"></div>
+    <div class="sub">방송·추적은 1줄, 공격은 2줄, 시야는 3줄로 이어지고 땅 아이템은 아예 별도 공간에 놓인다</div>
+
+    <div class="canvas">
+      <div class="left-col">
+        <div class="act-card a1">
+          <div class="act-title">① 시야 진입 · 이탈</div>
+          <div class="act-fn">ForEachInSector()</div>
+        </div>
+        <div class="act-card a2">
+          <div class="act-title">② 플레이어 공격</div>
+          <div class="act-fn">ForEachHittableInSector()</div>
+        </div>
+        <div class="act-card a3">
+          <div class="act-title">③ 방송 · 몬스터 추적</div>
+          <div class="act-fn">_players <span style="font-family:'Pretendard',sans-serif">직접 순회</span></div>
+        </div>
+      </div>
+
+      <svg class="wires" viewBox="0 0 454 380" preserveAspectRatio="none">
+        <path d="M 4 74 C 180 74, 240 44, 444 44" fill="none" stroke="#15805a" stroke-width="2.4" opacity=".65"/>
+        <path d="M 4 74 C 180 74, 240 134, 444 134" fill="none" stroke="#15805a" stroke-width="2.4" opacity=".65"/>
+        <path d="M 4 74 C 180 74, 240 224, 444 224" fill="none" stroke="#15805a" stroke-width="2.4" opacity=".65"/>
+
+        <path d="M 4 190 C 180 190, 240 54, 444 54" fill="none" stroke="#d7263d" stroke-width="3"/>
+        <path d="M 4 190 C 180 190, 240 144, 444 144" fill="none" stroke="#d7263d" stroke-width="3"/>
+
+        <path d="M 4 306 C 190 306, 260 64, 444 64" fill="none" stroke="#2b6aa8" stroke-width="3.6"/>
+
+        <circle cx="444" cy="44" r="4.5" fill="#15805a"/>
+        <circle cx="444" cy="134" r="4.5" fill="#15805a"/>
+        <circle cx="444" cy="224" r="4.5" fill="#15805a"/>
+        <circle cx="444" cy="54" r="5" fill="#d7263d"/>
+        <circle cx="444" cy="144" r="5" fill="#d7263d"/>
+        <circle cx="444" cy="64" r="6" fill="#2b6aa8"/>
+      </svg>
+
+      <div class="right-col">
+        <div class="tgt-card p">
+          <div class="t-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#2b6aa8" stroke-width="2.3"><circle cx="12" cy="7" r="4"/><path d="M5 21c0-4 3-6 7-6s7 2 7 6"/></svg></div>
+          <div class="t-name">플레이어</div>
+          <span class="t-code">_players</span>
+        </div>
+        <div class="tgt-card m">
+          <div class="t-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d7263d" stroke-width="2.3"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.3" fill="#d7263d"/><circle cx="14.5" cy="12" r="1.3" fill="#d7263d"/></svg></div>
+          <div class="t-name">몬스터 (HP 있음)</div>
+          <span class="t-code">_hittables</span>
+        </div>
+        <div class="tgt-card n">
+          <div class="t-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#15805a" stroke-width="2.3"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></svg></div>
+          <div class="t-name">마을 NPC (HP 없음)</div>
+          <span class="t-code">_nonHittables</span>
+        </div>
+        <div class="tgt-card g">
+          <div class="t-ico"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#b45309" stroke-width="2.3"><polygon points="12,3 20,9 12,21 4,9"/></svg></div>
+          <div class="t-name">땅 아이템 (섹터 밖)</div>
+          <span class="t-code">_items</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span><b>핵심:</b> 마을 NPC 에게는 빨간 줄(공격)도 파란 줄(방송·추적)도 연결되지 않음</span>
+      <span>땅 아이템은 <span class="mono">CGroundItemManager</span> 가 같은 칸 번호로 값 보관</span>
+    </div>
+  </div>
+</body>
+</html>

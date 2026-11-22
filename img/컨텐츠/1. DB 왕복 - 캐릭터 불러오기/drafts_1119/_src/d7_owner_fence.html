@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="draw.css">
+<style>
+/* 그림 (3절 「주인 잠금」) — 세 생명선(존 서버 1 · DB 행 · 존 서버 2)에 시간 순서 ①②③.
+   ① 새 존 서버의 조회가 주인을 잠가 읽고 남의 소유면 바꾸며 번호 +1 → ② 옛 존 서버의 늦은 저장은 번호가 달라 FENCED → ③ 새 주인의 저장은 통과(대조).
+   빨강 = 막히는 길. 코드 근거: DBWorker.cpp 1128-1153(불러오기 첫 문장) · 1710(저장 묶음의 주인 대조) · CharacterStore.cpp 1153-1165(FENCED → 끊음) */
+html,body{width:1160px;height:660px}
+svg.fl{display:block;margin-top:24px}
+svg text{font-family:Pretendard}
+.sub .mono{font-size:17px}
+</style></head>
+<body><div class="card">
+  <div class="title">조회가 주인을 바꾸면 <span class="r">옛 서버의 저장은 막힌다</span></div>
+  <div class="sub">주인 열 둘(<span class="mono">owner_zone</span> · <span class="mono">owner_seq</span>) — 저장은 불러올 때 받은 값을 들고 가 DB 값과 맞춰 본다 · 서버 번호는 예시</div>
+
+  <svg class="fl" width="1020" height="480" viewBox="0 0 1020 480">
+    <!-- 생명선 머리 -->
+    <rect x="20" y="0" width="180" height="34" fill="#22262f"/>
+    <text x="110" y="23" font-size="16" font-weight="800" fill="#fff" text-anchor="middle">존 서버 1</text>
+    <rect x="410" y="0" width="200" height="34" fill="#22262f"/>
+    <text x="510" y="23" font-size="16" font-weight="800" fill="#fff" text-anchor="middle">DB · <tspan font-family="Cascadia Mono, Consolas, monospace" font-weight="700">characters</tspan> 행</text>
+    <rect x="820" y="0" width="180" height="34" fill="#22262f"/>
+    <text x="910" y="23" font-size="16" font-weight="800" fill="#fff" text-anchor="middle">존 서버 2</text>
+    <g font-size="15" font-weight="600" fill="#69707c" text-anchor="middle">
+      <text x="110" y="58">캐릭터를 아직 들고 있음</text>
+      <text x="510" y="58">주인 열 둘</text>
+      <text x="910" y="58">같은 캐릭터를 불러옴</text>
+    </g>
+
+    <!-- 생명선 -->
+    <g stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="5 5">
+      <path d="M110 72 V470"/><path d="M510 72 V470"/><path d="M910 72 V470"/>
+    </g>
+
+    <!-- ① 조회 — 주인을 잠가 읽고 바꿈 -->
+    <text x="765" y="94" font-size="18" font-weight="800" fill="#22262f" text-anchor="middle">① 조회 — 주인을 잠가 읽음</text>
+    <path d="M910 108 H640" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M640 99 L620 108 L640 117 Z" fill="#22262f"/>
+    <rect x="400" y="80" width="220" height="76" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="510" y="109" font-size="16" font-weight="600" fill="#9aa1ad" text-anchor="middle">주인 1 · 번호 3</text>
+    <path d="M452 103.5 H568" stroke="#9aa1ad" stroke-width="1.6"/>
+    <text x="510" y="141" font-size="20" font-weight="800" fill="#22262f" text-anchor="middle">주인 2 · 번호 4</text>
+    <text x="388" y="124" font-size="15" font-weight="700" fill="#69707c" text-anchor="end">남의 소유면 바꾸고 번호 +1</text>
+    <path d="M510 180 H880" stroke="#22262f" stroke-width="1.6"/>
+    <path d="M880 171 L900 180 L880 189 Z" fill="#22262f"/>
+    <text x="705" y="204" font-size="15" font-weight="700" fill="#69707c" text-anchor="middle">찾음 · 주인 2 · 번호 4를 받아 듦</text>
+
+    <!-- ② 옛 서버의 늦은 저장 — 막힘 -->
+    <text x="255" y="250" font-size="19" font-weight="800" fill="#d7263d" text-anchor="middle">② 늦은 저장</text>
+    <path d="M110 264 H380" stroke="#d7263d" stroke-width="2.4"/>
+    <path d="M380 255 L400 264 L380 273 Z" fill="#d7263d"/>
+    <text x="255" y="290" font-size="15" font-weight="700" fill="#69707c" text-anchor="middle">주인 1 · 번호 3을 들고 옴</text>
+    <rect x="401.2" y="231.2" width="217.6" height="65.6" fill="#fff" stroke="#d7263d" stroke-width="2.4"/>
+    <path d="M431 251 L455 275 M455 251 L431 275" stroke="#d7263d" stroke-width="3.2"/>
+    <text x="471" y="260" font-size="18" font-weight="800" fill="#d7263d">지금 주인과 다름</text>
+    <text x="471" y="283" font-size="15" font-weight="700" fill="#69707c">묶음 전체를 안 씀</text>
+    <path d="M510 328 H130" stroke="#d7263d" stroke-width="1.6"/>
+    <path d="M130 319 L110 328 L130 337 Z" fill="#d7263d"/>
+    <text x="320" y="318" font-size="16" font-weight="700" fill="#d7263d" text-anchor="middle"><tspan font-family="Cascadia Mono, Consolas, monospace">FENCED</tspan> 회신</text>
+    <rect x="21.2" y="347.2" width="177.6" height="45.6" fill="#fff" stroke="#d7263d" stroke-width="2.4"/>
+    <text x="110" y="376" font-size="17" font-weight="800" fill="#d7263d" text-anchor="middle">그 캐릭터를 끊음</text>
+
+    <!-- ③ 새 주인의 저장 — 통과(대조) -->
+    <text x="765" y="398" font-size="18" font-weight="800" fill="#22262f" text-anchor="middle">③ 저장</text>
+    <path d="M910 412 H640" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M640 403 L620 412 L640 421 Z" fill="#22262f"/>
+    <text x="765" y="438" font-size="15" font-weight="700" fill="#69707c" text-anchor="middle">주인 2 · 번호 4를 들고 옴</text>
+    <rect x="400" y="384" width="220" height="56" fill="#22262f"/>
+    <path d="M443 412 L453 422 L471 402" stroke="#fff" stroke-width="3.2" fill="none"/>
+    <text x="485" y="419" font-size="19" font-weight="800" fill="#fff">같음 → 씀</text>
+  </svg>
+</div></body></html>

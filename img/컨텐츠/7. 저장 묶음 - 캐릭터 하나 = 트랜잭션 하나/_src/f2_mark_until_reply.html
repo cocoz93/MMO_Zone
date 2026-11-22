@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="draw.css">
+<style>
+/* 그림 (아키텍처 설계 「표시는 확정 때만 지운다」) — 바뀐 값 표시 → 보낼 때 비행 기록으로 → 회신 셋.
+   성공 = 표시 버림(CharacterStore.cpp:1128) · 주인 바뀜(펜스) = 되살리지 않고 끊음(1153-1166) · 실패 = 되살림 + 재시도 목록(1147-1149, RetrySec 60초).
+   아래 ✕ = 보낼 때 바로 지우면(가정, 페이지 29줄 「재저장할 수 없다」). 빨강 = 잃는 길 · 끊는 길 */
+html,body{width:1160px;height:680px}
+svg.fl{display:block;margin-top:26px}
+svg text{font-family:Pretendard}
+</style></head>
+<body><div class="card">
+  <div class="title">바뀐 값 표시는 <span class="r">DB 회신을 받고서야</span> 지운다</div>
+  <div class="sub">저장을 보낼 때 표시를 「회신 기다리는 저장」으로 옮겨 두고, 회신이 오면 셋 중 하나로 갈린다</div>
+
+  <svg class="fl" width="1020" height="500" viewBox="0 0 1020 500">
+    <!-- 바뀐 값 표시 -->
+    <rect x="1" y="150" width="198" height="80" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="100" y="186" font-size="19" font-weight="800" fill="#22262f" text-anchor="middle">바뀐 값 표시</text>
+    <text x="100" y="210" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">위치 · 체력 · 가방 칸 등</text>
+
+    <!-- 보낼 때 옮김 -->
+    <text x="240" y="178" font-size="15" font-weight="700" fill="#69707c" text-anchor="middle">보낼 때</text>
+    <path d="M200 190 H262" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M262 181 L282 190 L262 199 Z" fill="#22262f"/>
+
+    <!-- 회신 기다리는 저장 -->
+    <rect x="282" y="140" width="220" height="100" fill="#22262f"/>
+    <text x="392" y="183" font-size="19" font-weight="800" fill="#fff" text-anchor="middle">회신 기다리는 저장</text>
+    <text x="392" y="210" font-size="15" font-weight="700" fill="#c9ccd3" text-anchor="middle">(비행 기록)</text>
+
+    <!-- 갈래 -->
+    <g stroke="#22262f" stroke-width="2.4" fill="none">
+      <path d="M502 190 H560"/><path d="M560 70 V310"/>
+      <path d="M560 70 H696"/><path d="M560 310 H696"/>
+    </g>
+    <path d="M560 190 H696" stroke="#d7263d" stroke-width="2.4"/>
+    <path d="M696 61 L716 70 L696 79 Z" fill="#22262f"/>
+    <path d="M696 181 L716 190 L696 199 Z" fill="#d7263d"/>
+    <path d="M696 301 L716 310 L696 319 Z" fill="#22262f"/>
+    <text x="630" y="60" font-size="16" font-weight="800" fill="#22262f" text-anchor="middle">성공</text>
+    <text x="630" y="180" font-size="16" font-weight="800" fill="#d7263d" text-anchor="middle">주인 바뀜(펜스)</text>
+    <text x="630" y="300" font-size="16" font-weight="800" fill="#22262f" text-anchor="middle">실패</text>
+
+    <rect x="716" y="40" width="304" height="60" fill="#22262f"/>
+    <text x="868" y="67" font-size="19" font-weight="800" fill="#fff" text-anchor="middle">표시 버림</text>
+    <text x="868" y="89" font-size="14" font-weight="600" fill="#c9ccd3" text-anchor="middle">DB에 확정됨</text>
+
+    <rect x="717.2" y="161.2" width="301.6" height="57.6" fill="#fff" stroke="#d7263d" stroke-width="2.4"/>
+    <text x="868" y="187" font-size="19" font-weight="800" fill="#d7263d" text-anchor="middle">그 사람을 끊음</text>
+    <text x="868" y="208" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">다른 서버로 옮겨 감 — 여기 값은 무효</text>
+
+    <rect x="717" y="281" width="302" height="58" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="868" y="307" font-size="19" font-weight="800" fill="#22262f" text-anchor="middle">표시 되살림</text>
+    <text x="868" y="328" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">보냈던 내용을 다시 표시해 둠</text>
+
+    <!-- 실패 → 다시 -->
+    <path d="M868 340 V372 H100 V252" stroke="#22262f" stroke-width="2" fill="none"/>
+    <path d="M91 252 L100 232 L109 252 Z" fill="#22262f"/>
+    <text x="480" y="396" font-size="15" font-weight="700" fill="#22262f" text-anchor="middle">다음 재시도 때(60초마다) 다시 보냄</text>
+
+    <!-- ✕ 보낼 때 바로 지우면 -->
+    <rect x="0" y="430" width="36" height="36" fill="#d7263d"/>
+    <path d="M11 441 L25 455 M25 441 L11 455" stroke="#fff" stroke-width="3"/>
+    <text x="48" y="455" font-size="17" font-weight="800" fill="#d7263d">보낼 때 바로 지우면(가정)</text>
+    <text x="320" y="436" font-size="14" font-weight="700" fill="#d7263d" text-anchor="middle">DB 실패</text>
+    <path d="M272 448 H352" stroke="#d7263d" stroke-width="2"/>
+    <path d="M352 440 L368 448 L352 456 Z" fill="#d7263d"/>
+    <rect x="369.2" y="427.2" width="420" height="41.6" fill="#fff" stroke="#d7263d" stroke-width="2.4"/>
+    <text x="579" y="454" font-size="17" font-weight="800" fill="#d7263d" text-anchor="middle">다시 보낼 표시가 없다 — DB는 옛 값 그대로</text>
+  </svg>
+</div></body></html>

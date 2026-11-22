@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="draw.css">
+<style>
+/* 그림 1 (2절 「요청 큐」) — 줄(위가 열린 관)에 작업이 아래부터 쌓이고 맨 아래가 먼저 DB로 들어간다.
+   ✕(가정) 저장 줄·조회 줄을 따로 두면 12번 조회가 12번 저장을 앞질러 옛 값 / ✓ 번호 % 워커 수로 줄을 골라 같은 줄에 선다 */
+html,body{width:1160px;height:692px}
+.halves{margin-top:34px}
+.tubes{margin-top:22px;display:flex;gap:28px}
+.tube{width:190px}
+.th{height:50px;text-align:center;font-size:19px;font-weight:800;line-height:1.15}
+.th small{display:block;margin-top:4px;font-size:14px;color:var(--muted)}
+.th.one{line-height:50px}
+.tb{height:206px;border:1.2px solid var(--line);border-top:none;
+  display:flex;flex-direction:column;justify-content:flex-end;gap:8px;padding:12px}
+.db{display:block;margin-top:2px}
+.res{margin-top:8px}
+</style></head>
+<body><div class="card">
+  <div class="title">같은 캐릭터는 <span class="u">같은 줄</span> — 조회가 <span class="r">저장을 못 앞지른다</span></div>
+  <div class="sub">줄마다 맨 아래 작업부터 DB에 들어간다 · 번호·값은 예시</div>
+
+  <div class="halves">
+    <div class="half">
+      <div class="hd">
+        <span class="mk"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M3 3 L15 15 M15 3 L3 15" stroke="#fff" stroke-width="2.6"/></svg></span>
+        저장 줄 · 조회 줄을 따로 두면 <span class="tg">(가정)</span>
+      </div>
+      <div class="tubes">
+        <div class="tube">
+          <div class="th one">저장 줄</div>
+          <div class="tb">
+            <div class="tk k"><i>12</i>저장<span class="lv">Lv 6</span></div>
+            <div class="tk"><i>9</i>저장</div>
+            <div class="tk"><i>7</i>저장</div>
+            <div class="tk"><i>4</i>저장</div>
+          </div>
+        </div>
+        <div class="tube">
+          <div class="th one">조회 줄</div>
+          <div class="tb">
+            <div class="tk r"><i>12</i>조회</div>
+          </div>
+        </div>
+      </div>
+      <svg class="db" width="408" height="122" viewBox="0 0 408 122">
+        <path d="M95 0 V30" stroke="#22262f" stroke-width="1.6"/>
+        <path d="M89 28 L95 40 L101 28 Z" fill="#22262f"/>
+        <path d="M313 0 V30" stroke="#d7263d" stroke-width="2.4"/>
+        <path d="M306 28 L313 40 L320 28 Z" fill="#d7263d"/>
+        <path d="M64 58 V104 A140 14 0 0 0 344 104 V58" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+        <ellipse cx="204" cy="58" rx="140" ry="14" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+        <text x="204" y="98" font-size="21" font-weight="700" fill="#22262f" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace">DB</text>
+      </svg>
+      <div class="res"><span class="k">12번이 불러온 값</span><span class="v">Lv 5</span><span class="p">옛 값</span></div>
+    </div>
+
+    <div class="half">
+      <div class="hd ok">
+        <span class="mk"><svg width="20" height="18" viewBox="0 0 20 18"><path d="M2 9.5 L7.5 15 L18 3.5" stroke="#fff" stroke-width="2.6" fill="none"/></svg></span>
+        번호로 줄을 고르면 <span class="tg">(지금)</span>
+      </div>
+      <div class="tubes">
+        <div class="tube">
+          <div class="th">워커 0<small>번호 % 2 = 0</small></div>
+          <div class="tb">
+            <div class="tk r"><i>12</i>조회</div>
+            <div class="tk k"><i>12</i>저장<span class="lv">Lv 6</span></div>
+            <div class="tk"><i>4</i>저장</div>
+          </div>
+        </div>
+        <div class="tube">
+          <div class="th">워커 1<small>번호 % 2 = 1</small></div>
+          <div class="tb">
+            <div class="tk"><i>9</i>저장</div>
+            <div class="tk"><i>7</i>저장</div>
+          </div>
+        </div>
+      </div>
+      <svg class="db" width="408" height="122" viewBox="0 0 408 122">
+        <path d="M95 0 V30" stroke="#22262f" stroke-width="1.6"/>
+        <path d="M89 28 L95 40 L101 28 Z" fill="#22262f"/>
+        <path d="M313 0 V30" stroke="#22262f" stroke-width="1.6"/>
+        <path d="M307 28 L313 40 L319 28 Z" fill="#22262f"/>
+        <path d="M64 58 V104 A140 14 0 0 0 344 104 V58" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+        <ellipse cx="204" cy="58" rx="140" ry="14" fill="#fff" stroke="#22262f" stroke-width="1.4"/>
+        <text x="204" y="98" font-size="21" font-weight="700" fill="#22262f" text-anchor="middle" font-family="Cascadia Mono, Consolas, monospace">DB</text>
+      </svg>
+      <div class="res ok"><span class="k">12번이 불러온 값</span><span class="v">Lv 6</span><span class="p">새 값</span></div>
+    </div>
+  </div>
+</div></body></html>

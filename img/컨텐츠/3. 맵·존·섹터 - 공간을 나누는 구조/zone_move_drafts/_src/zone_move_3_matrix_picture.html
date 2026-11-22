@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1200px;height:560px;overflow:hidden;background:#ffffff;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif}
+</style>
+</head>
+<body>
+<svg width="1200" height="560" viewBox="0 0 1200 560" fill="#131720" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="haloB" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sh" x="-8%" y="-8%" width="116%" height="124%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#1e293b" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#2563eb"/>
+    </marker>
+  </defs>
+
+  <!-- Header -->
+  <text x="52" y="54" font-size="28" font-weight="800" letter-spacing="-0.6">존 이동 권한 — <tspan fill="#2563eb">일반 유저</tspan>와 <tspan fill="#d97706">운영자</tspan>가 갈 수 있는 곳</text>
+  <text x="52" y="84" font-size="15.5" font-weight="500" fill="#596372">PickZoneChangeTarget 이 요청을 거른 뒤, 통과한 경우만 TransferPlayer 로 보낸다</text>
+  <line x1="52" y1="104" x2="1148" y2="104" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- Column Headers (3 Doors) -->
+  <text x="374" y="142" font-size="15.5" font-weight="800" fill="#334155" text-anchor="middle">일반 맵 · 채널 지정</text>
+  <text x="608" y="142" font-size="15.5" font-weight="800" fill="#334155" text-anchor="middle">인던 · 채널 지정</text>
+  <text x="842" y="142" font-size="15.5" font-weight="800" fill="#334155" text-anchor="middle">채널 없이 맵 지정</text>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       ROW 1: 일반 플레이어 (y=162..298)
+       ══════════════════════════════════════════════════════════════════ -->
+  <rect x="52" y="162" width="184" height="136" rx="20" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.8" filter="url(#sh)"/>
+  <circle cx="144" cy="212" r="14" fill="#2563eb"/>
+  <path d="M118 254 C118 234 170 234 170 254" fill="#2563eb"/>
+  <text x="144" y="282" font-size="17" font-weight="800" fill="#1e3a8a" text-anchor="middle">일반 유저</text>
+
+  <!-- Cell 1,1: PASS -->
+  <rect x="266" y="162" width="216" height="136" rx="18" fill="#ecfdf5" stroke="#34d399" stroke-width="2"/>
+  <circle cx="374" cy="208" r="22" fill="#10b981"/>
+  <path d="M364 208 L371 215 L385 201" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="374" y="254" font-size="18" font-weight="800" fill="#065f46" text-anchor="middle">가능</text>
+  <text x="374" y="280" font-size="14" font-weight="600" fill="#047857" text-anchor="middle">정원 초과면 FULL</text>
+
+  <!-- Cell 1,2: BLOCK -->
+  <rect x="500" y="162" width="216" height="136" rx="18" fill="#fff1f2" stroke="#fda4af" stroke-width="1.8"/>
+  <circle cx="608" cy="208" r="22" fill="#e11d48"/>
+  <line x1="598" y1="198" x2="618" y2="218" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+  <line x1="618" y1="198" x2="598" y2="218" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+  <text x="608" y="254" font-size="18" font-weight="800" fill="#9f1239" text-anchor="middle">거절</text>
+  <text x="608" y="280" font-size="14" font-weight="600" fill="#be123c" text-anchor="middle">NOT_ALLOWED</text>
+
+  <!-- Cell 1,3: BLOCK -->
+  <rect x="734" y="162" width="216" height="136" rx="18" fill="#fff1f2" stroke="#fda4af" stroke-width="1.8"/>
+  <circle cx="842" cy="208" r="22" fill="#e11d48"/>
+  <line x1="832" y1="198" x2="852" y2="218" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+  <line x1="852" y1="198" x2="832" y2="218" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round"/>
+  <text x="842" y="254" font-size="18" font-weight="800" fill="#9f1239" text-anchor="middle">거절</text>
+  <text x="842" y="280" font-size="14" font-weight="600" fill="#be123c" text-anchor="middle">일반 이동은 포털</text>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       ROW 2: 운영자 (y=318..454)
+       ══════════════════════════════════════════════════════════════════ -->
+  <rect x="52" y="318" width="184" height="136" rx="20" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.8" filter="url(#sh)"/>
+  <!-- crown icon -->
+  <path d="M122 394 L128 366 L144 380 L160 366 L166 394 Z" fill="#f59e0b" stroke="#b45309" stroke-width="2" stroke-linejoin="round"/>
+  <text x="144" y="428" font-size="17" font-weight="800" fill="#92400e" text-anchor="middle">운영자</text>
+
+  <!-- Cell 2,1: PASS -->
+  <rect x="266" y="318" width="216" height="136" rx="18" fill="#ecfdf5" stroke="#34d399" stroke-width="2"/>
+  <circle cx="374" cy="364" r="22" fill="#10b981"/>
+  <path d="M364 364 L371 371 L385 357" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="374" y="410" font-size="18" font-weight="800" fill="#065f46" text-anchor="middle">가능</text>
+  <text x="374" y="436" font-size="14" font-weight="600" fill="#047857" text-anchor="middle">정원 무시</text>
+
+  <!-- Cell 2,2: PASS -->
+  <rect x="500" y="318" width="216" height="136" rx="18" fill="#ecfdf5" stroke="#34d399" stroke-width="2"/>
+  <circle cx="608" cy="364" r="22" fill="#10b981"/>
+  <path d="M598 364 L605 371 L619 357" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="608" y="410" font-size="18" font-weight="800" fill="#065f46" text-anchor="middle">가능</text>
+  <text x="608" y="436" font-size="14" font-weight="600" fill="#047857" text-anchor="middle">방 지정 진입</text>
+
+  <!-- Cell 2,3: PASS -->
+  <rect x="734" y="318" width="216" height="136" rx="18" fill="#ecfdf5" stroke="#34d399" stroke-width="2"/>
+  <circle cx="842" cy="364" r="22" fill="#10b981"/>
+  <path d="M832 364 L839 371 L853 357" fill="none" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="842" y="410" font-size="18" font-weight="800" fill="#065f46" text-anchor="middle">자동 배정</text>
+  <text x="842" y="436" font-size="14" font-weight="600" fill="#047857" text-anchor="middle">맵 -1이면 무작위</text>
+
+  <!-- Arrow & Right Gate: TransferPlayer -->
+  <line x1="958" y1="308" x2="984" y2="308" stroke="#2563eb" stroke-width="2.6" marker-end="url(#arrB)"/>
+
+  <circle cx="1070" cy="308" r="90" fill="url(#haloB)"/>
+  <rect x="992" y="198" width="156" height="220" rx="22" fill="#eff6ff" stroke="#2563eb" stroke-width="2.2" filter="url(#sh)"/>
+  <rect x="1014" y="220" width="112" height="30" rx="15" fill="#2563eb"/>
+  <text x="1070" y="240" font-size="13.5" font-weight="800" fill="#ffffff" text-anchor="middle">통과 시</text>
+  <text x="1070" y="300" font-size="20" font-weight="800" fill="#1e3a8a" text-anchor="middle">Transfer</text>
+  <text x="1070" y="325" font-size="20" font-weight="800" fill="#1e3a8a" text-anchor="middle">Player</text>
+  <line x1="1014" y1="348" x2="1126" y2="348" stroke="#bfdbfe" stroke-width="1.4"/>
+  <text x="1070" y="380" font-size="15" font-weight="700" fill="#2563eb" text-anchor="middle">퇴장 · 입장</text>
+
+  <!-- Footer -->
+  <line x1="52" y1="484" x2="1148" y2="484" stroke="#e5e7eb" stroke-width="1.2"/>
+  <text x="52" y="518" font-size="15" font-weight="500" fill="#475569"><tspan font-weight="800" fill="#131720">공통 거절</tspan>  목적지 없음 → <tspan font-weight="700" fill="#be123c">NOT_FOUND</tspan>  ·  지금 있는 존 → <tspan font-weight="700" fill="#be123c">SAME_ZONE</tspan>  (같은 존 서버 · 같은 맵 기준)</text>
+</svg>
+</body>
+</html>

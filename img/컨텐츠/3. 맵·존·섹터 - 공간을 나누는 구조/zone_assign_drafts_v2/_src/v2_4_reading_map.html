@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1140px;height:500px;overflow:hidden;background:#ffffff;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif}
+</style>
+</head>
+<body>
+<svg width="1140" height="500" viewBox="0 0 1140 500" fill="#151922" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="arrB" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#1d6fd6"/>
+    </marker>
+    <marker id="arrK" viewBox="0 0 10 10" refX="8.2" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#27303f"/>
+    </marker>
+  </defs>
+
+  <!-- Header -->
+  <text x="48" y="46" font-size="23" font-weight="800" letter-spacing="-0.4">맵 · 존 — <tspan fill="#1d6fd6">번호를 띄워</tspan> 구분하고, <tspan fill="#c92a2a">0번부터</tspan> 배정한다</text>
+  <text x="48" y="72" font-size="13.5" font-weight="500" fill="#596372">이 문단의 핵심 구조 두 줄 요약: 위쪽은 번호 칸 나눔, 아래쪽은 채널 채우기와 이동</text>
+  <line x1="48" y1="90" x2="1092" y2="90" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════ ROW 1: 번호 칸 나누기 (Left: 내부 10000, Right: 목록 100) ══════ -->
+  <text x="48" y="124" font-size="13" font-weight="800" fill="#1d6fd6">위 · 번호를 겹치지 않게 두는 법</text>
+
+  <!-- Left: 10000 per map -->
+  <rect x="48" y="140" width="548" height="106" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4"/>
+  <text x="68" y="168" font-size="14" font-weight="800">내부 존 번호  =  맵 × 10000 + 채널</text>
+  <text x="576" y="168" font-size="12" font-weight="700" fill="#64748b" text-anchor="end">예: 맵 3 · 채널 2 → 30002</text>
+
+  <!-- Simple cells inside map -->
+  <rect x="68" y="184" width="96" height="44" fill="#eff6ff" stroke="#1d6fd6" stroke-width="1.6"/>
+  <text x="116" y="211" font-size="13" font-weight="800" fill="#1d4ed8" text-anchor="middle">0 · 고정</text>
+
+  <rect x="172" y="184" width="128" height="44" fill="#ffffff" stroke="#1d6fd6" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <text x="236" y="211" font-size="13" font-weight="700" fill="#1d6fd6" text-anchor="middle">1 · 빈자리 재사용</text>
+
+  <rect x="308" y="184" width="66" height="44" fill="#ffffff" stroke="#27303f" stroke-width="1.4"/>
+  <text x="341" y="211" font-size="13" font-weight="700" text-anchor="middle">2</text>
+
+  <text x="394" y="212" font-size="15" font-weight="800" fill="#94a3b8" text-anchor="middle">···</text>
+
+  <rect x="414" y="184" width="76" height="44" fill="#ffffff" stroke="#27303f" stroke-width="1.4"/>
+  <text x="452" y="211" font-size="13" font-weight="700" text-anchor="middle">9999</text>
+
+  <line x1="504" y1="180" x2="504" y2="232" stroke="#c92a2a" stroke-width="2.4"/>
+  <text x="514" y="203" font-size="11.5" font-weight="800" fill="#c92a2a">10000↑</text>
+  <text x="514" y="221" font-size="11" font-weight="600" fill="#64748b">생성 금지</text>
+
+  <!-- Right: 100 per server -->
+  <rect x="620" y="140" width="472" height="106" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.4"/>
+  <text x="640" y="168" font-size="14" font-weight="800">유저 채널 목록  =  서버마다 100칸</text>
+  <text x="1072" y="168" font-size="12" font-weight="600" fill="#64748b" text-anchor="end">100~9999 제외</text>
+
+  <rect x="640" y="184" width="208" height="44" fill="#ffffff" stroke="#27303f" stroke-width="1.5"/>
+  <text x="744" y="211" font-size="13.5" font-weight="800" text-anchor="middle">서버 1 : 1 ~ 100</text>
+
+  <rect x="860" y="184" width="212" height="44" fill="#fff5f5" stroke="#c92a2a" stroke-width="1.5"/>
+  <text x="966" y="211" font-size="13.5" font-weight="800" fill="#c92a2a" text-anchor="middle">서버 2 : 101 ~ 200</text>
+
+  <!-- Divider -->
+  <line x1="48" y1="274" x2="1092" y2="274" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- ══════ ROW 2: 채널 채우기와 존 이동 ══════ -->
+  <text x="48" y="308" font-size="13" font-weight="800" fill="#c92a2a">아래 · 사람을 어느 방에 넣나</text>
+
+  <!-- Left flow: 자동 배정 -->
+  <rect x="48" y="324" width="150" height="82" fill="#eff6ff" stroke="#1d6fd6" stroke-width="1.8"/>
+  <text x="123" y="358" font-size="14.5" font-weight="800" fill="#1d4ed8" text-anchor="middle">기본 채널 0</text>
+  <text x="123" y="382" font-size="12" font-weight="600" fill="#475569" text-anchor="middle">먼저 채움 · 삭제 안 함</text>
+
+  <line x1="198" y1="365" x2="246" y2="365" stroke="#1d6fd6" stroke-width="1.8" marker-end="url(#arrB)"/>
+  <text x="222" y="354" font-size="11" font-weight="700" fill="#1d6fd6" text-anchor="middle">차면</text>
+
+  <rect x="254" y="324" width="214" height="82" fill="#ffffff" stroke="#27303f" stroke-width="1.6"/>
+  <text x="361" y="358" font-size="14.5" font-weight="800" text-anchor="middle">동적 채널 · 인던 방</text>
+  <text x="361" y="382" font-size="12" font-weight="600" fill="#64748b" text-anchor="middle">1부터 빈 번호 재사용 (1파티=1방)</text>
+
+  <!-- Right block: 존 이동 한눈 -->
+  <rect x="500" y="324" width="424" height="82" fill="#ffffff" stroke="#27303f" stroke-width="1.6"/>
+  <text x="520" y="354" font-size="14" font-weight="800">존 이동 요청</text>
+  <text x="520" y="380" font-size="12" font-weight="500" fill="#475569">일반: 같은 일반 맵 채널만  |  운영자: 인던·맵·정원 무시</text>
+
+  <line x1="924" y1="365" x2="964" y2="365" stroke="#27303f" stroke-width="1.6" marker-end="url(#arrK)"/>
+
+  <rect x="972" y="324" width="120" height="82" fill="#fff5f5" stroke="#c92a2a" stroke-width="1.6"/>
+  <text x="1032" y="358" font-size="13" font-weight="800" fill="#c92a2a" text-anchor="middle">TransferPlayer</text>
+  <text x="1032" y="382" font-size="11.5" font-weight="600" fill="#64748b" text-anchor="middle">단일 퇴장·입장</text>
+
+  <!-- Footer -->
+  <text x="48" y="460" font-size="12.5" font-weight="500" fill="#64748b">다른 맵 일반 이동은 포털을 쓰며, 다른 존 서버 채널 이동만 월드 서버를 거쳐 재접속으로 연결한다.</text>
+</svg>
+</body>
+</html>

@@ -1,0 +1,137 @@
+﻿<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#0c1522; --card:#101c2d; --ink:#eef4fa; --muted:#8fa5be; --faint:#5f748d;
+    --line:#1f334b; --blue:#4ea8ff; --blue-bg:rgba(78,168,255,.13); --blue-bd:rgba(78,168,255,.45);
+    --red:#ff5a70; --red-bg:rgba(255,90,112,.13); --red-bd:rgba(255,90,112,.45);
+    --mint:#42dfb8; --mint-bg:rgba(66,223,184,.12); --mint-bd:rgba(66,223,184,.45);
+    --amber:#f6b74b; --amber-bg:rgba(246,183,75,.12); --amber-bd:rgba(246,183,75,.45);
+    --mono:"SF Mono",ui-monospace,"Cascadia Mono","Consolas",monospace;
+  }
+  html,body{width:1200px;height:675px;overflow:hidden;background:var(--bg);
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;color:var(--ink);
+    word-break:keep-all;font-feature-settings:"tnum" 1,"kern" 1;-webkit-font-smoothing:antialiased}
+  .bg-grid{position:absolute;inset:0;
+    background-image:linear-gradient(to right, rgba(140,175,210,.06) 1px, transparent 1px),
+                     linear-gradient(to bottom, rgba(140,175,210,.06) 1px, transparent 1px);
+    background-size:48px 48px}
+  .accent-bar{position:absolute;left:0;top:0;bottom:0;width:10px;background:var(--mint)}
+  .wrap{position:relative;z-index:1;padding:38px 54px 28px;height:100%;display:flex;flex-direction:column}
+
+  .eyebrow{font-size:13px;font-weight:800;letter-spacing:2.4px;color:var(--mint)}
+  .title{margin-top:8px;font-size:34px;font-weight:800;letter-spacing:-.8px}
+  .title span{color:var(--mint)}
+  .sub{margin-top:6px;font-size:16px;font-weight:500;color:var(--muted)}
+  .mono{font-family:var(--mono)}
+
+  .stage{margin-top:26px;flex:1;display:grid;grid-template-columns:520px 1fr;gap:36px;align-items:start}
+
+  .layers{display:flex;flex-direction:column;gap:14px}
+  .layer{border-radius:16px;padding:16px 20px;height:80px;display:flex;align-items:center;gap:16px;position:relative}
+  .layer.l1{background:var(--blue-bg);border:1.5px solid var(--blue-bd)}
+  .layer.l2{background:var(--red-bg);border:1.5px solid var(--red-bd)}
+  .layer.l3{background:var(--mint-bg);border:1.5px solid var(--mint-bd)}
+  .layer.l4{background:var(--amber-bg);border:1.5px dashed var(--amber-bd);margin-top:12px}
+
+  .l-ico{width:42px;height:42px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex:0 0 auto;background:rgba(12,21,34,.55)}
+  .l-name{font-size:18px;font-weight:800}
+  .layer.l1 .l-name{color:var(--blue)}
+  .layer.l2 .l-name{color:var(--red)}
+  .layer.l3 .l-name{color:var(--mint)}
+  .layer.l4 .l-name{color:var(--amber)}
+  .l-sub{font-size:13px;color:var(--muted);font-weight:500;margin-top:2px}
+  .l-tag{margin-left:auto;font-family:var(--mono);font-size:12.5px;font-weight:800;padding:5px 12px;border-radius:8px;background:rgba(12,21,34,.7)}
+  .layer.l1 .l-tag{color:var(--blue)}
+  .layer.l2 .l-tag{color:var(--red)}
+  .layer.l3 .l-tag{color:var(--mint)}
+  .layer.l4 .l-tag{color:var(--amber)}
+
+  /* 우측: 층 높이에 딱 맞춘 깊이 카드 (80, 174, 268) */
+  .scopes{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;align-items:start}
+  .sc-card{border-radius:16px;border:1.5px solid var(--line);padding:16px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:6px}
+  .sc-card.h1{height:80px;border-color:var(--blue-bd);background:rgba(78,168,255,.10)}
+  .sc-card.h2{height:174px;border-color:var(--red-bd);background:linear-gradient(180deg, rgba(78,168,255,.10), rgba(255,90,112,.12))}
+  .sc-card.h3{height:268px;border-color:var(--mint-bd);background:linear-gradient(180deg, rgba(78,168,255,.10), rgba(66,223,184,.12))}
+
+  .sc-title{font-size:17px;font-weight:800;color:var(--ink)}
+  .sc-big{font-size:24px;font-weight:800;letter-spacing:-.5px}
+  .sc-card.h1 .sc-big{color:var(--blue)}
+  .sc-card.h2 .sc-big{color:var(--red)}
+  .sc-card.h3 .sc-big{color:var(--mint)}
+  .sc-fn{font-family:var(--mono);font-size:11px;font-weight:700;color:var(--muted);
+    background:rgba(12,21,34,.75);padding:3px 9px;border-radius:999px;border:1px solid var(--line)}
+
+  .foot{margin-top:auto;padding-top:12px;border-top:1px solid var(--line);
+    display:flex;justify-content:space-between;font-size:13px;color:var(--faint);font-weight:600}
+</style>
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="accent-bar"></div>
+  <div class="wrap">
+    <div class="eyebrow">SECTOR ARCHITECTURE · 3 LAYERS</div>
+    <div class="title">한 섹터는 <span>세 층</span>으로 나뉘고, 기능마다 닿는 깊이가 다르다</div>
+    <div class="sub">캐릭터는 능력에 따라 한 층에만 속하며, 땅 아이템은 섹터 밖 별도 칸에 놓인다</div>
+
+    <div class="stage">
+      <div class="layers">
+        <div class="layer l1">
+          <div class="l-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#4ea8ff" stroke-width="2.2"><circle cx="12" cy="7" r="4"/><path d="M5 21c0-4 3-6 7-6s7 2 7 6"/></svg></div>
+          <div><div class="l-name">1층 · 플레이어</div><div class="l-sub">패킷 수신 가능 · 공격 가능</div></div>
+          <span class="l-tag">_players</span>
+        </div>
+
+        <div class="layer l2">
+          <div class="l-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ff5a70" stroke-width="2.2"><rect x="4" y="6" width="16" height="12" rx="4"/><circle cx="9.5" cy="12" r="1.4" fill="#ff5a70"/><circle cx="14.5" cy="12" r="1.4" fill="#ff5a70"/></svg></div>
+          <div><div class="l-name">2층 · 몬스터</div><div class="l-sub">체력 있음 · 공격 가능</div></div>
+          <span class="l-tag">_hittables</span>
+        </div>
+
+        <div class="layer l3">
+          <div class="l-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#42dfb8" stroke-width="2.2"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7l8-4z"/></svg></div>
+          <div><div class="l-name">3층 · 마을 NPC</div><div class="l-sub">체력 없음 · 공격 불가</div></div>
+          <span class="l-tag">_nonHittables</span>
+        </div>
+
+        <div class="layer l4">
+          <div class="l-ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#f6b74b" stroke-width="2.2"><polygon points="12,3 20,9 12,21 4,9"/></svg></div>
+          <div><div class="l-name">섹터 밖 · 땅 아이템</div><div class="l-sub">같은 칸 번호로 값 보관 (<span class="mono">CGroundItemManager</span>)</div></div>
+          <span class="l-tag">_items</span>
+        </div>
+      </div>
+
+      <div class="scopes">
+        <div class="sc-card h1">
+          <div class="sc-big">1층만</div>
+          <div class="sc-title">방송 · 추적</div>
+          <span class="sc-fn">_players</span>
+        </div>
+
+        <div class="sc-card h2">
+          <div class="sc-big">1~2층</div>
+          <div class="sc-title">공격 대상</div>
+          <span class="sc-fn">ForEachHittable</span>
+        </div>
+
+        <div class="sc-card h3">
+          <div class="sc-big">전체 3층</div>
+          <div class="sc-title">시야 처리</div>
+          <span class="sc-fn">ForEachInSector</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span>OWNERSHIP · Player=CSessionHub / Monster=CMonsterManager / NPC=CNpcManager</span>
+      <span>1 SECTOR = 20 TILES</span>
+    </div>
+  </div>
+</body>
+</html>

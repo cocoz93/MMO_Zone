@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="draw.css">
+<style>
+/* 그림 (요약 「떠난 기록」 · 토글 「떠난 기록과 불러오기 차례」) — 나감 → 마지막 저장 실패(떠난 기록) → 다시 접속.
+   다시 접속하면 실패 중인 기록을 먼저 다시 싣고 불러오기를 그 뒤에 넣는다(CharacterStore.cpp:1228-1237 · 같은 슬롯 큐).
+   회신을 먼저 처리하고 불러오기 결과를 본다(:1254-1260) → 기록이 남아 있으면 결과를 FAILED 로(:1272-1281) = 끊음 · 다시 접속이 재시도.
+   재시도 주기 RetrySec 60초(페이지 65줄). ✕(가정) = 옛 값으로 들여보내면 아이템이 되돌아간다(:1273 · 페이지 117줄). 빨강 = 잃는 길 */
+html,body{width:1160px;height:680px}
+svg.fl{display:block;margin-top:26px}
+svg text{font-family:Pretendard}
+</style></head>
+<body><div class="card">
+  <div class="title">나간 캐릭터의 마지막 저장이 끝나기 전엔 <span class="r">다시 못 들어온다</span></div>
+  <div class="sub">나갈 때 마지막 저장이 DB 실패로 남은 캐릭터가 다시 접속한 경우 · 같은 캐릭터의 저장과 불러오기는 한 줄에 차례로 선다</div>
+
+  <svg class="fl" width="1020" height="500" viewBox="0 0 1020 500">
+    <!-- 위 — 일어난 차례 -->
+    <rect x="1" y="1" width="218" height="58" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="110" y="26" font-size="18" font-weight="800" fill="#22262f" text-anchor="middle">① 나감</text>
+    <text x="110" y="47" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">캐릭터는 메모리에서 지워짐</text>
+    <path d="M220 30 H250" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M250 21 L270 30 L250 39 Z" fill="#22262f"/>
+
+    <rect x="271" y="1" width="398" height="58" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="470" y="26" font-size="18" font-weight="800" fill="#22262f" text-anchor="middle">② 마지막 저장 — DB 실패</text>
+    <text x="470" y="47" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">서버가 이 저장을 따로 들고 있음(떠난 기록)</text>
+    <path d="M670 30 H700" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M700 21 L720 30 L700 39 Z" fill="#22262f"/>
+
+    <rect x="721" y="1" width="298" height="58" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="870" y="26" font-size="18" font-weight="800" fill="#22262f" text-anchor="middle">③ 같은 캐릭터 다시 접속</text>
+    <text x="870" y="47" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">DB에서 불러오기 요청</text>
+
+    <!-- 가운데 — 한 줄 -->
+    <path d="M870 60 V140 H842" stroke="#22262f" stroke-width="2.4" fill="none"/>
+    <path d="M842 131 L822 140 L842 149 Z" fill="#22262f"/>
+    <text x="200" y="100" font-size="15" font-weight="800" fill="#22262f">같은 캐릭터 = 같은 DB 줄</text>
+    <rect x="201" y="111" width="620" height="58" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <path d="M520 111 V169" stroke="#22262f" stroke-width="2"/>
+    <text x="360" y="146" font-size="17" font-weight="800" fill="#22262f" text-anchor="middle">먼저 — 마지막 저장 다시 보냄</text>
+    <text x="670" y="146" font-size="17" font-weight="800" fill="#22262f" text-anchor="middle">그 뒤 — 불러오기</text>
+    <text x="511" y="196" font-size="14" font-weight="600" fill="#69707c" text-anchor="middle">줄 선 차례대로 실행되고, 회신도 이 차례로 온다 — 저장 결과를 먼저 보고 불러오기 결과를 본다</text>
+
+    <!-- 줄에서 나와 갈래 -->
+    <g stroke="#22262f" stroke-width="2.4" fill="none">
+      <path d="M200 140 H60 V350"/>
+      <path d="M60 270 H230"/><path d="M60 350 H230"/>
+    </g>
+    <path d="M230 261 L250 270 L230 279 Z" fill="#22262f"/>
+    <path d="M230 341 L250 350 L230 359 Z" fill="#22262f"/>
+    <text x="74" y="260" font-size="15" font-weight="800" fill="#22262f">저장 성공</text>
+    <text x="74" y="340" font-size="15" font-weight="800" fill="#22262f">저장 또 실패</text>
+
+    <!-- 성공 줄 -->
+    <rect x="251" y="247" width="228" height="46" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="365" y="268" font-size="16" font-weight="800" fill="#22262f" text-anchor="middle">떠난 기록 지움</text>
+    <text x="365" y="286" font-size="13" font-weight="600" fill="#69707c" text-anchor="middle">DB에 확정됨</text>
+    <path d="M480 270 H500" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M500 261 L520 270 L500 279 Z" fill="#22262f"/>
+    <rect x="521" y="247" width="238" height="46" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="640" y="268" font-size="16" font-weight="800" fill="#22262f" text-anchor="middle">불러오기 결과 그대로</text>
+    <text x="640" y="286" font-size="13" font-weight="600" fill="#69707c" text-anchor="middle">방금 저장한 값을 읽음</text>
+    <path d="M760 270 H780" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M780 261 L800 270 L780 279 Z" fill="#22262f"/>
+    <rect x="800" y="246" width="220" height="48" fill="#22262f"/>
+    <text x="910" y="277" font-size="18" font-weight="800" fill="#fff" text-anchor="middle">입장</text>
+
+    <!-- 실패 줄 -->
+    <rect x="251" y="327" width="228" height="46" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="365" y="348" font-size="16" font-weight="800" fill="#22262f" text-anchor="middle">떠난 기록 남음</text>
+    <text x="365" y="366" font-size="13" font-weight="600" fill="#69707c" text-anchor="middle">60초마다 다시 보냄</text>
+    <path d="M480 350 H500" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M500 341 L520 350 L500 359 Z" fill="#22262f"/>
+    <rect x="521" y="327" width="238" height="46" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="640" y="348" font-size="16" font-weight="800" fill="#22262f" text-anchor="middle">불러오기 결과를 실패로</text>
+    <text x="640" y="366" font-size="13" font-weight="600" fill="#69707c" text-anchor="middle">읽은 값이 옛 값일 수 있음</text>
+    <path d="M760 350 H780" stroke="#22262f" stroke-width="2.4"/>
+    <path d="M780 341 L800 350 L780 359 Z" fill="#22262f"/>
+    <rect x="801" y="327" width="218" height="46" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="910" y="348" font-size="16" font-weight="800" fill="#22262f" text-anchor="middle">끊음</text>
+    <text x="910" y="366" font-size="13" font-weight="600" fill="#69707c" text-anchor="middle">다시 접속하면 또 시도</text>
+
+    <!-- ✕ 기다리지 않고 들여보내면 -->
+    <rect x="0" y="430" width="36" height="36" fill="#d7263d"/>
+    <path d="M11 441 L25 455 M25 441 L11 455" stroke="#fff" stroke-width="3"/>
+    <text x="48" y="455" font-size="17" font-weight="800" fill="#d7263d">기다리지 않고 들여보내면(가정)</text>
+    <path d="M318 448 H370" stroke="#d7263d" stroke-width="2"/>
+    <path d="M370 440 L386 448 L370 456 Z" fill="#d7263d"/>
+    <rect x="387.2" y="427.2" width="460" height="41.6" fill="#fff" stroke="#d7263d" stroke-width="2.4"/>
+    <text x="617" y="454" font-size="17" font-weight="800" fill="#d7263d" text-anchor="middle">DB의 옛 값을 읽는다 — 아이템이 되돌아간다</text>
+  </svg>
+</div></body></html>

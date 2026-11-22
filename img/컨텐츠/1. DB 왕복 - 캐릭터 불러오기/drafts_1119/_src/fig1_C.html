@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><link rel="stylesheet" href="flat.css">
+<style>
+/* 시안 C 「여백·선」 — A(fig1_v3)와 배치·내용 같음. 바탕 카드·그림자를 걷은 흰 화면, 줄은 위가 열린 선 하나,
+   작업은 둥근 알약(12번만 옅은 색), DB는 선 원통, 결과는 상자 없이 큰 숫자 */
+html,body{width:1160px;height:756px;background:#fff}
+.card{top:0;left:0;right:0;bottom:0;border:none;border-radius:0;box-shadow:none;padding:46px 76px 0}
+.title{font-size:40px}
+.halves{margin-top:34px;display:grid;grid-template-columns:1fr 1fr;position:relative}
+.half{display:flex;flex-direction:column;align-items:center}
+
+.hd{display:flex;align-items:center;gap:10px;height:40px;font-size:22px;font-weight:800;letter-spacing:-.4px;color:#8a93a5}
+.hd .tg{font-size:15px;font-weight:700;color:#a3abb9}
+.ok .hd{color:var(--blue-ink)}
+.ok .hd .tg{color:#7fa3c9}
+
+.tubes{margin-top:22px;display:flex;gap:28px}
+.tube{width:190px}
+.th{height:50px;text-align:center;font-size:20px;font-weight:800;color:var(--ink);line-height:1.15;letter-spacing:-.3px}
+.th small{display:block;margin-top:3px;font-size:15px;font-weight:600;color:#a3abb9}
+.th.one{line-height:50px}
+.tb{height:206px;border:2.5px solid #dde3eb;border-top:none;border-radius:0 0 30px 30px;
+  display:flex;flex-direction:column;justify-content:flex-end;gap:9px;padding:12px 12px 14px}
+.tk{height:40px;border-radius:999px;display:flex;align-items:center;gap:9px;padding:0 14px 0 6px;
+  font-size:20px;font-weight:700;letter-spacing:-.3px;background:#fff;color:#a3abb9;border:1.5px solid #e6eaf0}
+.tk i{font-style:normal;width:28px;height:28px;border-radius:50%;background:#f1f4f8;color:#a3abb9;font-size:14px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;flex:none}
+.tk .lv{margin-left:auto;font-size:15px;font-weight:800;color:var(--blue-ink)}
+.tk.s12{background:var(--blue-l);color:var(--blue-ink);border-color:#cfe0f3;font-weight:800}
+.tk.s12 i{background:var(--blue);color:#fff}
+.tk.l12{background:var(--red-l);color:var(--red);border-color:#f6cdd4;font-weight:800}
+.tk.l12 i{background:var(--red);color:#fff}
+
+.db{display:block;margin-top:2px}
+.res{margin-top:8px;display:flex;align-items:baseline;gap:12px}
+.res .k{font-size:17px;font-weight:600;color:#a3abb9}
+.res .v{font-size:44px;font-weight:900;color:var(--red);letter-spacing:-1px;line-height:1.05}
+.res .p{font-size:16px;font-weight:800;color:var(--red);border:1.5px solid #f2b8c2;padding:2px 12px;border-radius:999px;transform:translateY(-6px)}
+.ok .res .v{color:var(--blue-ink)}
+.ok .res .p{color:var(--blue-ink);border-color:#c9dcf0}
+</style></head>
+<body><div class="card">
+  <div class="title">같은 캐릭터는 <span class="b">같은 줄</span> — 조회가 <span class="r">저장을 못 앞지른다</span></div>
+  <div class="uline"></div>
+  <div class="sub">줄마다 맨 아래 작업부터 DB에 들어간다 · 번호·값은 예시</div>
+
+  <div class="halves">
+    <div class="half">
+      <div class="hd">
+        <svg width="22" height="22" viewBox="0 0 22 22"><path d="M4 4 L18 18 M18 4 L4 18" stroke="#d7263d" stroke-width="3.4" stroke-linecap="round"/></svg>
+        저장 줄 · 조회 줄을 따로 두면 <span class="tg">가정</span>
+      </div>
+      <div class="tubes">
+        <div class="tube">
+          <div class="th one">저장 줄</div>
+          <div class="tb">
+            <div class="tk s12"><i>12</i>저장<span class="lv">Lv 6</span></div>
+            <div class="tk"><i>9</i>저장</div>
+            <div class="tk"><i>7</i>저장</div>
+            <div class="tk"><i>4</i>저장</div>
+          </div>
+        </div>
+        <div class="tube">
+          <div class="th one">조회 줄</div>
+          <div class="tb">
+            <div class="tk l12"><i>12</i>조회</div>
+          </div>
+        </div>
+      </div>
+      <svg class="db" width="408" height="124" viewBox="0 0 408 124">
+        <path d="M95 4 V34 M88 27 L95 35 L102 27" stroke="#c2c9d6" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M313 4 V34 M306 27 L313 35 L320 27" stroke="#d7263d" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M64 58 V106 A140 15 0 0 0 344 106 V58" fill="#fff" stroke="#566072" stroke-width="2.5"/>
+        <ellipse cx="204" cy="58" rx="140" ry="15" fill="#fff" stroke="#566072" stroke-width="2.5"/>
+        <text x="204" y="100" font-size="22" font-weight="800" fill="#566072" text-anchor="middle" font-family="Pretendard" letter-spacing="1">DB</text>
+      </svg>
+      <div class="res"><span class="k">12번이 불러온 값</span><span class="v">Lv 5</span><span class="p">옛 값</span></div>
+    </div>
+
+    <div class="half ok">
+      <div class="hd">
+        <svg width="24" height="22" viewBox="0 0 24 22"><path d="M3 11.5 L9 17.5 L21 5" stroke="#3a78b8" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
+        번호로 줄을 고르면 <span class="tg">지금</span>
+      </div>
+      <div class="tubes">
+        <div class="tube">
+          <div class="th">워커 0<small>번호 % 2 = 0</small></div>
+          <div class="tb">
+            <div class="tk l12"><i>12</i>조회</div>
+            <div class="tk s12"><i>12</i>저장<span class="lv">Lv 6</span></div>
+            <div class="tk"><i>4</i>저장</div>
+          </div>
+        </div>
+        <div class="tube">
+          <div class="th">워커 1<small>번호 % 2 = 1</small></div>
+          <div class="tb">
+            <div class="tk"><i>9</i>저장</div>
+            <div class="tk"><i>7</i>저장</div>
+          </div>
+        </div>
+      </div>
+      <svg class="db" width="408" height="124" viewBox="0 0 408 124">
+        <path d="M95 4 V34 M88 27 L95 35 L102 27" stroke="#c2c9d6" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M313 4 V34 M306 27 L313 35 L320 27" stroke="#c2c9d6" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M64 58 V106 A140 15 0 0 0 344 106 V58" fill="#fff" stroke="#566072" stroke-width="2.5"/>
+        <ellipse cx="204" cy="58" rx="140" ry="15" fill="#fff" stroke="#566072" stroke-width="2.5"/>
+        <text x="204" y="100" font-size="22" font-weight="800" fill="#566072" text-anchor="middle" font-family="Pretendard" letter-spacing="1">DB</text>
+      </svg>
+      <div class="res"><span class="k">12번이 불러온 값</span><span class="v">Lv 6</span><span class="p">새 값</span></div>
+    </div>
+  </div>
+</div></body></html>

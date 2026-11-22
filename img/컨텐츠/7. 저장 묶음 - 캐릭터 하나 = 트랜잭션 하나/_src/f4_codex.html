@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>화면에 보낼 가방 칸과 DB에 저장할 가방 칸을 따로 기억한다</title>
+  <link rel="stylesheet" href="draw.css">
+  <style>
+    html, body { width: 1160px; height: 680px; }
+    svg.fl { display: block; margin-top: 26px; }
+    svg text { font-family: Pretendard, "Malgun Gothic", sans-serif; }
+  </style>
+</head>
+<body>
+<main class="card">
+  <div class="title">화면에 보낼 가방 칸과 DB에 저장할 가방 칸을 따로 기억한다</div>
+  <div class="sub">보스 방을 깨고 빈 가방 칸에 아이템 1개를 받았다. 화면에는 바로 보내고, DB에는 틱 끝에 저장을 요청한다. (값은 예시)</div>
+  <svg class="fl" width="1020" height="500" viewBox="0 0 1020 500" xmlns="http://www.w3.org/2000/svg">
+    <path d="M510 0 V500" fill="none" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="6 6"/>
+    <rect x="0.6" y="0.6" width="488.8" height="40.8" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <rect x="0" y="0" width="42" height="42" fill="#d7263d"/>
+    <text x="21" y="31" text-anchor="middle" font-size="31" font-weight="700" fill="#fff">×</text>
+    <text x="56" y="28" text-anchor="start" font-size="20" font-weight="800" fill="#22262f">화면과 DB가 바뀐 칸 목록을 공유</text>
+    <text x="476" y="27" text-anchor="end" font-size="15" font-weight="700" fill="#69707c">(가정)</text>
+    <rect x="530" y="0" width="490" height="42" fill="#22262f"/>
+    <path d="M572 0 V42" fill="none" stroke="#69707c" stroke-width="1.2"/>
+    <text x="551" y="30" text-anchor="middle" font-size="24" font-weight="800" fill="#fff">✓</text>
+    <text x="586" y="28" text-anchor="start" font-size="20" font-weight="800" fill="#fff">지금 — 바뀐 칸을 두 목록에 각각 기록</text>
+    <text x="14" y="92" text-anchor="start" font-size="15" font-weight="700" fill="#69707c">처리 시점</text>
+    <path d="M1 107 h488" fill="none" stroke="#9aa1ad" stroke-width="1.2"/>
+    <path d="M19 155 V337" fill="none" stroke="#9aa1ad" stroke-width="1.2"/>
+    <rect x="14" y="146" width="10" height="10" fill="#22262f"/>
+    <text x="39" y="157" text-anchor="start" font-size="18" font-weight="800" fill="#22262f">보상 아이템 획득</text>
+    <rect x="14" y="236" width="10" height="10" fill="#22262f"/>
+    <text x="39" y="247" text-anchor="start" font-size="18" font-weight="800" fill="#22262f">화면 패킷 전송</text>
+    <rect x="14" y="330" width="10" height="10" fill="#22262f"/>
+    <text x="39" y="341" text-anchor="start" font-size="18" font-weight="800" fill="#22262f">틱 끝 저장</text>
+    <text x="544" y="92" text-anchor="start" font-size="15" font-weight="700" fill="#69707c">처리 시점</text>
+    <path d="M531 107 h488" fill="none" stroke="#9aa1ad" stroke-width="1.2"/>
+    <path d="M549 155 V337" fill="none" stroke="#9aa1ad" stroke-width="1.2"/>
+    <rect x="544" y="146" width="10" height="10" fill="#22262f"/>
+    <text x="569" y="157" text-anchor="start" font-size="18" font-weight="800" fill="#22262f">보상 아이템 획득</text>
+    <rect x="544" y="236" width="10" height="10" fill="#22262f"/>
+    <text x="569" y="247" text-anchor="start" font-size="18" font-weight="800" fill="#22262f">화면 패킷 전송</text>
+    <rect x="544" y="330" width="10" height="10" fill="#22262f"/>
+    <text x="569" y="341" text-anchor="start" font-size="18" font-weight="800" fill="#22262f">틱 끝 저장</text>
+    <text x="339" y="92" text-anchor="middle" font-size="17" font-weight="800" fill="#22262f">바뀐 칸 목록</text>
+    <text x="793" y="92" text-anchor="middle" font-size="17" font-weight="800" fill="#22262f">화면에 보낼 칸</text>
+    <text x="942" y="92" text-anchor="middle" font-size="17" font-weight="800" fill="#22262f">DB에 저장할 칸</text>
+    <rect x="249" y="130" width="180" height="44" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="339" y="158.12" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">보상이 든 칸</text>
+    <rect x="249" y="220" width="180" height="44" fill="#fff" stroke="#9aa1ad" stroke-width="1.2"/>
+    <text x="339" y="248.12" text-anchor="middle" font-size="18" font-weight="800" fill="#69707c">목록에서 뺌</text>
+    <rect x="249" y="314" width="180" height="44" fill="#fff" stroke="#d7263d" stroke-width="1.2"/>
+    <text x="339" y="342.12" text-anchor="middle" font-size="18" font-weight="800" fill="#d7263d">목록이 비어 있음</text>
+    <rect x="728" y="130" width="130" height="44" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="793" y="158.12" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">보상이 든 칸</text>
+    <rect x="877" y="130" width="130" height="44" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="942" y="158.12" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">보상이 든 칸</text>
+    <rect x="728" y="220" width="130" height="44" fill="#fff" stroke="#9aa1ad" stroke-width="1.2"/>
+    <text x="793" y="248.12" text-anchor="middle" font-size="18" font-weight="800" fill="#69707c">목록에서 뺌</text>
+    <rect x="877" y="220" width="130" height="44" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="942" y="248.12" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">보상이 든 칸</text>
+    <path d="M942 264 V301" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="935,298 942,312 949,298" fill="#22262f"/>
+    <rect x="877" y="313" width="130" height="48" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="942" y="341.8" text-anchor="middle" font-size="14" font-weight="800" fill="#22262f">보상 칸을 묶음에 넣음</text>
+    <path d="M1 404 h488" fill="none" stroke="#d7263d" stroke-width="2"/>
+    <text x="2" y="432" text-anchor="start" font-size="16" font-weight="700" fill="#69707c">틱 끝에 바뀐 칸을 찾지 못해</text>
+    <text x="2" y="470" text-anchor="start" font-size="27" font-weight="900" fill="#d7263d">화면에는 보상 1개 · DB에는 0개</text>
+    <path d="M531 404 h488" fill="none" stroke="#22262f" stroke-width="2"/>
+    <text x="532" y="432" text-anchor="start" font-size="16" font-weight="700" fill="#69707c">틱 끝에 보낸 저장이 성공하면</text>
+    <text x="532" y="470" text-anchor="start" font-size="27" font-weight="900" fill="#22262f">화면과 DB 모두 보상 1개</text>
+  </svg>
+</main>
+</body>
+</html>

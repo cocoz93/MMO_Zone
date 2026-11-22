@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<style>
+  @font-face{font-family:'Pretendard';src:url('fonts/PretendardVariable.woff2') format('woff2');
+    font-weight:100 900;font-style:normal;font-display:block}
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{width:1200px;height:560px;overflow:hidden;background:#ffffff;
+    font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif;-webkit-font-smoothing:antialiased}
+  svg{display:block}
+  text{font-family:'Pretendard',"Malgun Gothic","Noto Sans KR",sans-serif}
+</style>
+</head>
+<body>
+<svg width="1200" height="560" viewBox="0 0 1200 560" fill="#131720" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="haloR" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e11d48" stop-opacity="0.20"/>
+      <stop offset="100%" stop-color="#e11d48" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="sh" x="-8%" y="-8%" width="116%" height="124%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#1e293b" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrB" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#2563eb"/>
+    </marker>
+    <marker id="arrR" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#e11d48"/>
+    </marker>
+    <marker id="arrA" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M1,1.5 L8.5,5 L1,8.5 Z" fill="#d97706"/>
+    </marker>
+  </defs>
+
+  <!-- Header -->
+  <text x="52" y="54" font-size="28" font-weight="800" letter-spacing="-0.6">존 이동 갈래 — <tspan fill="#2563eb">3가지 길</tspan>이 <tspan fill="#e11d48">한 문</tspan>으로 모인다</text>
+  <text x="52" y="84" font-size="15.5" font-weight="500" fill="#596372">요청을 3가지 조건으로 걸러낸 뒤, 통과한 이동만 TransferPlayer 에서 처리한다</text>
+  <line x1="52" y1="104" x2="1148" y2="104" stroke="#e5e7eb" stroke-width="1.2"/>
+
+  <!-- LEFT: Start Badge -->
+  <rect x="52" y="238" width="166" height="96" rx="20" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.8" filter="url(#sh)"/>
+  <text x="135" y="280" font-size="20" font-weight="800" text-anchor="middle">존 이동 요청</text>
+  <text x="135" y="308" font-size="13.5" font-weight="600" fill="#64748b" text-anchor="middle">PickZoneChangeTarget</text>
+
+  <!-- 3 Smooth Curves Left -> Center -->
+  <path d="M 218 286 C 254 286, 250 176, 286 176" fill="none" stroke="#2563eb" stroke-width="2.4" marker-end="url(#arrB)"/>
+  <path d="M 218 286 H 286" fill="none" stroke="#e11d48" stroke-width="2.4" marker-end="url(#arrR)"/>
+  <path d="M 218 286 C 254 286, 250 396, 286 396" fill="none" stroke="#d97706" stroke-width="2.4" marker-end="url(#arrA)"/>
+
+  <!-- ══════════════════════════════════════════════════════════════════
+       3 IDENTICAL-TEMPLATE LANES (x=296..852)
+       ══════════════════════════════════════════════════════════════════ -->
+  <!-- Lane 1: 일반 맵 · 채널 지정 -->
+  <rect x="296" y="130" width="556" height="92" rx="18" fill="#f8fafc" stroke="#93c5fd" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="314" y="148" width="142" height="56" rx="13" fill="#dbeafe"/>
+  <text x="385" y="173" font-size="16" font-weight="800" fill="#1d4ed8" text-anchor="middle">채널 지정</text>
+  <text x="385" y="194" font-size="13.5" font-weight="700" fill="#2563eb" text-anchor="middle">일반 맵</text>
+
+  <text x="476" y="171" font-size="18.5" font-weight="800" fill="#0f172a">누구나 이동</text>
+  <text x="476" y="198" font-size="14" font-weight="600" fill="#64748b">같은 서버·같은 맵 · 정원 차면 FULL (운영자 무시)</text>
+
+  <!-- Lane 2: 인던 · 채널 지정 -->
+  <rect x="296" y="240" width="556" height="92" rx="18" fill="#fff1f2" stroke="#fda4af" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="314" y="258" width="142" height="56" rx="13" fill="#ffe4e6"/>
+  <text x="385" y="283" font-size="16" font-weight="800" fill="#be123c" text-anchor="middle">채널 지정</text>
+  <text x="385" y="304" font-size="13.5" font-weight="700" fill="#e11d48" text-anchor="middle">인던 (방)</text>
+
+  <text x="476" y="281" font-size="18.5" font-weight="800" fill="#be123c">운영자만 이동</text>
+  <text x="476" y="308" font-size="14" font-weight="600" fill="#9f1239">일반 유저 요청은 NOT_ALLOWED</text>
+
+  <!-- Lane 3: 채널 없이 맵 지정 -->
+  <rect x="296" y="350" width="556" height="92" rx="18" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.8" filter="url(#sh)"/>
+  <rect x="314" y="368" width="142" height="56" rx="13" fill="#fde68a"/>
+  <text x="385" y="393" font-size="16" font-weight="800" fill="#92400e" text-anchor="middle">맵만 지정</text>
+  <text x="385" y="414" font-size="13.5" font-weight="700" fill="#b45309" text-anchor="middle">채널 없이</text>
+
+  <text x="476" y="391" font-size="18.5" font-weight="800" fill="#b45309">운영자 전용 · 자동 배정</text>
+  <text x="476" y="418" font-size="14" font-weight="600" fill="#78350f">일반 유저는 포털 이용 · 맵 -1은 무작위 맵</text>
+
+  <!-- 3 Converging Curves Center -> TransferPlayer -->
+  <path d="M 852 176 C 890 176, 882 286, 922 286" fill="none" stroke="#e11d48" stroke-width="2.4"/>
+  <path d="M 852 286 H 922" fill="none" stroke="#e11d48" stroke-width="2.4" marker-end="url(#arrR)"/>
+  <path d="M 852 396 C 890 396, 882 286, 922 286" fill="none" stroke="#e11d48" stroke-width="2.4"/>
+
+  <!-- RIGHT: TransferPlayer -->
+  <circle cx="1040" cy="286" r="105" fill="url(#haloR)"/>
+  <rect x="932" y="198" width="216" height="176" rx="22" fill="#fff1f2" stroke="#e11d48" stroke-width="2.4" filter="url(#sh)"/>
+  <rect x="966" y="218" width="148" height="32" rx="16" fill="#e11d48"/>
+  <text x="1040" y="239" font-size="14" font-weight="800" fill="#ffffff" text-anchor="middle">통과 시 단일 처리</text>
+
+  <text x="1040" y="294" font-size="22" font-weight="800" fill="#0f172a" text-anchor="middle">TransferPlayer</text>
+  <line x1="962" y1="316" x2="1118" y2="316" stroke="#fecdd3" stroke-width="1.5"/>
+  <text x="1040" y="346" font-size="16" font-weight="700" fill="#be123c" text-anchor="middle">기존 존 퇴장 → 새 존 입장</text>
+
+  <!-- Footer -->
+  <line x1="52" y1="478" x2="1148" y2="478" stroke="#e5e7eb" stroke-width="1.2"/>
+  <text x="52" y="514" font-size="15" font-weight="500" fill="#475569"><tspan font-weight="800" fill="#131720">공통 거절</tspan>  목적지 없음 → <tspan font-weight="700" fill="#be123c">NOT_FOUND</tspan>  ·  지금 있는 존 → <tspan font-weight="700" fill="#be123c">SAME_ZONE</tspan>    |    <tspan font-weight="800" fill="#131720">다른 존 서버 채널</tspan>  넘기기 → 저장 → 재접속</text>
+</svg>
+</body>
+</html>

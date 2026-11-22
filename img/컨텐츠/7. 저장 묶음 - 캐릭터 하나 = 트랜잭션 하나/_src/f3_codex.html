@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>보스 방 보상은 틱 끝에 한 번에 저장한다</title>
+  <link rel="stylesheet" href="draw.css">
+  <style>
+    html, body { width: 1160px; height: 680px; }
+    svg.fl { display: block; margin-top: 26px; }
+    svg text { font-family: Pretendard, "Malgun Gothic", sans-serif; }
+  </style>
+</head>
+<body>
+<main class="card">
+  <div class="title">보스 방 보상은 틱 끝에 한 번에 저장한다</div>
+  <div class="sub">한 캐릭터가 같은 틱에 경험치를 받아 레벨이 오르고, 이어서 보상 아이템을 가방에 넣는 경우다.</div>
+  <svg class="fl" width="1020" height="500" viewBox="0 0 1020 500" xmlns="http://www.w3.org/2000/svg">
+    <path d="M510 0 V500" fill="none" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="6 6"/>
+    <rect x="0.6" y="0.6" width="488.8" height="40.8" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <rect x="0" y="0" width="42" height="42" fill="#d7263d"/>
+    <text x="21" y="31" text-anchor="middle" font-size="31" font-weight="700" fill="#fff">×</text>
+    <text x="56" y="28" text-anchor="start" font-size="20" font-weight="800" fill="#22262f">레벨이 오르는 순간 바로 전송</text>
+    <text x="476" y="27" text-anchor="end" font-size="15" font-weight="700" fill="#69707c">(가정)</text>
+    <rect x="530" y="0" width="490" height="42" fill="#22262f"/>
+    <path d="M572 0 V42" fill="none" stroke="#69707c" stroke-width="1.2"/>
+    <text x="551" y="30" text-anchor="middle" font-size="24" font-weight="800" fill="#fff">✓</text>
+    <text x="586" y="28" text-anchor="start" font-size="20" font-weight="800" fill="#fff">지금 — 틱 끝에 모아서 전송</text>
+    <rect x="9" y="64" width="182" height="30" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="100" y="84.1" text-anchor="middle" font-size="15" font-weight="800" fill="#fff">게임 서버</text>
+    <rect x="279" y="64" width="207" height="30" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="382.5" y="84.1" text-anchor="middle" font-size="15" font-weight="800" fill="#fff">DB로 보낸 묶음</text>
+    <path d="M100 94 V310" fill="none" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="5 5"/>
+    <path d="M382 94 V211 M382 244 V283" fill="none" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="5 5"/>
+    <rect x="9" y="112" width="182" height="52" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="100" y="144.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">경험치 획득 · 레벨업</text>
+    <rect x="9" y="200" width="182" height="52" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="100" y="232.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">가방에 아이템 추가</text>
+    <rect x="539" y="64" width="182" height="30" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="630" y="84.1" text-anchor="middle" font-size="15" font-weight="800" fill="#fff">게임 서버</text>
+    <rect x="809" y="64" width="207" height="30" fill="#22262f" stroke="#22262f" stroke-width="1.2"/>
+    <text x="912.5" y="84.1" text-anchor="middle" font-size="15" font-weight="800" fill="#fff">DB로 보낸 묶음</text>
+    <path d="M630 94 V252" fill="none" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="5 5"/>
+    <rect x="539" y="112" width="182" height="52" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="630" y="144.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">경험치 획득 · 레벨업</text>
+    <rect x="539" y="200" width="182" height="52" fill="#fff" stroke="#22262f" stroke-width="1.2"/>
+    <text x="630" y="232.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">가방에 아이템 추가</text>
+    <path d="M191 138 H265" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <polygon points="262,131 278,138 262,145" fill="#22262f"/>
+    <rect x="279" y="112" width="207" height="52" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="382.5" y="144.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">경험치 · 레벨</text>
+    <text x="382" y="233" text-anchor="middle" font-size="17" font-weight="700" fill="#d7263d">아이템은 아직 미전송</text>
+    <path d="M721 138 H752 V333 H788 M721 226 H752" fill="none" stroke="#22262f" stroke-width="2.4"/>
+    <text x="769" y="188" text-anchor="start" font-size="17" font-weight="700" fill="#22262f">두 변경을 모아 둠</text>
+    <path d="M1 283 h488" fill="none" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="5 5"/>
+    <rect x="8" y="269" width="66" height="28" fill="#fff" stroke="#9aa1ad" stroke-width="1.2"/>
+    <text x="41" y="288.1" text-anchor="middle" font-size="15" font-weight="800" fill="#22262f">틱 끝</text>
+    <path d="M531 283 h488" fill="none" stroke="#9aa1ad" stroke-width="1.2" stroke-dasharray="5 5"/>
+    <rect x="538" y="269" width="66" height="28" fill="#fff" stroke="#9aa1ad" stroke-width="1.2"/>
+    <text x="571" y="288.1" text-anchor="middle" font-size="15" font-weight="800" fill="#22262f">틱 끝</text>
+    <rect x="9" y="310" width="182" height="46" fill="#fff" stroke="#9aa1ad" stroke-width="1.2"/>
+    <text x="100" y="339" text-anchor="middle" font-size="17" font-weight="700" fill="#69707c">첫 저장의 회신 대기</text>
+    <polygon points="785,326 801,333 785,340" fill="#22262f"/>
+    <rect x="802" y="310" width="122" height="46" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="863" y="339.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">경험치 · 레벨</text>
+    <rect x="924" y="310" width="92" height="46" fill="#fff" stroke="#22262f" stroke-width="2"/>
+    <text x="970" y="339.12" text-anchor="middle" font-size="18" font-weight="800" fill="#22262f">아이템</text>
+    <path d="M1 376 h488" fill="none" stroke="#d7263d" stroke-width="2"/>
+    <text x="2" y="404" text-anchor="start" font-size="16" font-weight="700" fill="#69707c">DB에 첫 저장이 끝난 직후 서버가 멈추면</text>
+    <text x="2" y="442" text-anchor="start" font-size="27" font-weight="900" fill="#d7263d">레벨은 올랐지만 아이템은 없음</text>
+    <path d="M531 376 h488" fill="none" stroke="#22262f" stroke-width="2"/>
+    <text x="532" y="404" text-anchor="start" font-size="16" font-weight="700" fill="#69707c">DB에 첫 저장이 끝난 직후 서버가 멈추면</text>
+    <text x="532" y="442" text-anchor="start" font-size="27" font-weight="900" fill="#22262f">레벨과 아이템이 함께 남음</text>
+    <text x="532" y="471" text-anchor="start" font-size="16" font-weight="700" fill="#22262f">캐릭터당 회신 대기 중인 저장은 하나뿐이다.</text>
+    <text x="532" y="493" text-anchor="start" font-size="15" font-weight="600" fill="#69707c">그동안 새 요청이 생기면 성공 회신을 받은 틱 끝에 다시 저장한다.</text>
+  </svg>
+</main>
+</body>
+</html>
