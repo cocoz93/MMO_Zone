@@ -57,6 +57,7 @@
 <script src="assets/items.js"></script>
 <script src="assets/town.js"></script>
 <script src="assets/town_ground.js"></script>
+<script src="assets/hunt.js"></script>
 <script>
 (()=>{
 "use strict";
@@ -1349,9 +1350,9 @@ const TOWN_GROUND = new Map();          // 맵 번호 → 땅 전체를 한 번 
 //   이 맵의 가리개가 있으면 옛 LPC 땅 칸 대신 이것으로 칠한다. 크기: 무늬 32점 = 월드 1칸(전사 88점 그림의 1칸 36점과 거의 같은 점 굵기)
 const TOWN_PAINT_IM = { dirt:null, grass:null, water:null, mask:{}, edge:{}, wmask:{} };   // edge = 시안 경계 조각을 덮은 투명 그림(있으면 합친 땅 위에 얹음) · water/wmask = 개울 무늬·가리개(11-18, 있으면 맨 위에)
 function paintReady(id){ const P=TOWN_PAINT_IM; return !!(P.dirt && P.grass && P.mask[id]); }
-function townMap(){ return (window.TOWN && window.TOWN.maps[ZONE.mapId]) || null; }
+function townMap(){ return (window.TOWN && window.TOWN.maps[ZONE.mapId]) || huntMap(); }
 function loadTown(){
-  const T=window.TOWN; if(!T){ console.warn('[town] assets/town.js 가 없다 — 마을을 예전 흙 땅으로 그린다'); return Promise.resolve(); }
+  const T=window.TOWN; if(!T){ console.warn('[town] assets/town.js 가 없다 — 마을을 예전 흙 땅으로 그린다'); return loadHunt(); }
   const img=(b64,ok)=>new Promise(res=>{ const im=new Image(); im.onload=()=>{ ok(im); res(); }; im.onerror=()=>{ console.warn('[town] 그림 로드 실패'); res(); }; im.src='data:image/png;base64,'+b64; });
   const P=window.TOWN_PAINT, PI=TOWN_PAINT_IM;
   if(!P) console.warn('[town] assets/town_ground.js 가 없다 — 마을 땅을 옛 LPC 칸으로 그린다');
@@ -1364,7 +1365,62 @@ function loadTown(){
              ...Object.entries(P.maps).filter(([,mp])=>mp.edge).map(([id,mp])=>img(mp.edge, im=>{ PI.edge[id]=im; })),
              ...(P.tex.water ? [img(P.tex.water, im=>{ PI.water=im; })] : []),
              ...Object.entries(P.maps).filter(([,mp])=>mp.water).map(([id,mp])=>img(mp.water, im=>{ PI.wmask[id]=im; }))] : []),
+    loadHunt(),
   ]);
+}
+// ---- 사냥터 그림(assets/hunt.js — tools/hunt/build.js 가 만든다 · 11-23 조각 5-c) ----
+//   맵 1·2·4~16 마다 물건 자리 · 바탕/덧 무늬 이름 · 가리개(칸당 maskPx 점 회색 값, 128 = 경계). 물건은 마을과 같은 길(TOWN_SPRITE · townProps · drawTownObject)로 그린다
+//   바닥은 맵이 커서(120칸 = 3840점) 한 장으로 안 굽고 16칸(512점 = 무늬 한 장) 조각으로 — 보이는 조각만 처음 볼 때 굽고 멀어진 것부터 버린다(huntGround)
+//   hunt.js 가 없거나 그림이 안 실려도 멈추지 않는다 — 예전 풀 땅·저절로 깔리는 나무로 떨어진다(콘솔 경고만)
+const HUNT_IM = { tex:{}, mask:{}, chunks:new Map(), chunkMap:-1 };
+const HUNT_CH = 16, HUNT_CHUNK_MAX = 48, HUNT_RIM = 6, HUNT_RIM_DARK = 0.3;   // 조각 칸 수 · 들고 있을 조각 수(512점 조각 = 1MB) · 덧 무늬 가장자리 그늘(점 · 세기 — 마을 SHADE 0.35·6점 꼴)
+function huntMap(){
+  const H=window.HUNT, m=H && H.maps[ZONE.mapId];
+  return (m && HUNT_IM.mask[ZONE.mapId] && HUNT_IM.tex[m.base] && HUNT_IM.tex[m.patch]) ? m : null;
+}
+function loadHunt(){
+  const H=window.HUNT; if(!H){ console.warn('[hunt] assets/hunt.js 가 없다 — 사냥터를 예전 풀 땅으로 그린다'); return Promise.resolve(); }
+  const img=(b64,ok)=>new Promise(res=>{ const im=new Image(); im.onload=()=>{ ok(im); res(); }; im.onerror=()=>{ console.warn('[hunt] 그림 로드 실패'); res(); }; im.src='data:image/png;base64,'+b64; });
+  return Promise.all([
+    ...Object.entries(H.sprites).map(([n,s])=>img(s.png, im=>{ TOWN_SPRITE[n]={im, w:s.w, h:s.h, foot:s.foot, ppu:s.ppu, flat:!!s.flat}; })),
+    ...Object.entries(H.tex).map(([n,b])=>img(b, im=>{ HUNT_IM.tex[n]=im; })),
+    ...Object.entries(H.maps).map(([id,mp])=>img(mp.mask, im=>{ HUNT_IM.mask[id]=im; })),
+  ]);
+}
+// 조각 하나 굽기 — 바탕 무늬 위에 가리개가 128 이상인 점만 덧 무늬로(경계 안쪽 HUNT_RIM 점은 어둡게). 무늬 한 장 = 조각 한 장 크기라 원점이 맞는다
+//   가리개는 이 조각 몫을 둘레 1점 더 떠서 늘린다 — 조각 끝에서 늘린 값이 이웃 조각과 같아야 경계선이 안 끊긴다
+function huntChunk(m, cx, cy){
+  const S=HUNT_CH*32, k=window.HUNT.maskPx, f=32/k, c=document.createElement('canvas'); c.width=c.height=S;
+  const x=c.getContext('2d', {willReadFrequently:true});
+  x.drawImage(HUNT_IM.tex[m.base],0,0,S,S); const b=x.getImageData(0,0,S,S);
+  x.drawImage(HUNT_IM.tex[m.patch],0,0,S,S); const p=x.getImageData(0,0,S,S);
+  x.clearRect(0,0,S,S); x.imageSmoothingEnabled=true;
+  x.drawImage(HUNT_IM.mask[ZONE.mapId], cx*HUNT_CH*k-1, cy*HUNT_CH*k-1, HUNT_CH*k+2, HUNT_CH*k+2, -f, -f, S+2*f, S+2*f);
+  const q=x.getImageData(0,0,S,S).data, o=b.data, pd=p.data;
+  for(let i=0;i<o.length;i+=4){ const v=q[i]; if(v<128 || !q[i+3]) continue;
+    const d=v<128+HUNT_RIM ? 1-HUNT_RIM_DARK*(1-(v-128)/HUNT_RIM) : 1; o[i]=pd[i]*d; o[i+1]=pd[i+1]*d; o[i+2]=pd[i+2]*d; }
+  x.putImageData(b,0,0); return c;
+}
+// 사냥터 바닥 — 맵 밖은 바탕 무늬를 어둡게(가장자리 벽·나무 줄 너머) · 맵 안은 조각. 아직 안 구운 조각은 바탕 무늬만(한 프레임에 하나씩 굽는다 — 맵에 막 들어왔거나 스냅샷이면 보이는 것 전부)
+function huntGround(m){
+  const H=HUNT_IM, N=m.cells, base=H.tex[m.base], step=base.width/32;   // 무늬 한 장 = 16칸
+  if(H.chunkMap!==ZONE.mapId){ H.chunks.clear(); H.chunkMap=ZONE.mapId; }
+  const u0=Math.floor((cam.x - VW/2/ZOOM)/step)*step, u1=cam.x + VW/2/ZOOM, v0=Math.floor((cam.y - VH/2/ZOOM)/step)*step, v1=cam.y + VH/2/ZOOM;
+  for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step) ctx.drawImage(base, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
+  ctx.fillStyle='rgba(8,6,4,0.62)'; ctx.fillRect(0,0,VW,VH);
+  ctx.save(); ctx.beginPath(); ctx.rect(sx(0),sy(0),N*ZOOM,N*ZOOM); ctx.clip();
+  let budget=(SNAP || !H.chunks.size) ? Infinity : 1;
+  const c0=Math.max(0,Math.floor(u0/HUNT_CH)), c1=Math.min(Math.ceil(N/HUNT_CH)-1,Math.floor(u1/HUNT_CH)), r0=Math.max(0,Math.floor(v0/HUNT_CH)), r1=Math.min(Math.ceil(N/HUNT_CH)-1,Math.floor(v1/HUNT_CH));
+  for(let cy=r0;cy<=r1;cy++)for(let cx=c0;cx<=c1;cx++){
+    const key=cx+','+cy; let c=H.chunks.get(key);
+    if(!c && budget>0){ c=huntChunk(m,cx,cy); H.chunks.set(key,c); budget--; }
+    ctx.drawImage(c || base, sx(cx*HUNT_CH), sy(cy*HUNT_CH), HUNT_CH*ZOOM+1, HUNT_CH*ZOOM+1);
+  }
+  ctx.restore();
+  if(H.chunks.size>HUNT_CHUNK_MAX){   // 카메라에서 먼 조각부터 버린다
+    const far=[...H.chunks.keys()].map(kk=>{ const [a,b2]=kk.split(',').map(Number); return [kk, Math.hypot((a+0.5)*HUNT_CH-cam.x,(b2+0.5)*HUNT_CH-cam.y)]; }).sort((p1,p2)=>p2[1]-p1[1]);
+    for(const [kk] of far.slice(0, H.chunks.size-HUNT_CHUNK_MAX)) H.chunks.delete(kk);
+  }
 }
 // 새 땅 한 장: 풀 무늬·흙 무늬를 맵 크기로 깔고 가리개 R 로 고른 뒤 G 만큼 어둡게(풀이 흙을 덮은 가장자리 그늘)
 function paintGround(id){
@@ -1432,6 +1488,7 @@ function coversMe(pr){
 
 function drawGround(){
   ctx.imageSmoothingEnabled=false;
+  { const hm=huntMap(); if(hm && !(window.TOWN && window.TOWN.maps[ZONE.mapId])){ huntGround(hm); return; } }   // 사냥터(assets/hunt.js) — 마을 배치가 같은 번호에 있으면 마을이 먼저
   // 마을(맵 표 kind = town)은 흙, 그 밖(던전·표를 못 받음)은 풀 — 두 시트가 같은 꼴(96×192, 아래 칸이 채움 무늬)이라 칸 자리를 같이 쓴다
   const town=(MAPS.get(ZONE.mapId)||{}).kind==='town';
   const m=townMap(), painted=!!m && paintReady(ZONE.mapId);
