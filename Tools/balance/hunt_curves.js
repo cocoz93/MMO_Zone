@@ -2,6 +2,8 @@
 // 사냥터 곡선 대본 — 레벨 표 21~99 줄과 층별 몬스터 수치를 한 곳의 식에서 만든다(사냥터 플랜 조각 4·6, 2026-11-22)
 //   실행:  node Tools/balance/hunt_curves.js level     → Run/bin/LevelTable.csv 를 다시 쓴다(1~20 줄과 머리 주석은 그대로 두고 21~99 를 붙임)
 //          node Tools/balance/hunt_curves.js check     → 다시 쓰지 않고, 지금 파일이 이 대본의 결과와 같은지만 본다(다르면 종료 코드 1)
+//          node Tools/balance/hunt_curves.js monster   → MonsterTable · DropTable 의 100번대 줄과 SpawnRegion 의 사냥터 몬스터 칸을 다시 쓴다(조각 6, 11-23)
+//          node Tools/balance/hunt_curves.js monster-check → 다시 쓰지 않고 세 표가 이 대본의 결과와 같은지만 본다(다르면 종료 코드 1)
 //   왜 대본인가: 경험치·능력치·몬스터 수치가 서로 맞물린다(몬스터 경험치 E(L) 가 레벨 표의 필요 경험치를 정한다).
 //               손으로 고치면 한쪽만 바뀌어 「한 마리 잡는 데 몇 대 · 한 레벨에 몇 마리」가 조용히 틀어진다.
 //
@@ -35,7 +37,7 @@ function jobStats(job, L) {
 }
 
 function buildLevel() {
-  const text = fs.readFileSync(LEVEL_CSV, 'utf8');
+  const text = fs.readFileSync(LEVEL_CSV, 'utf8').replace(/\r\n/g, '\n');   // 워킹트리는 CRLF 일 수 있다(core.autocrlf) — LF 로 읽어 계산하고 쓸 때 원래대로(11-23 조각 6)
   const lines = text.split('\n'); if (lines[lines.length - 1] === '') lines.pop();
   const head = [], keep = {};
   let header = null;
@@ -71,16 +73,142 @@ function buildLevel() {
   return { text: out.join('\n') + '\n', req, kills };
 }
 
-module.exports = { monsterExp, killsAt, jobStats, baseStats, halfEven, MAX_LEVEL };
+// ── 몬스터(조각 6, 2026-11-23) ──
+//   사냥터 다섯 곳 × 층 셋, 층마다 두 종. 그림 이름 = PixelLab 종 이름(m01a …) — 웹 MON_META 키. 아직 웹에 없는 이름은 사람 모양으로 그려진다(웹 그림은 뒤 조각)
+//   층 레벨 M = round(a + (b - a) × (층 + 0.5) / 3) — 레벨대 [a, b] 를 셋으로 나눈 칸의 가운데. 두 종 = M - 1 · M + 1
+//   레벨 L 몬스터 — 지금 뱀(1레벨: 체력 30 · 공격 5 · 경험치 10)을 1레벨 끝점으로 삼아 위로 늘린다:
+//     체력 = round(때릴 횟수 × 같은 레벨 직업 1 공격) · 때릴 횟수 = 3 → 5 (1 → 99 직선) · 1레벨 = 3 × 10 = 30
+//     공격 = round(한 번 무는 몫 × 같은 레벨 직업 1 체력) + 같은 레벨 직업 1 방어(피해 = 공격 - 방어라 방어만큼 얹음) · 무는 몫 = 0.625% → 2% · 1레벨 = 800 × 0.625% = 5
+//     방어 0 · 속도 5 · 경험치 E(L)
+//   필드 보스(숲 · 동굴 · 폐허 끝 층, 레벨 = 레벨대 끝) = 같은 레벨 몬스터에 구렁이 비율(체력 ×10 · 무는 몫 ×2 · 경험치 ×100 = 구렁이 300·10·1000 ÷ 뱀 30·5·10) · 몸 반지름 2.0(구렁이)
+//     보스 칸은 0 — 방 보스가 아니다(방 클리어 규칙을 안 탐). 스폰 줄 · 기술은 조각 7
+//   시야: 들판 · 뱀굴(1~35레벨) 0 = 먼저 안 덤빔(맞으면 반격) · 숲부터 빈 칸 = 기본 6(사용자 11-22 「ㅇㅋ」) · 보스는 빈 칸
+//   드랍(돈 · 지금 있는 아이템만 — 플랜 조각 6): 작은 물약 25% · 마력 물약 25% · 큰 물약 5%(20레벨 밑) / 20% · 들판만 낡은 단검 2%(지금 뱀 줄과 같은 몫)
+//     뱀굴 = 뱀 가죽 60% 1~2 · 돈 없음(「뱀은 돈을 안 떨군다」 — npc-shop-plan 따라 나온 것 1) / 그 밖 = 돈 70% · E(L) ~ 2E(L)
+//     보스 = 큰 물약 100% 2~3 · 돈 100% 10E(L)(구렁이 100 = 10 × 뱀 경험치 10)
+//   번호 = 101 + 10 × 사냥터 순서 + 2 × 층 + 종(들판 101~106 · 뱀굴 111~116 · 숲 121~126 · 동굴 131~136 · 폐허 141~146) · 보스 = 그 사냥터의 x9(129 · 139 · 149)
+//     1~4(뱀 · 구렁이 · 뱀왕 · 가짜 뱀왕)는 그대로 — 시험이 이 번호와 수치를 전제로 짜였다. 100 밑 줄은 이 대본이 손대지 않는다
+//   스폰 표: 맵 1 · 2 · 4~16 의 몬스터 칸만 그 층 두 종으로 줄마다 번갈아 쓴다(수 · 사각형 · 리젠은 그대로 — 사각형은 WebClient/tools/hunt/build.js 몫) · 구렁이 줄(몬스터 2)은 그대로
+const GEN_FROM = 100;
+const HUNT_ZONES = [   // 레벨 순서 — 플랜 「레벨대 = 들판 1~15 · 뱀굴 15~35 · 숲 35~55 · 동굴 55~75 · 폐허 75~99」 · 맵 = WebClient/tools/hunt/layout.js FLOORS
+  { key: 'field',  lv: [1, 15],  maps: [5, 6, 7],    sight: '0', money: true, dagger: true,
+    kinds: [['m01', ['멧돼지', '갈기 멧돼지', '늙은 산돼지']], ['m02', ['허수아비 귀신', '짚 인형 귀신', '십자 허수아비']]] },
+  { key: 'snake',  lv: [15, 35], maps: [1, 2, 4],    sight: '0', money: false, hide: true,
+    kinds: [['m03', ['뱀', '흙빛 뱀', '독사']], ['m04', ['구렁이', '황구렁이', '늙은 구렁이']]] },
+  // 반달곰 B 그림은 숲 보스 몫 → 숲 2층 반달곰은 A 그림 그대로 이름만 「큰 반달곰」(플랜 「m14 A 기본 · C 깊은 층」)
+  { key: 'forest', lv: [35, 55], maps: [8, 9, 10],   sight: '', money: true,
+    kinds: [['m07', ['붉은 여우 요괴', '흰 여우 요괴', '늙은 여우 요괴']], ['m14', ['반달곰', '큰 반달곰', '늙은 반달곰'], 'aac']], boss: ['m14b', '덩굴 반달곰'] },
+  { key: 'cave',   lv: [55, 75], maps: [11, 12, 13], sight: '', money: true,
+    kinds: [['m08', ['도깨비', '푸른 도깨비', '꼬마 도깨비']], ['m09', ['돌 장승', '석상 무사', '돌 거인']]], boss: ['m10b', '도깨비 대장'] },
+  { key: 'ruins',  lv: [75, 99], maps: [14, 15, 16], sight: '', money: true,
+    kinds: [['m11', ['망령 무사', '해골 무사', '빈 갑옷']], ['m12', ['원귀', '쪽빛 원귀', '부적 원귀']]], boss: ['m13c', '망령 장군'] },
+];
+const floorLevel = (z, f) => Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * (f + 0.5) / 3);
+const hitsToKill = L => 3 + 2 * (L - 1) / (MAX_LEVEL - 1);
+const biteShare = L => 0.00625 + (0.02 - 0.00625) * (L - 1) / (MAX_LEVEL - 1);
+function monsterStats(L, boss) {
+  const p = baseStats(L), bite = Math.round(biteShare(L) * p.hp), hp = Math.round(hitsToKill(L) * p.atk);
+  return boss ? { hp: hp * 10, attack: 2 * bite + p.def, exp: 100 * monsterExp(L), bite: 2 * bite }
+              : { hp, attack: bite + p.def, exp: monsterExp(L), bite };
+}
+function huntMonsters() {
+  const out = [];
+  HUNT_ZONES.forEach((z, zi) => {
+    for (let f = 0; f < 3; ++f) {
+      const M = floorLevel(z, f);
+      z.kinds.forEach(([sp, names, letters = 'abc'], k) => {
+        const L = M - 1 + 2 * k;
+        out.push({ id: GEN_FROM + 1 + 10 * zi + 2 * f + k, name: names[f], level: L, sprite: sp + letters[f], sight: z.sight, boss: false, z, f, k, map: z.maps[f], ...monsterStats(L, false) });
+      });
+    }
+    if (z.boss) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 9, name: z.boss[1], level: L, sprite: z.boss[0], sight: '', boss: true, z, f: 2, map: z.maps[2], ...monsterStats(L, true) }); }
+  });
+  return out;
+}
+const monsterRow = m => {
+  const c = [m.id, m.name, m.hp, m.attack, 0, 5, m.exp, m.sprite, m.boss ? '2.0' : '', '', m.sight];
+  while (c.length > 8 && c[c.length - 1] === '') c.pop();   // 빈 꼬리 칸은 안 씀(시야 빈 칸 = 8칸 줄)
+  return c.join(',');
+};
+function dropRows(m) {
+  const E = monsterExp(m.level);
+  if (m.boss) return [[2, m.id, 100, 2, 3], [7, m.id, 100, 10 * E, 10 * E]];
+  const r = [];
+  if (m.z.hide) r.push([3, m.id, 60, 1, 2]);
+  r.push([1, m.id, 25, 1, 1], [2, m.id, m.level < 20 ? 5 : 20, 1, 1], [5, m.id, 25, 1, 1]);
+  if (m.z.dagger) r.push([4, m.id, 2, 1, 1]);
+  if (m.z.money) r.push([7, m.id, 70, E, 2 * E]);
+  return r.map(c => c.join(','));
+}
+const GEN_MARK = '#   [hunt_curves] ';   // 대본이 쓴 주석 줄 — 다시 돌리면 이 줄만 갈아 끼운다
+// 표 한 장을 줄로 — 주석(대본 것 빼고) · 머리 줄 · 값 줄. 워킹트리는 CRLF(core.autocrlf) — 읽을 때 LF 로, 쓸 때 원래대로
+function readTable(file) {
+  const raw = fs.readFileSync(path.join(ROOT, 'Run', 'bin', file), 'utf8');
+  const lines = raw.replace(/\r\n/g, '\n').split('\n'); if (lines[lines.length - 1] === '') lines.pop();
+  const hi = lines.findIndex(l => l !== '' && !l.startsWith('#') && !/^\d/.test(l));
+  if (hi < 0) throw new Error(file + ' 머리 줄이 없다');
+  return { raw, crlf: raw.includes('\r\n'), head: lines.slice(0, hi).filter(l => !l.startsWith(GEN_MARK)), header: lines[hi], rows: lines.slice(hi + 1) };
+}
+const joinTable = (t, notes, rows) => { const s = [...t.head, ...notes.map(n => GEN_MARK + n), t.header, ...rows].join('\n') + '\n'; return t.crlf ? s.replace(/\n/g, '\r\n') : s; };
+function buildMonster() {
+  const mons = huntMonsters(), files = {};
+  const mt = readTable('MonsterTable.csv');
+  files['MonsterTable.csv'] = joinTable(mt, [
+    'Rows 100+ (2026-11-23, hunting grounds piece 6) are generated by Tools/balance/hunt_curves.js monster - edit the script, not these rows.',
+    '  Five grounds x three floors x two kinds: 101-106 field (Lv 1-15) · 111-116 snake cave (15-35) · 121-126 forest (35-55) · 131-136 cave (55-75) · 141-146 ruins (75-99).',
+    '  Field bosses 129 · 139 · 149 (boss cell 0 - not room bosses; spawn rows and skills come with piece 7).',
+    '  Level L: maxHp = (3 -> 5 hits) x the attack of a level-L job-1 player · attack = (0.625% -> 2%) of its hp + its defense · exp = E(L) of LevelTable.csv.',
+    '  The snake (1) is the level-1 end point (30 · 5 · 10). Field boss = the guryungi ratio to the snake: x10 hp, x2 bite, x100 exp, bodyRadius 2.0.',
+    '  sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), blank (= 6) from the forest on.',
+  ], [...mt.rows.filter(l => !/^\d/.test(l) || +l.split(',')[0] < GEN_FROM), ...mons.map(monsterRow)]);
+  const dt = readTable('DropTable.csv');
+  files['DropTable.csv'] = joinTable(dt, [
+    'Rows for monsters 100+ (2026-11-23, piece 6) are generated by Tools/balance/hunt_curves.js monster (money and the items above only):',
+    '  small potion 25% · mana potion 25% · big potion 5% below Lv 20, 20% from 20 · old dagger 2% in the field (as the snake).',
+    '  Snake cave = snake hide 60% 1-2 and no money (the snake rule above) · others = money 70%, E(L)..2E(L) · field bosses = big potion 100% 2-3 + money 10 x E(L).',
+  ], [...dt.rows.filter(l => !/^\d/.test(l) || +l.split(',')[1] < GEN_FROM), ...mons.flatMap(dropRows)]);
+  const sr = readTable('SpawnRegion.csv');
+  const byMap = {}; for (const m of mons) if (!m.boss) (byMap[m.map] = byMap[m.map] || [])[m.k] = m.id;
+  const seen = {};
+  const srRows = sr.rows.map(l => {
+    if (!/^\d/.test(l)) return l;
+    const c = l.split(','), map = +c[0], mon = +c[5];
+    if (!byMap[map] || !(mon === 1 || mon >= GEN_FROM)) return l;   // 사냥터 맵이 아니거나 구렁이(2) 같은 손 줄
+    const i = seen[map] = (seen[map] || 0) + 1;
+    c[5] = byMap[map][(i - 1) % 2];
+    return c.join(',');
+  });
+  files['SpawnRegion.csv'] = joinTable(sr, [
+    '2026-11-23 piece 6: the monsterId cell of maps 1, 2, 4-16 is written by Tools/balance/hunt_curves.js monster - the two kinds of that floor, row by row in turn.',
+    '  Counts, rectangles and regen are left as they are (rectangles: WebClient/tools/hunt/build.js). The Guryungi row (monster 2) stays.',
+  ], srRows);
+  return { mons, files };
+}
+
+module.exports = { monsterExp, killsAt, jobStats, baseStats, halfEven, MAX_LEVEL, huntMonsters, monsterStats, floorLevel, HUNT_ZONES };
 const mode = require.main === module ? process.argv[2] : null;
 if (mode === null) { /* 다른 대본이 식만 빌려 감 */ }
 else if (mode === 'level' || mode === 'check') {
   const { text, req, kills } = buildLevel();
-  const same = fs.readFileSync(LEVEL_CSV, 'utf8') === text;
+  const cur = fs.readFileSync(LEVEL_CSV, 'utf8'), crlf = cur.includes('\r\n'), same = cur.replace(/\r\n/g, '\n') === text;
   console.log(`만렙 ${MAX_LEVEL} · 99 누적 경험치 ${req[MAX_LEVEL]} · 1→99 약 ${Math.round(kills)}마리 · 한 마리 ${KILL_SEC}초면 ${(kills * KILL_SEC / 3600).toFixed(1)}시간`);
   console.log(`  레벨 20→21 ${req[21] - req[20]} · 50→51 ${req[51] - req[50]} · 98→99 ${req[99] - req[98]} (경험치)`);
   if (mode === 'check') { console.log(same ? '같음' : '다름 — node Tools/balance/hunt_curves.js level'); process.exit(same ? 0 : 1); }
-  if (!same) { fs.writeFileSync(LEVEL_CSV, text); console.log('다시 씀', LEVEL_CSV); } else console.log('이미 같음');
+  if (!same) { fs.writeFileSync(LEVEL_CSV, crlf ? text.replace(/\n/g, '\r\n') : text); console.log('다시 씀', LEVEL_CSV); } else console.log('이미 같음');
+} else if (mode === 'monster' || mode === 'monster-check') {
+  const { mons, files } = buildMonster(), { req } = buildLevel();
+  // 층마다 — 두 종 수치 · 그 층에서 1분(한 마리 KILL_SEC 초) 잡으면 경험치 · 그 레벨 한 칸에 몇 분(조각 6-c 가 실서버 봇으로 대조)
+  for (const m of mons) {
+    const need = req[m.level + 1] - req[m.level], perMin = Math.round(60 / KILL_SEC) * m.exp;
+    console.log(`  ${m.id} 맵 ${m.map} ${m.z.key} ${m.f + 1}층 Lv${m.level} ${m.name}(${m.sprite}) 체력 ${m.hp} 공격 ${m.attack}(물면 ${m.bite}) 경험치 ${m.exp} 시야 ${m.sight === '' ? '6' : m.sight}` +
+      (m.boss ? ' — 보스' : ` · 1분 ${perMin} / 한 칸 ${need} → ${(need / perMin).toFixed(1)}분`));
+  }
+  let same = true;
+  for (const [f, t] of Object.entries(files)) {
+    const p = path.join(ROOT, 'Run', 'bin', f), eq = fs.readFileSync(p, 'utf8') === t; same = same && eq;
+    if (mode === 'monster' && !eq) { fs.writeFileSync(p, t); console.log('다시 씀', f); } else console.log(f, eq ? '같음' : '다름');
+  }
+  if (mode === 'monster-check') process.exit(same ? 0 : 1);
 } else {
-  console.log('쓰는 법: node Tools/balance/hunt_curves.js level | check'); process.exit(2);
+  console.log('쓰는 법: node Tools/balance/hunt_curves.js level | check | monster | monster-check'); process.exit(2);
 }
