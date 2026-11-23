@@ -788,6 +788,7 @@ function removeOther(id){
   const o=others.get(id); if(!o) return;     // 모르는 번호의 DELETE 는 버린다
   others.delete(id);
   if(o.look && o.look.weaponItemId) lookChanged();   // 무기 든 사람이 시야에서 빠졌다 — 검증용 속성도 따라 고친다
+  if(npcOf(o)) questChanged();                       // NPC 가 시야에서 빠졌다 — 머리 표시(marks)도 같다
   // 죽는 중인 몬스터는 죽는 연출(monPose)이 끝날 때까지 두고 옅어짐도 그쪽이 맡는다(fadeLife 0 = 곱할 비율 없음)
   if(o.dead && monMeta(o) && o.dieT>0){ o.fadeT=o.dieT; o.fadeLife=0; fading.set(id,o); }
   else if(o.dead || monMeta(o)){ o.fadeT=FADE_LIFE; o.fadeLife=FADE_LIFE; fading.set(id,o); }
@@ -985,10 +986,12 @@ function onPacket(p){
       break;
     // spawnReason 3(SPAWN) = 월드에 새로 생김 — 뱀이 깔릴 때. 부활 섬광을 같이 그린다
     case P.MSG.S2C_CREATE_OTHER_PLAYER: bump('ENTER'); fading.delete(p.playerId);   // 흐려지던 같은 번호가 다시 보이면 흐림을 버린다
-      others.set(p.playerId,{x:p.x,y:p.y,dir:p.direction,moveState:p.moveState,speed:p.speed||30,disp:p.displayChar,defId:p.defId,color:p.colorIndex,rx:p.x,ry:p.y,chat:null,chatT:0,...COMBAT_INIT(),hp:p.hp,maxHp:p.maxHp,spawnT:p.spawnReason===3?SPAWN_LIFE:0}); break;
+      others.set(p.playerId,{x:p.x,y:p.y,dir:p.direction,moveState:p.moveState,speed:p.speed||30,disp:p.displayChar,defId:p.defId,color:p.colorIndex,rx:p.x,ry:p.y,chat:null,chatT:0,...COMBAT_INIT(),hp:p.hp,maxHp:p.maxHp,spawnT:p.spawnReason===3?SPAWN_LIFE:0});
+      if(p.displayChar===P.DISPLAY_NPC) questChanged(); break;   // NPC 가 시야에 들어왔다 — 검증용 속성의 머리 표시(marks)도 따라 고친다
     case P.MSG.S2C_CREATE_PLAYER_BATCH: bump('ENTER', p.count);
       p.entries.forEach(e=>fading.delete(e.playerId));
-      p.entries.forEach(e=>others.set(e.playerId,{x:e.x,y:e.y,dir:e.direction,moveState:e.moveState,speed:e.speed||30,disp:e.displayChar,defId:e.defId,color:e.colorIndex,rx:e.x,ry:e.y,chat:null,chatT:0,...COMBAT_INIT(),hp:e.hp,maxHp:e.maxHp,spawnT:e.spawnReason===3?SPAWN_LIFE:0})); break;
+      p.entries.forEach(e=>others.set(e.playerId,{x:e.x,y:e.y,dir:e.direction,moveState:e.moveState,speed:e.speed||30,disp:e.displayChar,defId:e.defId,color:e.colorIndex,rx:e.x,ry:e.y,chat:null,chatT:0,...COMBAT_INIT(),hp:e.hp,maxHp:e.maxHp,spawnT:e.spawnReason===3?SPAWN_LIFE:0}));
+      if(p.entries.some(e=>e.displayChar===P.DISPLAY_NPC)) questChanged(); break;
     case P.MSG.S2C_DELETE_PLAYER: bump('LEAVE'); removeOther(p.playerId); break;
     case P.MSG.S2C_DELETE_PLAYER_BATCH: bump('LEAVE', p.count); p.entries.forEach(e=>removeOther(e.playerId)); break;
     case P.MSG.S2C_SECTOR_UPDATES:
