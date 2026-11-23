@@ -179,6 +179,9 @@ const BUBBLE_LIFE = 7;                       // 말풍선 표시 시간(초) —
 const HIT_LIFE = 0.5;                        // 피격 점멸 + 데미지 숫자
 const SWING_LIFE = 0.18;                     // 휘두르는 호
 const SKILL_HIT_LIFE = 0.5;                  // 스킬에 맞은 상대 발밑 표시(피격 점멸과 같은 길이)
+const SHOT_SPEED = 16;                       // 수리검 빠르기(칸/초) — 사거리 끝(5칸 + 몸 반지름)까지 약 0.35초
+const SHOT_MAX = 0.4;                        // 날아가는 시간 상한(초) — 맞은 표시를 이보다 오래 미루지 않는다(살수 원거리 플랜 작업 4)
+const SHOT_LIFT = 1.0;                       // 수리검 높이(칸) — 발밑이 아니라 가슴께로 날아간다
 const CAST_LIFE = 0.3;                       // 범위 스킬(target=shape) 칸 깔기 — 맞는 칸을 잠깐 붉게 · 자신(target=self) 시전은 발밑 푸른 고리 · 주변(target=around)은 반경 원
 const CAST_ANIM_LIFE = 0.7;                  // 주문 동작 그림(MON_META.cast — 뱀왕 7열)을 한 번 도는 시간 — 몬스터가 스킬을 쓸 때(되살리기·격노)
 const SPAWN_LIFE = 0.6;                      // 부활 섬광
@@ -232,6 +235,9 @@ function fxChanged(){ document.documentElement.setAttribute('data-fx', JSON.stri
 // 직업 — 번호 → 이름(Run/bin/JobTable.csv). 내 직업은 S2C_MY_JOB 으로 받는다. null = 아직 모름 · 0 = 안 고름(고르는 창을 띄운다)
 const JOBS = new Map();
 let myJob = null;
+// 직업 → 평타 사거리(JobTable.csv attackRange 칸 · 0 = 앞 한 칸 근접). 서버와 같은 표라 짐작이 아니다 — 원거리면 스페이스가 대상을 실어 보낸다(sendAttack)
+const JOB_RANGE = new Map();
+function myAttackRange(){ return JOB_RANGE.get(myJob) || 0; }
 // 내 이름 · 내 몸 겉모습 — 정식 입장으로 들어왔을 때 처음 입장에 한 장씩 온다(S2C_MY_NAME · S2C_MY_LOOK). 존 이동 때는 안 오니 self 밖에 둔다(재접속 때만 비운다)
 let selfName = '', selfBody = null;
 // 외형 표(Run/bin/LookTable.csv) — 못 받으면 null 이고 고른 외형 대신 번호로 고른 조합을 그린다(comboFor)
@@ -659,6 +665,9 @@ const COMBAT_INIT = () => ({ hp:null, maxHp:null, mp:null, maxMp:null, hitT:0, h
 //   others 와 따로 두는 이유 — 서버가 이미 지운 번호라 다른 패킷이 가리킬 일이 없고, others 를 도는 자리(레이더 등)에 섞이지 않게.
 const fading = new Map();
 function removeOther(id){
+  // 막타 수리검이 날아가는 중이면 지우기도 닿을 때로 — 서버는 죽은 몬스터를 DEATH 바로 뒤에 지운다(CCombatHandler::OnDeath 끝 Despawn).
+  //   바로 지우면 쓰러짐이 미뤄진 채 흐려지기부터 해 몬스터가 맞기도 전에 사라진다. 닿으면 DAMAGE → DEATH → 이 지우기 순으로 풀린다
+  if(holdForShot(0, id, ()=>removeOther(id))) return;
   const o=others.get(id); if(!o) return;     // 모르는 번호의 DELETE 는 버린다
   others.delete(id);
   if(o.look && o.look.weaponItemId) lookChanged();   // 무기 든 사람이 시야에서 빠졌다 — 검증용 속성도 따라 고친다
@@ -908,9 +917,17 @@ function onPacket(p){
       const a=actorOf(p.attackerId);
       // castSkill 을 지운다 — 뒤따르는 DAMAGE 는 일반 공격 결과다(서버가 ATTACK 을 먼저 보낸다: OnSwing → FindFrontTarget → ApplyHit)
       if(a){ a.dir=p.direction; a.swingT=SWING_LIFE; a.atkT=monMeta(a) ? MON_ATK_LIFE : slashLen(a); a.castSkill=0; }   // 헛스윙도 온다 — 휘두르는 호 · 베는(몬스터는 무는·주문) 동작을 그린다
+      // 원거리 평타(살수) — 휘두르는 호 대신 던진 사람에서 대상으로 수리검. 뒤따르는 DAMAGE·DEATH 는 닿을 때까지 미룬다(holdForShot)
+      if(a && p.targetId){ a.swingT=0; throwShot(a, p.attackerId, p.targetId); }
       break; }
     case P.MSG.S2C_DAMAGE: {
       const a=actorOf(p.targetId);
+      // 그 사람이 던진 수리검이 아직 날아가는 중이면 숫자·체력 막대를 닿을 때로 미룬다 — 판정은 서버에서 끝났다.
+      //   체력 값 자체는 바로 고친다(뒤에 다른 사람이 때린 값이 먼저 와도 덮이지 않게) — 막대만 닿기 전 값(hpHold)을 그린다
+      if(a && holdForShot(p.attackerId, p.targetId, ()=>{ a.hitT=HIT_LIFE; a.hitDmg=p.damage; })){
+        if(a.hpHold==null) a.hpHold=a.hp;
+        a.hp=p.remainHp; break;
+      }
       if(a){ a.hp=p.remainHp; a.hitT=HIT_LIFE; a.hitDmg=p.damage; }
       // 때린 쪽이 방금 스킬을 썼으면 스킬에 맞은 것 — 발밑에 표시한다(아래 S2C_SKILL_CAST)
       const by=actorOf(p.attackerId);
@@ -922,9 +939,14 @@ function onPacket(p){
       break; }
     case P.MSG.S2C_DEATH: {
       const a=actorOf(p.targetId);
-      if(a){ const m=monMeta(a); a.dead=true; a.hp=0; a.moveState=0; a.atkT=0; a.dieT=m ? monDieLen(m) : dieLen(a); }   // 베던 중이어도 쓰러짐이 이긴다 · 사람은 그리는 그림(88px 벌 · LPC)의 쓰러짐 길이
+      const die=()=>{ if(a){ const m=monMeta(a); a.dead=true; a.deadPending=false; a.hp=0; a.moveState=0; a.atkT=0; a.dieT=m ? monDieLen(m) : dieLen(a); } };   // 베던 중이어도 쓰러짐이 이긴다 · 사람은 그리는 그림(88px 벌 · LPC)의 쓰러짐 길이
+      // 수리검이 날아가는 중이면 쓰러짐도 닿을 때로 — DEATH 에는 때린 사람이 없어 그 상대로 가는 수리검 아무것이나(0).
+      //   그사이 다시 노리지 않게 deadPending 을 건다(rangedTarget)
+      if(a && holdForShot(0, p.targetId, die)){ a.deadPending=true; break; }
+      die();
       break; }
     case P.MSG.S2C_RESPAWN: {
+      landShotsTo(p.targetId);   // 미뤄 둔 쓰러짐이 되살아난 뒤에 풀리면 안 된다
       const a=actorOf(p.targetId);
       if(a){ a.dead=false; a.dieT=0; a.hp=p.hp; a.x=p.x; a.y=p.y; a.rx=p.x; a.ry=p.y; a.moveState=0; a.spawnT=SPAWN_LIFE; }
       break; }
@@ -1130,7 +1152,24 @@ function sendMove(){
 function sendAttack(){
   if(!self || !ws || ws.readyState!==1) return;
   if(self.dead) return;                       // 시체는 못 때린다 (서버도 dead_self 로 막지만 헛 요청을 줄인다)
+  const range=myAttackRange();
+  if(range>0){                                // 원거리 직업(살수) — 대상을 실어 보낸다. 고른 대상이 없거나 사거리 밖이면 사거리 안 가장 가까운 몬스터로 네모를 옮긴다
+    const id=rangedTarget(range);
+    if(!id){ sysMsg('대상 없음 — '+range+'칸 안에 몬스터가 없습니다'); return; }   // 보내 봐야 서버가 no_target 으로 막는다
+    if(id!==targetId){ targetId=id; targetChanged(); }
+    ws.send(P.enc.attack(id));
+    return;
+  }
   ws.send(P.enc.attack());
+}
+// 원거리 평타 대상 — 서버 판정(CCombatSystem::FindChosenTarget → IsInAround)과 같은 거리: 중심 사이 ≤ 사거리 + 몸 반지름(사람은 0).
+//   서버 좌표(x, y)로 잰다 — 그리는 자리(rx, ry)는 앞질러 그린 값이라 판정과 어긋난다. 끝에 걸쳐 어긋난 것은 서버가 out_of_range 로 막는다
+function rangedTarget(range){
+  const ok=o=>!!o && !!monMeta(o) && !o.dead && !o.deadPending && inReach(self.x,self.y,o.x,o.y,range+castRadius(o));
+  if(targetId && ok(others.get(targetId))) return targetId;
+  let best=0, bestD=Infinity;
+  others.forEach((o,id)=>{ if(!ok(o)) return; const d=Math.hypot(o.x-self.x,o.y-self.y)-castRadius(o); if(d<bestD){ best=id; bestD=d; } });
+  return best;
 }
 // 숫자 키 = 스킬 막대의 N번째 칸(그 칸의 스킬 번호를 보낸다). 쿨타임·대상·체력은 서버가 본다 — 클라는 누른 만큼 보낸다(일반 공격과 같다).
 //   쓰러져 있어도 보낸다 — 막힌 까닭은 서버가 SKILL_FAIL 로 답해 [System] 한 줄로 뜬다(줍기와 같은 꼴)
@@ -1678,7 +1717,7 @@ function drawHpBar(o,px,y){
   //   옆 사람 막대와 맞붙어 하나처럼 보인다(공격 사거리가 1.5타일이라 늘 붙어 싸운다).
   //   1.2타일로 뒀더니 딱 맞닿아 구분이 안 됐다 → 1타일로 줄이고 테두리를 세웠다.
   const w=Math.max(18, Math.round(1.0*ZOOM)), h=5, x=px-w/2;
-  const r=Math.max(0,Math.min(1,o.hp/o.maxHp));
+  const r=Math.max(0,Math.min(1,(o.hpHold!=null ? o.hpHold : o.hp)/o.maxHp));   // 수리검이 날아가는 중이면 닿기 전 값(S2C_DAMAGE)
   ctx.fillStyle='rgba(0,0,0,.85)'; ctx.fillRect(x-2,y-2,w+4,h+4);
   ctx.fillStyle='rgba(28,38,28,.95)'; ctx.fillRect(x,y,w,h);
   ctx.fillStyle = r>0.5 ? '#54d46e' : r>0.25 ? '#e6c24a' : '#e2574a';
@@ -1789,6 +1828,50 @@ function drawSkillHits(near){
   if(self && self.skillHitT>0) drawSkillHit(self);
 }
 // 스킬 이펙트 재생 — 재생 목록에 넣는다. 끝나는 시각은 층 둘 중 긴 쪽(장 수가 같게 구웠어도 믿지 않는다)
+// 날아가는 수리검(살수 원거리 평타) — S2C_ATTACK 의 targetId 로 만든다. 닿으면(life) 미뤄 둔 맞은 표시·쓰러짐(pending)을 푼다.
+//   끝점은 매 프레임 대상의 그리는 자리라 대상이 움직이면 따라간다. 판정은 서버에서 끝났으니 빗나가는 일은 없다
+const shots = [];
+const shotState = { thrown:0, landed:0 };                               // 헤드리스 검증용
+const SHURIKEN = { img:null, cell:16, frames:4, frameMs:45 };            // 그림 = assets/salsu88/shuriken.png(16×16 네 장 · 22.5°씩)
+function shotChanged(){ document.documentElement.setAttribute('data-shots', JSON.stringify({ flying:shots.length, thrown:shotState.thrown, landed:shotState.landed })); }
+function throwShot(by, byId, tgId){
+  const tg=actorOf(tgId); if(!tg) return;   // 모르는 상대(시야 밖) — 그릴 끝점이 없다. 뒤따르는 DAMAGE 는 그냥 보인다
+  const life=Math.min(SHOT_MAX, Math.max(0.08, Math.hypot(tg.rx-by.rx, tg.ry-by.ry)/SHOT_SPEED));
+  shots.push({ byId, tgId, tg, x0:by.rx, y0:by.ry, t:0, life, pending:[] });
+  shotState.thrown++; shotChanged();
+}
+// 미루기 — 그 상대로 가는 수리검이 있으면 fn 을 닿을 때로 넘기고 true. byId 0 = 던진 사람 상관없이.
+//   닿는 중인 것(landed)은 안 본다 — 미뤄 둔 fn 이 다시 미루기를 부르면(removeOther) 같은 목록에 붙어 끝없이 돈다
+function holdForShot(byId, tgId, fn){
+  for(const s of shots) if(!s.landed && s.tgId===tgId && (!byId || s.byId===byId)){ s.pending.push(fn); return true; }
+  return false;
+}
+function landShot(s){
+  s.landed=true;
+  for(const fn of s.pending) fn();
+  s.pending.length=0; shotState.landed++;
+  if(!shots.some(o=>!o.landed && o.tgId===s.tgId)) s.tg.hpHold=null;   // 그 상대로 가는 다른 수리검이 없으면 막대를 지금 값으로
+}
+// 그 상대로 가는 것 전부 바로 닿게 — 상대가 되살아날 때(미뤄 둔 쓰러짐이 되살아난 뒤에 풀리면 안 된다)
+function landShotsTo(tgId){
+  let n=0; for(const s of shots){ if(s.tgId===tgId) landShot(s); else shots[n++]=s; }
+  if(n!==shots.length){ shots.length=n; shotChanged(); }
+}
+function stepShots(dt){
+  let n=0; for(const s of shots){ s.t+=dt; if(s.t>=s.life) landShot(s); else shots[n++]=s; }
+  if(n!==shots.length){ shots.length=n; shotChanged(); }
+}
+function drawShots(){
+  for(const s of shots){
+    const k=Math.min(1,s.t/s.life), x=s.x0+(s.tg.rx-s.x0)*k, y=s.y0+(s.tg.ry-s.y0)*k;
+    const px=sx(x), py=sy(y)-SHOT_LIFT*ZOOM, size=Math.round(0.8*ZOOM);   // 0.8칸 — 기본 확대(20)에서 16px 원화 그대로
+    if(SHURIKEN.img){
+      const f=Math.floor(s.t*1000/SHURIKEN.frameMs)%SHURIKEN.frames, c=SHURIKEN.cell;
+      ctx.imageSmoothingEnabled=false;
+      ctx.drawImage(SHURIKEN.img, f*c,0,c,c, Math.round(px-size/2),Math.round(py-size/2),size,size);
+    } else { ctx.fillStyle='#d6dee6'; ctx.fillRect(px-2,py-2,4,4); }   // 그림을 못 받았으면 점 하나 — 안 그리면 맞은 표시가 왜 늦는지 안 보인다
+  }
+}
 function playFx(skillId,actor,dir){
   const fx=SKILL_FX.get(skillId); if(!fx || !actor) return;
   const frames=Math.max(fx.under?fx.under.frames:0, fx.over?fx.over.frames:0), t0=performance.now();
@@ -3070,6 +3153,7 @@ function step(dt,t){
   others.forEach(o=>{ advance(o,dt,Math.min(1,dt*9)); decayCombat(o,dt); if(o.chat){o.chatT-=dt; if(o.chatT<=0)o.chat=null;} });
   // 흐려지는 상대 — 다 흐려지면 뺀다. 그리던 자리로 마저 미끄러지고 막타 숫자도 마저 떠오른다
   fading.forEach((o,id)=>{ advance(o,dt,Math.min(1,dt*9)); decayCombat(o,dt); o.fadeT-=dt; if(o.fadeT<=0) fading.delete(id); });
+  stepShots(dt);   // 수리검 — 닿은 것은 미뤄 둔 표시를 풀고 빠진다
   if(me.levelUpT>0) me.levelUpT=Math.max(0,me.levelUpT-dt);   // 레벨업 문구는 나 하나뿐이라 decayCombat 밖이다
   ground.forEach(g=>{ if(g.dropT>0) g.dropT=Math.max(0,g.dropT-dt); });   // 떨어지는 그림
   if(me.moneyT>0) me.moneyT=Math.max(0,me.moneyT-dt);                      // 상점 창의 「방금 바뀐 돈」
@@ -3176,6 +3260,7 @@ function render(t){
   view.sort((a,b)=>a.y-b.y);
   // 내 뒤에 정렬된(= 나보다 나중에 그려 나를 덮을 수 있는) 마을 물건만 가리는지 본다 — coversMe
   for(const it of view){ if(it.kind==='prop') drawProp(it.pr, !!self && it.pr.kind==='town' && it.y>self.ry && coversMe(it.pr)); else drawChar(it.o,it.isMe,t,it.fade); }
+  drawShots();                 // 날아가는 수리검 — 캐릭터 위(던진 사람·대상 몸에 안 가리게)
   drawFxLayer('over',near);    // 이펙트 앞 층 — 번쩍임·불꽃처럼 몹을 덮는 것
   drawTargetBox();             // 고른 대상 네모 — 이펙트 위(시전 중에도 누가 대상인지 보인다)
   drawPortalLabels();   // 포털 이름·안내 — 캐릭터 뒤(몸에 안 가리게), 말풍선 앞
@@ -3199,6 +3284,7 @@ function setConn(ok,txt){ stat.connected=ok; connEl.textContent=txt; connEl.clas
 //   새 존의 것은 입장 직후 CREATE(사람·몬스터 · 땅은 SEEN)로 다시 온다. 내 캐릭터·가방은 존에 딸린 게 아니라 여기서 안 비운다
 function clearZoneWorld(){
   others.clear(); fading.clear(); fxPlaying.length=0;
+  shots.length=0; shotChanged();   // 옛 존 상대로 가던 수리검 — 미뤄 둔 표시도 같이 버린다(상대가 이미 없다)
   targetId=0; targetChanged();   // 존이 바뀌면 그 존의 몬스터 번호는 뜻이 없다
   ground.clear(); groundChanged();
   if(party.menu){ party.menu=null; partyChanged(); }   // 누른 사람이 옛 존에 남았다 — 파티 자체는 존을 넘으므로 안 비운다
@@ -3261,8 +3347,9 @@ function loadAssets(){
     return load({ front:'assets/lpc/weapon_'+wn+'_'+a+'_front.png', behind:'assets/lpc/weapon_'+wn+'_'+a+'_behind.png' }, box); }));
   // 88px 그림 벌 — 직업마다 한 벌(RIGS). 벌마다 이름 → Image 상자를 RIG_IMG 에 두고 채운다
   const rigs=Object.values(RIGS).filter(Boolean).flatMap(R=>{ const box={}; RIG_IMG.set(R,box); return load(R.images,box); });
+  const shur={}, shuriken=load({ s:'assets/salsu88/shuriken.png' }, shur).map(p=>p.then(()=>{ SHURIKEN.img=shur.s||null; }));
   return Promise.all([...load(window.IMG,IMG), ...lpc, ...weapons, ...load(window.MON,MONIMG),
-    ...rigs]);   // 타일(IMG) + LPC 부위(LAYER) + 무기(WEAPON_IMG) + 몬스터(MONIMG) + 88px 그림 벌(RIG_IMG)
+    ...rigs, ...shuriken]);   // 타일(IMG) + LPC 부위(LAYER) + 무기(WEAPON_IMG) + 몬스터(MONIMG) + 88px 그림 벌(RIG_IMG) + 수리검
 }
 // 조합이 쓰는 레이어가 실제로 다 실렸는지 확인. 하나라도 없으면 sheetFor 가 조용히 건너뛰어
 // 그 부위가 통째로 안 그려진다(머리 레이어 누락으로 얼굴이 안 보이던 사고와 같은 형태).
@@ -3316,11 +3403,11 @@ function loadLooks(){
     .then(text=>{ LOOKS=LobbyProto.parseLookTable(text); })
     .catch(e=>console.warn('[look] 외형 표를 못 받았다 — 번호로 고른 조합을 그린다:', e));
 }
-// 직업 표(serve.js 의 /data/JobTable.csv) — 못 받으면 고르는 창이 안 뜬다(서버는 그대로 돈다). 칸 = jobId,name
+// 직업 표(serve.js 의 /data/JobTable.csv) — 못 받으면 고르는 창이 안 뜬다(서버는 그대로 돈다). 칸 = jobId,name,attackRange
 function loadJobs(){
   return fetch('/data/JobTable.csv', {cache:'no-store'})
     .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status))
-    .then(text=>{ for(const c of csvRows(text)) if(c.length>=2) JOBS.set(Number(c[0]), c[1]); })
+    .then(text=>{ for(const c of csvRows(text)) if(c.length>=2){ JOBS.set(Number(c[0]), c[1]); JOB_RANGE.set(Number(c[0]), Number(c[2])||0); } })   // 셋째 칸(사거리)이 없거나 비면 0
     .catch(e=>console.warn('[job] 직업 표를 못 받았다 — 고르는 창을 안 띄운다:', e))
     .then(jobChanged);
 }
