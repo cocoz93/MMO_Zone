@@ -250,3 +250,37 @@ CREATE TABLE IF NOT EXISTS character_mail (
     UNIQUE KEY uq_from_account (from_account_mail_id),
     KEY ix_mailbox (character_id, taken_at, deleted_at)
 ) ENGINE=InnoDB;
+
+-- ==========================================================================
+-- Character quest (USE_QUEST) - one row per quest the character ever touched. Only the zone server writes it.
+--   state      = QuestState in Protocol.h: 0 none (abandoned, or a repeatable quest that can be taken again),
+--                1 active, 2 done (a one-time quest - cannot be taken again).
+--   progress1-3 = kill count per goal slot (QUEST_GOAL_SLOTS = 3). 0 unless active - collect goals are counted
+--                from the bag at turn-in, talk goals have no count.
+--   done_count = how many times a repeatable quest was finished. A one-time quest stays 0 (state 2 says it).
+--   Rows are never deleted (no DELETE privilege): abandon writes state 0 and keeps done_count.
+--   Rows are written inside the same save bundle (one transaction) as the character row, bag slots and mail,
+--   so a reward can never be saved without the quest that paid it, or the other way round.
+-- ==========================================================================
+CREATE TABLE IF NOT EXISTS character_quest (
+    character_id BIGINT      NOT NULL,
+    quest_id     INT         NOT NULL,
+    state        TINYINT     NOT NULL DEFAULT 0,
+    progress1    INT         NOT NULL DEFAULT 0,
+    progress2    INT         NOT NULL DEFAULT 0,
+    progress3    INT         NOT NULL DEFAULT 0,
+    done_count   INT         NOT NULL DEFAULT 0,
+    updated_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+                             ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (character_id, quest_id)
+) ENGINE=InnoDB;
+
+-- Queries used by CDBWorker (column lists built from kQuestColumns in DBWorker.cpp):
+--   Save (one per changed quest row, inside the save bundle):
+--     INSERT INTO character_quest (character_id,quest_id,state,progress1,progress2,progress3,done_count)
+--       VALUES (?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE state=?,progress1=?,progress2=?,progress3=?,done_count=?
+--   Load (third statement of the load job - only for entries that bring a character id; auto-numbered
+--   load-test dummies skip it, so their DB round trips stay the same):
+--     SELECT quest_id,state,progress1,progress2,progress3,done_count FROM character_quest
+--       WHERE character_id=? AND (state<>0 OR done_count>0) ORDER BY quest_id
+--     (a row with state 0 and done_count 0 is the same as no row - an abandoned first try)
