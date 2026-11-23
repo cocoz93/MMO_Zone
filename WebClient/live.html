@@ -2290,6 +2290,20 @@ function toggleFold(k){
 const KEY_HELP_H = 178;
 // (?side 시험) 오른쪽 띠에 레이더가 들어가면 단축키 안내가 레이더 위로 올라간다 — 그 판단 한 곳(안내 판 · 추적 줄)
 function keyHelpUp(){ return VIEW_SIDE && W-(VX+VW) >= RADAR_S+28; }
+// 사냥터 이름 = 그 맵으로 들어오는 포털 중 마을 쪽에서 오는 것의 이름(포털 표 name 칸 그대로 — 들판 · 들판 2층 · 뱀굴 2층) — 판정 #3 · 11-24
+//   한 맵에 들어오는 포털은 둘씩이다 — 아래층에서 오는 「들판 2층」과 위층에서 내려오는 「들판 2층으로」. 마을(kind town)에서 포털을 몇 번 거쳐
+//   닿는 맵인지(너비 우선)를 재서 덜 거친 쪽 출발 포털을 고른다 — 이름 끝말(「으로」)로 가르지 않는 까닭: 표 문구를 바꿔도 안 깨지게
+//   표 둘(맵 · 포털)을 받은 뒤 한 번 만들어 둔다(받은 줄 수가 바뀌면 다시). 마을에서 못 닿는 맵 · 포털이 없는 맵은 null — 부르는 쪽이 옛 이름
+let ENTRY_NAME=null, ENTRY_NAME_KEY='';
+function entryName(id){
+  const key=MAPS.size+','+PORTALS.length;
+  if(ENTRY_NAME_KEY!==key){ ENTRY_NAME_KEY=key; ENTRY_NAME=new Map();
+    const hops=new Map(); for(const [mid,m] of MAPS) if(m.kind==='town') hops.set(mid,0);
+    for(let q=[...hops.keys()]; q.length;){ const nq=[]; for(const a of q) for(const pt of PORTALS) if(pt.mapId===a && !hops.has(pt.targetMapId)){ hops.set(pt.targetMapId,hops.get(a)+1); nq.push(pt.targetMapId); } q=nq; }
+    for(const pt of PORTALS){ const h=hops.get(pt.mapId); if(h===undefined) continue;
+      const cur=ENTRY_NAME.get(pt.targetMapId); if(!cur || h<cur.h) ENTRY_NAME.set(pt.targetMapId,{ h, name:pt.name }); } }
+  const e=ENTRY_NAME.get(id); return e && e.name ? e.name : null;
+}
 function drawHUD(){
   // player banner (top-left) — 이름 · 레벨 · 맵 한 줄, 그 아래 체력 · 마력 · 경험치 막대 세 줄.
   //   값이 아직 안 왔으면(입장 직후 · 스킬을 끈 서버의 마력) 막대를 비우고 숫자 자리에 「—」 — 줄이 들쭉날쭉 움직이지 않게 높이는 늘 같다
@@ -2300,7 +2314,8 @@ function drawHUD(){
   const lvX = 26 + (myName ? ctx.measureText(myName).width + 10 : 0);
   if(me.level!==null){ ctx.fillStyle='#f8e498'; ctx.font=uiFont(11,600,true); ctx.fillText('Lv.'+me.level, lvX, 35); }
   // 어느 맵인가 — 맵 표의 kind(마을·던전)와 채널. 표를 못 받았으면 번호만
-  const mk=(MAPS.get(ZONE.mapId)||{}).kind, mapFull = ZONE.mapId<0 ? '' : (mk==='town'?'마을':mk==='dungeon'?'던전':'맵 '+ZONE.mapId)+(mk==='town'||mk==='dungeon'?' · '+myVisibleNo()+'채널':'');
+  //   던전(사냥터)은 「던전」 대신 그 맵으로 들어오는 포털 이름(entryName — 판정 #3 · 11-24). 포털 표가 없으면 옛 「던전」
+  const mk=(MAPS.get(ZONE.mapId)||{}).kind, mapFull = ZONE.mapId<0 ? '' : (mk==='town'?'마을':mk==='dungeon'?(entryName(ZONE.mapId)||'던전'):'맵 '+ZONE.mapId)+(mk==='town'||mk==='dungeon'?' · '+myVisibleNo()+'채널':'');
   // 긴 이름 · 두 자리 레벨 · 세 자리 채널이 겹치면 맵 이름을 빼고 채널만 적는다
   const lvEnd = lvX + (me.level!==null ? ctx.measureText('Lv.'+me.level).width : 0);
   ctx.font=uiFont(11);
