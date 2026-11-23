@@ -12,6 +12,9 @@
 #                    Leave all four empty only for a dungeon without blocked cells to use the whole map at random (old behavior).
 #   lockoutSec : instance only, and required (1..86400) - after a reward, that account cannot enter this map again for this long
 #                    (server memory only - a restart clears it). Leave it empty for town and dungeon.
+#   recLevelMin,recLevelMax : recommended level - both or neither, 1 <= min <= max <= the max level of LevelTable.csv (checked once that table is read).
+#                    The server does not use them in play - the web shows them on portal labels and, at the level-up that reaches a ground's floor 1,
+#                    says which one (baram-hunt-plan.md route guidance). Leave lockoutSec empty in front of them on a dungeon row.
 #   Sector size and channel capacity are server operation values - MMOServerConfig.ini [MapDefault] / [MapN].
 #   (until 10-09 the map count and size were MMOServerConfig.ini MapCount / Width / Height)
 #   The first cell must be a number - GameDataCsv treats a line whose first cell is not a number as the header.
@@ -26,21 +29,24 @@
 #     2026-11-23 (piece 5-c): the props are laid by WebClient/tools/hunt/layout.js and written by tools/hunt/build.js (BlockTable.csv rows + the SpawnRegion.csv rectangles of maps 4-16):
 #     a winding road joins the portals, six clearings beside it = the monster regions, blocking props only outside road, clearings, portals and start area.
 #     Maps 1-2 got blocking props only in a 5-tile edge band, plus a start area (needed once a map has blocked cells): map 1 = 58,64~62,67 on the corridor, map 2 = 38,7~42,10 below the entrance.
-mapId,width,height,kind,startX0,startY0,startX1,startY1,lockoutSec
+#   [hunt_curves] recLevelMin,recLevelMax of maps 1, 2, 4-16 (2026-11-23, piece 13) are written by Tools/balance/hunt_curves.js monster - the third of the ground level band
+#   [hunt_curves]   whose middle is the floor monster level (field 1-5 · 6-9 · 10-15, snake cave 15-21 · 22-27 · 28-35, ... ruins 75-82 · 83-90 · 91-99).
+#   [hunt_curves]   A last floor ends at the band end, so it shares that level with floor 1 of the next ground - the level-up line of the web points there.
+mapId,width,height,kind,startX0,startY0,startX1,startY1,lockoutSec,recLevelMin,recLevelMax
 0,84,84,town,39,39,45,45
-1,120,120,dungeon,58,64,62,67
-2,80,80,dungeon,38,7,42,10
+1,120,120,dungeon,58,64,62,67,,15,21
+2,80,80,dungeon,38,7,42,10,,22,27
 3,30,30,instance,13,21,17,23,1800
-4,120,120,dungeon,58,10,62,13
-5,100,100,dungeon,48,10,52,13
-6,110,110,dungeon,53,10,57,13
-7,120,120,dungeon,58,10,62,13
-8,100,100,dungeon,48,10,52,13
-9,110,110,dungeon,53,10,57,13
-10,120,120,dungeon,58,10,62,13
-11,100,100,dungeon,48,10,52,13
-12,110,110,dungeon,53,10,57,13
-13,120,120,dungeon,58,10,62,13
-14,100,100,dungeon,48,10,52,13
-15,110,110,dungeon,53,10,57,13
-16,120,120,dungeon,58,10,62,13
+4,120,120,dungeon,58,10,62,13,,28,35
+5,100,100,dungeon,48,10,52,13,,1,5
+6,110,110,dungeon,53,10,57,13,,6,9
+7,120,120,dungeon,58,10,62,13,,10,15
+8,100,100,dungeon,48,10,52,13,,35,41
+9,110,110,dungeon,53,10,57,13,,42,47
+10,120,120,dungeon,58,10,62,13,,48,55
+11,100,100,dungeon,48,10,52,13,,55,61
+12,110,110,dungeon,53,10,57,13,,62,67
+13,120,120,dungeon,58,10,62,13,,68,75
+14,100,100,dungeon,48,10,52,13,,75,82
+15,110,110,dungeon,53,10,57,13,,83,90
+16,120,120,dungeon,58,10,62,13,,91,99

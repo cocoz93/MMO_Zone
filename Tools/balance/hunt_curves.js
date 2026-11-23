@@ -3,7 +3,8 @@
 //   실행:  node Tools/balance/hunt_curves.js level     → Run/bin/LevelTable.csv 를 다시 쓴다(1~20 줄과 머리 주석은 그대로 두고 21~99 를 붙임)
 //          node Tools/balance/hunt_curves.js check     → 다시 쓰지 않고, 지금 파일이 이 대본의 결과와 같은지만 본다(다르면 종료 코드 1)
 //          node Tools/balance/hunt_curves.js monster   → MonsterTable · DropTable 의 100번대 줄과 SpawnRegion 의 사냥터 몬스터 칸을 다시 쓴다(조각 6, 11-23)
-//          node Tools/balance/hunt_curves.js monster-check → 다시 쓰지 않고 세 표가 이 대본의 결과와 같은지만 본다(다르면 종료 코드 1)
+//                                                         + MapTable 의 사냥터 층 권장 레벨 칸(조각 13, 11-23)
+//          node Tools/balance/hunt_curves.js monster-check → 다시 쓰지 않고 네 표가 이 대본의 결과와 같은지만 본다(다르면 종료 코드 1)
 //   왜 대본인가: 경험치·능력치·몬스터 수치가 서로 맞물린다(몬스터 경험치 E(L) 가 레벨 표의 필요 경험치를 정한다).
 //               손으로 고치면 한쪽만 바뀌어 「한 마리 잡는 데 몇 대 · 한 레벨에 몇 마리」가 조용히 틀어진다.
 //
@@ -105,6 +106,10 @@ const HUNT_ZONES = [   // 레벨 순서 — 플랜 「레벨대 = 들판 1~15 ·
     kinds: [['m11', ['망령 무사', '해골 무사', '빈 갑옷']], ['m12', ['원귀', '쪽빛 원귀', '부적 원귀']]], boss: ['m13c', '망령 장군'], minion: ['m11a', '망령 병사'] },
 ];
 const floorLevel = (z, f) => Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * (f + 0.5) / 3);
+// 층 권장 레벨(맵 표 recLevelMin~recLevelMax, 조각 13 길 안내) = 층 레벨 M 이 가운데인 그 칸 자체 — 레벨대를 셋으로 나눈 경계를 반올림해 다음 층은 경계부터.
+//   마지막 층은 레벨대 끝까지라 다음 사냥터 1층과 끝 레벨 하나가 겹친다(레벨대 표가 15 · 35 · 55 · 75 를 두 곳에 쓴다) — 그 레벨이 「이제 ○○ 1층」 알림 자리다.
+//   들판 1~5 · 6~9 · 10~15 · 뱀굴 15~21 · 22~27 · 28~35 … 폐허 75~82 · 83~90 · 91~99. 몬스터 두 종(M ± 1)과 보스(레벨대 끝)가 다 제 층 칸 안이다
+const floorRange = (z, f) => { const cut = i => Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * i / 3); return [cut(f), f === 2 ? cut(3) : cut(f + 1) - 1]; };
 const hitsToKill = L => 3 + 2 * (L - 1) / (MAX_LEVEL - 1);
 const biteShare = L => 0.00625 + (0.02 - 0.00625) * (L - 1) / (MAX_LEVEL - 1);
 function monsterStats(L, boss) {
@@ -203,10 +208,25 @@ function buildMonster() {
     '2026-11-23 piece 7: field boss rows (129 · 139 · 149, one each) and minion rows (138 · 148, three each - brought back by their boss\'s revive) right after',
     '  the rows of maps 10 · 13 · 16 - the 3x3 cells at the south end of the path (WebClient/tools/hunt/layout.js bossRect), regen 1800 (as the Guryungi above).',
   ], srRows);
+  // 맵 표 — 사냥터 층 줄의 권장 레벨 칸만(열째·열한째). 그 앞 칸(시작 구역 · lockoutSec)과 다른 맵 줄은 그대로 — 빈 lockoutSec 칸을 채워 자리를 맞춘다
+  const mapt = readTable('MapTable.csv'), rec = new Map();
+  for (const z of HUNT_ZONES) z.maps.forEach((map, f) => rec.set(map, floorRange(z, f)));
+  files['MapTable.csv'] = joinTable({ ...mapt, header: mapt.header.split(',').slice(0, 9).concat(['recLevelMin', 'recLevelMax']).join(',') }, [
+    'recLevelMin,recLevelMax of maps 1, 2, 4-16 (2026-11-23, piece 13) are written by Tools/balance/hunt_curves.js monster - the third of the ground level band',
+    '  whose middle is the floor monster level (field 1-5 · 6-9 · 10-15, snake cave 15-21 · 22-27 · 28-35, ... ruins 75-82 · 83-90 · 91-99).',
+    '  A last floor ends at the band end, so it shares that level with floor 1 of the next ground - the level-up line of the web points there.',
+  ], mapt.rows.map(l => {
+    if (!/^\d/.test(l)) return l;
+    const c = l.split(','), r = rec.get(+c[0]);
+    if (!r) return l;
+    while (c.length < 9) c.push('');
+    c.length = 9;   // 다시 돌려도 한 벌 — 옛 권장 레벨 칸은 버리고 새로 붙인다
+    return [...c, ...r].join(',');
+  }));
   return { mons, files };
 }
 
-module.exports = { monsterExp, killsAt, jobStats, baseStats, halfEven, MAX_LEVEL, huntMonsters, monsterStats, floorLevel, HUNT_ZONES };
+module.exports = { monsterExp, killsAt, jobStats, baseStats, halfEven, MAX_LEVEL, huntMonsters, monsterStats, floorLevel, floorRange, HUNT_ZONES };
 const mode = require.main === module ? process.argv[2] : null;
 if (mode === null) { /* 다른 대본이 식만 빌려 감 */ }
 else if (mode === 'level' || mode === 'check') {

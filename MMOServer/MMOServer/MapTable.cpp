@@ -97,10 +97,10 @@ bool CMapTable::Load(const std::string& path)
         // ⑷ 시작 구역 — 넷 다 쓰거나 다 비운다. 비우는 꼴은 칸을 아예 안 쓰거나(칸 4개) 「,,,」 처럼 빈 칸으로 둔다
         //    (SplitCsv 는 맨 끝 빈 칸 하나만 안 담으므로 빈 칸으로 비우면 칸 수가 5~7 이 된다 — 그래서 수가 아니라 내용으로 가른다).
         //    맵 안(0 ~ 폭-1)이고 시작 ≤ 끝. 마을은 반드시 있어야 한다 — 새 캐릭터·부활이 설 자리다.
-        //    뒤에 아홉째 칸(lockoutSec — ⑸)이 붙을 수 있어 시작 구역은 다섯째~여덟째 칸(4~7)만 센다.
-        if (cell.size() > 9)
+        //    뒤에 아홉째 칸(lockoutSec — ⑸)과 열째·열한째 칸(권장 레벨 — ⑹)이 붙을 수 있어 시작 구역은 다섯째~여덟째 칸(4~7)만 센다.
+        if (cell.size() > 11)
         {
-            SLOG_ERROR("[MapTable] {}줄: 칸이 {}개입니다 — 많아야 아홉(mapId,width,height,kind,startX0,startY0,startX1,startY1,lockoutSec) (맵 {})",
+            SLOG_ERROR("[MapTable] {}줄: 칸이 {}개입니다 — 많아야 열하나(mapId,width,height,kind,startX0,startY0,startX1,startY1,lockoutSec,recLevelMin,recLevelMax) (맵 {})",
                        dl.fileLine, cell.size(), mapId);
             return false;
         }
@@ -145,7 +145,7 @@ bool CMapTable::Load(const std::string& path)
 
         // ⑸ 다시 들어가기 잠금(lockoutSec) — 방 맵(instance)만 쓰고 반드시 1~상한, 다른 종류는 비운다.
         //    방은 보스가 한 번만 깔려서, 잠금이 없으면 잡고 나와 바로 다시 들어가 새 보스를 깐다(room-plan.md 「사람이 정할 것」 2).
-        const bool hasLockout = cell.size() == 9 && !cell[8].empty();
+        const bool hasLockout = cell.size() >= 9 && !cell[8].empty();
         int64_t lockoutSec = 0;
         if (hasLockout && !ParseInt(cell[8], lockoutSec))
         {
@@ -168,6 +168,31 @@ bool CMapTable::Load(const std::string& path)
             return false;
         }
 
+        // ⑹ 권장 레벨(recLevelMin,recLevelMax) — 둘 다 쓰거나 둘 다 비운다. 쓰면 1 ≤ 아래 ≤ 위.
+        //    서버 판정에는 안 쓴다 — 웹이 포털 이름표와 「이제 ○○ 1층」 알림에 쓰는 안내다(baram-hunt-plan.md 「길 안내」).
+        //    그래도 여기서 거르는 것은 표의 주인이 서버라서다 — 틀린 표면 서버가 안 뜬다(다른 칸과 같은 규칙). 만렙 대조는 레벨 표가 선 뒤(CheckRecLevels)
+        const std::string recMinCell = cell.size() > 9 ? cell[9] : std::string();
+        const std::string recMaxCell = cell.size() > 10 ? cell[10] : std::string();
+        int64_t recMin = 0, recMax = 0;
+        if (recMinCell.empty() != recMaxCell.empty())
+        {
+            SLOG_ERROR("[MapTable] {}줄: 권장 레벨(recLevelMin,recLevelMax)은 둘 다 쓰거나 둘 다 비웁니다 — \"{}\" (맵 {})", dl.fileLine, dl.text, mapId);
+            return false;
+        }
+        if (!recMinCell.empty())
+        {
+            if (!ParseInt(recMinCell, recMin) || !ParseInt(recMaxCell, recMax))
+            {
+                SLOG_ERROR("[MapTable] {}줄: 권장 레벨 칸이 숫자가 아닙니다 — \"{}\"", dl.fileLine, dl.text);
+                return false;
+            }
+            if (recMin < 1 || recMin > recMax || recMax > MAX_REC_LEVEL)
+            {
+                SLOG_ERROR("[MapTable] {}줄: 권장 레벨 {}~{} — 1 ≤ 아래 ≤ 위 ≤ {} 여야 합니다 (맵 {})", dl.fileLine, recMin, recMax, MAX_REC_LEVEL, mapId);
+                return false;
+            }
+        }
+
         MapDef d;
         d.mapId    = MapId{ static_cast<int32_t>(mapId) };
         d.width    = static_cast<int32_t>(width);
@@ -175,11 +200,13 @@ bool CMapTable::Load(const std::string& path)
         d.kind     = kind;
         d.start    = start;
         d.lockoutSec = static_cast<int32_t>(lockoutSec);
+        d.recLevelMin = static_cast<int32_t>(recMin);
+        d.recLevelMax = static_cast<int32_t>(recMax);
         d.fileLine = dl.fileLine;
         _rows.push_back(d);
     }
 
-    // ⑹ 첫 줄은 마을 — 첫 줄이 기본 맵이고(새 캐릭터가 들어가는 곳), 죽으면 그 맵의 시작 구역에서 되살아난다(CCombatHandler::TickRespawn).
+    // ⑺ 첫 줄은 마을 — 첫 줄이 기본 맵이고(새 캐릭터가 들어가는 곳), 죽으면 그 맵의 시작 구역에서 되살아난다(CCombatHandler::TickRespawn).
     //    던전이 첫 줄이면 새 캐릭터가 뱀 한가운데 무작위로 떨어지고 부활도 갈 곳이 없다
     if (_rows.front().kind != MapKind::TOWN)
     {
@@ -188,7 +215,7 @@ bool CMapTable::Load(const std::string& path)
         return false;
     }
 
-    // ⑺ 방 맵 수 — 캐릭터마다 맵별로 잠금 칸을 든다. 칸 상한을 넘으면 저장 열에 안 들어간다(RoomLockoutBlob.h)
+    // ⑻ 방 맵 수 — 캐릭터마다 맵별로 잠금 칸을 든다. 칸 상한을 넘으면 저장 열에 안 들어간다(RoomLockoutBlob.h)
     const auto roomMaps = std::count_if(_rows.begin(), _rows.end(), [](const MapDef& d) { return d.kind == MapKind::INSTANCE; });
     if (roomMaps > RoomLockoutBlob::MAX_SLOTS)
     {
@@ -208,4 +235,18 @@ const MapDef* CMapTable::Find(MapId mapId) const
             return &d;
     }
     return nullptr;
+}
+
+bool CMapTable::CheckRecLevels(int32_t maxLevel) const
+{
+    for (const MapDef& d : _rows)
+    {
+        if (d.recLevelMax > maxLevel)
+        {
+            SLOG_ERROR("[MapTable] {}줄: 권장 레벨 {}~{} — 위가 만렙({}, LevelTable.csv)을 넘습니다 (맵 {})",
+                       d.fileLine, d.recLevelMin, d.recLevelMax, maxLevel, d.mapId);
+            return false;
+        }
+    }
+    return true;
 }

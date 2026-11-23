@@ -21,6 +21,9 @@ bool CGameDataFiles::LoadAll(const std::string& dir)
 #if USE_COMBAT   // 레벨 표는 전투를 따른다(바탕 스탯) — 경험치만 끈 빌드도 읽는다
     if (!_level.Load(dir + "LevelTable.csv", _job))
         return false;
+    // ★ 레벨 표 "뒤" — 맵 표의 권장 레벨(웹 안내)이 만렙을 넘지 않나(MapTable.h [종류·시작 구역])
+    if (!_map.CheckRecLevels(_level.MaxLevel()))
+        return false;
 #endif
 #if USE_INVENTORY
     if (!_item.Load(dir + "ItemTable.csv"))
