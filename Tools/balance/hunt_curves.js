@@ -85,6 +85,8 @@ function buildLevel() {
 //   필드 보스(숲 · 동굴 · 폐허 끝 층, 레벨 = 레벨대 끝) = 같은 레벨 몬스터에 구렁이 비율(체력 ×10 · 무는 몫 ×2 · 경험치 ×100 = 구렁이 300·10·1000 ÷ 뱀 30·5·10) · 몸 반지름 2.0(구렁이)
 //     보스 칸은 0 — 방 보스가 아니다(방 클리어 규칙을 안 탐). 스폰 줄 · 기술은 조각 7
 //   시야: 들판 · 뱀굴(1~35레벨) 0 = 먼저 안 덤빔(맞으면 반격) · 숲부터 빈 칸 = 기본 6(사용자 11-22 「ㅇㅋ」) · 보스는 빈 칸
+//     → 숲 · 동굴 · 폐허 3(11-24 판정 #13). 6 이면 2초 안에 4~6마리가 붙어 제 레벨 맨몸 봇이 6.1~10.9초 만에 쓰러짐(띠 안 0/9) ·
+//       3 이면 2~5마리(대개 3) · 쓰러짐 14.9~55.3초 · 띠 안 7/9(조각 6-c 임시 표 실측 — baram-hunt-progress.md 6-c). 보스 · 부하는 빈 칸(6) 그대로 — 판정 대상 밖
 //   드랍(돈 · 지금 있는 아이템만 — 플랜 조각 6): 작은 물약 25% · 마력 물약 25% · 큰 물약 5%(20레벨 밑) / 20% · 들판만 낡은 단검 2%(지금 뱀 줄과 같은 몫)
 //     뱀굴 = 뱀 가죽 60% 1~2 · 돈 없음(「뱀은 돈을 안 떨군다」 — npc-shop-plan 따라 나온 것 1) / 그 밖 = 돈 70% · E(L) ~ 2E(L)
 //     보스 = 큰 물약 100% 2~3 · 돈 100% 10E(L)(구렁이 100 = 10 × 뱀 경험치 10)
@@ -98,11 +100,11 @@ const HUNT_ZONES = [   // 레벨 순서 — 플랜 「레벨대 = 들판 1~15 ·
   { key: 'snake',  lv: [15, 35], maps: [1, 2, 4],    sight: '0', money: false, hide: true,
     kinds: [['m03', ['뱀', '흙빛 뱀', '독사']], ['m04', ['구렁이', '황구렁이', '늙은 구렁이']]] },
   // 반달곰 B 그림은 숲 보스 몫 → 숲 2층 반달곰은 A 그림 그대로 이름만 「큰 반달곰」(플랜 「m14 A 기본 · C 깊은 층」)
-  { key: 'forest', lv: [35, 55], maps: [8, 9, 10],   sight: '', money: true,
+  { key: 'forest', lv: [35, 55], maps: [8, 9, 10],   sight: '3', money: true,
     kinds: [['m07', ['붉은 여우 요괴', '흰 여우 요괴', '늙은 여우 요괴']], ['m14', ['반달곰', '큰 반달곰', '늙은 반달곰'], 'aac']], boss: ['m14b', '덩굴 반달곰'] },
-  { key: 'cave',   lv: [55, 75], maps: [11, 12, 13], sight: '', money: true,
+  { key: 'cave',   lv: [55, 75], maps: [11, 12, 13], sight: '3', money: true,
     kinds: [['m08', ['도깨비', '푸른 도깨비', '꼬마 도깨비']], ['m09', ['돌 장승', '석상 무사', '돌 거인']]], boss: ['m10b', '도깨비 대장'], minion: ['m08a', '도깨비 졸개'] },
-  { key: 'ruins',  lv: [75, 99], maps: [14, 15, 16], sight: '', money: true,
+  { key: 'ruins',  lv: [75, 99], maps: [14, 15, 16], sight: '3', money: true,
     kinds: [['m11', ['망령 무사', '해골 무사', '빈 갑옷']], ['m12', ['원귀', '쪽빛 원귀', '부적 원귀']]], boss: ['m13c', '망령 장군'], minion: ['m11a', '망령 병사'] },
 ];
 const floorLevel = (z, f) => Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * (f + 0.5) / 3);
@@ -172,7 +174,8 @@ function buildMonster() {
     '  Their spawn rows: SpawnRegion.csv (piece 7) · when they cast what: MonsterSkill.csv.',
     '  Level L: maxHp = (3 -> 5 hits) x the attack of a level-L job-1 player · attack = (0.625% -> 2%) of its hp + its defense · exp = E(L) of LevelTable.csv.',
     '  The snake (1) is the level-1 end point (30 · 5 · 10). Field boss = the guryungi ratio to the snake: x10 hp, x2 bite, x100 exp, bodyRadius 2.0.',
-    '  sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), blank (= 6) from the forest on.',
+    '  sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), 3 from the forest on (2026-11-24 - at 6, four to six closed in at once).',
+    '  Field bosses and minions: blank (= 6).',
   ], [...mt.rows.filter(l => !/^\d/.test(l) || +l.split(',')[0] < GEN_FROM), ...mons.map(monsterRow)]);
   const dt = readTable('DropTable.csv');
   files['DropTable.csv'] = joinTable(dt, [

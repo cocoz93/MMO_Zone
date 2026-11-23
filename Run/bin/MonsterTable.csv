@@ -38,7 +38,8 @@
 #   [hunt_curves]   Their spawn rows: SpawnRegion.csv (piece 7) · when they cast what: MonsterSkill.csv.
 #   [hunt_curves]   Level L: maxHp = (3 -> 5 hits) x the attack of a level-L job-1 player · attack = (0.625% -> 2%) of its hp + its defense · exp = E(L) of LevelTable.csv.
 #   [hunt_curves]   The snake (1) is the level-1 end point (30 · 5 · 10). Field boss = the guryungi ratio to the snake: x10 hp, x2 bite, x100 exp, bodyRadius 2.0.
-#   [hunt_curves]   sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), blank (= 6) from the forest on.
+#   [hunt_curves]   sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), 3 from the forest on (2026-11-24 - at 6, four to six closed in at once).
+#   [hunt_curves]   Field bosses and minions: blank (= 6).
 monsterId,name,maxHp,attack,defense,speed,exp,sprite,bodyRadius,boss,sightRange,fieldBoss
 1,뱀,30,5,0,5,10,snake
 2,구렁이,300,10,0,5,1000,guryungi,2.0
@@ -56,26 +57,26 @@ monsterId,name,maxHp,attack,defense,speed,exp,sprite,bodyRadius,boss,sightRange,
 114,황구렁이,123,32,0,5,54,m04b,,,0
 115,독사,144,39,0,5,76,m03c,,,0
 116,늙은 구렁이,153,42,0,5,87,m04c,,,0
-121,붉은 여우 요괴,172,49,0,5,114,m07a
-122,반달곰,181,51,0,5,131,m14a
-123,흰 여우 요괴,206,60,0,5,183,m07b
-124,큰 반달곰,216,64,0,5,210,m14a
-125,늙은 여우 요괴,241,74,0,5,295,m07c
-126,늙은 반달곰,252,77,0,5,337,m14c
+121,붉은 여우 요괴,172,49,0,5,114,m07a,,,3
+122,반달곰,181,51,0,5,131,m14a,,,3
+123,흰 여우 요괴,206,60,0,5,183,m07b,,,3
+124,큰 반달곰,216,64,0,5,210,m14a,,,3
+125,늙은 여우 요괴,241,74,0,5,295,m07c,,,3
+126,늙은 반달곰,252,77,0,5,337,m14c,,,3
 129,덩굴 반달곰,2630,153,0,5,38600,m14b,2.0,,,1
-131,도깨비,273,85,0,5,442,m08a
-132,돌 장승,284,89,0,5,506,m09a
-133,푸른 도깨비,313,100,0,5,710,m08b
-134,석상 무사,324,105,0,5,813,m09b
-135,꼬마 도깨비,354,117,0,5,1140,m08c
-136,돌 거인,366,121,0,5,1305,m09c
+131,도깨비,273,85,0,5,442,m08a,,,3
+132,돌 장승,284,89,0,5,506,m09a,,,3
+133,푸른 도깨비,313,100,0,5,710,m08b,,,3
+134,석상 무사,324,105,0,5,813,m09b,,,3
+135,꼬마 도깨비,354,117,0,5,1140,m08c,,,3
+136,돌 거인,366,121,0,5,1305,m09c,,,3
 138,도깨비 졸개,379,127,0,5,1494,m08a
 139,도깨비 대장,3790,239,0,5,149400,m10b,2.0,,,1
-141,망령 무사,398,134,0,5,1830,m11a
-142,원귀,410,139,0,5,2096,m12a
-143,해골 무사,450,155,0,5,3145,m11b
-144,쪽빛 원귀,463,160,0,5,3601,m12b
-145,빈 갑옷,504,177,0,5,5404,m11c
-146,부적 원귀,519,183,0,5,6187,m12c
+141,망령 무사,398,134,0,5,1830,m11a,,,3
+142,원귀,410,139,0,5,2096,m12a,,,3
+143,해골 무사,450,155,0,5,3145,m11b,,,3
+144,쪽빛 원귀,463,160,0,5,3601,m12b,,,3
+145,빈 갑옷,504,177,0,5,5404,m11c,,,3
+146,부적 원귀,519,183,0,5,6187,m12c,,,3
 148,망령 병사,540,192,0,5,7579,m11a
 149,망령 장군,5400,365,0,5,757900,m13c,2.0,,,1
