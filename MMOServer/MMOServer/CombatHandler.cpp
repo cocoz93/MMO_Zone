@@ -37,12 +37,13 @@ namespace
     //   필드 순서는 Protocol.h의 구조체와 글자 그대로 같아야 한다. 아래 assert가 크기만 보므로
     //   순서가 뒤바뀌어도 크기가 같으면 안 걸린다 — 고칠 때 구조체를 나란히 열고 볼 것.
 
-    CSerialBuffer* MakeAttack(ActorId attackerId, uint8_t direction)
+    CSerialBuffer* MakeAttack(ActorId attackerId, uint8_t direction, ActorId rangedTarget)
     {
         CSerialBuffer* buf = CSerialBuffer::Alloc();
         BeginPacket(buf, MSG_S2C_ATTACK::TYPE);
         *buf << static_cast<int>(attackerId);
         *buf << static_cast<uint8_t>(direction);
+        *buf << static_cast<int>(rangedTarget);   // 원거리로 맞을 상대(사냥터 조각 11) · 근접·헛방은 0
         FinalizePacket(buf);
         assert(buf->GetDataSize() == sizeof(MSG_S2C_ATTACK));
         return buf;
@@ -123,7 +124,9 @@ bool CCombatHandler::RegisterRoutes(CPacketRoutes& routes)
 {
     bool ok = true;
     // 이 줄을 빠뜨리면 등록 안 된 번호가 되어 OnReceived가 패킷을 조용히 버린다(로그 없음, _packetErrors만 증가).
-    ok &= routes.OnPlayer(MsgType::C2S_ATTACK, sizeof(MSG_C2S_ATTACK), [this](CPlayer* p, CSerialBuffer* m) { RecvAttack(p, m); });
+    //   최소 크기는 머리(MsgHeader)만이다 — 대상 번호(targetId · 사냥터 조각 11)가 없는 옛 꼴(4바이트)도 받아 「안 고름」으로 친다(RecvAttack).
+    //   근접 직업은 대상 번호를 안 보므로 옛 꼴로 같은 결과다. 대상 번호 전에 부르던 시험 탐침(exp2_lib hunt · dr_lib attack 등)이 그대로 돈다
+    ok &= routes.OnPlayer(MsgType::C2S_ATTACK, sizeof(MsgHeader), [this](CPlayer* p, CSerialBuffer* m) { RecvAttack(p, m); });
 #if USE_SKILL
     // 이 줄이 없으면 스킬 요청이 조용히 버려진다(위 공격 줄과 같은 함정 — 거절 패킷도 안 간다)
     ok &= routes.OnPlayer(MsgType::C2S_USE_SKILL, sizeof(MSG_C2S_USE_SKILL), [this](CPlayer* p, CSerialBuffer* m) { RecvUseSkill(p, m); });
@@ -149,13 +152,17 @@ bool CCombatHandler::RegisterRoutes(CPacketRoutes& routes)
 //   몬스터는 패킷을 안 보내므로 이 경로를 못 탄다. 그래서 본체가 따로 있다.
 void CCombatHandler::RecvAttack(CPlayer* player, CSerialBuffer* pMsg)
 {
-    (void)pMsg;   // C2S_ATTACK은 바디가 없다 — 방향은 서버가 들고 있고, 대상도 서버가 고른다
+    // 방향은 서버가 들고 있다. 대상 번호는 원거리 직업만 본다(근접은 서버가 앞 한 칸에서 고른다 — CCombatSystem::PerformAttack).
+    //   옛 꼴(머리만)이면 0 = 안 고름 — 등록이 머리만으로 받는다(RegisterRoutes). 받은 버퍼는 머리부터라(다른 처리 함수와 같다) 구조체째 읽는다
+    MSG_C2S_ATTACK recvMsg{};   // targetId = 0
+    if (pMsg->GetDataSize() >= static_cast<int>(sizeof(recvMsg)))
+        pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
 
     CZone* zone = _mapManager.GetZone(player->_zoneId);
     if (zone == nullptr)
         return;
 
-    _combatSystem.PerformAttack(zone, player, _frameCount);
+    _combatSystem.PerformAttack(zone, player, _frameCount, ActorId{ recvMsg.targetId });
 }
 
 // ── 공격 알림 셋 (ICombatEvents) ──
@@ -163,10 +170,10 @@ void CCombatHandler::RecvAttack(CPlayer* player, CSerialBuffer* pMsg)
 //   방송은 셋 다 공격자 주변 9섹터 · 본인 포함(excludeSelf=false) — 위 [수신자 범위의 한계] 참조.
 
 // 휘둘렀다 — 대상 유무와 무관하게 온다(헛스윙도 그려야 한다)
-void CCombatHandler::OnSwing(CZone* zone, CCharacter* attacker)
+void CCombatHandler::OnSwing(CZone* zone, CCharacter* attacker, ActorId rangedTarget)
 {
     _sightBroadcaster.BroadcastAroundSector(zone, attacker,
-        MakeAttack(attacker->_actorId, static_cast<uint8_t>(attacker->_direction)), false);
+        MakeAttack(attacker->_actorId, static_cast<uint8_t>(attacker->_direction), rangedTarget), false);
 }
 
 // 맞혔다 — damage·remainHp 는 CCombatSystem 이 한 번 센 값 그대로다(깎인 체력과 화면의 숫자가 갈리지 않게)

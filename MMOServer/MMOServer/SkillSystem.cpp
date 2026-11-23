@@ -200,25 +200,22 @@ SkillReject CSkillSystem::SelectTargets(CZone* zone, CCharacter* caster, const S
 
     case SkillTarget::TARGET:
     {
-        // 화면에서 고른 대상 하나 — 번호는 클라가 보냈으니 믿지 않는다. 후보 목록(살아 있고 맞을 수 있는 상대)에 그 번호가 있어야 한다.
-        //   사거리 밖을 「대상 없음」과 가르려고 사거리보다 넓게(클라 시야) 훑는다 — 사람이 스킬을 쓸 때 한 번이라 값이 크지 않다.
-        //   못 찾으면 NO_TARGET(없는 번호 · 쓰러짐 · 시야 밖 · 다른 존 · 사람·NPC) · 찾았는데 멀면 OUT_OF_RANGE. 거리는 AROUND 와 같이 몸 가장자리 사이로 잰다.
-        _combat.CollectCandidates(zone, caster->_x, caster->_y, TARGET_SEEK_RADIUS, which, caster, _targets);
+        // 화면에서 고른 대상 하나 — 번호는 클라가 보냈으니 믿지 않는다. 찾기는 원거리 평타와 같은 한 함수(CCombatSystem::FindChosenTarget — 사냥터 조각 11 에서 옮겼다).
+        //   사거리 밖을 「대상 없음」과 가르려고 사거리보다 넓게(클라 시야) 훑는다. 거리는 AROUND 와 같이 몸 가장자리 사이로 잰다.
+        //   못 찾으면 NO_TARGET(없는 번호 · 쓰러짐 · 시야 밖 · 다른 존 · 사람·NPC · 같은 파티) · 찾았는데 멀면 OUT_OF_RANGE.
+        //   기술은 시체를 따로 안 센다 — 평타와 달리 「대상 없음」 하나로 둔다(옮기기 전과 같다).
         CCharacter* chosen = nullptr;
-        for (CCharacter* t : _targets)
+        switch (_combat.FindChosenTarget(zone, caster, which, targetActorId, def.aroundRadius, chosen))
         {
-            if (t->_actorId == targetActorId)
-            {
-                chosen = t;
-                break;
-            }
-        }
-        _targets.clear();
-        if (chosen == nullptr)
+        case CCombatSystem::ChosenTarget::OK:
+            _targets.push_back(chosen);
+            break;
+        case CCombatSystem::ChosenTarget::NOT_FOUND:
+        case CCombatSystem::ChosenTarget::DEAD:
             return SkillReject::NO_TARGET;
-        if (!IsInAround(chosen->_x - caster->_x, chosen->_y - caster->_y, def.aroundRadius, caster->_bodyRadius, chosen->_bodyRadius))
+        case CCombatSystem::ChosenTarget::OUT_OF_RANGE:
             return SkillReject::OUT_OF_RANGE;
-        _targets.push_back(chosen);
+        }
         break;
     }
 

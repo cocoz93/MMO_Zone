@@ -9,6 +9,20 @@
 #include "BuildConfig.h"   // USE_SKILL — 안 읽으면 아래 #if 가 조용히 0 이 된다
 #include "Actor.h"         // Direction · DirectionStep — 범위 스킬의 칸은 바라보는 쪽 기준이다
 
+// ── 아래 둘은 USE_SKILL 밖이다 — 원거리 평타(CCombatSystem::FindChosenTarget · 사냥터 조각 11)도 같은 식으로 고른 대상을 찾고 거리를 잰다 ──
+
+// 대상 지정 기술·원거리 평타가 대상을 찾아 훑는 반경 — 클라가 받는 시야(60칸)다. 사거리가 아니다 — 이 안에서 찾은 뒤 사거리를 따로 본다(사거리 밖과 없음을 가른다)
+constexpr float TARGET_SEEK_RADIUS = 60.0f;
+
+// 주변 판정 — 대상이 시전자 둘레 반경 안에 있나. IsInShape 와 같이 순수 함수라 이 헤더만 넣고 시험한다.
+//   칸 목록으로 안 그리는 까닭 — 칸은 앞쪽만 받고(forward ≥ 1) 16개가 상한이라 둘레 원을 못 그린다. 몸 반지름도 앞쪽 기준으로만 뺀다.
+//   거리는 두 몸의 가장자리 사이다 = 중심 거리 − 시전자 반지름 − 대상 반지름. 이 값이 반경 이하면 맞는다. 방향은 안 본다.
+inline bool IsInAround(float dx, float dy, int32_t radius, float casterRadius = 0.0f, float targetRadius = 0.0f)
+{
+    const float reach = static_cast<float>(radius) + casterRadius + targetRadius;
+    return dx * dx + dy * dy <= reach * reach;
+}
+
 #if USE_SKILL
 
 class CLevelTable;
@@ -38,9 +52,6 @@ struct ShapeCell
 // 주변 스킬의 반경 상한(칸) — 섹터 크기 20(MMOServerConfig.ini SectorSize)이다. 시전자 둘레 20칸까지는 서버가 늘 알려 주므로
 //   이 값을 넘기면 시전자 클라가 모르는 적이 맞을 수 있다.
 constexpr int32_t MAX_AROUND_RADIUS = 20;
-
-// 대상 지정 기술이 대상을 찾아 훑는 반경 — 클라가 받는 시야(60칸)다. 사거리가 아니다 — 이 안에서 찾은 뒤 사거리를 따로 본다(사거리 밖과 없음을 가른다)
-constexpr float TARGET_SEEK_RADIUS = 60.0f;
 
 constexpr int32_t MAX_SHAPE_REACH = 5;    // 칸 하나가 닿는 거리 상한(앞·옆 각각) — 오타를 거르는 값
 constexpr int32_t MAX_SHAPE_CELLS = 16;   // 한 스킬의 칸 수 상한
@@ -103,15 +114,6 @@ inline float ShapeScanRadius(float shapeReach, float casterRadius, float targetR
 {
     const float forwardExtra = casterRadius + targetRadiusMax;
     return shapeReach + std::sqrt(forwardExtra * forwardExtra + targetRadiusMax * targetRadiusMax);
-}
-
-// 주변 판정 — 대상이 시전자 둘레 반경 안에 있나. IsInShape 와 같이 순수 함수라 이 헤더만 넣고 시험한다.
-//   칸 목록으로 안 그리는 까닭 — 칸은 앞쪽만 받고(forward ≥ 1) 16개가 상한이라 둘레 원을 못 그린다. 몸 반지름도 앞쪽 기준으로만 뺀다.
-//   거리는 두 몸의 가장자리 사이다 = 중심 거리 − 시전자 반지름 − 대상 반지름. 이 값이 반경 이하면 맞는다. 방향은 안 본다.
-inline bool IsInAround(float dx, float dy, int32_t radius, float casterRadius = 0.0f, float targetRadius = 0.0f)
-{
-    const float reach = static_cast<float>(radius) + casterRadius + targetRadius;
-    return dx * dx + dy * dy <= reach * reach;
 }
 
 // 대상 종류 — 「누가 맞나」를 고르는 축. 새 종류 = 여기 한 줄 + 표 이름 한 줄 + CSkillSystem::SelectTargets 의 case 하나.

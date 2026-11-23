@@ -263,7 +263,9 @@
       }
       // ---- 전투 (USE_COMBAT) — 필드 순서는 Protocol.h 의 구조체 그대로 ----
       case MSG.S2C_ATTACK:                       // 헛스윙도 온다 (휘두르는 그림용)
-        p.attackerId=dv.getInt32(o,true); p.direction=dv.getUint8(o+4); break;
+        // targetId = 원거리 평타(살수)로 맞을 상대 · 근접과 헛방은 0. 옛 서버(9B — 대상 칸 없음)면 0 으로 읽는다
+        p.attackerId=dv.getInt32(o,true); p.direction=dv.getUint8(o+4);
+        p.targetId = size>=13 ? dv.getInt32(o+5,true) : 0; break;
       case MSG.S2C_DAMAGE:
         p.targetId=dv.getInt32(o,true); p.attackerId=dv.getInt32(o+4,true);
         p.damage=dv.getInt32(o+8,true); p.remainHp=dv.getInt32(o+12,true); break;
@@ -471,8 +473,8 @@
     channelMoveReq(visibleNo){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_MOVE_REQ); d.setInt32(4, visibleNo, true); return b; },
     // C2S_ZONE_CHANGE: header(4) + targetMapId i32 + targetChannelIndex i32 = 12B — 같은 존 서버 안의 채널로 옮길 때
     zoneChange(mapId, channelIndex){ const {b,d}=hdr(12,MSG.C2S_ZONE_CHANGE); d.setInt32(4, mapId, true); d.setInt32(8, channelIndex, true); return b; },
-    // 바디 없음 — 방향은 서버가 들고 있고, 대상도 서버가 "앞 한 칸"으로 고른다
-    attack(){ return hdr(4, MSG.C2S_ATTACK).b; },
+    // C2S_ATTACK: header(4) + targetId i32 = 8B — 방향은 서버가 들고 있다. 대상은 원거리 직업(살수)만 본다(0 = 안 고름 · 근접은 서버가 "앞 한 칸"으로 고른다)
+    attack(targetId){ const {b,d}=hdr(8,MSG.C2S_ATTACK); d.setInt32(4, targetId|0, true); return b; },
     // C2S_USE_ITEM: header(4) + slot u16 = 6B
     useItem(slot){ const {b,d}=hdr(6,MSG.C2S_USE_ITEM); d.setUint16(4, slot, true); return b; },
     // C2S_PICKUP: 바디 없음 — 서버가 2칸 안에서 주울 수 있는 가장 가까운 것 하나를 고른다

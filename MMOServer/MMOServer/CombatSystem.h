@@ -18,6 +18,7 @@
 // ==========================================================================
 #pragma once
 
+#include <Identity/GameIds.h>   // ActorId — 원거리 평타·대상 지정 기술이 고른 대상 번호
 #include <cstdint>
 #include <vector>
 
@@ -39,9 +40,10 @@ public:
     virtual ~ICombatEvents() = default;
 
     // 휘둘렀다 — 대상 유무와 무관하게 온다(헛스윙도 그려야 한다). → S2C_ATTACK
-    //   지금은 서버가 정면에서 대상을 고른다(논타겟팅). 꼭 필요해서 넣은 방식이 아니라서,
-    //   시간 날 때 클라가 대상을 지정하는 타겟팅으로 고칠 예정이다.
-    virtual void OnSwing(CZone* zone, CCharacter* attacker) = 0;
+    //   근접(사거리 0)은 서버가 정면에서 대상을 고른다(논타겟팅). 원거리(직업 표 attackRange > 0 — 사냥터 조각 11)는 클라가 고른 대상을 친다(타겟팅).
+    //   rangedTarget = 원거리로 맞을 상대(화면이 던진 사람 → 그 상대로 날아가는 것을 그린다) · 근접과 원거리 헛방은 NO_ACTOR.
+    //   원거리면 몸은 이미 대상 쪽으로 돌아 있다(attacker->_direction — 이 알림 앞에서 돌린다).
+    virtual void OnSwing(CZone* zone, CCharacter* attacker, ActorId rangedTarget) = 0;
 
     // 맞혔다 — 피해를 적용한 뒤에 온다. remainHp 는 적용 뒤 체력(0 이면 곧이어 OnDeath). → S2C_DAMAGE
     virtual void OnHit(CZone* zone, CCharacter* attacker, CCharacter* target, int32_t damage, int32_t remainHp) = 0;
@@ -60,7 +62,8 @@ public:
 
     // 공격 한 번 — 플레이어(RecvAttack)와 몬스터(CMonsterManager::Think)가 같이 쓴다.
     //   frame 은 CGameServer::_frameCount — 쿨타임과 죽은 프레임의 기준.
-    void PerformAttack(CZone* zone, CCharacter* attacker, uint64_t frame);
+    //   chosenTarget = 클라가 고른 대상(와이어 값 그대로 — 여기서 다시 본다). 때린 쪽 공격 컴포넌트의 _attackRange 가 0(근접)이면 안 본다.
+    void PerformAttack(CZone* zone, CCharacter* attacker, uint64_t frame, ActorId chosenTarget = NO_ACTOR);
 
     // 대상 찾기(앞 한 칸 · 범위)에 넣을 후보 — 섹터의 어느 목록을 보나(SectorManager.h [목록 셋]).
     //   어느 분기든 「그 밖」 목록(체력 컴포넌트 없음 — NPC)은 안 본다 — 맞을 수 없는 것은 후보가 아니다.
@@ -75,6 +78,20 @@ public:
     //   본인과 같은 파티원(USE_PARTY)은 후보에서 뺀다. outSawDeadInRange = 사거리 안에 있긴 했는데 시체였다("아무도 없었다"와 가르는 값).
     //   세지도 알리지도 않는다 — 없을 때 무슨 사유로 셀지는 부른 쪽(일반 공격·스킬)마다 다르다.
     CCharacter* FindFrontTarget(CZone* zone, CCharacter* attacker, CandidateList which, bool& outSawDeadInRange) const;
+
+    // 고른 대상 하나(번호로) — 원거리 평타(PerformAttack)와 대상 지정 기술(CSkillSystem::SelectTargets 의 TARGET)이 같이 쓴다(사냥터 조각 11 에서 기술 쪽 것을 옮겼다).
+    //   번호는 클라가 보냈으니 믿지 않는다 — 때린 쪽 둘레 시야(TARGET_SEEK_RADIUS)의 which 목록에 그 번호가 있어야 한다.
+    //   사거리보다 넓게 훑어 「없다」와 「멀다」를 가른다. 거리는 몸 가장자리 사이(IsInAround — 기술의 주변 반경과 같은 식) · 방향은 안 본다.
+    //   본인 · 같은 파티원(USE_PARTY)은 없는 것으로 본다. 세지도 알리지도 않는다 — 사유를 어떻게 셀지는 부른 쪽마다 다르다(기술은 시체도 「대상 없음」).
+    enum class ChosenTarget : uint8_t
+    {
+        OK = 0,         // outTarget 에 담았다
+        NOT_FOUND,      // 그 번호가 시야 안 which 목록에 없다(없는 번호 · NO_ACTOR · 다른 존 · 본인 · 같은 파티 · 목록 밖 종류)
+        DEAD,           // 찾았는데 시체다
+        OUT_OF_RANGE,   // 찾았고 살아 있는데 reach 밖이다
+    };
+    ChosenTarget FindChosenTarget(CZone* zone, CCharacter* attacker, CandidateList which, ActorId targetActorId, int32_t reach,
+                                  CCharacter*& outTarget) const;
 
     // 반경 안의 후보를 다 모은다 — 범위 스킬이 쓴다. 모양 판정은 안 한다(어느 칸이 맞나는 부른 쪽 몫 — 스킬의 칸 목록).
     //   (x, y) 둘레 range 가 걸치는 섹터의, which 가 고른 목록에서 살아 있는 것만. exclude(시전자 본인)와 그 파티원(USE_PARTY)은 뺀다.

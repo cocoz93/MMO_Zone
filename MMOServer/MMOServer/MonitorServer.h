@@ -297,7 +297,8 @@ private:
         ss << "mmo_attacks_rejected_total{reason=\"cooldown\"} "    << _gameMonitor._combat._attacksRejectedCooldown   << "\n";
         ss << "mmo_attacks_rejected_total{reason=\"dead_self\"} "   << _gameMonitor._combat._attacksRejectedDeadSelf   << "\n";
         ss << "mmo_attacks_rejected_total{reason=\"no_target\"} "   << _gameMonitor._combat._attacksRejectedNoTarget   << "\n";
-        ss << "mmo_attacks_rejected_total{reason=\"dead_target\"} " << _gameMonitor._combat._attacksRejectedDeadTarget << "\n\n";
+        ss << "mmo_attacks_rejected_total{reason=\"dead_target\"} " << _gameMonitor._combat._attacksRejectedDeadTarget << "\n";
+        ss << "mmo_attacks_rejected_total{reason=\"out_of_range\"} " << _gameMonitor._combat._attacksRejectedOutOfRange << "\n\n";   // 원거리 평타만(사냥터 조각 11)
 
         WriteCounter(ss, "mmo_deaths_total",
                      "Actors whose HP dropped to zero",

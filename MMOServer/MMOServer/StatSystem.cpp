@@ -126,6 +126,7 @@ void CStatSystem::BuildStats(CCharacter* character, bool refill)
         baseSpeed = player->_gmMode ? CPlayer::GM_SPEED : player->_baseSpeed;
         health.SetMaxHp(table.MaxHp(player->_job, player->_level));
         attack._attackPower = table.AttackPower(player->_job, player->_level);
+        attack._attackRange = _tables.Jobs().AttackRange(player->_job);   // 근접(0)·원거리 — 레벨·장비·효과가 안 바꾼다. 직업을 고르면 이 함수가 다시 불려 따라온다
         health.SetDefense(table.Defense(player->_job, player->_level));
         // GM 모드(운영자 /gm) — 최대 체력·공격력의 바탕만 GM 값으로 바꾼다. 방어력·마력은 레벨 표 그대로,
         //   장비 몫·지속 효과는 아래에서 그 위에 그대로 얹는다(끼우거나 효과가 걸려도 GM 이 안 풀린다).

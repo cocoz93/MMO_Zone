@@ -8,6 +8,8 @@
 #include "Player.h"          // GetSectorPlayers 가 CPlayer* 를 돌려준다 — CCharacter* 로 넘기려면 완전한 타입이 필요
 #include "GameMonitor.h"     // 공격·죽음 카운터
 #include "CharacterComponents.h"  // 체력·공격 컴포넌트 — 입구에서 꺼내 쓴다
+#include "SkillTable.h"      // TARGET_SEEK_RADIUS · IsInAround — 고른 대상 찾기(FindChosenTarget)가 대상 지정 기술과 같은 반경·거리 식을 쓴다(USE_SKILL 밖)
+#include "Actor.h"           // DirectionFromDelta — 원거리 평타는 던지기 전에 대상 쪽으로 돈다
 #include <algorithm>         // std::find — 필드 보스를 때린 사람 목록(ApplyHit)
 #include <cassert>
 #if USE_MONSTER
@@ -67,7 +69,7 @@ CCombatSystem::CCombatSystem(CGameMonitor& gameMonitor, ICombatEvents& events)
 //   ★ 지표는 종류별로 가른다. 기준이 둘이다 —
 //     공격 카운터는 "때린 쪽"(attacker), 죽음 카운터는 "당한 쪽"(target)으로 간다.
 //     죽음을 때린 쪽으로 가르면 플레이어가 뱀을 죽인 것이 "플레이어 죽음"으로 세어진다.
-void CCombatSystem::PerformAttack(CZone* zone, CCharacter* player, uint64_t frame)
+void CCombatSystem::PerformAttack(CZone* zone, CCharacter* player, uint64_t frame, ActorId chosenTarget)
 {
 #if USE_MONSTER
     const bool byMonster = (player->_kind == CharacterKind::MONSTER);
@@ -119,7 +121,38 @@ void CCombatSystem::PerformAttack(CZone* zone, CCharacter* player, uint64_t fram
 #else
     _gameMonitor._combat._attacksTotal.Inc();
 #endif
-    _events.OnSwing(zone, player);
+
+    // ── 2-원거리) 고른 대상을 친다 — 직업 표 attackRange > 0 인 사람(사냥터 조각 11 · 살수). 몬스터는 늘 0 이라 안 온다 ──
+    //   쿨타임은 근접과 같은 하나(_lastAttackFrame — 위에서 적었다)라 근접·원거리를 번갈아 눌러도 0.48초에 한 번이다.
+    //   맞을 상대가 있으면 그쪽으로 돌고 나서 휘두름을 알린다(화면이 던진 사람 → 상대로 날아가는 것을 그린다).
+    //   없거나(시체 · 사거리 밖 포함) 헛방이어도 휘두름은 알린다 — 근접 헛스윙과 같다(던지는 몸짓만 · 날아가는 것 없음).
+    if (selfAttack._attackRange > 0)
+    {
+        CCharacter* target = nullptr;
+        const ChosenTarget found = FindChosenTarget(zone, player, CandidateList::ALL_HITTABLE, chosenTarget, selfAttack._attackRange, target);
+        if (found == ChosenTarget::OK)
+            player->_direction = DirectionFromDelta(target->_x - player->_x, target->_y - player->_y);
+        _events.OnSwing(zone, player, found == ChosenTarget::OK ? target->_actorId : NO_ACTOR);
+
+        switch (found)
+        {
+        case ChosenTarget::OK:
+            ApplyHit(zone, player, target, selfAttack._attackPower, frame);   // ★ 마지막 줄 — 몬스터면 이 안에서 target 이 해제된다
+            return;
+        case ChosenTarget::NOT_FOUND:
+            _gameMonitor._combat._attacksRejectedNoTarget.Inc();
+            return;
+        case ChosenTarget::DEAD:
+            _gameMonitor._combat._attacksRejectedDeadTarget.Inc();
+            return;
+        case ChosenTarget::OUT_OF_RANGE:
+            _gameMonitor._combat._attacksRejectedOutOfRange.Inc();
+            return;
+        }
+        return;
+    }
+
+    _events.OnSwing(zone, player, NO_ACTOR);
 
     // ── 3) 앞 한 칸에서 대상 고르기 — 사거리·정면 중 가장 가까운 하나 (FindFrontTarget) ──
     //   몬스터는 플레이어 목록만 돈다 — 몬스터는 몬스터를 못 때린다(같은 편이다).
@@ -212,6 +245,39 @@ CCharacter* CCombatSystem::FindFrontTarget(CZone* zone, CCharacter* attacker, Ca
                      Combat::ATTACK_RANGE + attacker->_bodyRadius + targetRadiusMax, which, consider);
 
     return target;
+}
+
+// 고른 대상 하나 — 원거리 평타(PerformAttack 2-원거리)와 대상 지정 기술(CSkillSystem::SelectTargets TARGET)이 같이 쓴다.
+//   전에는 기술 쪽이 CollectCandidates(살아 있는 것만)로 시야 안을 다 모은 뒤 번호를 찾았다 — 시체를 「없음」과 못 갈라 여기서는 직접 훑는다.
+//   시야(TARGET_SEEK_RADIUS 60칸)를 훑는 것은 사람이 누를 때 한 번이라(평타 쿨타임 0.48초) 값이 크지 않다. 번호가 맞는 하나를 찾으면 멈춘다.
+CCombatSystem::ChosenTarget CCombatSystem::FindChosenTarget(CZone* zone, CCharacter* attacker, CandidateList which, ActorId targetActorId,
+                                                            int32_t reach, CCharacter*& outTarget) const
+{
+    outTarget = nullptr;
+    if (targetActorId == NO_ACTOR || targetActorId == attacker->_actorId)
+        return ChosenTarget::NOT_FOUND;   // 안 고름 · 본인 — 훑지 않는다
+
+    CCharacter* found = nullptr;
+    ForEachCandidate(zone->GetSectorManager(), attacker->_x, attacker->_y, TARGET_SEEK_RADIUS, which, [&](CCharacter* candidate)
+    {
+        if (found == nullptr && candidate->_actorId == targetActorId)
+            found = candidate;
+    });
+    if (found == nullptr)
+        return ChosenTarget::NOT_FOUND;
+#if USE_PARTY
+    // 같은 파티는 대상이 아니다 — 앞 한 칸(FindFrontTarget)·범위(CollectCandidates)와 같은 판정(10-17 사용자 결정). 없는 것으로 본다
+    const int32_t myParty = PartyIdOf(attacker);
+    if (myParty != 0 && PartyIdOf(found) == myParty)
+        return ChosenTarget::NOT_FOUND;
+#endif
+    if (HealthOf(found).IsDead())
+        return ChosenTarget::DEAD;
+    if (!IsInAround(found->_x - attacker->_x, found->_y - attacker->_y, reach, attacker->_bodyRadius, found->_bodyRadius))
+        return ChosenTarget::OUT_OF_RANGE;
+
+    outTarget = found;
+    return ChosenTarget::OK;
 }
 
 // 반경 안의 후보를 다 모은다 — 범위 스킬(CSkillSystem::SelectTargets 의 SHAPE)이 쓴다. 어느 칸이 맞나는 부른 쪽이 거른다.

@@ -97,7 +97,7 @@ private:
     void RecvAttack(CPlayer* player, CSerialBuffer* pMsg);
 
     // 공격 알림 셋 (ICombatEvents) — 뜻과 순서는 CombatSystem.h. 셋 다 공격자 주변 9섹터에 방송한다.
-    void OnSwing(CZone* zone, CCharacter* attacker) override;
+    void OnSwing(CZone* zone, CCharacter* attacker, ActorId rangedTarget) override;
     void OnHit(CZone* zone, CCharacter* attacker, CCharacter* target, int32_t damage, int32_t remainHp) override;
     void OnDeath(CZone* zone, CCharacter* attacker, CCharacter* target) override;   // 죽은 목록 → DEATH → 경험치 → 드랍 → 몬스터면 지움
 

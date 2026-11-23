@@ -84,7 +84,7 @@ enum class MsgType : uint16_t
     //--------------------------------------------------
     // 전투 (USE_COMBAT)
     //--------------------------------------------------
-    C2S_ATTACK,             // 클라이언트 → 서버: 공격 (대상은 서버가 "앞 한 칸"으로 고른다)
+    C2S_ATTACK,             // 클라이언트 → 서버: 공격 (근접은 서버가 "앞 한 칸"으로 · 원거리 직업은 클라가 고른 대상)
     S2C_ATTACK,             // 서버 → 클라이언트: 공격 모션 (대상이 없는 헛스윙도 보낸다)
     S2C_DAMAGE,             // 서버 → 클라이언트: 피해 적용 결과
     S2C_DEATH,              // 서버 → 클라이언트: 죽음
@@ -671,21 +671,25 @@ struct MSG_S2C_ERROR
 //   체력은 처음엔 CREATE 에 자리가 없어 S2C_ACTOR_STATS 로 뒤따라 보냈다가, 송신 경로 한 곳에서
 //   빠뜨린 사고 뒤로 CREATE 끝(ActorSnapshot)에 싣는다.
 
-// C2S: 공격 (페이로드 없음 — 방향은 서버가 알고 있고, 대상은 서버가 "앞 한 칸"으로 고른다)
+// C2S: 공격 — 방향은 서버가 알고 있다. 대상은 직업이 정한다(JobTable.csv attackRange):
+//   근접(0) = 서버가 "앞 한 칸"으로 고르고 targetId 는 안 본다 · 원거리(살수) = 클라가 고른 targetId 를 사거리로 재 본다(CCombatSystem::FindChosenTarget).
+//   옛 꼴(머리만 4B)도 받는다 — targetId 0 과 같다(CombatHandler.cpp RegisterRoutes)
 struct MSG_C2S_ATTACK
 {
     MsgHeader header;
+    int32_t targetId = 0;   // 고른 대상 액터 번호 · 0 = 안 고름
 };
 
-// S2C: 공격 모션 — 대상이 없어도(헛스윙) 보낸다. 클라가 휘두르는 그림을 그리는 용도.
+// S2C: 공격 모션 — 대상이 없어도(헛스윙) 보낸다. 클라가 휘두르는(원거리면 던지는) 그림을 그리는 용도.
 struct MSG_S2C_ATTACK
 {
     static constexpr MsgType TYPE = MsgType::S2C_ATTACK;
     MsgHeader header;
     int32_t attackerId;
-    uint8_t direction;    // Direction enum (휘두른 방향)
+    uint8_t direction;    // Direction enum (휘두른 방향 — 원거리로 맞히면 대상 쪽으로 돈 방향)
+    int32_t targetId;     // 원거리 평타로 맞을 상대(클라가 수리검을 날린다) · 근접·헛방은 0 — 피해는 뒤따르는 S2C_DAMAGE 가 따로 싣는다
 
-    MSG_S2C_ATTACK() : header{ sizeof(*this), TYPE }, attackerId(0), direction(0) {}
+    MSG_S2C_ATTACK() : header{ sizeof(*this), TYPE }, attackerId(0), direction(0), targetId(0) {}
 };
 
 // S2C: 피해 적용 결과

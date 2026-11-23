@@ -45,7 +45,15 @@ bool CJobTable::Load(const std::string& path)
             SLOG_ERROR("[JobTable] {}줄: 이름이 비어 있습니다 (직업 {})", dl.fileLine, jobId);
             return false;
         }
-        _rows.push_back(JobDef{ static_cast<int32_t>(jobId), cell[1] });
+        // 셋째 칸(attackRange) — 없거나 비면 0(근접). 칸을 더하기 전 표·시험용 표(jobId,name 둘)도 그대로 읽힌다
+        int64_t attackRange = 0;
+        if (cell.size() >= 3 && !cell[2].empty() &&
+            (!ParseInt(cell[2], attackRange) || attackRange < 0 || attackRange > MAX_ATTACK_RANGE))
+        {
+            SLOG_ERROR("[JobTable] {}줄: attackRange \"{}\" 는 0~{} 여야 합니다 (직업 {} · 0 = 근접)", dl.fileLine, cell[2], MAX_ATTACK_RANGE, jobId);
+            return false;
+        }
+        _rows.push_back(JobDef{ static_cast<int32_t>(jobId), cell[1], static_cast<int32_t>(attackRange) });
     }
 
     if (!Has(BASE_JOB))
@@ -65,4 +73,14 @@ bool CJobTable::Has(int32_t jobId) const
             return true;
     }
     return false;
+}
+
+int32_t CJobTable::AttackRange(int32_t jobId) const
+{
+    for (const JobDef& d : _rows)
+    {
+        if (d.jobId == jobId)
+            return d.attackRange;
+    }
+    return 0;
 }

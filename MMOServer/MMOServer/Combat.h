@@ -48,15 +48,16 @@ namespace Combat
     constexpr uint64_t ATTACK_COOLDOWN_FRAMES = 12;   // 12 × 40ms ≈ 480ms (틱 수로 정한 값이라 유도하지 않는다)
     constexpr uint64_t RESPAWN_DELAY_FRAMES   = 3 * FRAME_PER_SEC;   // 3초
 
-    // 공격이 안 먹힌 사유 — 경우가 넷이다. 하나로 뭉치면 제일 흔한 하나가 나머지를 삼켜
+    // 공격이 안 먹힌 사유 — 경우가 다섯이다. 하나로 뭉치면 제일 흔한 하나가 나머지를 삼켜
     //   "헛스윙이 많은 건지 쿨타임에 막힌 건지"를 못 읽는다.
     enum class AttackReject : uint8_t
     {
         NONE = 0,     // 막힌 것 없음 — 휘두를 수 있다
         COOLDOWN,     // 쿨타임이 안 찼다
         DEAD_SELF,    // 공격자가 죽어 있다
-        NO_TARGET,    // 사거리·방향 안에 아무도 없다 (헛스윙)
-        DEAD_TARGET   // 앞에 있는 것이 이미 시체다
+        NO_TARGET,    // 사거리·방향 안에 아무도 없다 (헛스윙) · 원거리면 고른 번호가 시야 안에 없다(없는 번호 · 안 고름 · 같은 파티)
+        DEAD_TARGET,  // 앞에 있는 것(원거리면 고른 것)이 이미 시체다
+        OUT_OF_RANGE  // 원거리만 — 고른 대상이 시야 안에 있지만 사거리(직업 표 attackRange) 밖이다(사냥터 조각 11)
     };
 
     // 휘두를 수 있나 — 쿨타임과 자기 생사만 본다. 대상은 아직 안 본다.

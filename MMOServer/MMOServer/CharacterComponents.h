@@ -64,7 +64,9 @@ class CAttackComponent
 {
 public:
     int32_t  _attackPower     = 0;   // 공격력 (최종값)
-    uint64_t _lastAttackFrame = 0;   // 마지막 공격 프레임 (쿨타임 판정 — 틱 번호 기준). 0 = 아직 한 번도 안 휘둘렀다
+    int32_t  _attackRange     = 0;   // 평타 사거리(칸, 몸 가장자리 사이). 0 = 근접(앞 한 칸 — Combat::ATTACK_RANGE · 정면 판정) · 1 이상 = 고른 대상을 이 거리까지(방향 무관).
+                                     //   사람 = 직업 표 attackRange(CStatSystem::BuildStats — 직업을 고르면 다시 선다) · 몬스터 = 0(몬스터 원거리는 기술로 — 사냥터 조각 11)
+    uint64_t _lastAttackFrame = 0;   // 마지막 공격 프레임 (쿨타임 판정 — 틱 번호 기준). 0 = 아직 한 번도 안 휘둘렀다. 근접·원거리 평타가 이 하나를 같이 쓴다
 
 #if USE_SKILL
     // 가진 기술 하나 — 기술 번호와 그 기술을 다시 쓸 수 있는 프레임(0 = 바로 쓸 수 있다).

@@ -605,7 +605,8 @@ public:
         Counter _attacksRejectedCooldown;   // 거부: 쿨타임이 안 찼다
         Counter _attacksRejectedDeadSelf;   // 거부: 공격자가 죽어 있다
         Counter _attacksRejectedNoTarget;   // 거부: 사거리·방향 안에 아무도 없다 (헛스윙)
-        Counter _attacksRejectedDeadTarget; // 거부: 앞에 있는 것이 이미 시체다
+        Counter _attacksRejectedDeadTarget; // 거부: 앞에 있는 것(원거리면 고른 것)이 이미 시체다
+        Counter _attacksRejectedOutOfRange; // 거부: 원거리 평타의 고른 대상이 사거리 밖이다(사냥터 조각 11 — 근접은 이 사유가 없다)
 
         Counter _deathsTotal;               // HP가 0 이하로 떨어진 횟수
         Counter _respawnsTotal;             // 부활 횟수 (deaths와 같거나 1 적은 것이 정상)
