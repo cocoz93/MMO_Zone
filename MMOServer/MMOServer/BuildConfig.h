@@ -261,17 +261,19 @@
 #endif
 
 // 퀘스트 — NPC 에게 받고 · 몬스터를 세고 · 모은 물건을 내고 · 끝내는 틀(baram-quest-plan.md). 표는 퀘스트 표(QuestTable.csv) · 대사 표(QuestDialog.csv)
-//   1: 퀘스트 활성 — 두 표를 읽고 기동 때 검사한다 [기본 = 가방 · 몬스터 · 경험치를 따름]
+//   1: 퀘스트 활성 — 두 표를 읽고 기동 때 검사한다 [기본 = 가방 · 몬스터 · 경험치 · 드랍을 따름]
 //   0: 퀘스트 경로가 컴파일에서 빠짐 — 두 표를 안 읽는다
 //   기본값이 셋을 따르는 이유: 목표가 몬스터 잡기(KILL — 몬스터 표) · 모아 오기(COLLECT — 가방에서 빼기)이고 보상이 경험치 · 돈 · 아이템이다.
 //     셋 중 하나를 끄면 같이 꺼져 아래 #error 를 안 만난다. DB 워커는 안 따른다 — 진행은 거래처럼 캐릭터 저장 묶음에 실을 예정이라(퀘스트 플랜 조각 5)
 //     DB 를 끈 빌드에서는 저장만 빠지고 퀘스트는 돈다
+//   드랍도 따른다(11-24) — 가방에 안 들어간 보상을 발밑 땅에 그 사람 것으로 놓는다(CQuestHandler · 땅 아이템은 USE_DROP 몫).
+//     그 전엔 안 따라서 드랍만 끈 빌드가 QuestHandler.cpp 에서 깨졌다
 #ifndef USE_QUEST
-#define USE_QUEST (USE_INVENTORY && USE_MONSTER && USE_EXP)
+#define USE_QUEST (USE_INVENTORY && USE_MONSTER && USE_EXP && USE_DROP)
 #endif
 
-#if USE_QUEST && !(USE_INVENTORY && USE_MONSTER && USE_EXP)
-	#error "USE_QUEST requires USE_INVENTORY=1, USE_MONSTER=1 and USE_EXP=1 (목표가 몬스터 · 가방이고 보상이 경험치 · 아이템이다)"
+#if USE_QUEST && !(USE_INVENTORY && USE_MONSTER && USE_EXP && USE_DROP)
+	#error "USE_QUEST requires USE_INVENTORY=1, USE_MONSTER=1, USE_EXP=1 and USE_DROP=1 (목표가 몬스터 · 가방이고 보상이 경험치 · 아이템 · 넘치면 땅에 놓는다)"
 #endif
 
 // 파티 — 사람끼리 최대 8명(Protocol.h PARTY_MAX_MEMBERS). 규칙은 월드 서버 CPartySystem(WorldServer/PartySystem.h), 존 서버는 사본(PartyCopy.h), 와이어는 Protocol.h 파티 절.
