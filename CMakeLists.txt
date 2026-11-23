@@ -249,6 +249,7 @@ set(GAME_SOURCES
     ${SRV_DIR}/QuestLog.cpp
     ${SRV_DIR}/QuestRules.cpp
     ${SRV_DIR}/QuestSystem.cpp
+    ${SRV_DIR}/QuestHandler.cpp
     ${SRV_DIR}/DB/DBWorker.cpp
     ${SRV_DIR}/CooldownBuffBlob.cpp
     ${SRV_DIR}/RoomLockoutBlob.cpp

@@ -232,7 +232,7 @@ void CCombatHandler::OnDeath(CZone* zone, CCharacter* attacker, CCharacter* targ
         if (prey->_def.fieldBoss)
             _rewardHandler.RewardFieldBoss(zone, prey);
         else
-            _rewardHandler.GrantMonsterExp(killer, prey->_def.exp);   // 잡힌 몬스터 종류의 경험치(몬스터 표)
+            _rewardHandler.GrantKillReward(killer, prey->_def);   // 잡힌 몬스터 종류의 경험치(몬스터 표) + 퀘스트 처치 세기
     }
 #endif
 

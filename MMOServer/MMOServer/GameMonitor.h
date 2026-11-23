@@ -346,7 +346,7 @@ inline const char* ChannelMoveResultName(ChannelMoveResult r)
 enum class SaveReason : uint8_t
 {
     BAG,       // 가방이 바뀌었다(FlushInventory)
-    LEVELUP,   // 레벨이 올랐다(GrantMonsterExp)
+    LEVELUP,   // 레벨이 올랐다(GrantKillReward)
     JOB,       // 직업을 골랐다(CJobHandler)
     HANDOFF,   // 다른 존 서버로 넘어가기 전 확정 저장(CChannelMoveFlow)
     ROOM_LOCK, // 보스방 보상과 잠금 — 같은 틱 끝 묶음에 실려 「보상은 받았는데 잠금은 없는」 상태가 안 남는다

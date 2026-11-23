@@ -2,7 +2,8 @@
 // CRewardHandler — 처치 보상: 몬스터 경험치 · 드랍 굴림 · 방 보상 (게임 서버 나누기 8 단계 · C5 · USE_COMBAT && USE_MONSTER)
 //
 // [책임]
-//  - 몬스터 경험치 주기 한 곳(GrantMonsterExp — 준 뒤에 세기 · 경험치 알림 · 레벨업이면 즉시 저장. 레벨업 스탯은 스탯 세우기가 표시해 CStatSync 가 보낸다)
+//  - 처치 보상 한 사람 몫 한 곳(GrantKillReward — 몬스터 경험치: 준 뒤에 세기 · 경험치 알림 · 레벨업이면 즉시 저장. 레벨업 스탯은 스탯 세우기가 표시해 CStatSync 가 보낸다
+//    + 퀘스트 처치 세기(USE_QUEST — 보상을 받는 사람 = 퀘스트 수를 받는 사람을 이 한 곳에서 지킨다 · 퀘스트 플랜 1절))
 //  - 드랍 굴림(DropLoot — 표를 굴려 존의 땅 아이템 관리자에 넘긴다 · 주인 = 막타 캐릭터, 필드 보스면 + 때린 사람 묶음)
 //  - 필드 보스 경험치(RewardFieldBoss — 한 번이라도 때린 사람 중 존에 남은 사람 각자 전액 · 11-23 사냥터 조각 8)
 //  - 방 보상(RewardRoom — 방 안 사람 각자: 경험치 전액 · 드랍을 가방에 바로 · 넘치면 발밑 땅 · 다시 들어가기 잠금 · 채팅 알림 줄)
@@ -39,6 +40,10 @@ class CCharacterStore;
 #if USE_DROP
 class CItemHandler;
 #endif
+#if USE_QUEST
+class CQuestHandler;
+#endif
+struct MonsterDef;
 
 class CRewardHandler
 {
@@ -52,6 +57,9 @@ public:
 #if USE_DROP
                    CItemHandler& itemHandler,
 #endif
+#if USE_QUEST
+                   CQuestHandler& questHandler,
+#endif
                    CStatSystem& statSystem, CGameMonitor& gameMonitor, const CGameDataFiles& gameDataFiles, const uint64_t& frameCount)
         : _selfNotifier(selfNotifier)
 #if USE_DB_WORKER
@@ -60,15 +68,20 @@ public:
 #if USE_DROP
         , _itemHandler(itemHandler)
 #endif
+#if USE_QUEST
+        , _questHandler(questHandler)
+#endif
         , _statSystem(statSystem), _gameMonitor(gameMonitor), _gameDataFiles(gameDataFiles), _frameCount(frameCount) {}
 
 #if USE_EXP && USE_MONSTER
-    // 몬스터 경험치 주기 한 곳 — 막타 경로(OnDeath 6)와 방 보상(RewardRoom)이 같이 쓴다. 준 뒤에 세고, 오르면 바로 저장한다(오른 스탯 알림은 CStatSync).
-    void GrantMonsterExp(CPlayer* player, int32_t reward);
+    // 처치 보상 한 사람 몫 한 곳 — 막타 경로(OnDeath 6) · 방 보상(RewardRoom) · 필드 보스(RewardFieldBoss)가 받는 사람마다 부른다.
+    //   ⑴ 몬스터 경험치(그 종류의 표 값) — 준 뒤에 세고, 오르면 바로 저장한다(오른 스탯 알림은 CStatSync)
+    //   ⑵ 퀘스트 처치 세기(USE_QUEST) — 경험치가 0 이어도(만렙 · 경험치 없는 몬스터) 센다. 드랍은 여기 밖(길마다 받는 사람이 달라서)
+    void GrantKillReward(CPlayer* player, const MonsterDef& monster);
 #endif
 
 #if USE_EXP && USE_MONSTER
-    // 필드 보스 경험치(몬스터 표 fieldBoss · 사냥터 조각 8) — OnDeath 가 막타 한 명 경로(GrantMonsterExp) 대신 부른다.
+    // 필드 보스 경험치(몬스터 표 fieldBoss · 사냥터 조각 8) — OnDeath 가 막타 한 명 경로(GrantKillReward) 대신 부른다.
     //   그 보스를 한 번이라도 때린 사람(CMonster::_hitters) 중 지금 이 존에 있는 사람 각자에게 전액(나누지 않는다 — 방 보상과 같은 꼴).
     //   쓰러져 부활을 기다리는 사람도 존에 있어 받는다. 그 사이 존을 떠난 사람은 빠진다(빠진 수를 센다 — GameMonitor _monster).
     //   드랍은 따로 — 한 번 굴려 땅에, 주인 묶음 = 때린 사람(DropLoot)
@@ -97,6 +110,9 @@ private:
 #endif
 #if USE_DROP
     CItemHandler&         _itemHandler;        // 바뀐 칸 내보내기 · 땅 아이템 묶음
+#endif
+#if USE_QUEST
+    CQuestHandler&        _questHandler;       // 퀘스트 처치 세기 + 오른 줄 내보내기
 #endif
     CStatSystem&          _statSystem;         // 경험치·레벨 규칙
     CGameMonitor&         _gameMonitor;        // 경험치 · 드랍 · 가방 · 방 지표

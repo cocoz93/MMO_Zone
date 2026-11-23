@@ -4,6 +4,7 @@
 
 #include "SelfNotifier.h"
 #include "CharacterStore.h"   // USE_DB_WORKER — 레벨업 틱 끝 저장 요청
+#include "QuestHandler.h"     // USE_QUEST — 처치 세기 + 오른 줄 내보내기
 #include "ItemHandler.h"      // USE_INVENTORY — 바뀐 칸 내보내기 · 땅 아이템 묶음
 #include "StatSystem.h"
 #include "Zone.h"
@@ -27,8 +28,9 @@ namespace
 #endif
 
 #if USE_EXP && USE_MONSTER
-void CRewardHandler::GrantMonsterExp(CPlayer* killer, int32_t reward)
+void CRewardHandler::GrantKillReward(CPlayer* killer, const MonsterDef& monster)
 {
+    const int32_t reward = monster.exp;   // 잡힌 몬스터 종류의 경험치(몬스터 표)
     {   // 옛 OnDeath 6) 의 몸 그대로(10-17 도우미로 뺌 — 막타 경로와 방 보상이 같이 부른다. killer = 받는 사람)
         // ★ 준 뒤에 센다 — GainExp 는 만렙이면 한 톨도 안 쌓는다.
         //   먼저 세면 만렙 이후 잡은 수만큼 "줬다"가 늘어, 카운터가 실제와 갈린다.
@@ -59,6 +61,12 @@ void CRewardHandler::GrantMonsterExp(CPlayer* killer, int32_t reward)
 #endif
         }
     }
+
+#if USE_QUEST
+    // 퀘스트 처치 세기 — 경험치를 받는 사람과 같은 사람 · 같은 자리(퀘스트 플랜 1절 「세는 곳을 RewardHandler 하나에」).
+    //   경험치가 안 올라도(만렙 · 경험치 0 몬스터) 센다 — 잡은 것은 잡은 것이다. 즉시 저장은 안 한다(표시만 — 주기 저장에 싣기는 예정 · 퀘스트 조각 5 · 플랜 2-3)
+    _questHandler.OnMonsterKill(killer, monster.monsterId);
+#endif
 }
 #endif
 
@@ -77,7 +85,7 @@ void CRewardHandler::RewardFieldBoss(CZone* zone, CMonster* boss)
     }
 
     for (CPlayer* p : _fieldBossPeople)
-        GrantMonsterExp(p, boss->_def.exp);   // 전액 — 나누지 않는다(사용자 11-22 「한번이라도 때리면」 · 경험치는 내 기본값, 플랜 15줄)
+        GrantKillReward(p, boss->_def);   // 경험치 전액 — 나누지 않는다(사용자 11-22 「한번이라도 때리면」 · 경험치는 내 기본값, 플랜 15줄)
 
     // 등식: 받은 수 + 빠진 수 = 때린 사람 목록 길이(같은 사람은 한 줄 — ApplyHit). 존에 같은 캐릭터가 둘일 수 없어 받은 수가 목록보다 클 수 없다
     const int64_t rewarded = static_cast<int64_t>(_fieldBossPeople.size());
@@ -121,7 +129,7 @@ void CRewardHandler::RewardRoom(CZone* zone, CMonster* monster)
 
 #if USE_EXP
         const int64_t beforeExp = p->_exp;
-        GrantMonsterExp(p, monster->_def.exp);   // 전액 — 나누지 않는다(room-plan.md 「사람이 정할 것」 3)
+        GrantKillReward(p, monster->_def);   // 경험치 전액 — 나누지 않는다(room-plan.md 「사람이 정할 것」 3)
         head += " 경험치 " + std::to_string(p->_exp - beforeExp);   // 만렙이면 0
 #endif
         _selfNotifier.SendSystemMessage(p, head);

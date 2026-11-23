@@ -73,6 +73,8 @@
 #include "MonsterHandler.h"   // 몬스터(몬스터 틱 · 등장·사라짐 알림 · 번호 발급 — USE_MONSTER) — 게임 서버 나누기 10 단계(C4)
 #include "NpcHandler.h"       // NPC(NPC 틱 · 등장 알림 · 번호 발급 — 토글 없음) — NPC·상점 플랜 4판(C9)
 #include "ShopHandler.h"      // 상점(사기·팔기 요청 · NPC 찾기 · 거절 패킷 — USE_SHOP) — NPC·상점 플랜 4판(C10)
+#include "QuestSystem.h"      // 퀘스트 규칙(USE_QUEST) — 멤버로 들고 CQuestHandler 에 넘긴다
+#include "QuestHandler.h"     // 퀘스트 진행 내보내기 · 처치 세기 받기(USE_QUEST) — 퀘스트 플랜 조각 4
 #include "TradeHandler.h"     // 거래(거래 요청 여섯 · 거래 알림 · 짝 저장 — USE_TRADE) — trade-plan.md
 #include "MoveHandler.h"      // 이동(이동 시작·멈춤 요청 · 좌표 수용 예산 — 토글 없음) — 게임 서버 나누기 11 단계(C2)
 #include "ChannelListFlow.h"  // 채널 목록 — 월드 서버에 채널 줄 알리기 · 목록 요청 답하기
@@ -310,6 +312,13 @@ private:
     CShopHandler _shopHandler{ _sessionHub, _itemHandler, _shopSystem, _mapManager };
 #endif
 
+#if USE_QUEST
+    // 퀘스트 — 규칙(받기 · 세기 · 완료 · 포기 · QuestSystem.h)과 진행 내보내기 · 처치 세기 받기(QuestHandler.h · 요청 처리는 퀘스트 조각 6).
+    //   ★ _gameDataFiles · _statSystem · _sessionHub 보다 뒤, 이것의 참조를 받는 _rewardHandler 보다 앞에 선언(멤버는 선언 순서로 세워진다).
+    CQuestSystem  _questSystem{ _gameDataFiles, _statSystem };
+    CQuestHandler _questHandler{ _sessionHub, _questSystem };
+#endif
+
 #if USE_TRADE
     // 거래 — 거래 요청 · 거래 알림(ITradeEvents) · 맞바꾼 뒤 짝 저장·가방 내보내기(TradeHandler.h).
     //   ★ _sessionHub · _itemHandler · _characterStore · _mapManager · _gameMonitor · _frameCount 보다 뒤에 선언 — 그 참조를 받는다.
@@ -360,6 +369,9 @@ private:
 #endif
 #if USE_DROP
                                    _itemHandler,
+#endif
+#if USE_QUEST
+                                   _questHandler,
 #endif
                                    _statSystem, _gameMonitor, _gameDataFiles, _frameCount };
 #endif
