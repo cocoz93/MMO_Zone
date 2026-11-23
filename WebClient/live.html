@@ -23,9 +23,9 @@
   .tolobby[hidden]{display:none}
   /* 우편 보내기 입력 칸 — 캔버스에는 글자를 못 넣어 DOM 칸을 캔버스 위에 겹친다. 자리는 mailLayout() 이 매 프레임 CSS px 로 정한다(syncMailInputs) */
   .mailin{position:absolute;z-index:6;box-sizing:border-box;margin:0;padding:4px 8px;outline:none;resize:none;
-    background:rgba(10,16,12,.92);border:1px solid rgba(150,200,150,.25);border-radius:4px;color:#eaf3e0;
+    background:rgba(30,31,38,.95);border:1px solid rgba(201,163,94,.55);border-radius:0;color:#eceae2;
     font:12px Galmuri11,system-ui,"Malgun Gothic",sans-serif;line-height:19px}
-  .mailin:focus{border-color:rgba(120,220,150,.6)}
+  .mailin:focus{border-color:#f0c55a}
   .mailin[hidden]{display:none}
   /* 캔버스 글꼴 — Galmuri(픽셀, SIL OFL 1.1 · fonts/galmuri/LICENSE.txt). 고르는 규칙은 아래 uiFont() */
   @font-face{font-family:Galmuri7;src:url('fonts/galmuri/Galmuri7.woff2') format('woff2')}
@@ -2016,12 +2016,86 @@ function drawSectorLabels(){
     Math.max(VX+6, sx((cs-1)*s)+6), Math.max(VY+12, sy((rs-1)*s)-6));
 }
 // 반투명 HUD 창 — 금색 1px 테두리 + 안쪽 검은 1px(테두리가 바탕 풀밭에 번지지 않게). 선은 반 픽셀 안쪽에 그어 또렷하게
-function panel(x,y,w,h){
-  ctx.fillStyle='rgba(10,14,12,.80)'; rr(x,y,w,h,8); ctx.fill();
-  ctx.lineWidth=1;
-  ctx.strokeStyle='rgba(214,182,112,.70)'; rr(x+.5,y+.5,w-1,h-1,8); ctx.stroke();
-  ctx.strokeStyle='rgba(0,0,0,.55)'; rr(x+1.5,y+1.5,w-3,h-3,7); ctx.stroke();
+// ---- 창 화풍 h2(조각 14 · 사용자 고름 「h2좋음」) — 먹빛 남색 반투명 판 · 얇은 금테 · 모서리 구름무늬 ----
+//   색은 코덱스 시안(baram-drafts-20261122/hud/h2.png)에서 뜸 — 판 32,34,44(맵이 비친 값이라 판은 조금 더 짙게) · 금 248,200,80 / 그늘 184,120,40 ·
+//   칸 테 232,200,120 · 칸 안 36,36,38 · 제목 글자 248,232,150 · 체력 240,64,56 · 마력 36,168,236 · 경험치 150,204,32.
+//   테는 선 긋기가 아니라 칸 채우기(fillRect)로 — 선은 반 칸에 걸려 번지고, 픽셀 글꼴 · 도트 맵 옆에서 흐려 보인다
+const H2 = {
+  fill:'rgba(22,25,36,.86)', fillSolid:'rgba(18,21,31,.97)',   // 판 · 덧창(설명 · 묻기 · 상점처럼 게임 위에 뜨는 것 — 뒤가 비치지 않게)
+  edge:'#05070c', gold:'#f0c55a', goldShade:'#b07a2a',          // 테 = 어두운 줄 · 금 · 금 그늘 · 어두운 줄(바깥 → 안)
+  blue:'#a8ccff', blueShade:'#48699c',                          // 거래 창 테 — 거래는 원래부터 파란 테로 가른다(받은 신청 · 올린 칸 표시와 같은 색)
+  slot:'rgba(30,31,38,.92)', slotLine:'rgba(201,163,94,.55)', slotOn:'#f0c55a',   // 칸 안 · 칸 테 · 마우스 올린 칸
+  title:'#f8e498', text:'#eceae2', dim:'rgba(222,212,184,.6)', div:'rgba(214,182,112,.26)',
+  hp:'#f04038', mp:'#24a8ec', exp:'#96cc20', track:'rgba(0,0,0,.55)',
+};
+// 모서리 구름무늬 — 왼쪽 위 모양(# 금 · o 어두운 테). 나머지 셋은 뒤집어 그린다. 시안의 무늬(눈 있는 고리 · 왼쪽 뾰족 꼬리 · 오른쪽 작은 소용돌이)를
+//   원래 크기로 떠 보니 번져서(코덱스 그림은 점이 맞지 않는다) 같은 모양을 8배로 그려 줄인 점 그림으로 손질했다(대본 p14/_orn.py)
+const H2_ORN = [
+  '...................',
+  '....ooooooooooooo..',
+  '..ooo#####oo####oo.',
+  '.oo###ooo##o#oo##o.',
+  'oo###ooooo###ooo#o.',
+  'o###ooo#ooo##ooo#o.',
+  'o###oo###oo#oo##oo.',
+  'o###ooo#ooo#oo##o..',
+  'oo###ooooo##oo#oo..',
+  '.oo###ooo##oo##o...',
+  '..ooo#####oooooo...',
+  '....ooooooo........',
+  '...................',
+];
+const h2OrnCache = {};
+function h2Orn(accent){   // 무늬 한 장(캔버스) — 색마다 한 번 만든다
+  const k=accent||'gold'; if(h2OrnCache[k]) return h2OrnCache[k];
+  const c=document.createElement('canvas'); c.width=H2_ORN[0].length; c.height=H2_ORN.length; const g=c.getContext('2d');
+  H2_ORN.forEach((row,y)=>{ for(let x=0;x<row.length;x++){ const ch=row[x]; if(ch==='.') continue;
+    g.fillStyle = ch==='#' ? (k==='blue' ? H2.blue : H2.gold) : H2.edge; g.fillRect(x,y,1,1); } });
+  return (h2OrnCache[k]=c);
 }
+function h2Ring(x,y,w,h,col){   // 1칸 테 — 네 모서리 점은 비운다(모서리가 한 칸 깎인 점 그림 꼴)
+  ctx.fillStyle=col; ctx.fillRect(x+1,y,w-2,1); ctx.fillRect(x+1,y+h-1,w-2,1); ctx.fillRect(x,y+1,1,h-2); ctx.fillRect(x+w-1,y+1,1,h-2);
+}
+// 창 판 — opt.solid = 덧창(거의 불투명) · opt.accent = 'blue'(거래) · opt.orn = 모서리 무늬(기본: 폭 96 · 높이 56 이상인 창만 — 작은 칸 · 설명 상자에 넷이 붙으면 무늬가 판을 덮는다)
+function panel(x,y,w,h,opt){
+  const o=opt||{}, blue=o.accent==='blue';
+  x=Math.round(x); y=Math.round(y); w=Math.round(w); h=Math.round(h);
+  ctx.fillStyle=o.solid ? H2.fillSolid : H2.fill; ctx.fillRect(x+1,y+1,w-2,h-2);
+  h2Ring(x,y,w,h,H2.edge); h2Ring(x+1,y+1,w-2,h-2,blue?H2.blue:H2.gold); h2Ring(x+2,y+2,w-4,h-4,blue?H2.blueShade:H2.goldShade); h2Ring(x+3,y+3,w-6,h-6,'rgba(5,7,12,.6)');
+  ctx.lineWidth=1;   // 옛 panel 이 1 로 두고 끝났다 — 뒤에서 선 굵기를 안 정하고 긋는 곳이 그 값을 믿는다
+  if(o.orn===false || (o.orn!==true && (w<96 || h<56))) return;
+  const im=h2Orn(blue?'blue':'gold'), iw=im.width, ih=im.height;
+  ctx.save(); ctx.imageSmoothingEnabled=false;
+  ctx.drawImage(im, x-2, y-2);                                                          // 왼쪽 위
+  ctx.save(); ctx.translate(x+w+2, y-2); ctx.scale(-1,1); ctx.drawImage(im,0,0); ctx.restore();          // 오른쪽 위
+  ctx.save(); ctx.translate(x-2, y+h+2); ctx.scale(1,-1); ctx.drawImage(im,0,0); ctx.restore();          // 왼쪽 아래
+  ctx.save(); ctx.translate(x+w+2, y+h+2); ctx.scale(-1,-1); ctx.drawImage(im,0,0); ctx.restore();       // 오른쪽 아래
+  ctx.restore();
+}
+// 칸 하나(가방 · 상점 · 우편 · 거래 · 상태창 무기 칸) — 칸 안 · 1칸 테(모서리 깎음). on = 마우스 올림(금빛 테) · line = 테 색을 따로(거래 「교환하기 누름」 초록)
+function h2Slot(x,y,w,h,on,line){
+  x=Math.round(x); y=Math.round(y); w=Math.round(w); h=Math.round(h);
+  ctx.fillStyle=H2.slot; ctx.fillRect(x+1,y+1,w-2,h-2);
+  h2Ring(x,y,w,h, on ? H2.slotOn : (line || H2.slotLine));
+}
+// 창 안 부품의 모서리 — 둥근 rr 대신 2칸 깎은 팔각(점 그림 꼴). 경로만 만든다(rr 과 같은 쓰임 — 뒤에서 fill · stroke · clip). r 은 받기만 하고 안 쓴다(rr 자리를 그대로 바꿔 끼우려고)
+function rrq(x,y,w,h,r){ const c=Math.min(2, w/4, h/4); ctx.beginPath(); ctx.moveTo(x+c,y); ctx.lineTo(x+w-c,y); ctx.lineTo(x+w,y+c); ctx.lineTo(x+w,y+h-c);
+  ctx.lineTo(x+w-c,y+h); ctx.lineTo(x+c,y+h); ctx.lineTo(x,y+h-c); ctx.lineTo(x,y+c); ctx.closePath(); }
+// 막대 하나(이름표 체력 · 마력 · 경험치) — 1칸 어두운 테 · 빈 칸 · 잔상(trail > ratio) · 채움(위 1칸 윤 · 아래 2칸 그늘 — 시안 막대의 두 단)
+function h2Bar(x,y,w,h,ratio,col,shade,trail){
+  ctx.fillStyle=H2.edge; ctx.fillRect(x-1,y-1,w+2,h+2);
+  ctx.fillStyle='#191b24'; ctx.fillRect(x,y,w,h);
+  if(ratio==null) return;
+  const a=Math.max(0,Math.min(1,ratio)), fw=Math.round(w*a);
+  if(trail!=null && trail>ratio){ const b=Math.min(1,trail); ctx.fillStyle='rgba(255,240,205,.85)'; ctx.fillRect(x+fw,y,Math.round(w*b)-fw,h); }   // 잔상 — 머리 위 막대와 같은 색
+  if(fw<=0) return;
+  ctx.fillStyle=col; ctx.fillRect(x,y,fw,h);
+  if(shade && h>=6){ ctx.fillStyle=shade; ctx.fillRect(x,y+h-2,fw,2); }
+  ctx.fillStyle='rgba(255,255,255,.30)'; ctx.fillRect(x,y,fw,1);
+}
+// 창 제목 — 글꼴 · 색 한 곳(시안 제목 글자 248,232,150). 자리는 그대로(제목 줄 왼쪽):
+//   시안은 위 테 가운데 알약이지만 제목 줄 오른쪽에 접기 단추 · 「I 키로 닫기」가 있어 옮기면 짜임이 바뀐다 · 왼쪽 그 자리에 판을 깔면 모서리 무늬(안쪽 17×11)를 덮는다
+function h2Title(text,x,y,size,col){ ctx.textAlign='left'; ctx.font=uiFont(size,600); ctx.fillStyle=col||H2.title; ctx.fillText(text,x,y); }
 // 접기 단추 — 가방·상태창·파티 창 제목 줄 오른쪽 끝. 접으면 제목 줄(FOLD_H)만 남아 게임 화면을 덜 가린다.
 //   그리기(drawFoldBtn)와 누르기(foldHit)가 같은 자리 계산(foldBtnRect)을 쓴다 — 창 자리 계산(…Layout)과 같은 꼴
 const FOLD_H=32, FOLD_BTN=18;
@@ -2029,7 +2103,7 @@ function foldBtnRect(px,py,pw){ return { x:px+pw-10-FOLD_BTN, y:py+7, w:FOLD_BTN
 let foldHover=null;   // 마우스가 올라간 접기 단추 — 'bag' | 'stw' | 'party' | null
 function drawFoldBtn(px,py,pw,folded,key){
   const r=foldBtnRect(px,py,pw), on=foldHover===key;
-  ctx.fillStyle = on ? 'rgba(214,182,112,.30)' : 'rgba(255,255,255,.06)'; rr(r.x+.5,r.y+.5,r.w-1,r.h-1,3); ctx.fill();
+  ctx.fillStyle = on ? 'rgba(214,182,112,.30)' : 'rgba(255,255,255,.06)'; rrq(r.x+.5,r.y+.5,r.w-1,r.h-1,3); ctx.fill();
   ctx.strokeStyle = on ? 'rgba(214,182,112,.85)' : 'rgba(214,182,112,.40)'; ctx.lineWidth=1; ctx.stroke();
   // 기호는 선으로 긋는다 — 글꼴의 「−」「+」는 크기마다 높이가 달라 칸 가운데에 안 선다. 펼침 = −(접기) · 접힘 = +(펼치기)
   const cx=Math.round(r.x+r.w/2)+.5, cy=Math.round(r.y+r.h/2)+.5;
@@ -2058,39 +2132,36 @@ function drawHUD(){
   panel(14,14,220,BANNER_H);
   // 이름 = 머리 위 이름표와 같은 글자. 내 캐릭터가 생기기 전엔 비운다 · 레벨은 이름 바로 뒤
   const myName = self ? nameText(selfName, self.disp) : '';
-  ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(15,600); ctx.fillText(myName, 26, 36);
+  ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(15,600); ctx.fillText(myName, 26, 36);
   const lvX = 26 + (myName ? ctx.measureText(myName).width + 10 : 0);
-  if(me.level!==null){ ctx.fillStyle='#cfe8c8'; ctx.font=uiFont(11,600,true); ctx.fillText('Lv.'+me.level, lvX, 35); }
+  if(me.level!==null){ ctx.fillStyle='#f8e498'; ctx.font=uiFont(11,600,true); ctx.fillText('Lv.'+me.level, lvX, 35); }
   // 어느 맵인가 — 맵 표의 kind(마을·던전)와 채널. 표를 못 받았으면 번호만
   const mk=(MAPS.get(ZONE.mapId)||{}).kind, mapFull = ZONE.mapId<0 ? '' : (mk==='town'?'마을':mk==='dungeon'?'던전':'맵 '+ZONE.mapId)+(mk==='town'||mk==='dungeon'?' · '+myVisibleNo()+'채널':'');
   // 긴 이름 · 두 자리 레벨 · 세 자리 채널이 겹치면 맵 이름을 빼고 채널만 적는다
   const lvEnd = lvX + (me.level!==null ? ctx.measureText('Lv.'+me.level).width : 0);
   ctx.font=uiFont(11);
   const mapTxt = (mk==='town'||mk==='dungeon') && 222-ctx.measureText(mapFull).width < lvEnd+6 ? myVisibleNo()+'채널' : mapFull;
-  ctx.textAlign='right'; ctx.fillStyle=(chan.open||(chan.hover&&chan.hover.btn==='label'))?'#ffe98a':'rgba(180,210,180,.75)'; ctx.font=uiFont(11); ctx.fillText(mapTxt, 222, 35); ctx.textAlign='left';
+  ctx.textAlign='right'; ctx.fillStyle=(chan.open||(chan.hover&&chan.hover.btn==='label'))?'#ffe98a':'rgba(222,212,184,.75)'; ctx.font=uiFont(11); ctx.fillText(mapTxt, 222, 35); ctx.textAlign='left';
   // 누를 자리 — 채널이 있는 맵에서만. 파티 방은 번호에 뜻이 없다
   { const mw=ctx.measureText(mapTxt).width, was=chan.label; chan.label=(mk==='town'||mk==='dungeon') ? { x:Math.round(222-mw-4), y:24, w:Math.round(mw+8), h:16 } : null; if(JSON.stringify(was)!==JSON.stringify(chan.label)) channelChanged(); }
   // 막대 한 줄 — 이름 · 막대 · 숫자. ratio 가 null 이면 빈 막대
-  const bannerBar=(y,label,col,ratio,txt,trail=null)=>{   // trail = 잔상 비율(체력만 — 머리 위 막대와 같은 hpTrail)
+  const bannerBar=(y,label,col,ratio,txt,trail=null,shade=null)=>{   // trail = 잔상 비율(체력만 — 머리 위 막대와 같은 hpTrail) · shade = 채움 아래 2칸 그늘
     ctx.fillStyle=col; ctx.font=uiFont(10,600); ctx.fillText(label, 26, y+7);
-    const bx=58, bw=104;
-    ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(bx,y,bw,8);
-    if(ratio!==null && trail!==null && trail>ratio){ const a=Math.max(0,Math.min(1,ratio)), b=Math.min(1,trail); ctx.fillStyle='rgba(255,240,205,.85)'; ctx.fillRect(bx+Math.round(bw*a),y,Math.round(bw*(b-a)),8); }
-    if(ratio!==null){ ctx.fillStyle=col; ctx.fillRect(bx,y,Math.round(bw*Math.max(0,Math.min(1,ratio))),8); }
-    ctx.textAlign='right'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(10,400,true); ctx.fillText(txt, 222, y+8); ctx.textAlign='left';
+    h2Bar(58, y, 104, 8, ratio, col, shade, trail);
+    ctx.textAlign='right'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(10,400,true); ctx.fillText(txt, 222, y+8); ctx.textAlign='left';
   };
   // 체력·마력 — 서버가 보낸 그대로(S2C_ACTOR_STATS · S2C_ACTOR_MP — 클라는 스스로 깎지 않는다)
   const hasHp = !!self && self.maxHp>0, hasMp = !!self && self.maxMp>0;
-  bannerBar(50, '체력', '#e2574a', hasHp ? self.hp/self.maxHp : null, hasHp ? self.hp+'/'+self.maxHp : '—', hasHp && self.hpTrail!=null ? self.hpTrail/self.maxHp : null);
-  bannerBar(68, '마력', '#3d7bff', hasMp ? self.mp/self.maxMp : null, hasMp ? self.mp+'/'+self.maxMp : '—');
+  bannerBar(50, '체력', H2.hp, hasHp ? self.hp/self.maxHp : null, hasHp ? self.hp+'/'+self.maxHp : '—', hasHp && self.hpTrail!=null ? self.hpTrail/self.maxHp : null, '#c02828');
+  bannerBar(68, '마력', H2.mp, hasMp ? self.mp/self.maxMp : null, hasMp ? self.mp+'/'+self.maxMp : '—', null, '#0878c8');
   // 경험치 — 누적 기준이라 "이 레벨에서 번 것 / 이 레벨이 요구하는 것"으로 환산해 그린다.
   //   서버가 base(현 레벨 도달치)와 next(다음 레벨 도달치)를 같이 줘서 클라가 표를 몰라도 된다.
   if(me.level!==null){
     const maxed = me.next<=0;                       // 만렙 — 0 으로 나누지 않게 먼저 가른다
     const span  = maxed?0:(me.next-me.base);
     const ratio = (maxed||span<=0) ? 1 : (me.exp-me.base)/span;
-    bannerBar(86, '경험', maxed?'#e7d16a':'#8fd6a0', ratio, maxed?'MAX':((me.exp-me.base)+'/'+span));
-  } else bannerBar(86, '경험', '#8fd6a0', null, '—');
+    bannerBar(86, '경험', maxed?'#e7d16a':H2.exp, ratio, maxed?'MAX':((me.exp-me.base)+'/'+span), null, maxed?'#b09a3a':'#6a9610');   // 만렙은 금빛 그대로(다 찬 막대가 경험치 색이면 아직 오르는 것처럼 보인다)
+  } else bannerBar(86, '경험', H2.exp, null, '—');
 
   // 레벨업 순간만 짧게 — 막대가 0 으로 돌아가는 이유를 보여 준다.
   //   ★ 배너 옆(x=244)에 두면 안 된다 — 거기가 곧 게임 화면 왼쪽 끝이라 글자가 풀밭을 파고든다.
@@ -2117,7 +2188,7 @@ function drawHUD(){
   // SERVER INTERNALS panel (top-right, teal = server's-eye) — ` 키로 켰을 때만(SHOW_SERVER)
   if(SHOW_SERVER){
   const pw=232, ph=195, px=W-14-pw, py=14;
-  ctx.fillStyle='rgba(6,14,18,.8)'; rr(px,py,pw,ph,10); ctx.fill();
+  ctx.fillStyle='rgba(6,14,18,.8)'; rrq(px,py,pw,ph,10); ctx.fill();
   ctx.strokeStyle='rgba(55,230,214,.28)'; ctx.lineWidth=1; ctx.stroke();
   ctx.fillStyle='rgba(150,245,235,.9)'; ctx.font=uiFont(11,600,true); ctx.textAlign='left';
   ctx.fillText('SERVER INTERNALS · LIVE', px+12, py+18);
@@ -2148,8 +2219,8 @@ function drawHUD(){
   // 로컬 레이더 (우하단) — 클라는 AOI만 받으므로 "세계지도"가 아니라 내 주변만 (맵핵 방지)
   const ms=RADAR_S, mx=W-14-ms, my=H-14-ms;
   panel(mx,my,ms,ms);
-  ctx.save(); rr(mx+3,my+3,ms-6,ms-6,8); ctx.clip();
-  ctx.fillStyle='#233a2c'; ctx.fillRect(mx+3,my+3,ms-6,ms-6);
+  ctx.save(); rrq(mx+3,my+3,ms-6,ms-6,8); ctx.clip();
+  ctx.fillStyle='#141925'; ctx.fillRect(mx+3,my+3,ms-6,ms-6);
   const cxp=mx+ms/2, cyp=my+ms/2, s=ZONE.sectorSize;
   // 표시 반경(월드 단위) → px. 섹터 2칸 = 서버가 알려 주는 범위(내 섹터 ±1)의 가장 먼 끝 — 섹터 끝에 서면 반대쪽이 섹터 2칸이다.
   //   그 밖은 받는 것이 없어 늘 빈다(2.5칸일 때 바깥 고리가 비어 점이 뭉쳤다)
@@ -2172,7 +2243,7 @@ function drawHUD(){
   // 나
   ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(cxp,cyp,3.2,0,7); ctx.fill();
   ctx.restore();
-  ctx.fillStyle='rgba(200,230,200,.75)'; ctx.font=uiFont(10,600); ctx.fillText(SHOW_SERVER ? '레이더 · 주변(AOI)' : '레이더', mx+10, my+16);
+  ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(10,600); ctx.fillText(SHOW_SERVER ? '레이더 · 주변(AOI)' : '레이더', mx+10, my+16);
 
   // 단축키 안내 (레이더 왼쪽) — 창을 여는 키는 창을 열어야 「I 키로 닫기」로 보여서, 처음 온 사람은 찾을 길이 없었다
   const KEY_HELP=[['I','가방'],['C','상태창'],['P','파티'],['M','우편'],['Z','줍기'],['F','말 걸기'],['`','서버 정보']];
@@ -2183,12 +2254,12 @@ function drawHUD(){
   panel(kx,ky,kw,kh);
   const newMail=mailBadge();   // 새 우편 수 — 두 탭의 합(못 읽은 탭은 0). 0 이면 안 그린다 · 100 이상은 99+
   KEY_HELP.forEach(([k,t],i)=>{ const y=ky+22+i*20;
-    ctx.fillStyle='rgba(214,182,112,.25)'; rr(kx+10,y-12,18,16,3); ctx.fill();
+    ctx.fillStyle='rgba(214,182,112,.25)'; rrq(kx+10,y-12,18,16,3); ctx.fill();
     ctx.textAlign='center'; ctx.fillStyle='#ffe9b8'; ctx.font=uiFont(10,600,true); ctx.fillText(k, kx+19, y);
-    ctx.textAlign='left'; ctx.fillStyle='rgba(220,230,215,.85)'; ctx.font=uiFont(10); ctx.fillText(t, kx+36, y);
+    ctx.textAlign='left'; ctx.fillStyle='rgba(232,226,210,.85)'; ctx.font=uiFont(10); ctx.fillText(t, kx+36, y);
     if(k==='M' && newMail>0){ const s=newMail>99 ? '99+' : String(newMail); ctx.font=uiFont(10,600,true);
       const bw=Math.max(18, ctx.measureText(s).width+8), bx=kx+kw-10-bw;
-      ctx.fillStyle='rgba(226,87,74,.85)'; rr(bx,y-12,bw,16,3); ctx.fill();
+      ctx.fillStyle='rgba(226,87,74,.85)'; rrq(bx,y-12,bw,16,3); ctx.fill();
       ctx.textAlign='center'; ctx.fillStyle='#fff'; ctx.fillText(s, bx+bw/2, y); ctx.textAlign='left'; } });
 
   // chat box (bottom-left) — real chat (입력창 자리 확보 위해 위로)
@@ -2197,15 +2268,15 @@ function drawHUD(){
   // 5,000명 전원 브로드캐스트로 읽혀 오히려 설계를 깎아먹는다.
   const bw=CHAT_W, bh=172, bx=14, by=H-52-bh;   // 폭은 resize() 가 왼쪽 여백에 맞춰 정한다
   panel(bx,by,bw,bh);
-  ctx.fillStyle='rgba(180,225,180,.9)'; ctx.font=uiFont(12,600); ctx.fillText('주변 채팅', bx+14, by+20);
-  ctx.strokeStyle='rgba(150,200,150,.14)'; ctx.beginPath(); ctx.moveTo(bx+14,by+27); ctx.lineTo(bx+bw-14,by+27); ctx.stroke();
+  h2Title('주변 채팅', bx+14, by+20, 12);
+  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(bx+14,by+27); ctx.lineTo(bx+bw-14,by+27); ctx.stroke();
   ctx.font=uiFont(13);
   for(let i=0;i<chatLog.length;i++){ const e=chatLog[i], yy=by+45+i*16;
     // 서버 알림(e.sys)·내가 친 명령(e.cmd)은 이름표 대신 표시를 달리한다 — 남의 말과 섞여 보이지 않게
     const nm = e.sys ? '[System] ' : e.cmd ? '> ' : '['+nameText(e.name, e.disp)+'] ';
-    ctx.fillStyle = e.sys ? '#ffe98a' : e.cmd ? 'rgba(180,210,180,.5)' : '#8fd6a0'; ctx.fillText(nm,bx+14,yy);
+    ctx.fillStyle = e.sys ? '#ffe98a' : e.cmd ? 'rgba(222,212,184,.5)' : '#8fd6a0'; ctx.fillText(nm,bx+14,yy);
     const nmw=ctx.measureText(nm).width;
-    ctx.fillStyle = e.sys ? '#f3ecd0' : e.cmd ? 'rgba(200,215,200,.6)' : '#dfeadd'; ctx.fillText(fitText(e.msg, bw-28-nmw), bx+14+nmw, yy);
+    ctx.fillStyle = e.sys ? '#f3ecd0' : e.cmd ? 'rgba(228,222,206,.6)' : '#ebe7dc'; ctx.fillText(fitText(e.msg, bw-28-nmw), bx+14+nmw, yy);
   }
 
   drawBossBar();    // 게임 화면 위 가운데(조각 13) — 창들보다 먼저(창이 겹치면 창이 위)
@@ -2264,10 +2335,11 @@ function drawBossBar(){
   ctx.save(); ctx.textAlign='center';
   ctx.font=uiFont(14,700); ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.7)';
   ctx.strokeText(name, x+w/2, y-6); ctx.fillStyle='#ffe2a8'; ctx.fillText(name, x+w/2, y-6);
-  ctx.fillStyle='rgba(0,0,0,.85)'; ctx.fillRect(x-3,y-3,w+6,h+6);
+  ctx.fillStyle='rgba(0,0,0,.85)'; ctx.fillRect(x-1,y-1,w+2,h+2); h2Ring(x-3,y-3,w+6,h+6,H2.edge); h2Ring(x-2,y-2,w+4,h+4,H2.gold); h2Ring(x-1,y-1,w+2,h+2,H2.goldShade);   // 큰 창과 같은 테(조각 14)
   ctx.fillStyle='rgba(40,20,20,.95)'; ctx.fillRect(x,y,w,h);
   if(tr>r){ ctx.fillStyle='rgba(255,236,200,.85)'; ctx.fillRect(x+w*r,y,w*(tr-r),h); }   // 잔상
   ctx.fillStyle='#c8323a'; ctx.fillRect(x,y,w*r,h);
+  ctx.fillStyle='#8a1c24'; ctx.fillRect(x,y+h-2,w*r,2);                                   // 아래 2칸 그늘(시안 막대의 두 단)
   ctx.fillStyle='rgba(255,255,255,.18)'; ctx.fillRect(x,y,w*r,Math.round(h/3));          // 위쪽 윤
   const pct=Math.ceil(r*100)+'%';   // 올림 — 살아 있으면 0% 로 안 보이게
   ctx.font=uiFont(11,700,true); ctx.lineWidth=2.5; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.strokeText(pct, x+w/2, y+h-3);
@@ -2291,10 +2363,10 @@ function drawBuffRow(){
     const d=BUFFS.get(c.id), name=d ? d.name : String(c.id), r=(d && d.durationMs>0) ? Math.min(1, c.left/d.durationMs) : 1;
     const bad=!!d && d.mods.some(m=>m.stat==='root' || m.value<0);
     panel(c.x,c.y,BUFF_ICON,BUFF_ICON);
-    ctx.save(); rr(c.x,c.y,BUFF_ICON,BUFF_ICON,8); ctx.clip();
+    ctx.save(); rrq(c.x,c.y,BUFF_ICON,BUFF_ICON,8); ctx.clip();
     ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(c.x,c.y,BUFF_ICON,Math.round(BUFF_ICON*(1-r)));   // 지난 몫 — 위에서부터
     ctx.restore();
-    if(bad){ ctx.lineWidth=2; ctx.strokeStyle='rgba(230,80,70,.95)'; rr(c.x+1,c.y+1,BUFF_ICON-2,BUFF_ICON-2,7); ctx.stroke(); }
+    if(bad){ ctx.lineWidth=2; ctx.strokeStyle='rgba(230,80,70,.95)'; rrq(c.x+1,c.y+1,BUFF_ICON-2,BUFF_ICON-2,7); ctx.stroke(); }
     ctx.textAlign='center'; ctx.fillStyle=bad ? '#ffb8b0' : '#bff0c9'; ctx.font=uiFont(11,700); ctx.fillText(name.slice(0,2), c.x+BUFF_ICON/2, c.y+15);
     ctx.fillStyle='#ffffff'; ctx.font=uiFont(9,700,true); ctx.fillText(Math.ceil(c.left/1000)+'s', c.x+BUFF_ICON/2, c.y+27);
   }
@@ -2333,11 +2405,11 @@ function drawSkillBar(){
     const id=c.id, s=SKILLS.get(id), x=c.x, y0=c.y;
     panel(x,y0,SKILL_CELL_W,SKILL_CELL_H);
     ctx.textAlign='left'; ctx.fillStyle='#ffd84d'; ctx.font=uiFont(12,700,true); ctx.fillText(String(c.key), x+8, y0+17);   // 키 번호 = 칸 순서
-    ctx.textAlign='center'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13,600); ctx.fillText(fitText(s.name, SKILL_CELL_W-12), x+SKILL_CELL_W/2, y0+38);
+    ctx.textAlign='center'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13,600); ctx.fillText(fitText(s.name, SKILL_CELL_W-12), x+SKILL_CELL_W/2, y0+38);
     const left=(skillReadyAt.get(id)||0)-now;
     if(left>0 && s.cooldownMs>0){
       const r=Math.min(1,left/s.cooldownMs);
-      ctx.save(); rr(x,y0,SKILL_CELL_W,SKILL_CELL_H,10); ctx.clip();
+      ctx.save(); rrq(x,y0,SKILL_CELL_W,SKILL_CELL_H,10); ctx.clip();
       ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(x,y0,SKILL_CELL_W,SKILL_CELL_H*r);
       ctx.restore();
       ctx.textAlign='right'; ctx.fillStyle='#ffffff'; ctx.font=uiFont(11,700,true); ctx.fillText((left/1000).toFixed(1), x+SKILL_CELL_W-7, y0+17);
@@ -2350,7 +2422,7 @@ function drawSkillBar(){
         const d=BUFFS.get(s.power);
         const r=(d && d.durationMs>0) ? Math.min(1, bl/d.durationMs) : 1;
         const bh=8, by=y0+SKILL_CELL_H-bh;
-        ctx.save(); rr(x,y0,SKILL_CELL_W,SKILL_CELL_H,10); ctx.clip();
+        ctx.save(); rrq(x,y0,SKILL_CELL_W,SKILL_CELL_H,10); ctx.clip();
         ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(x,by,SKILL_CELL_W,bh);
         ctx.fillStyle='rgba(95,211,138,.95)'; ctx.fillRect(x,by,Math.round(SKILL_CELL_W*r),bh);
         ctx.restore();
@@ -2404,8 +2476,8 @@ function iconBox(icon){
 function drawItemIcon(x,y,box,id){
   const it=ITEMS.get(id);
   if(!it || !ITEM_SHEET){
-    ctx.fillStyle='rgba(255,255,255,.08)'; rr(x+3,y+3,box-6,box-6,4); ctx.fill();
-    ctx.fillStyle='rgba(200,210,200,.7)'; ctx.font=uiFont(10,600,true); ctx.textAlign='center'; ctx.fillText('#'+id, x+box/2, y+box/2+3); ctx.textAlign='left';
+    ctx.fillStyle='rgba(255,255,255,.08)'; rrq(x+3,y+3,box-6,box-6,4); ctx.fill();
+    ctx.fillStyle='rgba(222,216,200,.7)'; ctx.font=uiFont(10,600,true); ctx.textAlign='center'; ctx.fillText('#'+id, x+box/2, y+box/2+3); ctx.textAlign='left';
     return;
   }
   const b=iconBox(it.icon), s=Math.max(1,Math.min(3,Math.floor((box-4)/Math.max(b.w,b.h)))), w=b.w*s, h=b.h*s;
@@ -2415,14 +2487,14 @@ function drawItemIcon(x,y,box,id){
 function drawBag(){
   const L=bagLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph;
   panel(px,py,pw,ph);
-  ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13,600); ctx.fillText('가방', px+12, py+21);
+  h2Title('가방', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,bag.fold,'bag');
-  ctx.textAlign='right'; ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11); ctx.fillText('I 키로 닫기', fx-8, py+21); ctx.textAlign='left';
+  ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('I 키로 닫기', fx-8, py+21); ctx.textAlign='left';
   if(bag.fold) return;   // 접힘 — 제목 줄뿐
   // 안쪽 부품(구분선·탭·칸)도 바깥 테두리(panel)와 같은 금색 계열 — 모서리는 바깥(8)보다 각지게(3)
   ctx.strokeStyle='rgba(214,182,112,.28)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+30.5); ctx.lineTo(px+pw-12,py+30.5); ctx.stroke();
   L.tabs.forEach((t,i)=>{ const on=i===bag.tab;
-    ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : 'rgba(255,255,255,.04)'; rr(t.x+.5,t.y+.5,t.w-1,t.h-1,3); ctx.fill();
+    ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : 'rgba(255,255,255,.04)'; rrq(t.x+.5,t.y+.5,t.w-1,t.h-1,3); ctx.fill();
     ctx.strokeStyle = on ? 'rgba(214,182,112,.80)' : 'rgba(214,182,112,.22)'; ctx.lineWidth=1; ctx.stroke();
     ctx.textAlign='center'; ctx.fillStyle = on ? '#ffe9b8' : 'rgba(210,200,180,.60)'; ctx.font=uiFont(12,on?600:400);
     ctx.fillText(INV_TAB_NAMES[i], t.x+t.w/2, t.y+15); });
@@ -2430,27 +2502,26 @@ function drawBag(){
   let used=0, hover=null;
   for(const c of L.cells){
     const e=bag.slots.get(c.slot);
-    ctx.fillStyle='rgba(0,0,0,.36)'; rr(c.x+.5,c.y+.5,BAG_CELL-1,BAG_CELL-1,3); ctx.fill();
-    ctx.strokeStyle = c.slot===bag.hover ? 'rgba(255,233,138,.85)' : 'rgba(214,182,112,.20)'; ctx.lineWidth=1; ctx.stroke();
+    h2Slot(c.x,c.y,BAG_CELL,BAG_CELL,c.slot===bag.hover);
     if(!e) continue;
     used++;
     // 팔기 모드 — 그 상점이 사들이는 칸은 금빛 테두리(표시만 — 판정은 서버)
-    if(shop.mode==='sell' && shopBuysItem(e.id)){ ctx.strokeStyle='rgba(255,210,110,.9)'; ctx.lineWidth=2; rr(c.x+1,c.y+1,BAG_CELL-2,BAG_CELL-2,3); ctx.stroke(); ctx.lineWidth=1; }
+    if(shop.mode==='sell' && shopBuysItem(e.id)){ ctx.strokeStyle='rgba(255,210,110,.9)'; ctx.lineWidth=2; rrq(c.x+1,c.y+1,BAG_CELL-2,BAG_CELL-2,3); ctx.stroke(); ctx.lineWidth=1; }
     drawItemIcon(c.x,c.y,BAG_CELL,e.id);
     if(tradeOffered(c.slot)){   // 거래창에 올린 칸 — 가방이 잠갔다(쓰기·팔기·끼우기가 안 된다). 어둡게 + 「거래」
-      ctx.fillStyle='rgba(0,0,0,.45)'; rr(c.x,c.y,BAG_CELL,BAG_CELL,3); ctx.fill();
-      ctx.strokeStyle='rgba(158,200,255,.9)'; ctx.lineWidth=2; rr(c.x+1,c.y+1,BAG_CELL-2,BAG_CELL-2,3); ctx.stroke(); ctx.lineWidth=1;
+      ctx.fillStyle='rgba(0,0,0,.45)'; rrq(c.x,c.y,BAG_CELL,BAG_CELL,3); ctx.fill();
+      ctx.strokeStyle='rgba(158,200,255,.9)'; ctx.lineWidth=2; rrq(c.x+1,c.y+1,BAG_CELL-2,BAG_CELL-2,3); ctx.stroke(); ctx.lineWidth=1;
       ctx.fillStyle='#cfe3ff'; ctx.font=uiFont(9,600); ctx.textAlign='left'; ctx.fillText('거래', c.x+3, c.y+11); }
     else if(mailAttached(c.slot)){   // 우편 보내기 화면에 올린 칸 — 거래와 같은 꼴에 금빛(가방은 안 잠근다 — 보낼 때 서버가 다시 본다)
-      ctx.fillStyle='rgba(0,0,0,.45)'; rr(c.x,c.y,BAG_CELL,BAG_CELL,3); ctx.fill();
-      ctx.strokeStyle='rgba(255,233,138,.9)'; ctx.lineWidth=2; rr(c.x+1,c.y+1,BAG_CELL-2,BAG_CELL-2,3); ctx.stroke(); ctx.lineWidth=1;
+      ctx.fillStyle='rgba(0,0,0,.45)'; rrq(c.x,c.y,BAG_CELL,BAG_CELL,3); ctx.fill();
+      ctx.strokeStyle='rgba(255,233,138,.9)'; ctx.lineWidth=2; rrq(c.x+1,c.y+1,BAG_CELL-2,BAG_CELL-2,3); ctx.stroke(); ctx.lineWidth=1;
       ctx.fillStyle='#ffe9b8'; ctx.font=uiFont(9,600); ctx.textAlign='left'; ctx.fillText('우편', c.x+3, c.y+11); }
     if(e.c>1){ ctx.font=uiFont(10,600,true); ctx.textAlign='right';
       ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.strokeText(String(e.c), c.x+BAG_CELL-3, c.y+BAG_CELL-4);
       ctx.fillStyle='#ffffff'; ctx.fillText(String(e.c), c.x+BAG_CELL-3, c.y+BAG_CELL-4); ctx.textAlign='left'; }
     if(c.slot===bag.hover) hover={c,e};
   }
-  ctx.fillStyle='rgba(180,210,180,.6)'; ctx.font=uiFont(11);
+  ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11);
   ctx.fillText(INV_TAB_NAMES[bag.tab]+'  '+used+' / '+L.cells.length+'칸', px+12, py+ph-9);
   // 가진 돈 — 오른쪽 아래(돈은 칸이 아니라 숫자 하나 — Inventory.h [돈])
   ctx.textAlign='right'; ctx.fillStyle='#ffe98a'; ctx.font=uiFont(11,600,true); ctx.fillText(fmtMoney(me.money), px+pw-12, py+ph-9); ctx.textAlign='left';
@@ -2468,7 +2539,7 @@ function drawItemTip(winX, y, e, at){   // at = {x,y} 이면 그 자리(왼쪽 �
   if(it && it.healHp>0) lines.push(['체력 '+it.healHp+' 회복', '#bfe8c0']);
   if(it && it.healMp>0) lines.push(['마력 '+it.healMp+' 회복', '#9ec8ff']);
   if(equip && it.attack>0) lines.push(['공격력 +'+it.attack, '#bfe8c0']);
-  lines.push([it ? (e.c+' / '+it.maxStack+'개') : (e.c+'개'), 'rgba(200,215,200,.8)']);
+  lines.push([it ? (e.c+' / '+it.maxStack+'개') : (e.c+'개'), 'rgba(228,222,206,.8)']);
   if(trade.win){   // 거래창이 열렸다 — 누르면 올리기(같은 칸은 한 번만)
     if(tradeOffered(bag.hover)) lines.push(['거래창에 올림', 'rgba(158,200,255,.95)']);
     else if(it && it.trade===0) lines.push(['거래할 수 없는 물건', 'rgba(200,180,170,.8)']);
@@ -2486,13 +2557,12 @@ function drawItemTip(winX, y, e, at){   // at = {x,y} 이면 그 자리(왼쪽 �
     if(equip) lines.push(['두 번 눌러 장착', 'rgba(255,233,138,.9)']);
   }
   const tw=156, th=58+lines.length*17+6, tx=at ? at.x : winX-tw-10, ty=Math.min(at ? at.y : y, H-14-th);
-  ctx.fillStyle='rgba(8,12,10,.97)'; rr(tx,ty,tw,th,8); ctx.fill();   // 게임 화면 위에 뜨므로 뒤가 비치지 않게 거의 불투명
-  ctx.strokeStyle='rgba(255,233,138,.35)'; ctx.lineWidth=1; ctx.stroke();
-  ctx.fillStyle='rgba(0,0,0,.35)'; rr(tx+10,ty+10,36,36,5); ctx.fill();
+  panel(tx,ty,tw,th,{solid:true, orn:false});   // 게임 화면 위에 뜨므로 뒤가 비치지 않게 거의 불투명 · 설명 상자라 무늬 없이
+  ctx.fillStyle='rgba(0,0,0,.35)'; rrq(tx+10,ty+10,36,36,5); ctx.fill();
   drawItemIcon(tx+10,ty+10,36,e.id);
-  ctx.textAlign='left'; ctx.fillStyle='#f2f6ec'; ctx.font=uiFont(13,600); ctx.fillText(fitText(name, tw-66), tx+56, ty+25);
-  ctx.fillStyle='rgba(180,210,180,.6)'; ctx.font=uiFont(11); ctx.fillText(it ? (it.money ? '돈' : INV_TAB_NAMES[it.tab]) : '', tx+56, ty+41);
-  ctx.strokeStyle='rgba(150,200,150,.14)'; ctx.beginPath(); ctx.moveTo(tx+10,ty+54); ctx.lineTo(tx+tw-10,ty+54); ctx.stroke();
+  ctx.textAlign='left'; ctx.fillStyle='#f4f1e8'; ctx.font=uiFont(13,600); ctx.fillText(fitText(name, tw-66), tx+56, ty+25);
+  ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(it ? (it.money ? '돈' : INV_TAB_NAMES[it.tab]) : '', tx+56, ty+41);
+  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(tx+10,ty+54); ctx.lineTo(tx+tw-10,ty+54); ctx.stroke();
   lines.forEach((l,i)=>{ ctx.fillStyle=l[1]; ctx.font=uiFont(12); ctx.fillText(l[0], tx+12, ty+72+i*17); });
 }
 // 장비 탭 칸인가 — 두 번 누르기가 끼우기(C2S_EQUIP)냐 쓰기(C2S_USE_ITEM)냐를 칸 번호 구간으로만 가른다(판정은 서버)
@@ -2526,11 +2596,11 @@ function statusHit(x,y){
 function drawStatus(){
   const L=statusLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph, c=L.cell;
   panel(px,py,pw,ph);
-  ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13,600); ctx.fillText('상태', px+12, py+21);
+  h2Title('상태', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,stw.fold,'stw');
-  ctx.textAlign='right'; ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11); ctx.fillText('C 키로 닫기', fx-8, py+21); ctx.textAlign='left';
+  ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('C 키로 닫기', fx-8, py+21); ctx.textAlign='left';
   if(stw.fold) return;   // 접힘 — 제목 줄뿐
-  ctx.strokeStyle='rgba(150,200,150,.14)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+ST_TOP); ctx.lineTo(px+pw-12,py+ST_TOP); ctx.stroke();
+  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+ST_TOP); ctx.lineTo(px+pw-12,py+ST_TOP); ctx.stroke();
   // 레벨·체력·마력·경험치는 왼쪽 위 이름표에 이미 있다 — 여기엔 이름표에 없는 것만(겹쳐 쓰지 않는다)
   const rows=[
     ['공격력', me.attack===null ? '—' : String(me.attack)],
@@ -2539,31 +2609,29 @@ function drawStatus(){
   ];
   let y=py+ST_TOP+10+12;
   for(const [k,v] of rows){
-    ctx.textAlign='left'; ctx.fillStyle='rgba(180,210,180,.75)'; ctx.font=uiFont(12); ctx.fillText(k, px+14, y);
-    ctx.textAlign='right'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13,600,true); ctx.fillText(v, px+pw-14, y);
+    ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.75)'; ctx.font=uiFont(12); ctx.fillText(k, px+14, y);
+    ctx.textAlign='right'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13,600,true); ctx.fillText(v, px+pw-14, y);
     y+=ST_ROW;
   }
   // 무기 칸 — 그림 + 이름 + 아이템 표의 공격력(보여 주기만 — 위 공격력 줄이 이미 서버가 더한 값이다)
-  ctx.strokeStyle='rgba(150,200,150,.14)'; ctx.beginPath(); ctx.moveTo(px+12,c.y-7); ctx.lineTo(px+pw-12,c.y-7); ctx.stroke();
-  ctx.fillStyle='rgba(0,0,0,.30)'; rr(c.x,c.y,c.w,c.h,5); ctx.fill();
-  ctx.strokeStyle = stw.hover ? 'rgba(255,233,138,.85)' : 'rgba(150,200,150,.16)'; ctx.lineWidth=1; ctx.stroke();
+  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(px+12,c.y-7); ctx.lineTo(px+pw-12,c.y-7); ctx.stroke();
+  h2Slot(c.x,c.y,c.w,c.h,stw.hover);
   const w=bag.slots.get(P.EQUIP_SLOT.WEAPON), it=w ? ITEMS.get(w.id) : null;
   ctx.textAlign='left';
   if(w){
     drawItemIcon(c.x,c.y,c.w,w.id);
-    ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+w.id, pw-c.w-40), c.x+c.w+10, c.y+16);
+    ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+w.id, pw-c.w-40), c.x+c.w+10, c.y+16);
     ctx.fillStyle='#8fd6a0'; ctx.font=uiFont(11); ctx.fillText(it && it.attack>0 ? '공격력 +'+it.attack : '', c.x+c.w+10, c.y+32);
   } else {
-    ctx.fillStyle='rgba(180,210,180,.45)'; ctx.font=uiFont(12); ctx.fillText('무기 없음', c.x+c.w+10, c.y+25);
+    ctx.fillStyle='rgba(222,212,184,.45)'; ctx.font=uiFont(12); ctx.fillText('무기 없음', c.x+c.w+10, c.y+25);
   }
-  ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11);
+  ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11);
   ctx.fillText(fitText(w ? '무기 칸 두 번 누르면 벗기' : '가방 장비를 두 번 누르면 끼우기', pw-28), px+14, py+ph-10);
   // 무기 칸 설명 — 창 왼쪽(게임 화면 쪽)에 띄운다. 가방 창 설명이 창 왼쪽(게임 화면 쪽)에 뜨는 것과 같은 규칙 · 오른쪽은 가방 창 자리다
   if(stw.hover && w){
     const tw=150, th=44, tx=px-tw-8, ty=c.y-4;
-    ctx.fillStyle='rgba(8,12,10,.97)'; rr(tx,ty,tw,th,6); ctx.fill();
-    ctx.strokeStyle='rgba(255,233,138,.35)'; ctx.stroke();
-    ctx.fillStyle='#f2f6ec'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+w.id, tw-20), tx+10, ty+17);
+    panel(tx,ty,tw,th,{solid:true, orn:false});
+    ctx.fillStyle='#f4f1e8'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+w.id, tw-20), tx+10, ty+17);
     ctx.fillStyle='rgba(255,233,138,.9)'; ctx.font=uiFont(11); ctx.fillText('두 번 눌러 벗기', tx+10, ty+34);
   }
 }
@@ -2668,14 +2736,14 @@ const shopHover=(btn,itemId)=>!!shop.hover && shop.hover.btn===btn && (itemId===
 function drawShop(){
   const L=shopLayout(); if(!L) return;
   const { x, y, w, h } = L, n=L.s.n;
-  ctx.fillStyle='rgba(8,12,10,.97)'; rr(x,y,w,h,10); ctx.fill(); ctx.strokeStyle='rgba(255,233,138,.45)'; ctx.lineWidth=1; ctx.stroke();
-  ctx.textAlign='left'; ctx.fillStyle='#ffe7a8'; ctx.font=uiFont(14,600); ctx.fillText(n ? n.name : 'NPC', x+14, y+24);
-  ctx.textAlign='right'; ctx.fillStyle='rgba(200,215,200,.6)'; ctx.font=uiFont(11);
+  panel(x,y,w,h,{solid:true});
+  h2Title(n ? n.name : 'NPC', x+14, y+24, 14);
+  ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11);
   ctx.fillText(shop.mode==='buy' ? '사기' : shop.mode==='sell' ? '팔기' : 'Esc 로 닫기', x+w-14, y+24);
   ctx.textAlign='left';
   if(shop.mode==='menu'){
-    ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13); ctx.fillText(fitText(n ? n.greeting : '', w-28), x+14, y+50);
-    if(!L.sells.length && !L.buys.length){ ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11); ctx.fillText('사고팔 것이 없습니다', x+14, y+68); }
+    ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(n ? n.greeting : '', w-28), x+14, y+50);
+    if(!L.sells.length && !L.buys.length){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('사고팔 것이 없습니다', x+14, y+68); }
     if(L.btns.buy)  smallBtn(L.btns.buy,'사기',shopHover('buy'),false);
     if(L.btns.sell) smallBtn(L.btns.sell,'팔기',shopHover('sell'),false);
     smallBtn(L.btns.close,'닫기',shopHover('close'),false);
@@ -2683,19 +2751,19 @@ function drawShop(){
   }
   if(shop.mode==='buy'){
     for(const r of L.rows){ const it=ITEMS.get(r.itemId);
-      ctx.fillStyle='rgba(0,0,0,.30)'; rr(x+12,r.y+3,28,28,5); ctx.fill();
+      h2Slot(x+12,r.y+3,28,28,false);
       drawItemIcon(x+12,r.y+3,28,r.itemId);
-      ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+r.itemId, 140), x+48, r.y+15);
+      ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+r.itemId, 140), x+48, r.y+15);
       ctx.fillStyle='#ffd98a'; ctx.font=uiFont(11,400,true); ctx.fillText(it ? fmtMoney(it.price) : '—', x+48, r.y+29);
       smallBtn(r.b1,'1개',shopHover('buy1',r.itemId),false); smallBtn(r.b10,'10개',shopHover('buy10',r.itemId),false);
     }
   } else {
-    ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13); ctx.fillText('가방에서 팔 물건을 누르세요', x+14, y+50);
-    ctx.fillStyle='rgba(180,210,180,.6)'; ctx.font=uiFont(11); ctx.fillText(fitText('누르면 1개 · Shift 누른 채면 그 칸 전부', w-28), x+14, y+68);   // 받을 값은 칸 툴팁에(산 값의 절반)
+    ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText('가방에서 팔 물건을 누르세요', x+14, y+50);
+    ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(fitText('누르면 1개 · Shift 누른 채면 그 칸 전부', w-28), x+14, y+68);   // 받을 값은 칸 툴팁에(산 값의 절반)
   }
   // 아래 — 가진 돈(방금 바뀐 몫을 잠깐) · 뒤로
   const fy=y+h-17;
-  ctx.textAlign='left'; ctx.fillStyle='rgba(200,215,200,.75)'; ctx.font=uiFont(12); ctx.fillText('가진 돈', x+14, fy);
+  ctx.textAlign='left'; ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(12); ctx.fillText('가진 돈', x+14, fy);
   ctx.fillStyle='#ffe98a'; ctx.font=uiFont(12,600,true); const mt=fmtMoney(me.money); ctx.fillText(mt, x+62, fy);
   if(me.moneyT>0){ const dx=x+62+ctx.measureText(mt).width+8;
     ctx.fillStyle = me.moneyDelta<0 ? '#f0a89c' : '#9fe0a8'; ctx.font=uiFont(11,400,true); ctx.fillText((me.moneyDelta>0?'+':'')+me.moneyDelta.toLocaleString('ko-KR'), dx, fy); }
@@ -2765,9 +2833,9 @@ function personName(pp){ return nameText(pp.name, pp.displayChar); }
 function partyPlace(m){ return m.visibleChannel>0 ? mapName(m.mapId)+' · '+m.visibleChannel+'채널' : mapName(m.mapId); }
 function mapName(id){ const k=(MAPS.get(id)||{}).kind; return k==='town' ? '마을' : k==='dungeon' ? '던전 '+id : k==='instance' ? '파티 방 '+id : '맵 '+id; }
 function smallBtn(r, label, on, danger){
-  ctx.fillStyle = on ? (danger?'rgba(226,87,74,.35)':'rgba(143,214,160,.30)') : 'rgba(255,255,255,.07)'; rr(r.x,r.y,r.w,r.h,5); ctx.fill();
-  ctx.strokeStyle = danger ? 'rgba(226,120,100,.5)' : 'rgba(143,214,160,.45)'; ctx.lineWidth=1; ctx.stroke();
-  ctx.textAlign='center'; ctx.fillStyle = danger ? '#f3c4bc' : '#dff3d8'; ctx.font=uiFont(11,600); ctx.fillText(label, r.x+r.w/2, r.y+r.h/2+4); ctx.textAlign='left';
+  ctx.fillStyle = on ? (danger?'rgba(226,87,74,.35)':'rgba(214,182,112,.30)') : 'rgba(255,255,255,.07)'; rrq(r.x,r.y,r.w,r.h,3); ctx.fill();
+  ctx.strokeStyle = danger ? 'rgba(226,120,100,.5)' : 'rgba(214,182,112,.55)'; ctx.lineWidth=1; ctx.stroke();
+  ctx.textAlign='center'; ctx.fillStyle = danger ? '#f3c4bc' : '#f4ead0'; ctx.font=uiFont(11,600); ctx.fillText(label, r.x+r.w/2, r.y+r.h/2+4); ctx.textAlign='left';
 }
 const isHover=(where,btn,id)=>!!party.hover && party.hover.where===where && party.hover.btn===btn && (id===undefined || party.hover.id===id);
 function drawPartyPanel(){
@@ -2775,34 +2843,34 @@ function drawPartyPanel(){
   const {px,py,pw,ph,nameW}=L;
   panel(px,py,pw,ph);
   const n = party.info ? party.info.members.length : 0;
-  ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13,600); ctx.fillText(party.info ? '파티  '+n+' / '+P.PARTY_MAX_MEMBERS : '파티', px+12, py+21);
+  h2Title(party.info ? '파티  '+n+' / '+P.PARTY_MAX_MEMBERS : '파티', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,party.fold,'party');
-  ctx.textAlign='right'; ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11); ctx.fillText(party.open ? 'P 키로 닫기' : 'P 키로 관리', fx-8, py+21); ctx.textAlign='left';
+  ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText(party.open ? 'P 키로 닫기' : 'P 키로 관리', fx-8, py+21); ctx.textAlign='left';
   if(party.fold) return;   // 접힘 — 제목 줄뿐
-  ctx.strokeStyle='rgba(150,200,150,.14)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+PT_TOP); ctx.lineTo(px+pw-12,py+PT_TOP); ctx.stroke();
+  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+PT_TOP); ctx.lineTo(px+pw-12,py+PT_TOP); ctx.stroke();
   ctx.textAlign='left';
   if(!party.info){   // 관리 창을 열었는데 파티가 없다 — 맺는 법
-    ctx.fillStyle='rgba(200,220,200,.75)'; ctx.font=uiFont(12);
+    ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(12);
     ctx.fillText('파티가 없습니다', px+14, py+PT_TOP+22);
-    ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11);
+    ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11);
     ctx.fillText('화면의 캐릭터를 눌러 파티를 맺습니다', px+14, py+PT_TOP+40);
     return;
   }
   for(const r of L.rows){ const m=r.m, y=r.y, me = self && m.actorId===self.id;
-    if(me){ ctx.fillStyle='rgba(143,214,160,.08)'; rr(px+6,y-2,pw-12,PT_ROW-2,5); ctx.fill(); }
+    if(me){ ctx.fillStyle='rgba(143,214,160,.08)'; rrq(px+6,y-2,pw-12,PT_ROW-2,5); ctx.fill(); }
     if(m.characterId===party.info.leaderId){ ctx.fillStyle='#ffd84d'; ctx.font=uiFont(12,600); ctx.fillText('★', px+10, y+13); }   // 파티장
-    ctx.fillStyle = me ? 'rgba(40,90,60,.92)' : 'rgba(18,26,18,.72)'; rr(px+26,y,nameW,17,4); ctx.fill();   // 머리 위 이름표와 같은 바탕색
-    ctx.textAlign='center'; ctx.fillStyle = me ? '#bff0c9' : '#eaf3e0'; ctx.font=uiFont(12,600,true); ctx.fillText(nameText(m.name,m.displayChar), px+26+nameW/2, y+13); ctx.textAlign='left';
-    ctx.fillStyle='rgba(200,220,200,.8)'; ctx.font=uiFont(11,600,true); ctx.fillText('Lv.'+m.level, px+32+nameW, y+13);
+    ctx.fillStyle = me ? 'rgba(40,90,60,.92)' : 'rgba(18,26,18,.72)'; rrq(px+26,y,nameW,17,4); ctx.fill();   // 머리 위 이름표와 같은 바탕색
+    ctx.textAlign='center'; ctx.fillStyle = me ? '#bff0c9' : '#eceae2'; ctx.font=uiFont(12,600,true); ctx.fillText(nameText(m.name,m.displayChar), px+26+nameW/2, y+13); ctx.textAlign='left';
+    ctx.fillStyle='rgba(228,222,206,.8)'; ctx.font=uiFont(11,600,true); ctx.fillText('Lv.'+m.level, px+32+nameW, y+13);
     // 체력 칸 — 경우가 셋이라 차례대로: 오프라인(글자) · 쓰러짐(글자) · 그 밖(막대, 머리 위 막대와 같은 색 규칙). 접속 중이면 줄 끝에 어디 있는지를 쓴다.
     //   글자를 막대 자리에 둔다 — 막대 위에 얹으면 줄 높이(20)를 넘어 윗줄과 붙어 어느 줄 것인지 헷갈렸다(10-29 확대 캡처)
     const bx=px+76+nameW, bw = party.open ? (r.leader ? 46 : 150) : 70, bh=6, by=y+6;
-    if(!m.online){ ctx.fillStyle='rgba(180,190,180,.65)'; ctx.font=uiFont(11); ctx.fillText('오프라인', bx, y+13); }
+    if(!m.online){ ctx.fillStyle='rgba(200,194,180,.65)'; ctx.font=uiFont(11); ctx.fillText('오프라인', bx, y+13); }
     else if(m.hp<=0){ ctx.fillStyle='#f0b8b8'; ctx.font=uiFont(11); ctx.fillText('쓰러짐', bx, y+13); }
     else {
       const ratio = m.maxHp>0 ? Math.max(0,Math.min(1,m.hp/m.maxHp)) : 0;
-      ctx.fillStyle='rgba(28,38,28,.95)'; rr(bx,by,bw,bh,3); ctx.fill();
-      ctx.fillStyle = ratio>0.5 ? '#54d46e' : ratio>0.25 ? '#e6c24a' : '#e2574a'; if(ratio>0){ rr(bx,by,Math.max(3,bw*ratio),bh,3); ctx.fill(); }
+      ctx.fillStyle='rgba(28,38,28,.95)'; rrq(bx,by,bw,bh,3); ctx.fill();
+      ctx.fillStyle = ratio>0.5 ? '#54d46e' : ratio>0.25 ? '#e6c24a' : '#e2574a'; if(ratio>0){ rrq(bx,by,Math.max(3,bw*ratio),bh,3); ctx.fill(); }
     }
     if(m.online && (m.visibleChannel>0 || m.mapId)){   // 둘 다 0 = 명단만 오고 상태 줄이 아직이다. 맵 0 은 마을이라 맵 번호만으로는 못 가른다(채널 0 은 방 맵뿐 — 방 맵 번호는 0 이 아니다)
       const lx=bx+bw+8, lr = r.leader ? r.leader.x-6 : px+pw-12;
@@ -2843,14 +2911,14 @@ function chooseChannel(no){
 function drawChannelList(){
   if(!chan.open) return;
   const L=channelLayout(), now=myVisibleNo();
-  ctx.fillStyle='rgba(8,12,10,.96)'; rr(L.x,L.y,L.w,L.h,8); ctx.fill(); ctx.strokeStyle='rgba(255,233,138,.35)'; ctx.lineWidth=1; ctx.stroke();
-  ctx.textAlign='left'; ctx.fillStyle='#f2f6ec'; ctx.font=uiFont(12,600,true); ctx.fillText('채널', L.x+12, L.y+20);
-  if(!L.rows.length){ ctx.fillStyle='rgba(180,210,180,.6)'; ctx.font=uiFont(11); ctx.fillText('채널을 불러오는 중입니다', L.x+12, L.y+CH_HEAD+15); return; }
+  panel(L.x,L.y,L.w,L.h,{solid:true});
+  h2Title('채널', L.x+12, L.y+20, 12);
+  if(!L.rows.length){ ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText('채널을 불러오는 중입니다', L.x+12, L.y+CH_HEAD+15); return; }
   for(const r of L.rows){
     const mine=r.visibleNo===now, on=chan.hover && chan.hover.no===r.visibleNo;
-    ctx.fillStyle = mine ? 'rgba(143,214,160,.22)' : on ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.05)'; rr(r.rect.x,r.rect.y,r.rect.w,r.rect.h,4); ctx.fill();
-    ctx.textAlign='left'; ctx.fillStyle = mine ? '#dff3d8' : '#f2f6ec'; ctx.font=uiFont(11,600); ctx.fillText(r.visibleNo+'채널'+(mine?' (지금)':''), r.rect.x+8, r.rect.y+15);
-    ctx.textAlign='right'; ctx.fillStyle='rgba(180,210,180,.75)'; ctx.font=uiFont(11); ctx.fillText(r.players+'명', r.rect.x+r.rect.w-8, r.rect.y+15);
+    ctx.fillStyle = mine ? 'rgba(143,214,160,.22)' : on ? 'rgba(255,255,255,.12)' : 'rgba(255,255,255,.05)'; rrq(r.rect.x,r.rect.y,r.rect.w,r.rect.h,4); ctx.fill();
+    ctx.textAlign='left'; ctx.fillStyle = mine ? '#efe9da' : '#f4f1e8'; ctx.font=uiFont(11,600); ctx.fillText(r.visibleNo+'채널'+(mine?' (지금)':''), r.rect.x+8, r.rect.y+15);
+    ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.75)'; ctx.font=uiFont(11); ctx.fillText(r.players+'명', r.rect.x+r.rect.w-8, r.rect.y+15);
   }
   ctx.textAlign='left';
 }
@@ -2858,24 +2926,24 @@ function drawPartyMenu(){
   if(!party.menu) return;
   if(!others.has(party.menu.id)){ party.menu=null; partyChanged(); return; }   // 누른 사람이 화면에서 사라졌다
   const L=partyMenuLayout(), o=others.get(party.menu.id);
-  ctx.fillStyle='rgba(8,12,10,.96)'; rr(L.x,L.y,L.w,L.h,8); ctx.fill(); ctx.strokeStyle='rgba(255,233,138,.35)'; ctx.lineWidth=1; ctx.stroke();
-  ctx.textAlign='left'; ctx.fillStyle='#f2f6ec'; ctx.font=uiFont(12,600,true); ctx.fillText(nameText(o.name,o.disp), L.x+12, L.y+18);
+  panel(L.x,L.y,L.w,L.h,{solid:true});
+  ctx.textAlign='left'; ctx.fillStyle='#f4f1e8'; ctx.font=uiFont(12,600,true); ctx.fillText(nameText(o.name,o.disp), L.x+12, L.y+18);
   // 번호는 글자 한 자뿐일 때만 — 이름이 있으면 이름으로 가려진다(창 폭 124 에 6글자 이름과 번호가 같이 안 들어간다)
-  if(!o.name){ ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11); ctx.fillText('#'+party.menu.id, L.x+28, L.y+18); }
+  if(!o.name){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('#'+party.menu.id, L.x+28, L.y+18); }
   smallBtn(L.req,'파티',isHover('menu','request'),false);
   smallBtn(L.trade,'거래',isHover('menu','trade'),false);
 }
 function drawPartyAsk(){
   if(!party.ask) return;
   const a=party.ask, L=partyAskLayout();
-  ctx.fillStyle='rgba(8,12,10,.97)'; rr(L.x,L.y,L.w,L.h,10); ctx.fill(); ctx.strokeStyle='rgba(255,233,138,.45)'; ctx.lineWidth=1; ctx.stroke();
+  panel(L.x,L.y,L.w,L.h,{solid:true});
   const title = a.kind==='APPLY' ? '가입 신청' : a.kind==='SUGGEST' ? '초대 요청' : '파티 초대';
   const line = a.kind==='SUGGEST' ? personName(a.about)+'  Lv.'+a.about.level+'  ·  파티원 '+personName(a.from)+' 의 추천'
              : personName(a.from)+'  Lv.'+a.from.level+(a.kind==='INVITE' && a.about.actorId ? '  ·  파티원 '+personName(a.about)+' 의 추천' : '');
   const left = Math.max(0, Math.ceil((a.until-performance.now())/1000));
-  ctx.textAlign='left'; ctx.fillStyle='#ffe98a'; ctx.font=uiFont(14,600); ctx.fillText(title, L.x+14, L.y+24);
-  ctx.textAlign='right'; ctx.fillStyle='rgba(200,215,200,.6)'; ctx.font=uiFont(11); ctx.fillText(left+'초', L.x+L.w-14, L.y+24);
-  ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13); ctx.fillText(fitText(line, L.w-28), L.x+14, L.y+46);
+  h2Title(title, L.x+14, L.y+24, 14);
+  ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11); ctx.fillText(left+'초', L.x+L.w-14, L.y+24);
+  ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(line, L.w-28), L.x+14, L.y+46);
   smallBtn(L.accept,'수락 (Y)',isHover('ask','accept'),false);
   smallBtn(L.decline,'거절 (N)',isHover('ask','decline'),true);
 }
@@ -2893,14 +2961,14 @@ function jobHit(x,y){ const b=jobLayout().btns.find(r=>inRect(x,y,r)); return b 
 function drawJobPick(){
   if(!jobPicking()) return;
   const L=jobLayout();
-  ctx.fillStyle='rgba(8,12,10,.97)'; rr(L.x,L.y,L.w,L.h,10); ctx.fill(); ctx.strokeStyle='rgba(255,233,138,.45)'; ctx.lineWidth=1; ctx.stroke();
-  ctx.textAlign='center'; ctx.fillStyle='#ffe98a'; ctx.font=uiFont(16,600); ctx.fillText('직업을 고르세요', L.x+L.w/2, L.y+30);
-  ctx.fillStyle='rgba(220,230,215,.8)'; ctx.font=uiFont(12); ctx.fillText('한 번 고르면 바꿀 수 없습니다', L.x+L.w/2, L.y+54);
+  panel(L.x,L.y,L.w,L.h,{solid:true});
+  ctx.textAlign='center'; ctx.fillStyle=H2.title; ctx.font=uiFont(16,600); ctx.fillText('직업을 고르세요', L.x+L.w/2, L.y+30);
+  ctx.fillStyle='rgba(232,226,210,.8)'; ctx.font=uiFont(12); ctx.fillText('한 번 고르면 바꿀 수 없습니다', L.x+L.w/2, L.y+54);
   for(const b of L.btns){
     const on=jobHover===b.id;
-    ctx.fillStyle=on ? 'rgba(255,233,138,.22)' : 'rgba(255,255,255,.06)'; rr(b.x,b.y,b.w,b.h,7); ctx.fill();
+    ctx.fillStyle=on ? 'rgba(255,233,138,.22)' : 'rgba(255,255,255,.06)'; rrq(b.x,b.y,b.w,b.h,7); ctx.fill();
     ctx.strokeStyle=on ? 'rgba(255,233,138,.9)' : 'rgba(255,255,255,.22)'; ctx.lineWidth=1; ctx.stroke();
-    ctx.fillStyle=on ? '#ffe98a' : '#eaf3e0'; ctx.font=uiFont(15,600); ctx.fillText(JOBS.get(b.id), b.x+b.w/2, b.y+b.h/2+5);
+    ctx.fillStyle=on ? '#ffe98a' : '#eceae2'; ctx.font=uiFont(15,600); ctx.fillText(JOBS.get(b.id), b.x+b.w/2, b.y+b.h/2+5);
   }
 }
 
@@ -2943,31 +3011,30 @@ function tradeClick(h){
 }
 const tradeHover=(where,btn)=>!!trade.hover && trade.hover.where===where && trade.hover.btn===btn;
 function drawTradeSide(L, sd, half, title, closed){
-  ctx.textAlign='left'; ctx.fillStyle='rgba(200,215,200,.8)'; ctx.font=uiFont(12,600); ctx.fillText(title, sd.gx, L.y+50);
+  ctx.textAlign='left'; ctx.fillStyle='rgba(228,222,206,.8)'; ctx.font=uiFont(12,600); ctx.fillText(title, sd.gx, L.y+50);
   if(closed){ ctx.textAlign='right'; ctx.fillStyle='#9fe0a8'; ctx.font=uiFont(11,600); ctx.fillText('교환하기 누름', sd.gx+L.gw, L.y+50); ctx.textAlign='left'; }
   sd.cells.forEach((c,i)=>{ const it=half.items[i];
-    ctx.fillStyle='rgba(0,0,0,.30)'; rr(c.x,c.y,TR_CELL,TR_CELL,4); ctx.fill();
-    ctx.strokeStyle = closed ? 'rgba(143,214,160,.40)' : 'rgba(150,200,150,.16)'; ctx.lineWidth=1; ctx.stroke();
+    h2Slot(c.x,c.y,TR_CELL,TR_CELL,false, closed ? 'rgba(143,214,160,.55)' : null);   // 교환하기를 누른 쪽은 초록 테 그대로
     if(!it) return;
     drawItemIcon(c.x,c.y,TR_CELL,it.itemId);
     if(it.count>1){ ctx.font=uiFont(10,600,true); ctx.textAlign='right'; ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.strokeText(String(it.count), c.x+TR_CELL-2, c.y+TR_CELL-3);
       ctx.fillStyle='#ffffff'; ctx.fillText(String(it.count), c.x+TR_CELL-2, c.y+TR_CELL-3); ctx.textAlign='left'; } });
   const my=L.y+58+L.gh+18;
-  ctx.fillStyle='rgba(200,215,200,.75)'; ctx.font=uiFont(12); ctx.fillText('돈', sd.gx, my);
+  ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(12); ctx.fillText('돈', sd.gx, my);
   ctx.fillStyle='#ffe98a'; ctx.font=uiFont(12,600,true); ctx.fillText(fmtMoney(half.money), sd.gx+22, my);
 }
 function drawTrade(){
   const L=tradeLayout(); if(!L) return;
   const t=trade.win, { x, y, w, h } = L;
-  ctx.fillStyle='rgba(8,12,10,.97)'; rr(x,y,w,h,10); ctx.fill(); ctx.strokeStyle='rgba(158,200,255,.45)'; ctx.lineWidth=1; ctx.stroke();
+  panel(x,y,w,h,{solid:true, accent:'blue'});
   const title='거래  ·  '+personName(t.partner)+'  Lv.'+t.partner.level;
-  ctx.textAlign='left'; ctx.fillStyle='#cfe3ff'; ctx.font=uiFont(14,600); ctx.fillText(title, x+14, y+24);
+  h2Title(title, x+14, y+24, 14, '#cfe3ff');   // 거래는 파란 결 그대로
   const titleW=ctx.measureText(title).width;
   // 안내 — 이름이 길면 제목과 겹치므로 앞 문장만 싣는다(6글자 이름 + 레벨이면 전체 문장이 안 들어간다. 「취소」 단추는 창 아래에 그대로 있다)
-  ctx.textAlign='right'; ctx.fillStyle='rgba(200,215,200,.6)'; ctx.font=uiFont(11);
+  ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11);
   const noteFull='올린 것은 못 뺍니다 — 잘못 올렸으면 취소';
   ctx.fillText(ctx.measureText(noteFull).width <= w-28-titleW-12 ? noteFull : '올린 것은 못 뺍니다', x+w-14, y+24);
-  ctx.strokeStyle='rgba(150,200,150,.14)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x+14,y+34); ctx.lineTo(x+w-14,y+34); ctx.stroke();
+  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x+14,y+34); ctx.lineTo(x+w-14,y+34); ctx.stroke();
   drawTradeSide(L, L.mine, t.mine, '내가 줄 것', t.mine.closed);
   drawTradeSide(L, L.theirs, t.theirs, '받을 것', t.theirs.closed);
   const hy=L.y+58+L.gh+36;
@@ -2983,11 +3050,11 @@ function drawTrade(){
 function drawTradeAsk(){
   if(!trade.ask) return;
   const a=trade.ask, L=tradeAskLayout();
-  ctx.fillStyle='rgba(8,12,10,.97)'; rr(L.x,L.y,L.w,L.h,10); ctx.fill(); ctx.strokeStyle='rgba(158,200,255,.45)'; ctx.lineWidth=1; ctx.stroke();
+  panel(L.x,L.y,L.w,L.h,{solid:true, accent:'blue'});
   const left=Math.max(0, Math.ceil((a.until-performance.now())/1000));
-  ctx.textAlign='left'; ctx.fillStyle='#cfe3ff'; ctx.font=uiFont(14,600); ctx.fillText('거래 신청', L.x+14, L.y+24);
-  ctx.textAlign='right'; ctx.fillStyle='rgba(200,215,200,.6)'; ctx.font=uiFont(11); ctx.fillText(left+'초', L.x+L.w-14, L.y+24);
-  ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13); ctx.fillText(fitText(personName(a.from)+'  Lv.'+a.from.level+'  ·  거래하시겠습니까?', L.w-28), L.x+14, L.y+46);
+  h2Title('거래 신청', L.x+14, L.y+24, 14, '#cfe3ff');
+  ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11); ctx.fillText(left+'초', L.x+L.w-14, L.y+24);
+  ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(personName(a.from)+'  Lv.'+a.from.level+'  ·  거래하시겠습니까?', L.w-28), L.x+14, L.y+46);
   smallBtn(L.accept, party.ask ? '수락' : '수락 (Y)', tradeHover('ask','accept'), false);
   smallBtn(L.decline, party.ask ? '거절' : '거절 (N)', tradeHover('ask','decline'), true);
 }
@@ -3094,24 +3161,21 @@ function mailWrap(text, maxW){
 }
 // 남은 날 — 하루 미만이면 시간으로. 「받는 중」 줄(계정 우편을 다른 캐릭터가 받는 중)은 날 대신 그 글자
 function mailLeftText(m){ if(m.claiming) return '받는 중'; const s=m.remainSec; return s>=86400 ? Math.ceil(s/86400)+'일 남음' : Math.max(1,Math.ceil(s/3600))+'시간 남음'; }
-const mailLeftColor = m => m.claiming ? 'rgba(158,200,255,.85)' : m.remainSec<=3*86400 ? '#f0a090' : 'rgba(200,215,200,.60)';
+const mailLeftColor = m => m.claiming ? 'rgba(158,200,255,.85)' : m.remainSec<=3*86400 ? '#f0a090' : 'rgba(228,222,206,.60)';
 const mailFrom = m => m.fromName || '운영자';   // 보낸 이름이 비면 운영자(10절 「그 밖」)
 // 목록 줄의 돈 그림 — 아이템 표의 돈 줄(tab=money · 표에 하나뿐 — ItemTable.csv 머리말). 표를 못 받았으면 그림을 안 그린다
 function mailMoneyItemId(){ for(const [id,it] of ITEMS) if(it.money) return id; return 0; }
 function mailHLine(x,y,w){ ctx.strokeStyle='rgba(214,182,112,.28)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x,Math.round(y)+.5); ctx.lineTo(x+w,Math.round(y)+.5); ctx.stroke(); }
 function mailVLine(x,y,h){ ctx.strokeStyle='rgba(214,182,112,.28)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(Math.round(x)+.5,y); ctx.lineTo(Math.round(x)+.5,y+h); ctx.stroke(); }
 // 창 바탕 — 글을 읽는 창이라 거래 창의 불투명도(.97)에 가방 창의 금색 테두리(시안 win)
-function mailWin(x,y,w,h){ ctx.fillStyle='rgba(8,12,10,.97)'; rr(x,y,w,h,8); ctx.fill(); ctx.lineWidth=1;
-  ctx.strokeStyle='rgba(214,182,112,.70)'; rr(x+.5,y+.5,w-1,h-1,8); ctx.stroke();
-  ctx.strokeStyle='rgba(0,0,0,.55)'; rr(x+1.5,y+1.5,w-3,h-3,7); ctx.stroke(); }
+function mailWin(x,y,w,h){ panel(x,y,w,h,{solid:true}); }   // 우편 창 · 읽기 · 보내기 · 확인 — 창 판 한 곳(h2)
 function mailCountText(c,x,y){ ctx.font=uiFont(10,600,true); ctx.textAlign='right'; ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.strokeText(String(c),x,y);
   ctx.fillStyle='#ffffff'; ctx.fillText(String(c),x,y); ctx.textAlign='left'; }
 // 첨부 8칸 — items = [{itemId, count}](읽기 = 우편 줄 · 보내기 = 올린 가방 칸)
 function mailDrawCells(cells, items){
   cells.forEach((c,i)=>{
-    ctx.fillStyle='rgba(0,0,0,.36)'; rr(c.x+.5,c.y+.5,MAIL_CELL-1,MAIL_CELL-1,3); ctx.fill();
     const on = mail.mode==='send' && i<items.length && !!mail.hover && mail.hover.btn==='cell' && mail.hover.i===i;
-    ctx.strokeStyle = on ? 'rgba(255,233,138,.85)' : 'rgba(214,182,112,.20)'; ctx.lineWidth=1; ctx.stroke();
+    h2Slot(c.x,c.y,MAIL_CELL,MAIL_CELL,on);
     const it=items[i]; if(!it) return;
     drawItemIcon(c.x,c.y,MAIL_CELL,it.itemId);
     if(it.count>1) mailCountText(it.count, c.x+MAIL_CELL-3, c.y+MAIL_CELL-4); });
@@ -3121,8 +3185,8 @@ const mailHover = btn => !!mail.hover && mail.hover.btn===btn;
 function mailBtn(r, key, label, can, danger){ ctx.save(); if(!can) ctx.globalAlpha=.4; smallBtn(r, label, can && mailHover(key), danger); ctx.restore(); }
 // 캔버스에 그린 입력 칸 — DOM 칸이 숨었을 때(확인창 · 받은 요청 창) 쓴 글이 그대로 보이게 같은 자리에 그린다. DOM 칸이 보이면 그 밑에 깔린다
 function mailInputBox(r, text, multi){
-  ctx.fillStyle='rgba(10,16,12,.92)'; rr(r.x+.5,r.y+.5,r.w-1,r.h-1,4); ctx.fill(); ctx.strokeStyle='rgba(150,200,150,.25)'; ctx.lineWidth=1; ctx.stroke();
-  ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(12);
+  ctx.fillStyle='rgba(30,31,38,.95)'; rrq(r.x+.5,r.y+.5,r.w-1,r.h-1,4); ctx.fill(); ctx.strokeStyle='rgba(214,182,112,.35)'; ctx.lineWidth=1; ctx.stroke();
+  ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12);
   if(!multi){ ctx.fillText(fitText(text, r.w-16), r.x+8, r.y+18); return; }
   const lines=mailWrap(text, r.w-16), fit=Math.max(1, Math.floor((r.h-8)/19));
   lines.slice(0, fit).forEach((ln,i)=>ctx.fillText(ln, r.x+8, r.y+18+i*19));
@@ -3131,36 +3195,36 @@ function drawMail(){
   const L=mailLayout(); if(!L) return;
   const { x, y, w, h, lx } = L, list=L.list;
   mailWin(x,y,w,h);
-  ctx.textAlign='left'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(13,600); ctx.fillText('우편', x+12, y+21);
-  ctx.textAlign='right'; ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11); ctx.fillText('M 키로 닫기', x+w-12, y+21); ctx.textAlign='left';
+  h2Title('우편', x+12, y+21, 13);
+  ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('M 키로 닫기', x+w-12, y+21); ctx.textAlign='left';
   mailHLine(x+12, y+30, w-24);
   // 탭 — 이름 옆 수 = 그 탭의 새 우편 수(키 안내의 붉은 칸과 같은 수 · S2C_MAIL_COUNT). 못 읽은 탭(known 0)은 수를 안 붙인다
   for(const t of L.tabs){ const on=t.tab===mail.tab, c=mail.counts[t.tab];
     const label=(t.tab===1 ? '계정 우편' : '캐릭터 우편')+(c.known && c.count>0 ? ' '+c.count : '');
-    ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : mailHover('tab') && mail.hover.tab===t.tab ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.04)'; rr(t.x+.5,t.y+.5,t.w-1,t.h-1,3); ctx.fill();
+    ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : mailHover('tab') && mail.hover.tab===t.tab ? 'rgba(255,255,255,.08)' : 'rgba(255,255,255,.04)'; rrq(t.x+.5,t.y+.5,t.w-1,t.h-1,3); ctx.fill();
     ctx.strokeStyle = on ? 'rgba(214,182,112,.80)' : 'rgba(214,182,112,.22)'; ctx.lineWidth=1; ctx.stroke();
     ctx.textAlign='center'; ctx.fillStyle = on ? '#ffe9b8' : 'rgba(210,200,180,.60)'; ctx.font=uiFont(12,on?600:400); ctx.fillText(label, t.x+t.w/2, t.y+15); }
   ctx.textAlign='left';
   // 목록 — 윗줄 제목(안 읽었으면 점 · 굵게), 아랫줄 보낸 사람 · 남은 날, 오른쪽 첨부 그림 3개까지 + 「+N」(10절)
   const moneyId=mailMoneyItemId();
   for(const r of L.rows){ const m=r.m, sel=m.mailId===mail.sel && mail.mode!=='send', hov=mailHover('row') && mail.hover.id===r.id;
-    ctx.fillStyle = sel ? 'rgba(214,182,112,.16)' : hov ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.03)'; rr(r.x+.5,r.y+.5,r.w-1,r.h-1,3); ctx.fill();
+    ctx.fillStyle = sel ? 'rgba(214,182,112,.16)' : hov ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.03)'; rrq(r.x+.5,r.y+.5,r.w-1,r.h-1,3); ctx.fill();
     ctx.strokeStyle = sel ? 'rgba(214,182,112,.70)' : 'rgba(214,182,112,.14)'; ctx.lineWidth=1; ctx.stroke();
     const all=m.items.map(i=>i.itemId); if(m.money>0 && moneyId) all.push(moneyId);
     const icons=all.slice(0,3), more=all.length-icons.length, iconW=icons.length*28+(more?22:0);
     if(!m.read){ ctx.fillStyle='#ffe98a'; ctx.beginPath(); ctx.arc(r.x+11,r.y+15,3,0,Math.PI*2); ctx.fill(); }
-    ctx.textAlign='left'; ctx.fillStyle = !m.read ? '#eaf3e0' : 'rgba(210,220,205,.72)'; ctx.font=uiFont(12,!m.read?600:400); ctx.fillText(fitText(m.title, r.w-28-iconW-8), r.x+20, r.y+19);
-    ctx.font=uiFont(10); ctx.fillStyle='rgba(200,215,200,.60)'; const from=fitText(mailFrom(m), 80); ctx.fillText(from, r.x+20, r.y+36);
+    ctx.textAlign='left'; ctx.fillStyle = !m.read ? '#eceae2' : 'rgba(222,216,200,.72)'; ctx.font=uiFont(12,!m.read?600:400); ctx.fillText(fitText(m.title, r.w-28-iconW-8), r.x+20, r.y+19);
+    ctx.font=uiFont(10); ctx.fillStyle='rgba(228,222,206,.60)'; const from=fitText(mailFrom(m), 80); ctx.fillText(from, r.x+20, r.y+36);
     ctx.fillStyle=mailLeftColor(m); ctx.fillText(mailLeftText(m), r.x+20+ctx.measureText(from).width+10, r.y+36);
     const ix=r.x+r.w-8-(more?22:0); icons.forEach((id,i)=>drawItemIcon(ix-(icons.length-i)*28+2, r.y+10, 26, id));
     if(more){ ctx.textAlign='right'; ctx.fillStyle='rgba(255,233,184,.85)'; ctx.font=uiFont(11,600); ctx.fillText('+'+more, r.x+r.w-8, r.y+27); ctx.textAlign='left'; }
   }
   if(list.length>MAIL_ROWS){ const b=L.listBox;   // 굴림 막대 — 여섯 줄보다 많을 때만
-    ctx.fillStyle='rgba(214,182,112,.14)'; rr(b.x+b.w-4,b.y,3,b.h,1.5); ctx.fill();
-    ctx.fillStyle='rgba(214,182,112,.60)'; rr(b.x+b.w-4, b.y+b.h*mail.top/list.length, 3, b.h*MAIL_ROWS/list.length, 1.5); ctx.fill(); }
-  if(!list.length){ ctx.textAlign='center'; ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(11);
+    ctx.fillStyle='rgba(214,182,112,.14)'; rrq(b.x+b.w-4,b.y,3,b.h,1.5); ctx.fill();
+    ctx.fillStyle='rgba(214,182,112,.60)'; rrq(b.x+b.w-4, b.y+b.h*mail.top/list.length, 3, b.h*MAIL_ROWS/list.length, 1.5); ctx.fill(); }
+  if(!list.length){ ctx.textAlign='center'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11);
     ctx.fillText(mail.wait==='LIST' ? '불러오는 중…' : mail.listFail===mail.tab ? '목록을 못 받았습니다 — 탭을 다시 누르세요' : '우편이 없습니다', lx+MAIL_LIST_W/2, L.listBox.y+40); ctx.textAlign='left'; }
-  ctx.textAlign='left'; ctx.fillStyle='rgba(180,210,180,.6)'; ctx.font=uiFont(11);
+  ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11);
   ctx.fillText(mail.tab===0 ? list.length+' / '+MAIL_BOX_MAX+'통' : '계정 우편 '+list.length+'통', lx, y+h-36+17);
   mailBtn(L.btns.compose, 'compose', '우편 보내기', !mail.wait && mail.mode!=='send', false);
   mailVLine(x+306, y+38, h-50);
@@ -3171,27 +3235,27 @@ function drawMail(){
 function drawMailDetail(L){
   const m=mailSelLine(), rx=L.rx, rw=L.rw, ty=L.y+38, by=L.by, gy=L.gy;
   if(!m){
-    ctx.textAlign='center'; ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(12); ctx.fillText(L.list.length ? '왼쪽 목록에서 우편을 고르세요' : '읽을 우편이 없습니다', rx+rw/2, L.y+L.h/2-10); ctx.textAlign='left';
+    ctx.textAlign='center'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(12); ctx.fillText(L.list.length ? '왼쪽 목록에서 우편을 고르세요' : '읽을 우편이 없습니다', rx+rw/2, L.y+L.h/2-10); ctx.textAlign='left';
     mailBtn(L.btns.take,'take','받기',false,false); mailBtn(L.btns.erase,'erase','지우기',false,true);
     return;
   }
   ctx.textAlign='left'; ctx.fillStyle='#ffe9b8'; ctx.font=uiFont(14); ctx.fillText(fitText(m.title, rw), rx, ty+16);
-  ctx.fillStyle='rgba(200,215,200,.70)'; ctx.font=uiFont(12); ctx.fillText(fitText('보낸 사람  '+mailFrom(m), rw-90), rx, ty+37);
+  ctx.fillStyle='rgba(228,222,206,.70)'; ctx.font=uiFont(12); ctx.fillText(fitText('보낸 사람  '+mailFrom(m), rw-90), rx, ty+37);
   ctx.textAlign='right'; ctx.fillStyle=mailLeftColor(m); ctx.fillText(mailLeftText(m), rx+rw, ty+37); ctx.textAlign='left';
   mailHLine(rx, ty+46, rw);
   const body=mail.bodies.get(mail.tab+':'+m.mailId);
-  if(body===undefined){ ctx.fillStyle='rgba(180,210,180,.55)'; ctx.font=uiFont(12); ctx.fillText(mail.wait==='READ' ? '불러오는 중…' : '본문을 못 받았습니다 — 줄을 다시 누르세요', rx, ty+68); }
-  else { ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(12); mailWrap(body, rw).slice(0, MAIL_BODY_LINES).forEach((ln,i)=>ctx.fillText(ln, rx, ty+68+i*19)); }   // 그래도 넘으면 9줄까지만(10절)
+  if(body===undefined){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(12); ctx.fillText(mail.wait==='READ' ? '불러오는 중…' : '본문을 못 받았습니다 — 줄을 다시 누르세요', rx, ty+68); }
+  else { ctx.fillStyle='#eceae2'; ctx.font=uiFont(12); mailWrap(body, rw).slice(0, MAIL_BODY_LINES).forEach((ln,i)=>ctx.fillText(ln, rx, ty+68+i*19)); }   // 그래도 넘으면 9줄까지만(10절)
   const has=mailHasAttach(m), idle=!mail.wait;
   if(!has){
-    ctx.fillStyle='rgba(180,210,180,.6)'; ctx.font=uiFont(11); ctx.fillText('첨부가 없는 우편입니다', rx, by+17);
+    ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText('첨부가 없는 우편입니다', rx, by+17);
   } else {
     mailHLine(rx, gy-30, rw);
-    ctx.fillStyle='rgba(200,215,200,.8)'; ctx.font=uiFont(12,600); ctx.fillText('첨부', rx, gy-10);
+    ctx.fillStyle='rgba(228,222,206,.8)'; ctx.font=uiFont(12,600); ctx.fillText('첨부', rx, gy-10);
     // 받으면 어디로 가나 — 첨부 제목 옆(단추 줄은 받기 단추까지 134px 라 문장이 안 들어간다)
-    ctx.fillStyle='rgba(180,210,180,.6)'; ctx.font=uiFont(11); ctx.fillText(fitText(mail.tab===1 ? '지금 캐릭터의 가방으로 들어갑니다' : '받으면 우편이 사라집니다', rw-34), rx+34, gy-10);
+    ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(fitText(mail.tab===1 ? '지금 캐릭터의 가방으로 들어갑니다' : '받으면 우편이 사라집니다', rw-34), rx+34, gy-10);
     mailDrawCells(L.cells, m.items);
-    ctx.fillStyle='rgba(200,215,200,.75)'; ctx.font=uiFont(12); ctx.fillText('돈', rx+MAIL_AT_W+16, gy+15);
+    ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(12); ctx.fillText('돈', rx+MAIL_AT_W+16, gy+15);
     ctx.fillStyle='#ffe98a'; ctx.font=uiFont(12,600,true); ctx.fillText(fmtMoney(m.money), rx+MAIL_AT_W+16, gy+34);
   }
   mailBtn(L.btns.take,'take','받기',idle && has,false);
@@ -3201,19 +3265,19 @@ function drawMailDetail(L){
 function drawMailForm(L){
   const rx=L.rx, rw=L.rw, fy=L.fy, gy=L.gy, f=L.form;
   ctx.textAlign='left'; ctx.fillStyle='#ffe9b8'; ctx.font=uiFont(14); ctx.fillText('우편 보내기', rx, L.y+54);
-  const label=(ty,t)=>{ ctx.textAlign='left'; ctx.fillStyle='rgba(200,215,200,.8)'; ctx.font=uiFont(12); ctx.fillText(t, rx, ty+18); };
+  const label=(ty,t)=>{ ctx.textAlign='left'; ctx.fillStyle='rgba(228,222,206,.8)'; ctx.font=uiFont(12); ctx.fillText(t, rx, ty+18); };
   label(fy,'받는 사람'); label(fy+32,'제목'); label(fy+64,'본문');
   mailInputBox(f.to, mailToEl.value, false); mailInputBox(f.title, mailTitleEl.value, false); mailInputBox(f.body, mailBodyEl.value, true); mailInputBox(f.money, mailMoneyEl.value, false);
   // 본문 글자 수 · 줄 수 — 이름표 아래(칸 안 오른쪽 아래는 DOM 칸이 덮는다). 줄 수는 읽는 칸과 같은 줄 넘김으로 센다 — 9줄을 넘으면 붉게(보내기를 누르면 막힌다)
   const lines=mailBodyEl.value ? mailWrap(mailBodyEl.value, rw).length : 0;
-  ctx.font=uiFont(10,400,true); ctx.fillStyle='rgba(180,210,180,.55)'; ctx.fillText(mailBodyEl.value.length+'/'+P.MAIL_BODY_MAX, rx, fy+64+40);
-  ctx.fillStyle = lines>MAIL_BODY_LINES ? '#f0a090' : 'rgba(180,210,180,.55)'; ctx.fillText(lines+'/'+MAIL_BODY_LINES+'줄', rx, fy+64+56);
-  ctx.textAlign='left'; ctx.fillStyle='rgba(200,215,200,.8)'; ctx.font=uiFont(12,600); ctx.fillText('첨부', rx, gy-10);
-  ctx.fillStyle='rgba(180,210,180,.6)'; ctx.font=uiFont(11); ctx.fillText(fitText('가방 칸을 누르면 올라갑니다 · Shift 면 1개', rw-34), rx+34, gy-10);
+  ctx.font=uiFont(10,400,true); ctx.fillStyle='rgba(222,212,184,.55)'; ctx.fillText(mailBodyEl.value.length+'/'+P.MAIL_BODY_MAX, rx, fy+64+40);
+  ctx.fillStyle = lines>MAIL_BODY_LINES ? '#f0a090' : 'rgba(222,212,184,.55)'; ctx.fillText(lines+'/'+MAIL_BODY_LINES+'줄', rx, fy+64+56);
+  ctx.textAlign='left'; ctx.fillStyle='rgba(228,222,206,.8)'; ctx.font=uiFont(12,600); ctx.fillText('첨부', rx, gy-10);
+  ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(fitText('가방 칸을 누르면 올라갑니다 · Shift 면 1개', rw-34), rx+34, gy-10);
   mailDrawCells(L.cells, mail.attach);
   const mx=rx+MAIL_AT_W+16, money=mailMoneyValue(), pay=money+MAIL_FEE_SHOWN;
-  ctx.fillStyle='rgba(200,215,200,.8)'; ctx.font=uiFont(12); ctx.fillText('돈', mx, gy+18);
-  ctx.fillStyle='rgba(200,215,200,.70)'; ctx.font=uiFont(11); ctx.fillText('수수료 '+fmtMoney(MAIL_FEE_SHOWN), mx, gy+47);
+  ctx.fillStyle='rgba(228,222,206,.8)'; ctx.font=uiFont(12); ctx.fillText('돈', mx, gy+18);
+  ctx.fillStyle='rgba(228,222,206,.70)'; ctx.font=uiFont(11); ctx.fillText('수수료 '+fmtMoney(MAIL_FEE_SHOWN), mx, gy+47);
   ctx.fillStyle = me.money!==null && pay>me.money ? '#f0a090' : '#ffe98a'; ctx.font=uiFont(11,600); ctx.fillText(fitText('낼 돈 '+fmtMoney(pay), rw-MAIL_AT_W-16), mx, gy+66);   // 가진 돈보다 많으면 붉게 — 보여 주기만(판정은 서버 NOT_ENOUGH_MONEY)
   mailBtn(L.btns.send,'send','보내기',!mail.wait && !mail.confirm,false);
   mailBtn(L.btns.cancel,'cancel','취소',!mail.confirm,true);
@@ -3221,14 +3285,14 @@ function drawMailForm(L){
 // 보내기 확인창 — 받는 사람 이름을 크게. 취소 · 폐기가 없다는 것을 여기서 알린다(10절 「보내기 확인창」 · 1절)
 function drawMailConfirm(L){
   const c=L.confirm, money=mailMoneyValue(), n=mail.attach.length;
-  ctx.fillStyle='rgba(0,0,0,.55)'; rr(L.x,L.y,L.w,L.h,8); ctx.fill();
+  ctx.fillStyle='rgba(0,0,0,.55)'; rrq(L.x,L.y,L.w,L.h,8); ctx.fill();
   mailWin(c.x,c.y,c.w,c.h);
   const cx=c.x+c.w/2;
-  ctx.textAlign='center'; ctx.fillStyle='rgba(200,215,200,.8)'; ctx.font=uiFont(12); ctx.fillText('이 캐릭터에게 보냅니다', cx, c.y+28);
+  ctx.textAlign='center'; ctx.fillStyle='rgba(228,222,206,.8)'; ctx.font=uiFont(12); ctx.fillText('이 캐릭터에게 보냅니다', cx, c.y+28);
   ctx.fillStyle='#ffe9b8'; ctx.font=uiFont(18,600); ctx.fillText(fitText(mailToEl.value || '(이름 없음)', c.w-28), cx, c.y+60);
   mailHLine(c.x+14, c.y+74, c.w-28);
   const parts=[]; if(n) parts.push('아이템 '+n+'칸'); if(money>0) parts.push('돈 '+fmtMoney(money)); parts.push('수수료 '+fmtMoney(MAIL_FEE_SHOWN));
-  ctx.textAlign='center'; ctx.fillStyle='rgba(200,215,200,.8)'; ctx.font=uiFont(12); ctx.fillText(fitText(parts.join('  ·  '), c.w-28), cx, c.y+94);
+  ctx.textAlign='center'; ctx.fillStyle='rgba(228,222,206,.8)'; ctx.font=uiFont(12); ctx.fillText(fitText(parts.join('  ·  '), c.w-28), cx, c.y+94);
   ctx.fillStyle='#ffe98a'; ctx.font=uiFont(12,600); ctx.fillText('낼 돈 '+fmtMoney(money+MAIL_FEE_SHOWN), cx, c.y+113);
   ctx.fillStyle='#f0a090'; ctx.font=uiFont(11); ctx.fillText(fitText('보낸 뒤에는 취소할 수 없고, '+MAIL_KEEP_DAYS+'일 안에 안 받으면 사라집니다', c.w-20), cx, c.y+136);
   mailBtn(c.ok,'confirmOk','보내기',!mail.wait,false); mailBtn(c.no,'confirmNo','취소',true,true);
