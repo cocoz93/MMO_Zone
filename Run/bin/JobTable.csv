@@ -1,16 +1,22 @@
 # Job table - design data, read once at startup (CJobTable). The web client reads the same file.
 #   UTF-8 without BOM (names are Korean). No commas inside a cell.
 #   One row = one job the player can pick once, on first entering the game. It can't be changed afterwards.
-#   There are no job classes in the code - what a job changes lives in two other tables:
+#   There are no job classes in the code - what a job changes lives in this table's attackRange cell and two other tables:
 #     LevelTable.csv job cell = its stats per level. SkillTable.csv job cell = its skills.
 #   Adding a job = one row here + rows in those two tables. No code change.
 #   jobId : 1..64. A name tag, not an array index - gaps are fine. 0 means "not picked yet" and can't be a row.
 #           Job 1 must exist: a character who has not picked yet has job 1's stats (and no job skills),
 #           and a job with no rows in LevelTable.csv uses job 1's rows.
 #   name  : shown in the choosing window.
+#   attackRange : basic attack reach in tiles, 0..10 (optional - a blank or missing cell is 0).
+#           0 = melee: the server picks the nearest one in front (1.5 tiles) and ignores any target the client sends.
+#           1..10 = ranged: the client sends the target it chose, the server checks body edge to body edge <= this
+#           (CCombatSystem::FindChosenTarget - the same reach check as the target skills). Cooldown and damage are the melee ones.
+#           At most 10: an attack is broadcast to the 3x3 sectors around the attacker, so the target must stay well inside them.
+#           2026-11-23 job 2 = 5 (same as the 5-tile target skill; a little shorter than the 6-tile one). The others stay melee.
 #   Names are working names. Values in LevelTable.csv for jobs 2-4 are placeholders (2026-11-02).
-jobId,name
-1,전사
-2,도적
-3,주술사
-4,도사
+jobId,name,attackRange
+1,전사,0
+2,도적,5
+3,주술사,0
+4,도사,0
