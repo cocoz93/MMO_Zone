@@ -54,6 +54,7 @@
 <script src="assets/warrior88/anim.js"></script>
 <script src="assets/salsu88/anim.js"></script>
 <script src="assets/monsters.js"></script>
+<script src="assets/hunt_mon.js"></script>   <!-- 사냥터 몬스터(PixelLab) + 뱀왕·가짜 뱀왕 새 그림 — monsters.js 뒤여야 한다(MON · MON_META 에 덧붙임) -->
 <script src="assets/items.js"></script>
 <script src="assets/town.js"></script>
 <script src="assets/town_ground.js"></script>
@@ -754,11 +755,12 @@ function rowOf(dir){ return dir===1?0 : dir===3?1 : dir===4?3 : 2; }  // UP/LEFT
 //   시트 규격이 사람(LPC 9열)과 달라(뱀 7열) 조합 캐시와 따로 굽는다 — 종류×방향이라 몇 장뿐이다.
 const MONIMG = {};                                   // kind -> Image (MON 전역에서 적재)
 const MON_SPRITE = new Map();                        // monsterId -> 그림 이름(MON_META 열쇠) — loadWorldTables 가 채운다. 표를 못 받으면 비어 몬스터를 사람 모양으로 그린다
-const MONSHEET = new Map();                          // 'kind:행' -> 구운 캔버스(cols*64 x 64) — 상한 불필요(종류×4장)
+const MON_NAME = new Map();                          // monsterId -> 표 이름(둘째 칸) — 이름표. 사냥터 그림은 여러 몬스터가 한 장을 같이 써서(반달곰 · 큰 반달곰) 그림 이름으로는 못 가른다
+const MONSHEET = new Map();                          // 'kind:행' -> 구운 캔버스(cols*칸 x 칸 — 칸 = 메타 cell · 옛 LPC 64) — 상한 불필요(종류×4장)
 function monMeta(o){
   if(o.disp!==P.DISPLAY_MONSTER) return null;
   const k=MON_SPRITE.get(o.defId);
-  return (k && window.MON_META && MON_META[k]) ? Object.assign({kind:k}, MON_META[k]) : null;
+  return (k && window.MON_META && MON_META[k]) ? Object.assign({kind:k, label:MON_NAME.get(o.defId)||k}, MON_META[k]) : null;   // 메타의 label 이 표 이름을 이긴다(가짜 뱀왕도 「뱀왕」 — 10-18)
 }
 // 몬스터 그림 열 — 주문 동작(스킬을 쓴 직후 CAST_ANIM_LIFE 동안) → 일반 공격(MON_ATK_LIFE 동안) → 걷기 → 서 있음 순으로 고른다(경우가 넷이라 순서대로 return).
 //   뱀은 walk[0] 이 서 있는 그림이고 주문 동작이 없다 · 뱀왕(사람형)은 idle(열 0)·cast(9~15)가 따로 있다 — 메타에 없으면 옛 그림 그대로
@@ -769,6 +771,7 @@ function monFrame(mon,o,t){
     return mon.cast[Math.min(mon.cast.length-1, Math.max(0,i))];
   }
   if(o.atkT>0){
+    if(mon.atk){ const i=Math.floor((1-o.atkT/MON_ATK_LIFE)*mon.atk.length); return mon.atk[Math.min(mon.atk.length-1, Math.max(0,i))]; }   // 사냥터 그림 — 공격 여러 장
     if(mon.attack!==undefined) return mon.attack;
     if(mon.cast){ const i=Math.floor((1-o.atkT/MON_ATK_LIFE)*mon.cast.length); return mon.cast[Math.min(mon.cast.length-1, Math.max(0,i))]; }
   }
@@ -781,16 +784,25 @@ function monFrame(mon,o,t){
 //   그 밖에는 monFrame · slashing = 공격 그림을 도는 중(휘두른 호를 안 그린다 — 사람 베기와 같은 규칙)
 function monPose(mon,o,row,t){
   const sheet=sheetFor(o,row);
+  // 사냥터 그림(cell 이 있음) — 칸 cell px · 36px = 1칸(tilePx) · 발 = foot(칸 비율) · 머리 = 행마다 top px → drawChar 의 rig 길(frameSize · sizeTiles · foot · head)로 그린다
+  const C=mon.cell, geo=C ? { frameSize:C, sizeTiles:C/mon.tilePx, foot:mon.foot } : null;
   if(o.dead && mon.die){ const el=monDieLen(mon)-o.dieT, hold=(mon.die.length*MON_DIE_MS+(mon.dieHoldMs||0))/1000;
     const k=Math.max(0,Math.min(mon.die.length-1,Math.floor(el*1000/MON_DIE_MS)));
-    return { sheet, frame:mon.die[k], top:mon.dieTop[k], alpha: el<hold ? 1 : 1-Math.min(1,(el-hold)/DIE_FADE_LIFE) }; }
-  return { sheet, frame:monFrame(mon,o,t), slashing: o.atkT>0 && (mon.attack!==undefined || !!mon.cast) };
+    const alpha=el<hold ? 1 : 1-Math.min(1,(el-hold)/DIE_FADE_LIFE);
+    if(geo) return { ...geo, sheet, frame:mon.die[k], head:mon.dieTop[row][k]/C, alpha };
+    return { sheet, frame:mon.die[k], top:mon.dieTop[k], alpha }; }
+  const slashing = o.atkT>0 && (mon.attack!==undefined || !!mon.cast || !!mon.atk);
+  if(geo) return { ...geo, sheet, frame:monFrame(mon,o,t), head:mon.top[row]/C, slashing };
+  return { sheet, frame:monFrame(mon,o,t), slashing };
 }
 function monSheetFor(meta,row){ const k=meta.kind+':'+row;
   const hit=MONSHEET.get(k); if(hit) return hit;
   const im=MONIMG[meta.kind]; if(!im) return null;
-  const w=meta.cols*64, cv=document.createElement('canvas'); cv.width=w; cv.height=64;
-  cv.getContext('2d').drawImage(im, 0,row*64,w,64, 0,0,w,64);
+  const C=meta.cell||64, w=meta.cols*C, cv=document.createElement('canvas'); cv.width=w; cv.height=C;
+  const g=cv.getContext('2d');
+  if(meta.mirrorEast && row===3){   // 사냥터 그림 — 파일은 위·왼·아래 세 행. 오른쪽 = 왼쪽(행 1)을 칸마다 좌우로
+    for(let c=0;c<meta.cols;c++){ g.save(); g.translate((c+1)*C,0); g.scale(-1,1); g.drawImage(im, c*C,C,C,C, 0,0,C,C); g.restore(); }
+  } else g.drawImage(im, 0,row*C,w,C, 0,0,w,C);
   MONSHEET.set(k,cv); return cv; }
 
 // NPC 는 표의 생김새(NPC_LOOK) — 조합 열쇠를 「npc:생김새」로 둬 사람 조합 캐시와 같은 길로 굽는다. 모르는 생김새 · 표를 못 받음이면 번호로 고른 조합
@@ -1697,7 +1709,7 @@ function drawChar(o,isMe,t,fade=1){
 // 피격 붉은 물들이기 — 오프스크린에 한 프레임만 그리고 source-atop 으로 색을 덮는다.
 //   캔버스에 바로 덮으면 배경까지 물드므로 반드시 별도 캔버스를 거쳐야 한다.
 //   시트 캐시를 한 벌 더 만들지 않는 이유 = 피격은 0.5초짜리라 캐시가 거의 적중하지 않는다.
-const TINT = document.createElement('canvas'); TINT.width=160; TINT.height=160;
+const TINT = document.createElement('canvas'); TINT.width=256; TINT.height=256;   // 가장 큰 칸 — 88px 벌 160 · 사냥터 몬스터 256(assets/hunt_mon.js cell)
 const tctx = TINT.getContext('2d');
 function drawTinted(sheet, frame, dx, dy, dw, dh, amt, F=64){
   tctx.clearRect(0,0,F,F);
@@ -2459,7 +2471,8 @@ function charAt(x,y){
   return best;
 }
 // 대상 네모·클릭이 쓰는 몬스터 자리 — 몸 반지름으로 키운다(보스는 그림이 크다). 발 기준이라 위로 길다
-function monsterBox(o){ const m=monMeta(o), r=m && m.radius>0 ? m.radius : 0, w=Math.max(1.4,2*r+0.6)*ZOOM, h=Math.max(1.9,2.4*r+0.9)*ZOOM, px=sx(o.rx), py=sy(o.ry);
+function monsterBox(o){ const m=monMeta(o), r=m && m.radius>0 ? m.radius : 0, k=(m && m.scale)||1, px=sx(o.rx), py=sy(o.ry);
+  const w=Math.max(1.4, 2*r+0.6, m && m.hw ? 2*m.hw*k : 0)*ZOOM, h=Math.max(1.9, 2.4*r+0.9, m && m.bh ? m.bh*k+0.35 : 0)*ZOOM;   // hw · bh = 사냥터 그림(assets/hunt_mon.js)
   return { x:px-w/2, y:py-h+0.35*ZOOM, w, h }; }
 // 그 자리의 살아 있는 몬스터 — 겹치면 앞에 그려진 것(charAt 과 같은 규칙). 없으면 0
 function monsterAt(x,y){
@@ -3503,8 +3516,8 @@ function parseShopTable(text){
     SHOPS.get(id).push({ itemId:Number(c[1]), sells:c[2]==='1', buys:c[3]==='1' });
   }
 }
-// 칸 위치로 읽는다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite,… (서버 MonsterTable.cpp 와 같은 순서). 그림 이름(여덟째)만 쓴다
-function parseMonsterTable(text){ for(const c of csvRows(text)) if(c.length>=8 && c[7]) MON_SPRITE.set(Number(c[0]), c[7]); }
+// 칸 위치로 읽는다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite,… (서버 MonsterTable.cpp 와 같은 순서). 그림 이름(여덟째)과 이름표(둘째)를 쓴다
+function parseMonsterTable(text){ for(const c of csvRows(text)) if(c.length>=8 && c[7]){ MON_SPRITE.set(Number(c[0]), c[7]); if(c[1]) MON_NAME.set(Number(c[0]), c[1]); } }
 function csvRows(text){
   const rows=[];
   for(const raw of text.split(/\r?\n/)){

@@ -1,4 +1,5 @@
 몬스터 그림(assets/monsters.js) 크레딧
+(사냥터 몬스터 · 뱀왕 · 가짜 뱀왕 = assets/hunt_mon.js — PixelLab 으로 만든 그림이라 외부 팩 크레딧이 없다 · 11-23)
 
 ==== snake · guryungi ====
 "[LPC] Monsters" by Charles Sanchez (CharlesGabriel), bagzie, bluecarrot16 — https://opengameart.org/content/lpc-monsters
@@ -9,6 +10,7 @@ License: CC-BY-SA 3.0 / GPL 3.0. snake.png 를 썼다. guryungi 는 snake 시트
 License: CC-BY-SA 3.0 / GPL 3.0. snake.png 의 죽는 장을 64px 칸에 옮겨 붙였다. guryungi 는 같은 장의 색만 바꾼 것.
 
 ==== snakeking · fakeking (10-18) ====
+(11-23 사냥터 조각 12 부터 웹이 안 쓴다 — 뱀왕·가짜 뱀왕은 assets/hunt_mon.js 의 PixelLab 그림이다. 아래는 커밋 d98f861 까지 monsters.js 에 있던 LPC 그림 몫이라 남겨 둔다)
 Universal LPC Spritesheet Character Generator — https://github.com/liberatedpixelcup/Universal-LPC-Spritesheet-Character-Generator
 커밋 9bf06be193b053db256b2536824af426de046aa2 의 CREDITS.csv 에서 쓴 층의 줄을 그대로 옮긴다(머리줄 + 12줄).
 겹친 뒤 몸·꼬리 살색을 초록으로 바꿨다. 도포는 색별 파일이지만 크레딧은 동작별 한 줄이다.
