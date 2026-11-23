@@ -439,6 +439,13 @@ CPlayer* CEntryHandler::SpawnPlayer(SessionId sessionId, ActorId actorId, Charac
         _characterStore.LoadInventoryRows(player, *place.loaded);
 #endif
 
+#if USE_QUEST && USE_DB_WORKER
+    // ── 불러온 퀘스트 진행 — 입장 목록(S2C_QUEST_STATE)은 아래 NotifyArrival 안에서 CSelfNotifier::SendQuestList 가 보내므로 그보다 앞이면 된다.
+    //   번호를 안 들고 온 입장은 읽지 않아 줄이 없다(⑷ readQuests)
+    if (place.loaded != nullptr)
+        _characterStore.LoadQuestRows(player, *place.loaded);
+#endif
+
 #if USE_EXP
     // ── 레벨 정산 — 스탯을 표에서 다시 세우고, 불러온 값이 표와 어긋나면 바로잡는다 ──
     //   ★ NotifyArrival 보다 앞이다. 그 안의 SendCreateMyPlayer 가 곧바로 최대 체력을 실어 보내므로
@@ -522,7 +529,8 @@ void CEntryHandler::OnConnected(SessionId sessionId)
         //   플레이어도 존 입장도 패킷도 없다 — 스폰은 결과가 와야 한다(OnCharacterLoaded).
         //   그 사이에 온 패킷은 OnReceived 가 조용히 버린다(FindPlayer == nullptr).
         const CharacterId characterId = MakeDevCharacterId(actorId);
-        if (!_characterStore.RequestCharacterLoad(sessionId, characterId, false))
+        //   소유 표 · 퀘스트 진행은 안 읽는다 — 접속마다 새로 뽑은 번호라 행이 있을 수 없다(아래 정식 입장 ⑷ 의 자동 번호와 같은 까닭)
+        if (!_characterStore.RequestCharacterLoad(sessionId, characterId, false, false))
         {
             // 거절 = 결과가 안 온다. 매달아 두면 영영 안 들어오므로 끊는다(rejected 는 위에서 셌다).
             _sessionHub.RequestDisconnect(sessionId);
@@ -709,7 +717,10 @@ void CEntryHandler::RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg)
     // ⑷ 조회를 던진다. 거절되면 결과가 안 오므로 매달아 두지 않고 끊는다(rejected 는 안에서 셌다).
     //    소유 표는 정식 입장만 읽는다 — 개발용 입장은 소유 구간이 막혀 행이 있을 수 없고, 더미의 DB 왕복이 그대로여야 한다.
     const bool readRoster = (who.accountId != NO_ACCOUNT);
-    if (!_characterStore.RequestCharacterLoad(sessionId, characterId, readRoster))
+    //    퀘스트 진행은 번호를 들고 온 입장만 읽는다(지정 번호 · 정식 · 채널 이동) — 자동 번호는 이번에 처음 뽑은 번호라 행이 있을 수 없고,
+    //    부하 더미가 전부 그 길이라 더미의 DB 왕복이 그대로다(퀘스트 플랜 6절 — 지정 번호 입장만 SELECT 하나가 는다)
+    const bool readQuests = (who.characterId != NO_CHARACTER);
+    if (!_characterStore.RequestCharacterLoad(sessionId, characterId, readRoster, readQuests))
     {
         PendingEnter gone;
         TakePendingEnter(sessionId, gone);

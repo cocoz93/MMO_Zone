@@ -19,6 +19,7 @@
 #include <Common/ErrorLog.h>
 #include "CoreAffinity.h"
 #include "GameMonitor.h"    // DBSaveCounters — 저장 지표의 그릇(게임 쪽). 코어 그릇(CMonitorManager)은 안 본다(10-06)
+#include <Protocol/Protocol.h>   // QUEST_GOAL_SLOTS — 퀘스트 진행 열 수(character_quest progress1~3)
 
 #pragma comment(lib, "libmysql.lib")
 
@@ -128,12 +129,17 @@ bool CDBWorker::EnqueueLoad(const DBLoadJob& job)
 
 // 묶음 하나를 슬롯 큐에(락을 쥔 채) — 묶음끼리 센 수로 상한. 칸 줄은 큐 옆 줄 벡터 끝에 붙이고 시작 자리를 머리에 적는다.
 //   우편 문장(mail)도 같은 꼴 — 우편 문장 벡터 끝에 붙이고 자리를 머리에 적는다.
-bool CDBWorker::PushBundleLocked(DBWorkerSlot& slot, DBSaveBundle head, const DBInvRow* rows, int rowCount, const DBMailStmt* mail)
+bool CDBWorker::PushBundleLocked(DBWorkerSlot& slot, DBSaveBundle head, const DBInvRow* rows, int rowCount,
+                                 const DBQuestRow* quests, int questCount, const DBMailStmt* mail)
 {
     assert(rowCount >= 0 && (rowCount == 0 || rows != nullptr));
-    assert((head.parts != 0 || rowCount > 0) && "실을 덩어리가 하나도 없는 묶음 — 만드는 자리(PrepareBundle · LeaveFinal)가 parts 를 정한다");
+    assert(questCount >= 0 && (questCount == 0 || quests != nullptr));
+    assert((head.parts != 0 || rowCount > 0 || questCount > 0) && "실을 덩어리가 하나도 없는 묶음 — 만드는 자리(PrepareBundle · LeaveFinal)가 parts 를 정한다");
 #if !USE_INVENTORY
     assert(rowCount == 0 && "가방을 끈 빌드의 묶음은 칸 줄이 없다");
+#endif
+#if !USE_QUEST
+    assert(questCount == 0 && "퀘스트를 끈 빌드의 묶음은 진행 줄이 없다");
 #endif
 #if !USE_MAIL
     assert(mail == nullptr && "우편을 끈 빌드의 묶음은 우편 문장이 없다");
@@ -144,6 +150,10 @@ bool CDBWorker::PushBundleLocked(DBWorkerSlot& slot, DBSaveBundle head, const DB
     head.slotCount = rowCount;
     if (rowCount > 0)
         slot.rows.insert(slot.rows.end(), rows, rows + rowCount);
+    head.questBegin = static_cast<uint32_t>(slot.quests.size());
+    head.questCount = questCount;
+    if (questCount > 0)
+        slot.quests.insert(slot.quests.end(), quests, quests + questCount);
     head.mailBegin = static_cast<uint32_t>(slot.mails.size());
     head.mailCount = (mail != nullptr) ? 1 : 0;
     if (mail != nullptr)
@@ -153,14 +163,15 @@ bool CDBWorker::PushBundleLocked(DBWorkerSlot& slot, DBSaveBundle head, const DB
     return true;
 }
 
-bool CDBWorker::EnqueueSave(const DBSaveBundle& head, const DBInvRow* rows, int rowCount, const DBMailStmt* mail)
+bool CDBWorker::EnqueueSave(const DBSaveBundle& head, const DBInvRow* rows, int rowCount, const DBQuestRow* quests, int questCount,
+                            const DBMailStmt* mail)
 {
     DBWorkerSlot& slot = *_workers[SlotIndex(CharacterId{ head.row.characterId })];   // 불러오기·저장과 같은 슬롯 — 캐릭터별 순서 보장
 
     bool taken;
     {
         std::lock_guard<std::mutex> lk(slot.mutex);
-        taken = PushBundleLocked(slot, head, rows, rowCount, mail);
+        taken = PushBundleLocked(slot, head, rows, rowCount, quests, questCount, mail);
     }
     if (!taken)
     {
@@ -173,8 +184,8 @@ bool CDBWorker::EnqueueSave(const DBSaveBundle& head, const DBInvRow* rows, int 
     return true;
 }
 
-bool CDBWorker::EnqueueSavePair(const DBSaveBundle& a, const DBInvRow* aRows, int aCount,
-                                const DBSaveBundle& b, const DBInvRow* bRows, int bCount)
+bool CDBWorker::EnqueueSavePair(const DBSaveBundle& a, const DBInvRow* aRows, int aCount, const DBQuestRow* aQuests, int aQuestCount,
+                                const DBSaveBundle& b, const DBInvRow* bRows, int bCount, const DBQuestRow* bQuests, int bQuestCount)
 {
     assert(a.row.characterId != b.row.characterId && "짝은 두 캐릭터다");
     // 작은 캐릭터 번호의 슬롯 — 같은 짝은 늘 같은 큐(헤더 주석)
@@ -190,7 +201,8 @@ bool CDBWorker::EnqueueSavePair(const DBSaveBundle& a, const DBInvRow* aRows, in
             DBSaveBundle first = a;  first.pairNext = 1;
             DBSaveBundle second = b; second.pairNext = 0;
             // 짝 묶음은 우편 문장을 싣지 않는다 — 우편 동작 중인 사람은 거래를 못 연다(mail-plan.md 5절 · CTradeSystem::Busy)
-            taken = PushBundleLocked(slot, first, aRows, aCount, nullptr) && PushBundleLocked(slot, second, bRows, bCount, nullptr);
+            taken = PushBundleLocked(slot, first, aRows, aCount, aQuests, aQuestCount, nullptr)
+                 && PushBundleLocked(slot, second, bRows, bCount, bQuests, bQuestCount, nullptr);
             assert(taken && "상한을 위에서 봤다");
         }
     }
@@ -206,7 +218,8 @@ bool CDBWorker::EnqueueSavePair(const DBSaveBundle& a, const DBInvRow* aRows, in
 }
 
 void CDBWorker::EnqueueSaveBatch(const std::vector<DBSaveBundle>& heads, const std::vector<DBInvRow>& allRows,
-                                 const std::vector<DBMailStmt>& allMails, std::vector<size_t>* outRefused)
+                                 const std::vector<DBQuestRow>& allQuests, const std::vector<DBMailStmt>& allMails,
+                                 std::vector<size_t>* outRefused)
 {
     if (outRefused != nullptr)
         outRefused->clear();
@@ -227,9 +240,11 @@ void CDBWorker::EnqueueSaveBatch(const std::vector<DBSaveBundle>& heads, const s
                     continue;
                 assert(static_cast<size_t>(h.slotBegin) + static_cast<size_t>(h.slotCount) <= allRows.size());
                 const DBInvRow* rows = (h.slotCount > 0) ? allRows.data() + h.slotBegin : nullptr;
+                assert(static_cast<size_t>(h.questBegin) + static_cast<size_t>(h.questCount) <= allQuests.size());
+                const DBQuestRow* quests = (h.questCount > 0) ? allQuests.data() + h.questBegin : nullptr;
                 assert(h.mailCount <= 1 && (h.mailCount == 0 || static_cast<size_t>(h.mailBegin) < allMails.size()));
                 const DBMailStmt* mail = (h.mailCount > 0) ? &allMails[h.mailBegin] : nullptr;
-                if (PushBundleLocked(slot, h, rows, h.slotCount, mail))
+                if (PushBundleLocked(slot, h, rows, h.slotCount, quests, h.questCount, mail))
                     ++taken;
                 else
                 {
@@ -313,6 +328,7 @@ void CDBWorker::WorkerThread(int idx)
     std::vector<DBJob> local;
     std::vector<DBInvRow> localRows;   // 저장 묶음의 칸 줄 — local 과 같이 맞바꾼다(묶음 머리의 시작 자리가 이 벡터를 가리킨다)
     std::vector<DBMailStmt> localMails;   // 저장 묶음의 우편 문장 — 같은 꼴(묶음 머리의 mailBegin)
+    std::vector<DBQuestRow> localQuests;  // 저장 묶음의 진행 줄 — 같은 꼴(묶음 머리의 questBegin)
     while (true)
     {
         {
@@ -323,6 +339,7 @@ void CDBWorker::WorkerThread(int idx)
             local.swap(slot.queue);       // 누적분 통째 인출 (여러 주기분 병합 가능)
             localRows.swap(slot.rows);    // 같은 락 안에서 — 묶음 머리와 칸 줄이 어긋나지 않게
             localMails.swap(slot.mails);  // 우편 문장도 같은 까닭
+            localQuests.swap(slot.quests);   // 진행 줄도 같은 까닭
             slot.loadCount = 0;           // 큐를 통째로 가져왔으므로 큐에 든 불러오기도 0 (EnqueueLoad 의 상한 기준)
             slot.bundleCount = 0;         // 같은 이유 — 저장 묶음 상한(EnqueueSave)의 기준
             slot.mailJobCount = 0;        // 같은 이유 — 우편 잡 상한(EnqueueMail)의 기준
@@ -394,15 +411,18 @@ void CDBWorker::WorkerThread(int idx)
                     n = 2;
                 }
                 const DBInvRow* rows[MAX_BUNDLE_HEADS] = { nullptr, nullptr };
+                const DBQuestRow* quests[MAX_BUNDLE_HEADS] = { nullptr, nullptr };
                 const DBMailStmt* mails[MAX_BUNDLE_HEADS] = { nullptr, nullptr };
                 for (int h = 0; h < n; ++h)
                 {
                     assert(static_cast<size_t>(heads[h]->slotBegin) + static_cast<size_t>(heads[h]->slotCount) <= localRows.size());
                     rows[h] = (heads[h]->slotCount > 0) ? localRows.data() + heads[h]->slotBegin : nullptr;
+                    assert(static_cast<size_t>(heads[h]->questBegin) + static_cast<size_t>(heads[h]->questCount) <= localQuests.size());
+                    quests[h] = (heads[h]->questCount > 0) ? localQuests.data() + heads[h]->questBegin : nullptr;
                     assert(heads[h]->mailCount <= 1 && (heads[h]->mailCount == 0 || static_cast<size_t>(heads[h]->mailBegin) < localMails.size()));
                     mails[h] = (heads[h]->mailCount > 0) ? &localMails[heads[h]->mailBegin] : nullptr;
                 }
-                const DBSaveResult result = ExecBundle(slot, heads, rows, mails, n, reconnectFailedThisBatch);
+                const DBSaveResult result = ExecBundle(slot, heads, rows, quests, mails, n, reconnectFailedThisBatch);
                 static_assert(static_cast<int>(DBSaveResult::COUNT) == 3, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
                 for (int h = 0; h < n; ++h)
                 {
@@ -412,6 +432,7 @@ void CDBWorker::WorkerThread(int idx)
                     case DBSaveResult::OK:
                         _counters._savedJobs.Inc();
                         _counters._saveSlotRows.Add(b.slotCount);
+                        _counters._saveQuestRows.Add(b.questCount);
                         _counters._saveMailStmts.Add(b.mailCount);   // 확정된 우편 문장 — 떠난 기록으로 확정된 것까지(mail-plan.md 5절)
                         if (b.parts & SAVE_PART_CHAR_ROW)
                             _counters._saveCharRows.Inc();
@@ -446,6 +467,7 @@ void CDBWorker::WorkerThread(int idx)
         local.clear();
         localRows.clear();
         localMails.clear();
+        localQuests.clear();
     }
 
     mysql_thread_end();
@@ -552,6 +574,20 @@ static constexpr DbColumn kInvColumns[] = {
 static constexpr int kInvColCount = static_cast<int>(sizeof(kInvColumns) / sizeof(kInvColumns[0]));
 #endif
 
+#if USE_QUEST
+// character_quest 행 — 저장 DBQuestRowBuf · 결과 DBQuestRow(한 줄). quest_id 는 기본 키 (character_id, quest_id) 의 일부라 UPDATE 에 안 들어간다
+static constexpr DbColumn kQuestColumns[] = {
+    DB_COL(DBQuestRowBuf, DBQuestRow, quest_id,   questId,   true),
+    DB_COL(DBQuestRowBuf, DBQuestRow, state,      state,     false),
+    DB_COL(DBQuestRowBuf, DBQuestRow, progress1,  progress1, false),
+    DB_COL(DBQuestRowBuf, DBQuestRow, progress2,  progress2, false),
+    DB_COL(DBQuestRowBuf, DBQuestRow, progress3,  progress3, false),
+    DB_COL(DBQuestRowBuf, DBQuestRow, done_count, doneCount, false),
+};
+static constexpr int kQuestColCount = static_cast<int>(sizeof(kQuestColumns) / sizeof(kQuestColumns[0]));
+static_assert(kQuestColCount == 3 + QUEST_GOAL_SLOTS, "진행 열 = 번호 · 상태 · 끝낸 횟수 + 목표 칸마다 하나 — 목표 칸을 늘렸으면 열(schema.sql)과 표에도");
+#endif
+
 // 소유 표 — 존은 읽기만 한다(쓰는 쪽은 캐릭터 서버). 버퍼 DBRosterRowBuf · 결과 DBResult
 static constexpr DbColumn kRosterColumns[] = {
     DB_COL(DBRosterRowBuf, DBResult, name, rosterName, false),
@@ -564,6 +600,9 @@ static constexpr int kMaxCols = 12;  // 바인딩 배열 크기 — 표가 이�
 static_assert(kCharColCount <= kMaxCols, "kCharColumns 가 kMaxCols 를 넘었다");
 #if USE_INVENTORY
 static_assert(kInvColCount <= kMaxCols, "kInvColumns 가 kMaxCols 를 넘었다");
+#endif
+#if USE_QUEST
+static_assert(kQuestColCount <= kMaxCols, "kQuestColumns 가 kMaxCols 를 넘었다");
 #endif
 
 // 표에서 문장을 조립한다 — 프로그램 시작 때 한 번. kStmts 가 c_str() 를 들고 있으므로 수명은 정적.
@@ -601,6 +640,14 @@ static const std::string kLoadSql = BuildSelectSql("characters", kCharColumns, k
 static const std::string kItemSaveSql = BuildUpsertSql("inventory", kInvColumns, kInvColCount);
 // 가방 불러오기 — 빈 칸(item_id 0)은 안 읽는다. 칸 순서로 받는다(줄이 넘칠 때 어느 줄을 버릴지가 늘 같게).
 static const std::string kLoadInvSql  = BuildSelectSql("inventory", kInvColumns, kInvColCount, " AND item_id<>0 ORDER BY slot");
+#endif
+#if USE_QUEST
+static const std::string kQuestSaveSql = BuildUpsertSql("character_quest", kQuestColumns, kQuestColCount);
+// 진행 불러오기 — 손댄 적 없는 상태(0)이면서 끝낸 적도 없는 줄(포기한 줄)은 안 읽는다. 반복 퀘스트를 끝낸 줄은 상태가 0 으로 돌아가므로
+//   끝낸 횟수로 거른다 — 상태만 보면 반복 퀘스트의 끝낸 횟수와 「선행을 끝냈나」가 다시 들어올 때마다 사라진다(퀘스트 플랜 2-2 를 Q-6 에서 고침).
+//   번호 순으로 받는다 — 줄이 넘칠 때 어느 줄을 버릴지가 늘 같게(가방과 같은 까닭).
+static const std::string kLoadQuestSql = BuildSelectSql("character_quest", kQuestColumns, kQuestColCount,
+                                                        " AND (state<>0 OR done_count>0) ORDER BY quest_id");
 #endif
 static const std::string kLoadRosterSql = BuildSelectSql("character_roster", kRosterColumns, kRosterColCount, "");
 
@@ -691,6 +738,20 @@ static bool BindItemSlotParams(MYSQL_STMT* st, DBWorkerSlot& slot)
 static bool BindLoadInventory(MYSQL_STMT* st, DBWorkerSlot& slot)
 {
     return BindSelect(st, &slot.bInvLoad, &slot.bInvLoad.characterId, kInvColumns, kInvColCount);
+}
+#endif
+
+#if USE_QUEST
+// ── 퀘스트 진행 저장(저장 묶음의 진행 문장) · 불러오기(불러오기 잡의 셋째 문장) — 가방 두 문장과 같은 꼴 ──
+static bool BindQuestRowParams(MYSQL_STMT* st, DBWorkerSlot& slot)
+{
+    // ? 12개 = character_id + 열 여섯 + UPDATE 다섯(quest_id 는 key 라 UPDATE 에 없다)
+    return BindUpsertParams(st, &slot.bQuest, &slot.bQuest.characterId, kQuestColumns, kQuestColCount);
+}
+
+static bool BindLoadQuests(MYSQL_STMT* st, DBWorkerSlot& slot)
+{
+    return BindSelect(st, &slot.bQuestLoad, &slot.bQuestLoad.characterId, kQuestColumns, kQuestColCount);
 }
 #endif
 
@@ -939,6 +1000,10 @@ static const StmtDesc kStmts[] = {
     /* SLOT_UPSERT */ { "slot_upsert", kItemSaveSql.c_str(), BindItemSlotParams },
     /* INV_SELECT  */ { "inv_select",  kLoadInvSql.c_str(),  BindLoadInventory },
 #endif
+#if USE_QUEST
+    /* QUEST_UPSERT */ { "quest_upsert", kQuestSaveSql.c_str(), BindQuestRowParams },
+    /* QUEST_SELECT */ { "quest_select", kLoadQuestSql.c_str(), BindLoadQuests },
+#endif
     /* ROSTER_SELECT */ { "roster_select", kLoadRosterSql.c_str(), BindLoadRoster },
     /* OWNER_SELECT  */ { "owner_select",  kOwnerSelectSql,        BindOwnerSelect },
     /* OWNER_UPDATE  */ { "owner_update",  kOwnerUpdateSql,        BindOwnerUpdate },
@@ -963,6 +1028,10 @@ static constexpr int kLoadIdx = static_cast<int>(DBStmt::CHAR_SELECT);
 #if USE_INVENTORY
 static constexpr int kItemIdx    = static_cast<int>(DBStmt::SLOT_UPSERT);
 static constexpr int kInvLoadIdx = static_cast<int>(DBStmt::INV_SELECT);
+#endif
+#if USE_QUEST
+static constexpr int kQuestIdx     = static_cast<int>(DBStmt::QUEST_UPSERT);
+static constexpr int kQuestLoadIdx = static_cast<int>(DBStmt::QUEST_SELECT);
 #endif
 static constexpr int kRosterIdx = static_cast<int>(DBStmt::ROSTER_SELECT);
 static constexpr int kOwnerSelectIdx = static_cast<int>(DBStmt::OWNER_SELECT);
@@ -1212,6 +1281,17 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadBody(DBWorkerSlot& slot, const DBLoadJo
     }
 #endif
 
+#if USE_QUEST
+    // 셋째 문장 — 퀘스트 진행. 가방과 같은 규칙(행이 없어도 읽는다 · 실패하면 전체가 실패 — DBResult 주석).
+    //   자동 번호 입장(부하 더미)은 건너뛴다 — 퀘스트를 안 받아 줄이 없고, 더미의 DB 왕복이 그대로여야 한다(퀘스트 플랜 6절).
+    if (job.readQuests && (outcome == LoadOutcome::FOUND || outcome == LoadOutcome::NOT_FOUND))
+    {
+        const LoadOutcome quest = RunQuestLoad(slot, job, out);
+        if (quest != LoadOutcome::FOUND)
+            return quest;
+    }
+#endif
+
     // 마지막 문장 — 소유 표. 가방과 같은 규칙: 실패하면 캐릭터 행을 읽었어도 전체가 실패다(이름 없는 사람으로 들여보내지 않는다).
     if (job.readRoster && (outcome == LoadOutcome::FOUND || outcome == LoadOutcome::NOT_FOUND))
     {
@@ -1272,6 +1352,47 @@ CDBWorker::LoadOutcome CDBWorker::RunInventoryLoad(DBWorkerSlot& slot, const DBL
     }
     mysql_stmt_free_result(st);
     return LoadOutcome::FOUND;   // 줄이 0 이어도 성공 — "가방이 비었다"는 사실이다
+}
+#endif
+
+#if USE_QUEST
+CDBWorker::LoadOutcome CDBWorker::RunQuestLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out)
+{
+    // 재시도로 두 번 돌 수 있다 — 매번 비우고 시작한다(가방과 같은 까닭). clear 는 용량을 남긴다 — 이 벡터는 결과마다 새로 만들어진다.
+    out.quests.clear();
+    out.questOverflow = 0;
+
+    MYSQL_STMT* st = static_cast<MYSQL_STMT*>(slot.stmt[kQuestLoadIdx]);
+    if (st == nullptr)
+        return LoadOutcome::QUERY_ERROR;   // PrepareStmt 가 캐릭터 문장과 함께 세우므로 닿지 않는다 — 닿으면 실패로
+    slot.bQuestLoad.characterId = ToInt(job.characterId);
+
+    if (mysql_stmt_execute(st) != 0)
+        return ClassifyStmtError(st, "load quest execute", job.characterId);
+
+    // 줄 여럿 — 끝(MYSQL_NO_DATA)까지 다 읽어야 다음 명령이 안 꼬인다. 넘치는 줄은 싣지 않고 수만 센다.
+    for (;;)
+    {
+        const int rc = mysql_stmt_fetch(st);
+        if (rc == MYSQL_NO_DATA)
+            break;
+        if (rc != 0)   // 1(오류) · MYSQL_DATA_TRUNCATED — 버퍼 값을 믿을 수 없다
+        {
+            const LoadOutcome e = ClassifyStmtError(st, "load quest fetch", job.characterId);
+            if (e != LoadOutcome::CONNECTION_LOST)
+                mysql_stmt_free_result(st);
+            return e;
+        }
+        if (static_cast<int>(out.quests.size()) < DB_QUEST_MAX_ROWS)
+        {
+            out.quests.emplace_back();
+            CopyColumns(&out.quests.back(), &slot.bQuestLoad, kQuestColumns, kQuestColCount);   // 표의 열을 한 줄로
+        }
+        else
+            ++out.questOverflow;
+    }
+    mysql_stmt_free_result(st);
+    return LoadOutcome::FOUND;   // 줄이 0 이어도 성공 — "받은 퀘스트가 없다"는 사실이다
 }
 #endif
 
@@ -1631,7 +1752,7 @@ static thread_local bool t_faultArmed = false;
 #endif
 
 CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSaveBundle* const* heads, const DBInvRow* const* rows,
-                                                const DBMailStmt* const* mails, int n)
+                                                const DBQuestRow* const* quests, const DBMailStmt* const* mails, int n)
 {
     assert(n >= 1 && n <= MAX_BUNDLE_HEADS);
     MYSQL* m = static_cast<MYSQL*>(slot.mysql);
@@ -1766,6 +1887,28 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
         (void)rows;
 #endif
 
+#if USE_QUEST
+        // 진행 문장 × N — 줄마다 최종값(포기한 줄도 state 0 으로 덮는다 — 지우지 않는다 · 퀘스트 플랜 2-2). 칸 · 돈 · 보상과 같은 트랜잭션이라
+        //   「보상은 받았는데 퀘스트는 진행 중」이 DB 에 안 남는다(완료 = 보상과 한 트랜잭션 · 퀘스트 플랜 2-3).
+        MYSQL_STMT* stQuest = static_cast<MYSQL_STMT*>(slot.stmt[kQuestIdx]);
+        const DBQuestRow* hq = quests[h];
+        for (int i = 0; i < hb.questCount; ++i)
+        {
+            const DBQuestRow& q = hq[i];
+            slot.bQuest = DBQuestRowBuf{ hb.row.characterId, q.questId, q.state, q.progress1, q.progress2, q.progress3, q.doneCount };
+            if (mysql_stmt_execute(stQuest) != 0)
+                return fail(mysql_stmt_errno(stQuest), "quest row", mysql_stmt_error(stQuest));
+            ++stmtNo;
+#if USE_DB_FAULT_INJECT
+            if (injectAfter(stmtNo, injected))
+                return injected;
+#endif
+        }
+#else
+        (void)quests;
+        assert(hb.questCount == 0 && "퀘스트를 끈 빌드의 묶음은 진행 줄이 없다");
+#endif
+
 #if USE_MAIL
         // 우편 문장 — 칸 문장 뒤(mail-plan.md 5절). 칸·돈과 같은 트랜잭션이라 둘이 갈라지지 않는다.
         //   세 문장 다 두 번 써도 같다(send_key · COALESCE · from_account_mail_id) — COMMIT 끊김 뒤 묶음째 다시 써도 한 줄이다.
@@ -1808,7 +1951,7 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
 }
 
 DBSaveResult CDBWorker::ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const* heads, const DBInvRow* const* rows,
-                                   const DBMailStmt* const* mails, int n, bool& reconnectFailedThisBatch)
+                                   const DBQuestRow* const* quests, const DBMailStmt* const* mails, int n, bool& reconnectFailedThisBatch)
 {
     const DBSaveBundle& b = *heads[0];   // 로그·주입의 머리 — 짝이면 둘 중 하나라도 주입 캐릭터이면 건다
 #if USE_DB_FAULT_INJECT
@@ -1840,19 +1983,19 @@ DBSaveResult CDBWorker::ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const
         if (TryReconnectForLoad(slot, reconnectFailedThisBatch))
         {
             retried = true;
-            r = RunBundleOnce(slot, heads, rows, mails, n);
+            r = RunBundleOnce(slot, heads, rows, quests, mails, n);
         }
     }
     else
     {
-        r = RunBundleOnce(slot, heads, rows, mails, n);
+        r = RunBundleOnce(slot, heads, rows, quests, mails, n);
         if (r == SaveOutcome::CONNECTION_LOST)
         {
             DropConnection(slot);   // 실패 가르기가 이미 버렸다 — 짝을 맞춰 비운다(멱등)
             if (TryReconnectForLoad(slot, reconnectFailedThisBatch))
             {
                 retried = true;
-                r = RunBundleOnce(slot, heads, rows, mails, n);
+                r = RunBundleOnce(slot, heads, rows, quests, mails, n);
             }
         }
     }
@@ -1872,8 +2015,8 @@ DBSaveResult CDBWorker::ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const
     case SaveOutcome::CONNECTION_LOST:
         break;
     }
-    SLOG_ERROR("[DB] save bundle FAILED (character={}, session={}, bundle={}, rows={}, pair={}) — 저장소가 다음 계기에 다시 싣는다",
-               b.row.characterId, b.sessionId, b.bundleNo, b.slotCount, (n > 1) ? heads[1]->row.characterId : 0);
+    SLOG_ERROR("[DB] save bundle FAILED (character={}, session={}, bundle={}, rows={}, quests={}, pair={}) — 저장소가 다음 계기에 다시 싣는다",
+               b.row.characterId, b.sessionId, b.bundleNo, b.slotCount, b.questCount, (n > 1) ? heads[1]->row.characterId : 0);
     return DBSaveResult::FAILED;
 }
 

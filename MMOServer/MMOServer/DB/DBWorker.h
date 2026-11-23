@@ -97,6 +97,21 @@ struct DBInvRow
     int32_t count;
 };
 
+// 퀘스트 진행 한 줄(character_quest) — 불러온 줄(DB 값 그대로 · 검사는 게임 스레드가 한다: 표에 있는 번호 · 상태 값 · 센 수)이자
+//   저장 묶음의 진행 줄(최종값 — 두 번 써도 같다). 가방 줄과 같은 꼴이다(퀘스트 플랜 2-2).
+//   전부 int32 인 까닭 — 불러온 줄이 망가져 있으면 음수나 큰 값일 수 있다. 와이어 꼴(u16)로 줄이기 전에 걸러야 한다(가방 줄의 칸 번호와 같은 까닭).
+//   멤버 이름은 DBQuestRowBuf 와 같아야 한다 — 열 표(DBWorker.cpp kQuestColumns)가 이름으로 잇는다.
+//   (USE_QUEST 밖에 두는 이유 — DBInvRow 와 같다. 퀘스트를 끈 빌드는 늘 0줄이다)
+struct DBQuestRow
+{
+    int32_t questId;
+    int32_t state;       // 0 없음(포기 포함) · 1 진행 · 2 완료 — Protocol.h QuestState 와 같은 값
+    int32_t progress1;   // 목표마다 센 수(KILL 만 센다)
+    int32_t progress2;
+    int32_t progress3;
+    int32_t doneCount;   // 반복 퀘스트를 끝낸 횟수
+};
+
 // 저장 묶음에 실을 덩어리 — 캐릭터당 하나인 덩어리마다 비트 하나(save-skip-row-plan.md). 여러 줄인 덩어리(가방 칸)는 줄 수(slotCount)로 표시한다.
 //   0 = 「안 씀」이라, 묶음을 만드는 자리(CCharacterStore::PrepareBundle · LeaveFinal)가 반드시 정한다.
 constexpr uint8_t SAVE_PART_CHAR_ROW = 1u << 0;   // characters 행 — 행이 바뀌었을 때만(PrepareBundle 이 CharRowChanged 로 켠다)
@@ -123,6 +138,8 @@ struct DBSaveBundle
     uint64_t  ownerSeq;    // 주인이 바뀐 횟수 — 위와 같다. 떠난 기록에도 같이 간다
     uint32_t  mailBegin;   // 우편 문장 벡터 안 시작 자리 — 칸 줄처럼 넣는 함수가 매긴다(DBWorkerSlot::mails · 부르는 쪽 값은 무시)
     uint8_t   mailCount;   // 우편 문장 수(0 또는 1 — 한 사람의 우편 동작은 한 번에 하나 · mail-plan.md 5절). 칸 문장 뒤에 실행한다
+    uint32_t  questBegin;  // 진행 줄 벡터 안 시작 자리 — 칸 줄과 같은 꼴(DBWorkerSlot::quests · 넣는 함수가 매긴다)
+    int32_t   questCount;  // 진행 줄 수(0 ~ 손댄 퀘스트 수). 칸 문장 뒤 · 우편 문장 앞에 실행한다
 };
 
 // 저장 묶음의 결말 — 셋을 가른다. FENCED 는 실패와 다르다: 실패는 다시 실으면 되지만, FENCED 는 이 캐릭터의 주인이 다른 존 서버로
@@ -151,6 +168,7 @@ struct DBLoadJob
     SessionId sessionId;   // 결과의 주인. 게임 스레드가 세션 번호 "전체"로 대조한다(자리 재사용 방어)
     int64_t requestNs;   // 요청 시각(steady_clock, ns) — 요청→결과 수령 지연을 재는 기준
     bool    readRoster;  // 소유 표(이름·몸)도 읽나 — 정식 입장만 true. 개발용 입장은 소유 구간이 막혀 행이 있을 수 없고 더미 DB 왕복이 그대로여야 한다
+    bool    readQuests;  // 퀘스트 진행도 읽나 — 자동 번호 입장(부하 더미)만 false. 더미는 퀘스트를 안 받아 줄이 없고 DB 왕복이 그대로여야 한다(퀘스트 플랜 6절)
 };
 
 #if USE_INVENTORY
@@ -167,6 +185,26 @@ struct DBInvRowBuf
 // 결과에 실을 수 있는 가방 줄 수 — 칸 60 의 두 배. 망가진 행이 섞여 있어도 멀쩡한 행을 잃지 않게 넉넉히 둔다.
 //   넘는 줄은 싣지 않고 수만 센다(DBResult::invOverflow → 게임 쪽 "too_many_rows" 카운터).
 constexpr int DB_INV_MAX_ROWS = 120;
+#endif
+
+#if USE_QUEST
+// 퀘스트 진행 한 줄 문장의 버퍼 꼴(USE_QUEST) — 캐릭터 + 진행 줄. 진행 UPSERT 의 파라미터 · 진행 SELECT 의 결과 열(가방 DBInvRowBuf 와 같은 꼴).
+struct DBQuestRowBuf
+{
+    int64_t characterId;
+    int32_t questId;
+    int32_t state;
+    int32_t progress1;
+    int32_t progress2;
+    int32_t progress3;
+    int32_t doneCount;
+};
+
+// 결과에 실을 수 있는 진행 줄 수 — 한 사람의 줄은 많아야 표의 퀘스트 수다(기본 키 = 캐릭터 + 퀘스트). 이 값은 표가 아니라
+//   망가진 테이블(표에서 지운 번호의 줄이 끝없이 쌓인 경우)을 막는 울타리다 — 넘는 줄은 싣지 않고 수만 센다(가방 DB_INV_MAX_ROWS 와 같은 꼴).
+//   1024 = 지금 표(3줄)보다 훨씬 넉넉한 2의 거듭제곱 — 표의 줄 수가 이 값을 넘으면 기동을 거절한다(CCharacterStore::Init · 멀쩡한 줄을 잃지 않게).
+//   결과 벡터라 줄이 없는 사람(더미 전부)은 자리를 안 쓴다.
+constexpr int DB_QUEST_MAX_ROWS = 1024;
 #endif
 
 // 저장 파이프라인 지표(저장 성공·실패·드롭·큐 깊이·워커 수) — 위와 같은 쪽(GameMonitor.h), 생성자로 참조를 받는다.
@@ -338,6 +376,10 @@ enum class DBStmt : uint8_t
     SLOT_UPSERT,       // inventory 칸 UPSERT — 저장 묶음의 칸 문장
     INV_SELECT,        // inventory 줄 SELECT — 불러오기의 둘째 문장
 #endif
+#if USE_QUEST
+    QUEST_UPSERT,      // character_quest 줄 UPSERT — 저장 묶음의 진행 문장(칸 문장 뒤)
+    QUEST_SELECT,      // character_quest 줄 SELECT — 불러오기의 셋째 문장(가방 뒤 · 자동 번호 입장은 건너뛴다)
+#endif
     ROSTER_SELECT,     // character_roster 이름·몸 SELECT — 불러오기의 마지막 문장(정식 입장만)
     OWNER_SELECT,      // 주인 열 잠금 읽기(FOR UPDATE) — 불러오기·저장 묶음의 첫 문장
     OWNER_UPDATE,      // 주인 열 적기 — 불러올 때 주인이 바뀌었으면 · 행 없던 캐릭터의 첫 저장 뒤
@@ -422,6 +464,13 @@ struct DBResult
     int32_t      invOverflow;  // DB_INV_MAX_ROWS 를 넘어 못 실은 줄 수 (정상이면 0)
     DBInvRow     inv[DB_INV_MAX_ROWS];
 #endif
+#if USE_QUEST
+    // ↓ FOUND·NOT_FOUND 둘 다 유효 — 가방과 같은 규칙(행이 없어도 읽는다 · 조회가 실패하면 code 가 FAILED — 빈 진행으로 들여보내면
+    //   첫 받기가 끝낸 줄을 덮어 한 번짜리 퀘스트를 또 받는다). 자동 번호 입장(readQuests=false)은 안 읽어 늘 0줄이다.
+    //   고정 배열이 아니라 벡터인 까닭 — 줄 수가 표의 퀘스트 수만큼 자라고(가방 칸처럼 상한이 작지 않다), 대부분의 입장(더미)이 0줄이다.
+    int32_t      questOverflow;   // DB_QUEST_MAX_ROWS 를 넘어 못 실은 줄 수 (정상이면 0)
+    std::vector<DBQuestRow> quests;   // state<>0 OR done_count>0 인 줄(퀘스트 번호 순)
+#endif
 };
 
 // 워커 슬롯 — 스레드/커넥션/큐 1세트 (CIOCPServer::SendWorker 패턴).
@@ -434,6 +483,7 @@ struct DBWorkerSlot
     std::vector<DBJob>       queue;           // 게임 push / 워커 swap-out
     std::vector<DBInvRow>    rows;            // 저장 묶음의 칸 줄 — queue 와 같은 락에서 같이 맞바꾼다(묶음 머리가 시작 자리·줄 수를 든다)
     std::vector<DBMailStmt>  mails;           // 저장 묶음의 우편 문장 — rows 와 같은 꼴(묶음 머리의 mailBegin · mailCount)
+    std::vector<DBQuestRow>  quests;          // 저장 묶음의 진행 줄 — rows 와 같은 꼴(묶음 머리의 questBegin · questCount)
     size_t                   loadCount = 0;   // queue 안의 불러오기 수(mutex 보호) — 저장 상한과 따로 센다
     size_t                   bundleCount = 0; // queue 안의 저장 묶음 수(mutex 보호) — 묶음끼리 센 상한(EnqueueSave)
     size_t                   mailJobCount = 0;   // queue 안의 우편 잡 수(mutex 보호) — 불러오기처럼 따로 센 상한(EnqueueMail)
@@ -445,6 +495,10 @@ struct DBWorkerSlot
 #if USE_INVENTORY
     DBInvRowBuf              bItem{};               // 칸 UPSERT 파라미터 버퍼 — 칸 줄을 캐릭터와 함께 복사. 열 표(kInvColumns)가 멤버 자리를 가리킨다
     DBInvRowBuf              bInvLoad{};            // 가방 SELECT — characterId 가 WHERE 파라미터, 나머지 멤버가 결과 열(fetch 가 줄마다 채운다)
+#endif
+#if USE_QUEST
+    DBQuestRowBuf            bQuest{};              // 진행 UPSERT 파라미터 — 진행 줄을 캐릭터와 함께 복사(가방 bItem 과 같은 꼴)
+    DBQuestRowBuf            bQuestLoad{};          // 진행 SELECT — characterId 가 WHERE 파라미터, 나머지 멤버가 결과 열
 #endif
     DBRosterRowBuf           bRoster{};       // 소유 표 SELECT — characterId 가 WHERE 파라미터, 나머지 멤버가 결과
     DBOwnerBuf               bOwner{};        // 주인 잠금 읽기 — characterId 가 파라미터, 나머지가 결과
@@ -485,13 +539,17 @@ public:
     //   묶음끼리 센 수로 QueueMax 를 건다(불러오기 loadCount 와 같은 꼴 · 남의 원소까지 세지 않는다).
     //   반환 false = 거절(dropped 를 센다). 묶음은 버려지지만 부르는 쪽이 표시를 되살리거나 기록을 남겨 다음 계기에 다시 싣는다.
     //   mail = 같은 트랜잭션에 실을 우편 문장(없으면 nullptr — 기본값을 안 둔다 · 부르는 자리마다 실을지 정하게)
-    bool EnqueueSave(const DBSaveBundle& head, const DBInvRow* rows, int rowCount, const DBMailStmt* mail);
+    //   quests = 진행 줄 questCount 개(칸 줄과 같은 꼴 — 퀘스트를 끈 빌드는 늘 0)
+    bool EnqueueSave(const DBSaveBundle& head, const DBInvRow* rows, int rowCount, const DBQuestRow* quests, int questCount,
+                     const DBMailStmt* mail);
 
     // 게임루프·종료 전용 — 묶음 여럿(주기 · 종료). allRows = 묶음들의 칸 줄을 이어 붙인 것, heads[i].slotBegin = 그 안의 시작 자리.
     //   allMails = 우편 문장을 이어 붙인 것, heads[i].mailBegin · mailCount = 그 안의 자리.
+    //   allQuests = 진행 줄을 이어 붙인 것, heads[i].questBegin · questCount = 그 안의 자리(칸 줄과 같은 꼴).
     //   슬롯마다 락 1회. outRefused 가 있으면 거절된 묶음의 heads 안 색인을 담는다(꼬리부터 거절 — 앞에서부터 받는다).
     void EnqueueSaveBatch(const std::vector<DBSaveBundle>& heads, const std::vector<DBInvRow>& allRows,
-                          const std::vector<DBMailStmt>& allMails, std::vector<size_t>* outRefused = nullptr);
+                          const std::vector<DBQuestRow>& allQuests, const std::vector<DBMailStmt>& allMails,
+                          std::vector<size_t>* outRefused = nullptr);
 
     // 게임루프 전용 — 우편 잡 1건(읽기·표시). 같은 캐릭터 = 같은 슬롯 큐(characterId%K) — 그 사람의 앞선 저장 뒤에 선다
     //   (보낸 우편이 확정된 뒤의 목록 읽기가 그 우편을 본다). 불러오기처럼 잡끼리 센 수로 같은 상한을 건다.
@@ -503,8 +561,9 @@ public:
     //     다른 쪽 사람의 순서는 큐가 지켜 주지 않는다 — 부르는 쪽(CCharacterStore)이 짝이 확정될 때까지 두 사람의 다른 쓰기를 붙잡는다.
     //   두 머리를 한 락 안에 이어 넣어 워커가 한 번에 꺼낸다(a.pairNext = 1). 상한은 둘 다 들어갈 때만 — 반쪽만 넣지 않는다.
     //   회신은 머리마다 하나씩(같은 성패). 반환 false = 거절(둘 다 안 들어감 · dropped 를 2 센다).
-    bool EnqueueSavePair(const DBSaveBundle& a, const DBInvRow* aRows, int aCount,
-                         const DBSaveBundle& b, const DBInvRow* bRows, int bCount);
+    //   진행 줄도 쪽마다 싣는다 — 거래 중엔 퀘스트 완료를 못 하지만(IN_TRADE) 받기 · 포기 · 처치 세기는 되므로 그 사람의 저장 안 된 줄이 있을 수 있다.
+    bool EnqueueSavePair(const DBSaveBundle& a, const DBInvRow* aRows, int aCount, const DBQuestRow* aQuests, int aQuestCount,
+                         const DBSaveBundle& b, const DBInvRow* bRows, int bCount, const DBQuestRow* bQuests, int bQuestCount);
 
     // 게임루프 전용 — 쌓인 결과를 통째로 꺼낸다(락 1회). 세 벡터 다 비어 있어야 한다.
     //   벡터를 맞바꾸므로 양쪽 다 용량이 보존된다 → 틱마다 할당하지 않는다
@@ -535,6 +594,10 @@ private:
     // 불러오기의 둘째 문장 — 가방 줄을 out.inv 에 채운다. 결말은 LoadOutcome 로(FOUND = 성공, 줄이 0 이어도).
     LoadOutcome RunInventoryLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out);
 #endif
+#if USE_QUEST
+    // 불러오기의 셋째 문장 — 진행 줄을 out.quests 에 채운다(readQuests 일 때만). 결말은 가방과 같다(FOUND = 성공, 줄이 0 이어도).
+    LoadOutcome RunQuestLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out);
+#endif
     // 불러오기의 마지막 문장 — 소유 표의 이름·몸을 out 에 채운다(정식 입장만). FOUND = 성공 — 행이 없어도 성공이다(rosterFound 가 가른다)
     LoadOutcome RunRosterLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out);
     // 가방·소유 표 문장의 오류 분류(유실 / 그 밖). stmt 는 MYSQL_STMT* — 헤더를 mysql.h 로 더럽히지 않으려고 void*
@@ -549,14 +612,15 @@ private:
     //   heads·rows = 머리 n 개(1 = 혼자 · 2 = 짝 묶음)와 그 칸 줄 — n 개를 트랜잭션 하나로 쓴다.
     enum class SaveOutcome : uint8_t { OK, QUERY_ERROR, CONNECTION_LOST, FENCED };
     static constexpr int MAX_BUNDLE_HEADS = 2;
-    //   mails = 머리마다의 우편 문장(그 머리의 mailCount 가 0 이면 그 자리 값은 안 본다)
+    //   mails = 머리마다의 우편 문장(그 머리의 mailCount 가 0 이면 그 자리 값은 안 본다) · quests = 머리마다의 진행 줄(rows 와 같은 꼴)
     DBSaveResult ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const* heads, const DBInvRow* const* rows,
-                            const DBMailStmt* const* mails, int n, bool& reconnectFailedThisBatch);
+                            const DBQuestRow* const* quests, const DBMailStmt* const* mails, int n, bool& reconnectFailedThisBatch);
     SaveOutcome RunBundleOnce(DBWorkerSlot& slot, const DBSaveBundle* const* heads, const DBInvRow* const* rows,
-                              const DBMailStmt* const* mails, int n);
+                              const DBQuestRow* const* quests, const DBMailStmt* const* mails, int n);
     void PushSaveReply(const DBSaveReply& reply);   // 워커 스레드 → 회신 큐(저장 회신 목록)
     // 묶음 하나를 슬롯 큐에 — 락을 쥔 채 부른다(EnqueueSave · EnqueueSaveBatch · EnqueueSavePair 공용). 거절이면 false.
-    bool PushBundleLocked(DBWorkerSlot& slot, DBSaveBundle head, const DBInvRow* rows, int rowCount, const DBMailStmt* mail);
+    bool PushBundleLocked(DBWorkerSlot& slot, DBSaveBundle head, const DBInvRow* rows, int rowCount,
+                          const DBQuestRow* quests, int questCount, const DBMailStmt* mail);
 
     // 우편 잡 — 불러오기와 같은 재연결 규칙(읽기·표시라 두 번 해도 같다 · 유실이면 재연결 뒤 한 번 더). 회신은 늘 채운다.
     void ExecMailJob(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out, bool& reconnectFailedThisBatch);

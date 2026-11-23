@@ -547,6 +547,34 @@ inline const char* QuestRejectName(QuestReject r)
     }
     return "?";
 }
+
+// 불러올 때 건너뛴 진행 줄의 사유 — DB 행이 망가졌거나 표가 바뀌어 지금 규칙에 안 맞는 줄. 평소엔 전부 0 이다(가방 InvLoadSkip 과 같은 꼴).
+//   ★ 깎아서 넣지 않는다(센 수를 목표 수로 줄이는 식) — 가방과 같은 규칙. 건너뛴 줄은 DB 에 그대로 남고, 같은 퀘스트를 다시 받으면 덮인다.
+//   정하는 곳은 CCharacterStore::LoadQuestRows 한 곳.
+enum class QuestLoadSkip : uint8_t
+{
+    UNKNOWN_QUEST,   // 퀘스트 표에 없는 번호(패치로 지운 퀘스트)
+    BAD_STATE,       // 상태가 0 · 1 · 2 밖이거나 끝낸 횟수가 음수
+    BAD_PROGRESS,    // 센 수가 음수이거나 그 목표 칸의 목표 수를 넘는다(잡기 목표가 아닌 칸은 0 이어야 한다 · 표를 줄인 패치)
+    DUPLICATE_ID,    // 같은 번호가 이미 들어갔다(기본 키라 DB 에선 안 생긴다 — 생기면 진행 기록 쪽 결함) · 이름 끝 _ID = nb30.h 의 DUPLICATE 매크로를 피했다
+    TOO_MANY_ROWS,   // 결과에 다 못 실은 줄(DB_QUEST_MAX_ROWS 초과)
+    COUNT
+};
+
+inline const char* QuestLoadSkipName(QuestLoadSkip r)
+{
+    static_assert(static_cast<int>(QuestLoadSkip::COUNT) == 5, "QuestLoadSkip 을 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case QuestLoadSkip::UNKNOWN_QUEST: return "unknown_quest";
+    case QuestLoadSkip::BAD_STATE:     return "bad_state";
+    case QuestLoadSkip::BAD_PROGRESS:  return "bad_progress";
+    case QuestLoadSkip::DUPLICATE_ID:  return "duplicate";
+    case QuestLoadSkip::TOO_MANY_ROWS: return "too_many_rows";
+    case QuestLoadSkip::COUNT:         break;
+    }
+    return "?";
+}
 #endif
 
 #if USE_COMBAT
@@ -603,6 +631,7 @@ struct alignas(64) DBSaveCounters
     Counter _saveSlotRows;              // 커밋된 저장 묶음의 칸 줄 수
     Counter _saveCharRows;              // 커밋된 저장 묶음의 캐릭터 행 수(행 비트가 켜진 묶음만 — 뺀 수 = _savedJobs − 이것)
     Counter _saveMailStmts;             // 커밋된 저장 묶음의 우편 문장 수(떠난 기록으로 확정된 것까지 — 게임 스레드의 보냄·받음 수와 대조 · mail-plan.md 5절)
+    Counter _saveQuestRows;             // 커밋된 저장 묶음의 퀘스트 진행 줄 수(부하 더미 런은 늘 0 — 퀘스트를 안 받는다 · 퀘스트 플랜 6절)
     Counter _queueDepth[MAX_WORKERS];   // 워커별 게이지: 마지막 배치 인출량
     Counter _workerCount;               // 노출 루프 상한(CDBWorker::Start 에서 설정)
 };
@@ -809,6 +838,8 @@ public:
         Counter _killsCounted;                                      // 처치 중 진행 줄 하나 이상을 올린 수(보상 받는 사람마다 — 막타 · 방 · 필드 보스)
         Counter _rewardToGround;                                    // 완료 보상 중 가방 · 돈에 안 들어가 발밑 땅으로 간 무더기 수
         Counter _stateSent;                                         // 보낸 S2C_QUEST_STATE(바뀐 줄 · 입장 목록)
+        Counter _loadedRows;                                        // 입장 때 DB 에서 진행 기록으로 넣은 줄(CCharacterStore::LoadQuestRows)
+        Counter _loadSkipped[static_cast<int>(QuestLoadSkip::COUNT)];   // 불러올 때 건너뛴 줄, 사유별 — 평소 0
     } _quest;
 #endif
 

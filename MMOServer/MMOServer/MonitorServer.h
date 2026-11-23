@@ -143,6 +143,8 @@ private:
                      "Character rows written inside committed save bundles (bundles whose row was unchanged skip it)", _gameMonitor._db._saveCharRows);
         WriteCounter(ss, "mmo_db_save_mail_stmts_total",
                      "Mail statements written inside committed save bundles (including leave records)", _gameMonitor._db._saveMailStmts);
+        WriteCounter(ss, "mmo_db_save_quest_rows_total",
+                     "Quest progress rows written inside committed save bundles (0 in a load-test dummy run)", _gameMonitor._db._saveQuestRows);
         {
             // 저장 묶음 — 게임 스레드 몫(저장소). 등식(조용해진 뒤): sum(txn) = saved + failed + fenced = sum(reply)
             const auto& sv = _gameMonitor._save;
@@ -622,6 +624,14 @@ private:
         WriteCounter(ss, "mmo_quest_kills_counted_total", "Monster kills that raised at least one quest goal (one per rewarded player)", qu._killsCounted);
         WriteCounter(ss, "mmo_quest_reward_to_ground_total", "Quest reward stacks that did not fit the bag / money and were dropped at the player's feet", qu._rewardToGround);
         WriteCounter(ss, "mmo_quest_state_sent_total", "S2C_QUEST_STATE packets sent (changed rows and entry list)", qu._stateSent);
+        WriteCounter(ss, "mmo_quest_loaded_rows_total", "Quest progress rows loaded from the DB at enter", qu._loadedRows);
+        ss << "# HELP mmo_quest_load_skipped_total Quest progress rows skipped at enter, split by reason (0 expected)\n";
+        ss << "# TYPE mmo_quest_load_skipped_total counter\n";
+        for (int i = 0; i < static_cast<int>(QuestLoadSkip::COUNT); ++i)
+        {
+            ss << "mmo_quest_load_skipped_total{reason=\"" << QuestLoadSkipName(static_cast<QuestLoadSkip>(i))
+               << "\"} " << qu._loadSkipped[i] << "\n";
+        }
 #endif
 
 #if USE_SKILL

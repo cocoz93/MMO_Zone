@@ -117,6 +117,10 @@ public:
 #if USE_MAIL
         std::unique_ptr<MailDraft> mail;     // 실은 우편 문장 — 성공이면 확정 알림(IMailStoreEvents::OnMailSaved) · 실패면 _mailDraft 로 되돌린다
 #endif
+#if USE_QUEST
+        std::vector<QuestProgress> quests;   // 실은 퀘스트 진행 줄 — 실패면 진행 기록의 저장 표시로 되살리고(번호만 본다), 나갈 때·종료 묶음엔 표시와 합쳐 싣는다.
+                                             //   가방 칸 비트(slots)와 같은 몫 — 퀘스트를 안 받는 사람(더미 전부)은 늘 비어 있어 자리를 안 쓴다
+#endif
     };
     DbFlight _dbFlight;
 #if USE_MAIL

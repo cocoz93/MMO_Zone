@@ -127,6 +127,11 @@ public:
     //   바뀐 칸 표시를 안 켠다(DB 와 같은 값) — 건너뛴 줄은 DB 에 그대로 남고, 그 칸에 새 아이템이 들어오면 덮인다.
     void LoadInventoryRows(CPlayer* player, const DBResult& result);
 #endif
+#if USE_QUEST
+    // 불러온 퀘스트 진행 줄을 검사해 진행 기록에 넣는다 — 표에 있는 번호 · 상태 값 · 센 수가 목표 수 안. 안 맞는 줄은 세고 건너뛴다(깎아 넣지 않는다 —
+    //   가방과 같은 규칙). 저장 표시를 안 켠다(DB 와 같은 값). 입장 목록(S2C_QUEST_STATE)은 그 뒤 NotifyArrival 이 보낸다.
+    void LoadQuestRows(CPlayer* player, const DBResult& result);
+#endif
 
     // 입장 — 묶음을 풀어 실제 시각 → 틱으로 칸을 채운다(SpawnPlayer).
     //   cooldownsAndBuffs = 불러온 행(찾음 분기에서만 — nullptr 이면 되살릴 것 없음) · dropBuffs = 죽은 채 저장된 행이라 버프는 버린다
@@ -141,7 +146,8 @@ public:
     void LeaveWithoutSave(CPlayer* player);
 
     // DB 왕복 — 캐릭터 불러오기 (요청은 워커 큐로, 결과는 회신 큐로 돌아와 다음 틱에 꺼낸다)
-    bool RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster);   // 조회 1건 투입 + 계수. false = 거절됨(결과가 안 온다)
+    //   readRoster · readQuests = 소유 표 · 퀘스트 진행도 읽나(DBLoadJob 주석 — 둘 다 부하 더미의 DB 왕복을 그대로 두려고 가른다)
+    bool RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests);   // 조회 1건 투입 + 계수. false = 거절됨(결과가 안 온다)
 #if USE_MAIL
     // DB 왕복 — 우편 잡(읽기·표시). 회신은 다음 틱 이후 _mailEvents 로. false = 워커 없음·거절(회신이 안 온다 — 부르는 쪽이 그 자리에서 닫는다)
     bool RequestMailJob(const DBMailJob& job);
@@ -151,7 +157,7 @@ public:
 private:
     std::function<void(CPlayer*, bool)> _handoffSaved;   // 넘김 저장 회신을 받는 쪽(CChannelMoveFlow)
 
-    bool ShouldSave(const CPlayer* player) const;        // 저장 대상 판정(CharRowChanged||저장 안 된 가방 칸) — 주기·틱 끝
+    bool ShouldSave(const CPlayer* player) const;        // 저장 대상 판정(CharRowChanged||저장 안 된 가방 칸 · 퀘스트 줄) — 주기·틱 끝
     bool CharRowChanged(const CPlayer* player) const;    // 캐릭터 행 판정(MOVING||dirty||레벨·경험치·체력·마력·돈·쿨타임 칸이 _dbSaved 와 다름 — 버프는 안 본다)
     DBCharRow MakeCharRow(const CPlayer* player) const;  // 캐릭터 행 값 — 위치·레벨·경험치·체력·마력·쿨타임·버프·돈 스냅샷(묶음 머리 · 판정 공용)
     static void RecordSaved(CPlayer* player, const DBCharRow& row);      // 「마지막으로 실은 값」 사본(_dbSaved) 갱신 — 묶음을 만들 때
@@ -161,12 +167,14 @@ private:
     //   묶음 하나를 만든다 — 표시를 비행 기록으로 옮기고 머리·칸 줄을 채운다(넣기 전). 넣기가 거절되면 AbortBundle 이 되돌린다.
     //   mails = 우편 문장을 붙일 벡터 — 대기 문장이 준비돼 있으면 비행 기록으로 옮기고 여기에 값을 붙인다(머리의 mailBegin · mailCount).
     //   nullptr = 우편을 실을 수 없는 묶음(짝 묶음) — 그때 대기 문장이 있으면 규칙 위반이다(assert · ERROR 로그 · 문장은 대기에 남는다)
-    void PrepareBundle(CPlayer* player, DBSaveBundle& head, std::vector<DBInvRow>& rows, std::vector<DBMailStmt>* mails);
+    //   quests = 진행 줄을 붙일 벡터 — 칸 줄(rows)과 같은 꼴(머리의 questBegin · questCount)
+    void PrepareBundle(CPlayer* player, DBSaveBundle& head, std::vector<DBInvRow>& rows, std::vector<DBQuestRow>& quests,
+                       std::vector<DBMailStmt>* mails);
     void AbortBundle(CPlayer* player);                                   // 넣기 거절 — 비행 기록을 표시로 되돌림
     void CommitBundle(CPlayer* player, const DBSaveBundle& head, SaveTrigger trigger);   // 넣기 받음 — 비행 중으로
     bool SendBundle(CPlayer* player, SaveTrigger trigger);               // 주기·틱 끝 하나 — 비행 중이면 다시 필요만. 반환 = 큐가 받았나
     void OnSaveReply(const DBSaveReply& reply);                          // 회신 하나 — 살아 있는 사람 · 떠난 기록 · 주인 없음
-    void FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows);    // 나갈 때·종료 — 표시 칸 ∪ 비행 칸(최종값)
+    void FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows, std::vector<DBQuestRow>& quests);   // 나갈 때·종료 — 표시 칸 ∪ 비행 칸 · 표시 진행 줄 ∪ 비행 진행 줄(최종값)
     void LeaveFinal(CPlayer* player, SaveTrigger trigger);                // 나갈 때·종료 — 마지막 묶음을 떠난 기록으로(짝이면 붙잡음)
     void SetInflight(int delta);                                          // 비행 중 게이지
 
@@ -174,14 +182,15 @@ private:
     //   비행(큐에 있음) / 실패(다음 주기 · 같은 캐릭터 불러오기 앞에 다시 싣는다). 성공 회신에 지운다.
     struct LeaveRecord
     {
-        DBSaveBundle          head{};
-        std::vector<DBInvRow> rows;
+        DBSaveBundle            head{};
+        std::vector<DBInvRow>   rows;
+        std::vector<DBQuestRow> quests;            // 진행 줄(최종값) — 칸 줄과 같은 꼴. 퀘스트를 끈 빌드는 늘 비어 있다
         bool                  inFlight = false;
         bool                  paired   = false;   // 짝 고리에 걸려 붙잡힘 — 혼자 안 낸다(짝 묶음의 한쪽으로만 · 고리가 풀리면 혼자)
         std::unique_ptr<DBMailStmt> mail;          // 함께 실을 우편 문장(비행 중이던 것 · 준비된 대기 문장 — mail-plan.md 5절). 없으면 nullptr
     };
-    void PutLeaveRecord(DBSaveBundle head, std::vector<DBInvRow>&& rows, SaveTrigger trigger, bool hold = false,
-                        std::unique_ptr<DBMailStmt> mail = nullptr);
+    void PutLeaveRecord(DBSaveBundle head, std::vector<DBInvRow>&& rows, std::vector<DBQuestRow>&& quests, SaveTrigger trigger,
+                        bool hold = false, std::unique_ptr<DBMailStmt> mail = nullptr);
     void SendLeaveRecord(LeaveRecord& rec, SaveTrigger trigger);
 
     // 짝 고리 — 거래 한 건의 확정 안 된 저장. 쪽마다 살아 있는 사람(세션) 또는 떠난 기록(캐릭터 열쇠)이다.
@@ -243,11 +252,13 @@ private:
     int64_t                                    _inflightCount = 0; // 비행 중 묶음이 있는 살아 있는 캐릭터 수(게이지의 원본)
     std::vector<DBSaveBundle>                  _batchHeads;        // 주기·종료 묶음 머리 — 멤버 재사용(매 주기 할당 회피)
     std::vector<DBInvRow>                      _batchRows;         // 그 칸 줄(머리의 slotBegin 이 가리킨다)
+    std::vector<DBQuestRow>                    _batchQuests;       // 그 진행 줄(머리의 questBegin · questCount 가 가리킨다)
     std::vector<DBMailStmt>                    _batchMails;        // 그 우편 문장(머리의 mailBegin · mailCount 가 가리킨다)
     std::vector<CPlayer*>                      _batchOwners;       // _batchHeads 와 나란한 주인(거절 때 되돌릴 사람)
     std::vector<size_t>                        _batchRefused;      // 거절된 색인
     std::vector<PairLink>                      _pairs;             // 걸린 짝 고리 — 많아야 동시에 확정을 기다리는 거래 수
     std::vector<DBInvRow>                      _pairRows[2];       // 짝 묶음 쪽마다 칸 줄 — 멤버 재사용(SendPair)
+    std::vector<DBQuestRow>                    _pairQuests[2];     // 짝 묶음 쪽마다 진행 줄 — 같은 꼴
 };
 
 #endif // USE_DB_WORKER

@@ -10,6 +10,7 @@
 #include "BuffSystem.h"         // USE_COMBAT — 버프 되살리기(Restore)
 #include "CooldownBuffBlob.h"   // 쿨타임·버프 열의 바이트 형식(토글을 안 보는 헤더)
 #include "MailDraft.h"          // USE_MAIL — 우편 대기 문장(묶음에 싣기 · 되돌리기 · 떠난 기록으로 옮기기)
+#include "QuestLog.h"           // USE_QUEST — 진행 기록(저장 안 된 줄 가져가기 · 되살리기 · 불러오기)
 #include <Common/ErrorLog.h>
 #include <cassert>
 #include <chrono>
@@ -22,6 +23,19 @@
 // ==========================================================================
 // DB 저장 파이프라인 — 바뀐 자리는 표시만, 계기가 묶음 하나를 워커에(저장 플랜 C · 아래 「저장 묶음」 절)
 // ==========================================================================
+
+#if USE_QUEST
+namespace
+{
+    // 진행 기록 한 줄 → 저장 줄(character_quest 한 행). 목표 칸 셋 = progress1~3
+    static_assert(QUEST_GOAL_SLOTS == 3, "목표 칸 수를 바꿨으면 DBQuestRow · character_quest 의 progress 열도 같이");
+    DBQuestRow ToDBQuestRow(const QuestProgress& q)
+    {
+        return DBQuestRow{ q.questId, static_cast<int32_t>(q.state),
+                           q.progress[0], q.progress[1], q.progress[2], q.doneCount };
+    }
+}
+#endif
 
 bool CCharacterStore::Init(const DBConfig& dbConfig, int savePeriodSec, int retrySec, int reconnectMinSec, int workerCount, int queueMax, ZoneServerId zoneServerId)
 {
@@ -37,6 +51,17 @@ bool CCharacterStore::Init(const DBConfig& dbConfig, int savePeriodSec, int retr
                    savePeriodSec, workerCount, queueMax);
         return false;
     }
+
+#if USE_QUEST
+    // 퀘스트 표의 줄 수가 불러오기 결과의 자리(DB_QUEST_MAX_ROWS)를 넘으면 기동을 거절한다 — 넘은 채 돌면 표를 다 해 본 사람의
+    //   끝낸 줄이 입장 때 잘려 한 번짜리 퀘스트를 또 받는다(조용한 오동작). 표를 늘렸으면 그 값을 같이 올린다
+    if (_gameDataFiles.Quests().All().size() > static_cast<size_t>(DB_QUEST_MAX_ROWS))
+    {
+        SLOG_ERROR("[DB] QuestTable 줄 수 {} 가 불러오기 자리 DB_QUEST_MAX_ROWS({}) 를 넘습니다 — DBWorker.h 의 값을 올릴 것",
+                   _gameDataFiles.Quests().All().size(), DB_QUEST_MAX_ROWS);
+        return false;
+    }
+#endif
 
     _dbWorker = std::make_unique<CDBWorker>(_gameMonitor._db);   // 저장 파이프라인 지표는 게임 그릇(10-06 코어에서 옮김)
     if (!_dbWorker->Start(dbConfig, workerCount, queueMax, reconnectMinSec, zoneServerId))
@@ -90,6 +115,11 @@ bool CCharacterStore::ShouldSave(const CPlayer* player) const
     //   가방 = 저장 안 된 칸이 있다(CInventory::HasUnsaved — 가방이 스스로 켠다 · 화면용 표시와 따로 — Inventory.h)
 #if USE_INVENTORY
     if (player->_inventory.HasUnsaved())
+        return true;
+#endif
+#if USE_QUEST
+    //   퀘스트 = 저장 안 된 진행 줄이 있다(CQuestLog::HasUnsaved — 진행 기록이 스스로 켠다 · 화면용 표시와 따로)
+    if (player->_quests.HasUnsaved())
         return true;
 #endif
 #if USE_MAIL
@@ -466,8 +496,8 @@ void CCharacterStore::Shutdown()
         _dbMailReplies.clear();   // 우편 잡 회신도 버린다 — 읽기·표시라 잃는 값이 없다(받을 사람이 이미 없다)
         for (const auto& kv : _leaveRecords)
         {
-            SLOG_ERROR("[DB] save LOST at shutdown (character={}, rows={}) — DB 가 마지막 묶음을 확정하지 않았다",
-                       kv.first, kv.second.rows.size());
+            SLOG_ERROR("[DB] save LOST at shutdown (character={}, rows={}, quests={}) — DB 가 마지막 묶음을 확정하지 않았다",
+                       kv.first, kv.second.rows.size(), kv.second.quests.size());
         }
         _gameMonitor._save._lost.Add(static_cast<int64_t>(_leaveRecords.size()));
         _leaveRecords.clear();
@@ -539,12 +569,13 @@ bool CCharacterStore::SendPair(PairLink& link, SaveTrigger trigger)
     for (int s = 0; s < 2; ++s)
     {
         _pairRows[s].clear();
+        _pairQuests[s].clear();
         if (link.session[s] != NO_OWNER_SESSION)
         {
             player[s] = _sessionHub.FindPlayer(link.session[s]);
             assert(player[s] != nullptr && player[s]->_characterId == link.character[s] && "나가면 LeaveFinal 이 세션을 0 으로 바꾼다");
             assert(player[s]->_dbFlight.paired && player[s]->_dbFlight.bundleNo == 0 && "고리가 걸린 동안 혼자 묶음을 안 냈다 · 실패면 되살렸다");
-            PrepareBundle(player[s], head[s], _pairRows[s], nullptr);   // 짝 묶음은 우편 문장을 안 싣는다(mail-plan.md 5절)
+            PrepareBundle(player[s], head[s], _pairRows[s], _pairQuests[s], nullptr);   // 짝 묶음은 우편 문장을 안 싣는다(mail-plan.md 5절)
         }
         else
         {
@@ -567,19 +598,27 @@ bool CCharacterStore::SendPair(PairLink& link, SaveTrigger trigger)
             rec[s]->head.bundleNo  = _leaveSeq;
             rec[s]->head.slotBegin = 0;
             rec[s]->head.slotCount = static_cast<int32_t>(rec[s]->rows.size());
+            rec[s]->head.questBegin = 0;
+            rec[s]->head.questCount = static_cast<int32_t>(rec[s]->quests.size());
             head[s] = rec[s]->head;
         }
     }
 
-    const DBInvRow* rows[2];
-    int             count[2];
+    const DBInvRow*   rows[2];
+    int               count[2];
+    const DBQuestRow* quests[2];
+    int               questCount[2];
     for (int s = 0; s < 2; ++s)
     {
         const std::vector<DBInvRow>& v = (rec[s] != nullptr) ? rec[s]->rows : _pairRows[s];
         rows[s]  = v.empty() ? nullptr : v.data();
         count[s] = static_cast<int32_t>(v.size());
+        const std::vector<DBQuestRow>& q = (rec[s] != nullptr) ? rec[s]->quests : _pairQuests[s];
+        quests[s]     = q.empty() ? nullptr : q.data();
+        questCount[s] = static_cast<int32_t>(q.size());
     }
-    if (!_dbWorker->EnqueueSavePair(head[0], rows[0], count[0], head[1], rows[1], count[1]))
+    if (!_dbWorker->EnqueueSavePair(head[0], rows[0], count[0], quests[0], questCount[0],
+                                    head[1], rows[1], count[1], quests[1], questCount[1]))
     {
         for (int s = 0; s < 2; ++s)
         {
@@ -692,7 +731,8 @@ void CCharacterStore::SetInflight(int delta)
     _gameMonitor._save._inflight.Store(_inflightCount);
 }
 
-void CCharacterStore::PrepareBundle(CPlayer* player, DBSaveBundle& head, std::vector<DBInvRow>& rows, std::vector<DBMailStmt>* mails)
+void CCharacterStore::PrepareBundle(CPlayer* player, DBSaveBundle& head, std::vector<DBInvRow>& rows, std::vector<DBQuestRow>& quests,
+                                    std::vector<DBMailStmt>* mails)
 {
     CPlayer::DbFlight& f = player->_dbFlight;
     assert(f.bundleNo == 0 && "비행 중 묶음은 캐릭터당 하나 — 부르는 쪽이 먼저 본다");
@@ -728,10 +768,24 @@ void CCharacterStore::PrepareBundle(CPlayer* player, DBSaveBundle& head, std::ve
     }
 #endif
 
-    // 실을 덩어리 — 행은 바뀌었을 때만(save-skip-row-plan.md). 칸이 0줄이면 행을 싣는다: 판정 없이 부르는 짝 묶음(SendPair)도
-    //   빈 묶음이 되지 않게(PushBundleLocked 단언) · 주기·틱 끝은 판정이 참이었으니 칸이 없으면 행이 바뀐 것이다.
+    // 진행 줄 — 저장 안 된 줄의 지금 값을 비행 기록으로 옮기고 묶음에 싣는다(가방 칸과 같은 꼴 · 실패면 AbortBundle 이 되살린다)
+    head.questBegin = static_cast<uint32_t>(quests.size());
+    head.questCount = 0;
+#if USE_QUEST
+    assert(f.quests.empty() && "비행 중 묶음이 없으면 비행 중 진행 줄도 없다");
+    player->_quests.TakeUnsaved(f.quests);
+    for (const QuestProgress& q : f.quests)
+    {
+        quests.push_back(ToDBQuestRow(q));
+        ++head.questCount;
+    }
+#endif
+
+    // 실을 덩어리 — 행은 바뀌었을 때만(save-skip-row-plan.md). 칸도 진행 줄도 0줄이면 행을 싣는다: 판정 없이 부르는 짝 묶음(SendPair)도
+    //   빈 묶음이 되지 않게(PushBundleLocked 단언) · 주기·틱 끝은 판정이 참이었으니 칸도 진행 줄도 없으면 행이 바뀐 것이다.
     //   (우편 문장만 있는 묶음 — 글만 있는 우편 — 도 칸이 0줄이라 행을 싣는다. 같은 값을 한 번 더 쓸 뿐이다 · mail-plan.md 5절)
-    head.parts = (rowChanged || head.slotCount == 0) ? SAVE_PART_CHAR_ROW : 0;
+    //   퀘스트 받기 · 포기만 한 묶음은 진행 줄만 실린다(행이 안 바뀌었으면 행 문장이 없다 — 문장 하나)
+    head.parts = (rowChanged || (head.slotCount == 0 && head.questCount == 0)) ? SAVE_PART_CHAR_ROW : 0;
 
     // 우편 문장 — 준비된 대기 문장을 비행 기록으로 옮겨 칸·돈과 같은 묶음에 싣는다(넣기 함수가 자리를 매긴다)
     head.mailBegin = 0;
@@ -771,6 +825,11 @@ void CCharacterStore::AbortBundle(CPlayer* player)
 #if USE_INVENTORY
     player->_inventory.MarkUnsaved(f.slots);
     f.slots.reset();
+#endif
+#if USE_QUEST
+    // 진행 줄 — 저장 표시로(번호만 본다 · 다음 묶음은 그때의 지금 값을 싣는다)
+    player->_quests.MarkUnsaved(f.quests);
+    f.quests.clear();
 #endif
 #if USE_MAIL
     // 넷째 — 우편 문장을 대기로. 비행 중엔 새 우편 동작을 안 받으므로(_mailOp) 대기 칸은 비어 있다
@@ -813,9 +872,11 @@ bool CCharacterStore::SendBundle(CPlayer* player, SaveTrigger trigger)
     }
     DBSaveBundle head;
     _batchRows.clear();   // 주기 묶음은 이미 넣었다(TickSaves 차례 주기 → 목록) — 같은 버퍼를 다시 쓴다
+    _batchQuests.clear();
     _batchMails.clear();
-    PrepareBundle(player, head, _batchRows, &_batchMails);
+    PrepareBundle(player, head, _batchRows, _batchQuests, &_batchMails);
     if (!_dbWorker->EnqueueSave(head, _batchRows.empty() ? nullptr : _batchRows.data(), head.slotCount,
+                                _batchQuests.empty() ? nullptr : _batchQuests.data(), head.questCount,
                                 head.mailCount > 0 ? &_batchMails[head.mailBegin] : nullptr))
     {
         AbortBundle(player);   // 큐 거절(dropped 는 워커가 셌다) — 표시가 남아 다음 계기에
@@ -863,6 +924,7 @@ void CCharacterStore::TickPeriodSaves()
 
     _batchHeads.clear();
     _batchRows.clear();
+    _batchQuests.clear();
     _batchMails.clear();
     _batchOwners.clear();
     const size_t slotCount = _sessionHub.SlotCount();
@@ -879,14 +941,14 @@ void CCharacterStore::TickPeriodSaves()
             continue;
         }
         DBSaveBundle head;
-        PrepareBundle(player, head, _batchRows, &_batchMails);
+        PrepareBundle(player, head, _batchRows, _batchQuests, &_batchMails);
         _batchHeads.push_back(head);
         _batchOwners.push_back(player);
     }
     if (_batchHeads.empty())
         return;
 
-    _dbWorker->EnqueueSaveBatch(_batchHeads, _batchRows, _batchMails, &_batchRefused);
+    _dbWorker->EnqueueSaveBatch(_batchHeads, _batchRows, _batchQuests, _batchMails, &_batchRefused);
     for (size_t idx : _batchRefused)   // 거절된 묶음 — 그 자리에서 되살린다(상태 표 B·E2 거절)
     {
         AbortBundle(_batchOwners[idx]);
@@ -958,8 +1020,31 @@ void CCharacterStore::TickListedSaves()
     _tickEndSessions.clear();
 }
 
-void CCharacterStore::FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows)
+void CCharacterStore::FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows, std::vector<DBQuestRow>& quests)
 {
+#if USE_QUEST
+    // 표시 진행 줄 ∪ 비행 중 진행 줄 — 칸과 같은 까닭. 값은 둘 다 지금 값이다(비행 중 줄이 들고 있는 실을 때 값이 아니라 — 최종값이라 두 번 써도 같다)
+    {
+        std::vector<QuestProgress> unsaved;   // 퀘스트를 안 받은 사람(더미 전부)은 아래 TakeUnsaved 가 첫 줄에서 돌아가 할당이 없다
+        player->_quests.TakeUnsaved(unsaved);
+        for (const QuestProgress& q : unsaved)
+            quests.push_back(ToDBQuestRow(q));
+        for (const QuestProgress& q : player->_dbFlight.quests)
+        {
+            bool listed = false;
+            for (const QuestProgress& u : unsaved)
+                listed = listed || (u.questId == q.questId);
+            if (listed)
+                continue;
+            const QuestProgress* now = player->_quests.Find(q.questId);
+            assert(now != nullptr && "진행 기록은 줄을 지우지 않는다(포기도 NONE 으로 남는다)");
+            quests.push_back(ToDBQuestRow(now != nullptr ? *now : q));
+        }
+        player->_dbFlight.quests.clear();
+    }
+#else
+    (void)quests;
+#endif
 #if USE_INVENTORY
     // 표시 칸 ∪ 비행 중 칸 — 비행 중이던 묶음이 나중에 실패해도 그 칸이 빠지지 않게(최종값이라 두 번 써도 같다)
     const CInventory::SlotBits bits = player->_inventory.TakeUnsaved() | player->_dbFlight.slots;
@@ -1010,7 +1095,8 @@ void CCharacterStore::LeaveFinal(CPlayer* player, SaveTrigger trigger)
     head.ownerZone = player->_ownerZone;
     head.ownerSeq  = player->_ownerSeq;
     std::vector<DBInvRow> rows;
-    FillFinalRows(player, rows);
+    std::vector<DBQuestRow> quests;
+    FillFinalRows(player, rows, quests);
     std::unique_ptr<DBMailStmt> mail;
 #if USE_MAIL
     // 우편 문장 — 비행 중이던 것(칸처럼 마지막 묶음에 다시 싣는다 · 두 번 써도 같다) 또는 준비된 대기 문장.
@@ -1059,11 +1145,11 @@ void CCharacterStore::LeaveFinal(CPlayer* player, SaveTrigger trigger)
             mail.reset();
         }
     }
-    PutLeaveRecord(head, std::move(rows), trigger, hold, std::move(mail));
+    PutLeaveRecord(head, std::move(rows), std::move(quests), trigger, hold, std::move(mail));
 }
 
-void CCharacterStore::PutLeaveRecord(DBSaveBundle head, std::vector<DBInvRow>&& rows, SaveTrigger trigger, bool hold,
-                                     std::unique_ptr<DBMailStmt> mail)
+void CCharacterStore::PutLeaveRecord(DBSaveBundle head, std::vector<DBInvRow>&& rows, std::vector<DBQuestRow>&& quests, SaveTrigger trigger,
+                                     bool hold, std::unique_ptr<DBMailStmt> mail)
 {
     const CharacterId characterId{ head.row.characterId };
     auto it = _leaveRecords.find(characterId);
@@ -1077,6 +1163,8 @@ void CCharacterStore::PutLeaveRecord(DBSaveBundle head, std::vector<DBInvRow>&& 
     rec.head           = head;
     rec.rows           = std::move(rows);
     rec.head.slotCount = static_cast<int32_t>(rec.rows.size());
+    rec.quests          = std::move(quests);
+    rec.head.questCount = static_cast<int32_t>(rec.quests.size());
     rec.inFlight       = false;
     rec.paired         = hold;
     rec.mail           = std::move(mail);
@@ -1091,8 +1179,10 @@ void CCharacterStore::SendLeaveRecord(LeaveRecord& rec, SaveTrigger trigger)
     if (++_leaveSeq == 0)
         _leaveSeq = 1;
     rec.head.bundleNo  = _leaveSeq;
-    rec.head.slotBegin = 0;
-    if (_dbWorker->EnqueueSave(rec.head, rec.rows.empty() ? nullptr : rec.rows.data(), rec.head.slotCount, rec.mail.get()))
+    rec.head.slotBegin  = 0;
+    rec.head.questBegin = 0;
+    if (_dbWorker->EnqueueSave(rec.head, rec.rows.empty() ? nullptr : rec.rows.data(), rec.head.slotCount,
+                               rec.quests.empty() ? nullptr : rec.quests.data(), rec.head.questCount, rec.mail.get()))
     {
         rec.inFlight = true;
         _gameMonitor._save._txn[static_cast<int>(trigger)].Inc();
@@ -1129,6 +1219,9 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
 #if USE_INVENTORY
             f.slots.reset();   // 그 칸은 DB 에 확정됐다
 #endif
+#if USE_QUEST
+            f.quests.clear();  // 그 진행 줄도
+#endif
             counters._reply[static_cast<int>(SaveReplyResult::OK)].Inc();
             if (f.again)
             {
@@ -1157,6 +1250,9 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
             f.fenced = true;
 #if USE_INVENTORY
             f.slots.reset();
+#endif
+#if USE_QUEST
+            f.quests.clear();
 #endif
 #if USE_MAIL
             f.mail.reset();   // 묶음째 되감겼다 — 칸·돈과 함께 이 메모리의 우편도 진실이 아니다(곧 끊긴다)
@@ -1217,13 +1313,14 @@ static int64_t SteadyNowNs()
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool CCharacterStore::RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster)
+bool CCharacterStore::RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests)
 {
     DBLoadJob job;
     job.characterId = characterId;
     job.sessionId = sessionId;       // 결과가 돌아왔을 때 주인을 찾는 열쇠 — 세션 번호 "전체"
     job.requestNs = SteadyNowNs();
     job.readRoster = readRoster;     // 소유 표도 읽나(DBLoadJob 주석)
+    job.readQuests = readQuests;     // 퀘스트 진행도 읽나(같은 주석)
 
     // 그 캐릭터의 떠난 기록이 실패 중이면 먼저 다시 싣는다 — 같은 슬롯 큐라 이 불러오기가 그 뒤에 줄 서서, 성공하면 새 값을 읽는다.
     //   비행 중이면 그대로 둔다(이미 앞에 있다). 확정 전에 온 불러오기 결과는 ProcessDbResults 가 실패로 돌린다.
@@ -1393,5 +1490,71 @@ void CCharacterStore::LoadInventoryRows(CPlayer* player, const DBResult& result)
 }
 #endif
 #endif // USE_INVENTORY
+
+#if USE_QUEST
+// 퀘스트 진행 줄 — 가방 줄과 같은 규칙: 사유는 가장 기본적인 것부터 · 안 맞으면 세고 건너뛴다(깎아 넣지 않는다) · 입장은 안 막는다.
+//   건너뛴 줄은 메모리에 없으니 그 퀘스트는 「안 받음」으로 보인다. DB 행은 그대로 남고 다시 받으면 덮인다(UPSERT).
+void CCharacterStore::LoadQuestRows(CPlayer* player, const DBResult& result)
+{
+    CGameMonitor::QuestCounters& counters = _gameMonitor._quest;
+    auto skip = [&](QuestLoadSkip why, const DBQuestRow& r)
+    {
+        counters._loadSkipped[static_cast<int>(why)].Inc();
+        SLOG_WARN("[QUEST] load skip {} (character={}, quest={}, state={}, progress={}/{}/{}, done={})",
+                  QuestLoadSkipName(why), player->_characterId, r.questId, r.state, r.progress1, r.progress2, r.progress3, r.doneCount);
+    };
+
+    for (const DBQuestRow& r : result.quests)
+    {
+        const QuestDef* def = _gameDataFiles.Quests().Find(r.questId);
+        if (def == nullptr)
+        {
+            skip(QuestLoadSkip::UNKNOWN_QUEST, r);
+            continue;
+        }
+        if (r.state < 0 || r.state >= static_cast<int32_t>(QuestState::COUNT) || r.doneCount < 0)
+        {
+            skip(QuestLoadSkip::BAD_STATE, r);
+            continue;
+        }
+        const QuestState state = static_cast<QuestState>(r.state);
+
+        // 센 수를 갖는 칸은 진행 중인 줄의 잡기 목표뿐이다 — 나머지는 0(끝내기 · 포기가 0 으로 돌린다 · 모으기는 완료 때 가방에서 센다 · QuestLog.h)
+        const int32_t progress[QUEST_GOAL_SLOTS] = { r.progress1, r.progress2, r.progress3 };
+        bool progressOk = true;
+        for (int g = 0; g < QUEST_GOAL_SLOTS; ++g)
+        {
+            const bool counted = state == QuestState::ACTIVE && g < def->goalCount && def->goals[g].kind == QuestGoalKind::KILL;
+            const int32_t cap = counted ? def->goals[g].count : 0;   // 목표 수는 표가 u16 안으로 묶는다(QuestTable.cpp MAX_GOAL_COUNT)
+            progressOk = progressOk && progress[g] >= 0 && progress[g] <= cap;
+        }
+        if (!progressOk)
+        {
+            skip(QuestLoadSkip::BAD_PROGRESS, r);
+            continue;
+        }
+
+        QuestProgress q;
+        q.questId = r.questId;
+        q.state   = state;
+        for (int g = 0; g < QUEST_GOAL_SLOTS; ++g)
+            q.progress[g] = static_cast<uint16_t>(progress[g]);
+        q.doneCount = r.doneCount;
+        if (!player->_quests.Load(q))
+        {
+            skip(QuestLoadSkip::DUPLICATE_ID, r);
+            continue;
+        }
+        counters._loadedRows.Inc();
+    }
+
+    if (result.questOverflow > 0)
+    {
+        counters._loadSkipped[static_cast<int>(QuestLoadSkip::TOO_MANY_ROWS)].Add(result.questOverflow);
+        SLOG_WARN("[QUEST] load skip too_many_rows x{} (character={}) — 결과 자리 {} 를 넘은 줄",
+                  result.questOverflow, player->_characterId, DB_QUEST_MAX_ROWS);
+    }
+}
+#endif // USE_QUEST
 
 #endif // USE_DB_WORKER
