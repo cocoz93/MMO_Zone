@@ -1796,6 +1796,9 @@ function lpcHeadTop(o,row){
     if(f>=0) t=f; }catch(e){}
   LPC_TOP.set(sh,t); return t;
 }
+// 머리 위 표시 모음 — drawChar 가 사람마다 하나씩 넣고 render 가 몸 · 물건을 다 그린 뒤 drawOverheads 로 한 번에 그리고 비운다(판정 #2)
+const OVERHEAD = [];
+function drawOverheads(){ for(const f of OVERHEAD) f(); OVERHEAD.length=0; }
 function drawChar(o,isMe,t,fade=1){
   const row=rowOf(o.dir);
   const mon=monMeta(o);
@@ -1842,6 +1845,10 @@ function drawChar(o,isMe,t,fade=1){
   o.tagOff = ny-py;             // 말풍선이 이 자리를 따라온다(drawBubble 은 사람을 다 그린 뒤라 발에서 잰 거리로 넘긴다)
   const isNpc = o.disp===P.DISPLAY_NPC, npc = isNpc ? npcOf(o) : null;
   const tag = mon ? mon.label : isNpc ? (npc ? npc.name : 'NPC') : nameText(o===self ? selfName : o.name, o.disp);
+  // 머리 위 표시(이름표 · 체력 막대 · 퀘스트 ! ? · 내 화살표 · 피해 숫자)는 몸과 따로 모아 두었다가 몸 · 나무 · 집을 다 그린 뒤 한 층으로 그린다
+  //   (판정 #2 · 11-24 · render 의 drawOverheads). 그 전엔 몸과 같은 차례(발 y 정렬)라 앞(아래)에 선 나무 · 집이 숫자 · 이름표를 덮었다(조각 13 사진 p13/shots/dmg.png).
+  //   사람끼리는 몸과 같은 차례 그대로 — 앞(아래)에 선 사람의 표시가 위
+  OVERHEAD.push(()=>{
   ctx.save(); ctx.globalAlpha=fade*monA;  // 이름표·막대도 몸과 같이 흐려진다
   ctx.font = uiFont(12,600,!isNpc); ctx.textAlign='center';
   const nw=ctx.measureText(tag).width+12;
@@ -1862,6 +1869,7 @@ function drawChar(o,isMe,t,fade=1){
     ctx.beginPath(); ctx.moveTo(px,ay+9); ctx.lineTo(px-6,ay); ctx.lineTo(px+6,ay); ctx.closePath(); ctx.fill(); ctx.stroke(); }
   ctx.textAlign='left';
   drawDamage(o,px,ny);                    // 숫자는 맨 위 (이름표·막대에 안 가리게) — 이름표 자리에서 잰다
+  });
 }
 
 // ---- 전투 표시 ----
@@ -3793,8 +3801,10 @@ function render(t){
   fading.forEach((o,id)=>{ if(near(o)) view.push({y:o.ry,kind:'char',o:Object.assign(o,{id}),isMe:false,fade:o.fadeLife ? o.fadeT/o.fadeLife : 1}); });
   if(self) view.push({y:self.ry,kind:'char',o:self,isMe:true,fade:1});
   view.sort((a,b)=>a.y-b.y);
+  OVERHEAD.length=0;   // 앞 장면이 도중에 멈췄어도 남은 것을 안 그린다
   // 내 뒤에 정렬된(= 나보다 나중에 그려 나를 덮을 수 있는) 마을 물건만 가리는지 본다 — coversMe
   for(const it of view){ if(it.kind==='prop') drawProp(it.pr, !!self && it.pr.kind==='town' && it.y>self.ry && coversMe(it.pr)); else drawChar(it.o,it.isMe,t,it.fade); }
+  drawOverheads();             // 머리 위 표시 — 몸 · 나무 · 집 위(판정 #2). 수리검 · 앞 이펙트 · 대상 네모 · 포털 이름 · 말풍선은 그 전처럼 이 위
   drawShots();                 // 날아가는 수리검 — 캐릭터 위(던진 사람·대상 몸에 안 가리게)
   drawFxLayer('over',near);    // 이펙트 앞 층 — 번쩍임·불꽃처럼 몹을 덮는 것
   drawTargetBox();             // 고른 대상 네모 — 이펙트 위(시전 중에도 누가 대상인지 보인다)
