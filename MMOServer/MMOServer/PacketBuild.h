@@ -158,6 +158,7 @@ namespace PacketBuild
         *buf << static_cast<int>(ch->_actorId);
         *buf << static_cast<uint16_t>(look.weaponItemId);
         WriteBodyLook(buf, look.body);
+        *buf << static_cast<uint16_t>(look.jobId);
         FinalizePacket(buf);
         assert(buf->GetDataSize() == sizeof(MSG_S2C_ACTOR_LOOK));
         return buf;

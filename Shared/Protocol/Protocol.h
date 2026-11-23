@@ -1724,8 +1724,9 @@ struct ActorLook
 {
     uint16_t weaponItemId;   // 끼운 무기 아이템 번호(ItemTable.csv) · 0 = 맨손. 무엇으로 그리나는 아이템 표 look 칸(웹) — 서버는 번호만
     BodyLook body;           // 고른 몸 겉모습 · gender 0 = 없음
+    uint16_t jobId;          // 직업 번호(JobTable.csv · S2C_MY_JOB 과 같은 번호) · 0 = 아직 안 고름. 웹이 직업마다 다른 몸 그림을 고른다(baram-hunt-plan.md 조각 9·10)
 };
-static_assert(sizeof(ActorLook) == 8, "ActorLook 은 8B (proto.js readLook 과 맞출 것)");
+static_assert(sizeof(ActorLook) == 10, "ActorLook 은 10B (proto.js readLook 과 맞출 것)");
 
 struct MSG_S2C_ACTOR_LOOK
 {
@@ -1736,7 +1737,7 @@ struct MSG_S2C_ACTOR_LOOK
 
     MSG_S2C_ACTOR_LOOK() : header{ sizeof(*this), TYPE }, actorId(0), look{} {}
 };
-static_assert(sizeof(MSG_S2C_ACTOR_LOOK) == 16, "ACTOR_LOOK 은 16B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_ACTOR_LOOK) == 18, "ACTOR_LOOK 은 18B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_ACTOR_LOOK) == 1076, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 //==================================================

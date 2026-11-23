@@ -162,8 +162,8 @@
   function readBody(dv, o) {
     return { gender:dv.getUint8(o), skin:dv.getUint8(o+1), hair:dv.getUint8(o+2), top:dv.getUint8(o+3), bottom:dv.getUint8(o+4) };
   }
-  // 겉모습 구조체 — Protocol.h ActorLook 8B = weaponItemId u16(0 = 맨손) · BodyLook 6B. 칸을 늘리면 여기 한 곳(ACTOR_LOOK 크기 단언이 알려 준다)
-  function readLook(dv, o) { return { weaponItemId:dv.getUint16(o,true), body:readBody(dv, o+2) }; }
+  // 겉모습 구조체 — Protocol.h ActorLook 10B = weaponItemId u16(0 = 맨손) · BodyLook 6B · jobId u16(0 = 안 고름). 칸을 늘리면 여기 한 곳(ACTOR_LOOK 크기 단언이 알려 준다)
+  function readLook(dv, o) { return { weaponItemId:dv.getUint16(o,true), body:readBody(dv, o+2), jobId:dv.getUint16(o+8,true) }; }
   // 파티원 정보 구조체 — Protocol.h PartyPerson 30B = characterId i64 · actorId i32(같은 존 서버일 때만, 아니면 0) · displayChar u8 · colorIndex u8 · level i32 · 이름 u16×6.
   //   characterId 는 문자열로 든다 — Number 로 바꾸면 2^53 을 넘는 번호가 깨진다
   function readPartyPerson(dv, o) {
@@ -388,7 +388,7 @@
       case MSG.S2C_TRADE_FAIL:
         p.reason=dv.getUint8(o); p.reasonName=TRADE_FAIL[p.reason] || ('?'+p.reason); break;
       // ---- 겉모습 (USE_EQUIP) ----
-      //   ACTOR_LOOK 16B = actorId i32 · ActorLook(weaponItemId u16 · BodyLook 6B) — 칸이 늘면 readLook 한 곳
+      //   ACTOR_LOOK 18B = actorId i32 · ActorLook(weaponItemId u16 · BodyLook 6B · jobId u16) — 칸이 늘면 readLook 한 곳
       case MSG.S2C_ACTOR_LOOK:
         p.actorId=dv.getInt32(o,true); p.look=readLook(dv, o+4); break;
       // ---- 이름 · 몸 겉모습 ----
