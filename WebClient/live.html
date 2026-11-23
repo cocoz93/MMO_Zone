@@ -335,8 +335,15 @@ function npcInReach(){
   return best;
 }
 // 상점 (USE_SHOP) — 화면 상태만 든다. 서버는 「상점을 열었다」를 안 든다(Protocol.h 상점 절) — 사고팔기 요청마다 처음부터 다시 본다.
-//   npc = 메뉴를 연 NPC 의 액터 번호(등장 엔트리 playerId — 요청에 이 번호가 실린다 · NPC 표 번호가 아니다) · mode = null | 'menu' | 'buy' | 'sell'
+//   npc = 메뉴를 연 NPC 의 액터 번호(등장 엔트리 playerId — 요청에 이 번호가 실린다 · NPC 표 번호가 아니다) · mode = null | 'menu' | 'buy' | 'sell' | 'quest'(대사 — quest.talk)
 const shop = { npc:0, mode:null, hover:null, lastFail:null, sent:0 };
+// 퀘스트 (USE_QUEST) — 표 둘(QuestTable.csv · QuestDialog.csv)은 서버와 같은 파일을 serve.js 의 /data 로 받는다. 진행(log)은 서버가 보낸 S2C_QUEST_STATE 최종값만 담는다.
+//   받을 수 있나 · 끝낼 수 있나는 표시만(머리 표시 · NPC 창 줄 · 추적 줄) — 판정은 요청마다 서버가 다시 한다(어긋나면 S2C_QUEST_FAIL 이 알림 줄 · [System] 한 줄)
+//   log = questId -> {state:'NONE'|'ACTIVE'|'DONE', progress:[목표 칸 셋], doneCount} · open = Q 퀘스트 창 · talk = NPC 창 안 대사 {qid, stage, page}(shop.mode 'quest' 일 때만)
+//   asked = 받기를 보낸 번호 — 「받았습니다」 알림은 내가 보낸 받기의 답에만 띄운다(입장 목록도 같은 STATE 로 온다) · confirm = 포기를 한 번 누른 번호(두 번째에 보낸다 — 센 수를 버린다)
+const QUESTS = new Map();    // questId -> {id, name, giver, turnIn, minLevel, prev, repeat, goals:[{slot, kind, id, count}], exp, money, itemId, itemCount}
+const QDIALOG = new Map();   // questId -> {OFFER:[{speaker, text}], PROGRESS:[...], DONE:[...]} — 장 번호 순(1장 = [0])
+const quest = { log:new Map(), open:false, hover:null, talk:null, asked:new Set(), confirm:0, sent:0, lastFail:null, noteMsg:'', noteT:0 };
 // 거래 (USE_TRADE) — 서버가 보낸 것만 담는다. 되는지(거리 · 바쁨 · 칸 · 돈 · 닫힘)는 서버가 정한다(trade-plan.md).
 //   ask = 받은 신청 {requestId, from, until} · win = S2C_TRADE_STATE 그대로 {tradeId, partner, mine, theirs}(mine/theirs = {money, closed, items:[{slot,itemId,count}]})
 //   규칙 — 마을·사냥터에서만(파티 방 안 됨) · 「교환하기」 한 버튼(누른 쪽만 닫힘) · 둘 다 누르면 성사 · 올린 것은 못 뺀다(늘리기만) — 잘못 올렸으면 취소하고 다시
@@ -432,7 +439,7 @@ function mailIdle(){
 function mailResetForm(){ MAIL_INPUTS.forEach(el=>{ el.value=''; }); mail.attach=[]; mail.confirm=false; }
 function openMail(){
   if(trade.win){ sysMsg('거래 중에는 우편을 열 수 없습니다'); return; }
-  closeShop();   // 같은 자리에 겹친다 — 서로 닫는다
+  closeShop(); closeQuestWin();   // 같은 자리에 겹친다 — 서로 닫는다
   mail.open=true; mail.tab=1; mail.mode='read'; mail.sel=null; mail.top=0; mail.userTab=false; mail.hover=null; mailResetForm();
   mailAskList(1);   // 왼쪽 탭부터 — 못 읽으면 ACC_OFFLINE 이 와서 캐릭터 우편 탭으로 넘어간다
   mailChanged();
@@ -516,8 +523,8 @@ function onMailResult(p){
 }
 function shopNpc(){ const o = shop.npc ? others.get(shop.npc) : null; return o ? { o, n:npcOf(o) } : null; }
 function shopLines(){ const s=shopNpc(); return (s && s.n && SHOPS.get(s.n.shopId)) || []; }   // 그 NPC 상점의 줄(파는 것 · 사들이는 것)
-function openShop(id){ shop.npc=id; shop.mode='menu'; shop.hover=null; if(party.menu) { party.menu=null; partyChanged(); } closeMail(); shopChanged(); }   // 우편 창과 같은 자리 — 서로 닫는다
-function closeShop(){ if(!shop.mode) return; shop.npc=0; shop.mode=null; shop.hover=null; shopChanged(); }
+function openShop(id){ shop.npc=id; shop.mode='menu'; shop.hover=null; quest.talk=null; if(party.menu) { party.menu=null; partyChanged(); } closeMail(); closeQuestWin(); shopChanged(); questChanged(); }   // 우편 창 · 퀘스트 창과 같은 자리 — 서로 닫는다
+function closeShop(){ if(!shop.mode) return; shop.npc=0; shop.mode=null; shop.hover=null; quest.talk=null; shopChanged(); questChanged(); }
 // 사들이는 값(한 개) — 보여 주기만(정본은 서버 CShopSystem::SellPriceOf — 파는 값의 절반 내림). 받는 돈은 S2C_MONEY 가 정한다
 function sellPriceOf(it){ return Math.floor((it.price||0)/2); }
 function shopChanged(){ const s=shopNpc();
@@ -531,6 +538,109 @@ const SHOP_FAIL_TEXT = {
   NOT_ENOUGH_MONEY:'돈이 모자랍니다', BAG_FULL:'가방에 자리가 없습니다', MONEY_FULL:'들 수 있는 돈(1억 전)을 넘습니다',
   IN_TRADE:'거래창에 올린 물건은 팔 수 없습니다',
 };
+// ---- 퀘스트 (USE_QUEST) — 표시 판단은 여기 한 곳(NPC 창 줄 · 머리 표시 · 퀘스트 창 · 추적 줄이 같이 쓴다) ----
+const QUEST_NOTE_LIFE = 3.0;   // 알림 줄 표시 시간(초) — 길 안내(4초)보다 짧게: 사냥 중에 처치 수마다 뜬다
+function questOf(id){ return QUESTS.get(id) || null; }
+function questSt(id){ return quest.log.get(id) || null; }
+function questActive(id){ const s=questSt(id); return !!s && s.state==='ACTIVE'; }
+function questFinished(id){ const s=questSt(id); return !!s && (s.state==='DONE' || s.doneCount>0); }   // 서버 CQuestLog::HasFinished 와 같은 식(선행 판정)
+function questActiveIds(){ const ids=[]; quest.log.forEach((s,id)=>{ if(s.state==='ACTIVE') ids.push(id); }); return ids; }   // 받은 순(서버가 보낸 순서)
+// 가방에 든 그 아이템 수 — 끼운 칸(무기 900~)은 빼고 센다(서버도 완료 때 가방 칸에서만 뺀다)
+function questBagCount(itemId){ let n=0; bag.slots.forEach((e,slot)=>{ if(slot<P.EQUIP_SLOT.WEAPON && e.id===itemId) n+=e.c; }); return n; }
+// 목표 하나의 지금 수 — KILL = 서버가 센 수 · COLLECT = 가방에 든 수(서버는 모으기를 안 센다 — 완료 때 가방에서 센다 · 퀘스트 플랜 2-1) · TALK = 셀 것 없음
+function questHave(q, g){ const s=questSt(q.id); return g.kind==='KILL' ? (s ? s.progress[g.slot]||0 : 0) : g.kind==='COLLECT' ? questBagCount(g.id) : 0; }
+function questGoalMet(q, g){ return g.kind==='TALK' || questHave(q,g)>=g.count; }
+function questGoalsMet(q){ return q.goals.every(g=>questGoalMet(q,g)); }
+// 받을 수 있나 — 서버 받기 판정(QuestRules)의 레벨 · 선행 · 이미 · 상한만 본다(쓰러짐 · NPC 거리는 창을 여는 쪽이 이미 봤다)
+function questOfferable(q){
+  const s=questSt(q.id);
+  if(s && s.state==='ACTIVE') return false;
+  if(!q.repeat && s && s.state==='DONE') return false;            // 한 번짜리는 끝내면 끝(반복은 끝내면 NONE 으로 돌아온다)
+  if(me.level!==null && me.level<q.minLevel) return false;
+  if(q.prev && !questFinished(q.prev)) return false;
+  return questActiveIds().length<P.QUEST_MAX_ACTIVE;
+}
+// 그 NPC 와 할 수 있는 퀘스트 줄 — kind = 'done'(완료 가능 — 끝내는 NPC 이고 목표를 다 채움) · 'active'(진행 중 — 주거나 끝내는 NPC) · 'offer'(받을 수 있음). 완료 가능이 맨 위
+function questLinesFor(npcId){
+  const done=[], active=[], offer=[];
+  QUESTS.forEach(q=>{
+    if(questActive(q.id)){ if(q.turnIn===npcId && questGoalsMet(q)) done.push({ q, kind:'done' }); else if(q.giver===npcId || q.turnIn===npcId) active.push({ q, kind:'active' }); }
+    else if(q.giver===npcId && questOfferable(q)) offer.push({ q, kind:'offer' });
+  });
+  return done.concat(active, offer);
+}
+// 머리 표시 — '?' 완료 가능 · '!' 받을 수 있음 · null(진행 중만 걸린 NPC 는 안 띄운다 — 지금 그에게 갈 일이 없다)
+function questMark(npcId){ let mk=null; for(const l of questLinesFor(npcId)){ if(l.kind==='done') return '?'; if(l.kind==='offer') mk='!'; } return mk; }
+function questTurnInName(q){ const n=NPCS.get(q.turnIn); return n ? n.name : 'NPC'; }
+function questGoalName(g){ return g.kind==='KILL' ? (MON_NAME.get(g.id) || '몬스터 #'+g.id) : ((ITEMS.get(g.id)||{}).name || '아이템 #'+g.id); }
+// 목표 한 줄 — 진행 중 「멧돼지 3/10」 · 「뱀 가죽 2/5」(넘게 가졌어도 목표 수까지) · 받기 전(plain) 「멧돼지 10마리」 · TALK 는 둘 다 「푸줏간 주인에게 말 전하기」
+function questGoalText(q, g, plain){
+  if(g.kind==='TALK') return questTurnInName(q)+'에게 말 전하기';
+  return plain ? questGoalName(g)+' '+g.count+(g.kind==='KILL' ? '마리' : '개') : questGoalName(g)+' '+Math.min(questHave(q,g), g.count)+'/'+g.count;
+}
+function questRewardText(q){
+  const r=[]; if(q.exp>0) r.push('경험치 '+q.exp.toLocaleString('ko-KR')); if(q.money>0) r.push(fmtMoney(q.money));
+  if(q.itemId){ const it=ITEMS.get(q.itemId); r.push((it ? it.name : '아이템 #'+q.itemId)+' '+q.itemCount+'개'); }
+  return r.join(' · ');
+}
+// 다 채웠을 때 알림 앞말 — 잡기만이면 「다 잡았습니다」 · 모으기만이면 「다 모았습니다」 · 섞이면 「목표를 다 채웠습니다」
+function questDoneWord(q){ const k=new Set(q.goals.filter(g=>g.kind!=='TALK').map(g=>g.kind)); return k.size===1 ? (k.has('KILL') ? '다 잡았습니다' : '다 모았습니다') : '목표를 다 채웠습니다'; }
+function questNote(t){ quest.noteMsg=t; quest.noteT=QUEST_NOTE_LIFE; }
+// 받기 · 완료 · 포기 거절 사유(P.QUEST_FAIL 이름) → 알림 줄 · [System] 문구. 거절이면 진행 · 가방 · 돈이 그대로다
+const QUEST_FAIL_TEXT = {
+  DEAD:'쓰러진 동안에는 할 수 없습니다', NO_NPC:'말을 건 NPC 가 주변에 없습니다', NOT_IN_REACH:'NPC 에게 더 가까이 가세요',
+  NOT_GIVER:'이 NPC 와는 할 수 없는 퀘스트입니다', LEVEL:'레벨이 모자랍니다', PREV:'먼저 끝내야 할 퀘스트가 있습니다',
+  ALREADY:'이미 받았거나 끝낸 퀘스트입니다', FULL:'퀘스트는 '+P.QUEST_MAX_ACTIVE+'개까지 함께 진행할 수 있습니다',
+  IN_TRADE:'거래 중에는 퀘스트를 끝낼 수 없습니다', NOT_ACTIVE:'진행 중인 퀘스트가 아닙니다',
+  NOT_DONE:'아직 목표를 다 채우지 못했습니다', NO_ITEM:'모아 올 물건이 가방에 모자랍니다',
+};
+// 진행 한 장(최종값) — 바뀐 몫을 알림 줄로: 받기(내가 보낸 받기만) · 처치 세기 · 다 채움 · 완료 · 포기. 처음 보는 번호(입장 목록)는 알림 없이 담기만
+function onQuestState(p){
+  const q=questOf(p.questId), old=questSt(p.questId), name=q ? q.name : '퀘스트 #'+p.questId;
+  const wasMet = !!q && !!old && old.state==='ACTIVE' && questGoalsMet(q);   // 바꾸기 전 — 「다 채웠다」는 넘어간 순간에만
+  quest.log.set(p.questId, { state:p.stateName, progress:p.progress.slice(), doneCount:p.doneCount });
+  const asked=quest.asked.delete(p.questId);
+  if(p.stateName==='ACTIVE'){
+    if(!old || old.state!=='ACTIVE'){ if(asked){ questNote('퀘스트를 받았습니다 — '+name); sysMsg('퀘스트를 받았습니다 — '+name); } }
+    else if(q){
+      for(const g of q.goals) if(g.kind==='KILL' && (p.progress[g.slot]||0)>(old.progress[g.slot]||0)) questNote(questGoalName(g)+' 처치 '+Math.min(p.progress[g.slot], g.count)+'/'+g.count);
+      if(!wasMet && questGoalsMet(q)){ const t=questDoneWord(q)+' — '+questTurnInName(q)+'에게'; questNote(t); sysMsg(t); }
+    }
+  } else if(old && old.state==='ACTIVE'){
+    const t=(p.stateName==='DONE' || p.doneCount>old.doneCount ? '퀘스트 완료 — ' : '퀘스트를 포기했습니다 — ')+name;   // 반복은 끝내면 NONE · 끝낸 횟수 +1
+    questNote(t); sysMsg(t);
+  }
+  if(quest.confirm===p.questId) quest.confirm=0;
+  questChanged();
+}
+// 가방이 바뀌었다 — 진행 중 COLLECT 목표의 아이템이 늘었으면 알림. before = 바뀌기 전 그 아이템 수(같은 칸 갱신 한 장의 앞뒤)
+function questBagNote(itemId, before){
+  if(!itemId){ questChanged(); return; }   // 칸이 비었다(팔기 · 버리기) — 무엇이 빠졌는지 안 실려 온다. 알림은 없고 표시 요약만 다시
+  const after=questBagCount(itemId);
+  if(after>before) for(const id of questActiveIds()){ const q=questOf(id); if(!q) continue;
+    for(const g of q.goals){ if(g.kind!=='COLLECT' || g.id!==itemId || before>=g.count) continue;
+      questNote(questGoalName(g)+' '+Math.min(after,g.count)+'/'+g.count);
+      if(after>=g.count && questGoalsMet(q)){ const t=questDoneWord(q)+' — '+questTurnInName(q)+'에게'; questNote(t); sysMsg(t); } } }
+  questChanged();
+}
+// 받기 · 완료 — 보내기만. 되는지(쓰러짐 · 거리 · 레벨 · 선행 · 목표)는 서버가 가르고 안 되면 S2C_QUEST_FAIL(클라가 미리 거르지 않는다 — 상점과 같은 까닭)
+function questSend(kind){
+  const t=quest.talk; if(!t || !ws || ws.readyState!==1 || !shop.npc) return;
+  if(kind==='accept'){ ws.send(P.enc.questAccept(shop.npc, t.qid)); quest.asked.add(t.qid); } else ws.send(P.enc.questComplete(shop.npc, t.qid));
+  quest.sent++;
+}
+function openQuestWin(){
+  if(trade.win){ sysMsg('거래 중에는 퀘스트 창을 열 수 없습니다'); return; }   // 거래 창과 같은 자리(우편과 같은 규칙)
+  closeShop(); closeMail(); quest.open=true; quest.confirm=0; quest.hover=null; questChanged();
+}
+function closeQuestWin(){ if(!quest.open) return; quest.open=false; quest.confirm=0; quest.hover=null; questChanged(); }
+// 헤드리스 검증용 — 퀘스트 요약(data-shop 과 같은 자리). marks = 시야 안 NPC 의 머리 표시(NPC 표 번호 → '!'·'?')
+function questChanged(){
+  const marks={}; others.forEach(o=>{ if(npcOf(o)){ const m=questMark(o.defId); if(m) marks[o.defId]=m; } });
+  const log=[]; quest.log.forEach((s,id)=>log.push([id, s.state, s.progress.join('/'), s.doneCount]));
+  document.documentElement.setAttribute('data-quest', JSON.stringify({ quests:QUESTS.size, dialogs:QDIALOG.size, log, open:quest.open, talk:quest.talk, mode:shop.mode,
+    confirm:quest.confirm, sent:quest.sent, lastFail:quest.lastFail, note:quest.noteT>0 ? quest.noteMsg : '', marks }));
+}
 function portalChanged(){ const r=portalInReach(); document.documentElement.setAttribute('data-portal', JSON.stringify({ map:ZONE.mapId, ch:ZONE.channel,
   kind:(MAPS.get(ZONE.mapId)||{}).kind||null, maps:MAPS.size, portals:PORTALS.length, here:PORTALS.filter(p=>p.mapId===ZONE.mapId).length,
   inReach:r?r.id:null, sent:portalState.sent, lastFail:portalState.lastFail })); }
@@ -1025,10 +1135,11 @@ function onPacket(p){
     // ---- 인벤토리 (USE_INVENTORY) ----
     // 전체 목록은 입장 때 한 번(빈 가방이어도 온다) — 판을 통째로 갈아 끼운다. 칸 갱신은 그 칸의 최종값이다.
     case P.MSG.S2C_INVENTORY:
-      bag.slots.clear(); p.entries.forEach(e=>bag.slots.set(e.slot,{id:e.itemId,c:e.count})); bagChanged(); break;
-    case P.MSG.S2C_INVENTORY_SLOT:
+      bag.slots.clear(); p.entries.forEach(e=>bag.slots.set(e.slot,{id:e.itemId,c:e.count})); bagChanged(); questChanged(); break;   // 판을 통째로 — 모으기 알림은 없다(입장)
+    case P.MSG.S2C_INVENTORY_SLOT: {
+      const qb=questBagCount(p.itemId);   // 모으기 알림용 — 바뀌기 전 그 아이템 수
       if(p.itemId===0) bag.slots.delete(p.slot); else bag.slots.set(p.slot,{id:p.itemId,c:p.count});
-      bagChanged(); break;
+      bagChanged(); questBagNote(p.itemId, qb); break; }
     // 서버 알림 — 지금은 채팅 명령의 답뿐이다(이름은 ERROR 지만 거절 사유 안내가 대부분)
     case P.MSG.S2C_ERROR: sysMsg(p.message||''); break;
     case P.MSG.S2C_ADMIN_LOGIN_OK:   sysMsg('운영자로 로그인했습니다'); break;
@@ -1043,6 +1154,13 @@ function onPacket(p){
     // ---- 상점 (USE_SHOP) — 성공은 따로 안 온다(칸 갱신 + S2C_MONEY 가 곧 결과). 거절만 사유가 온다 ----
     case P.MSG.S2C_SHOP_FAIL:
       shop.lastFail=p.reasonName; sysMsg(SHOP_FAIL_TEXT[p.reasonName] || ('사고팔지 못했습니다 ('+p.reasonName+')')); shopChanged(); break;
+
+    // ---- 퀘스트 (USE_QUEST) — 받기 · 완료 · 포기 · 처치 세기의 결과는 STATE 한 장(최종값) · 거절만 사유가 온다. 입장 때는 손댄 퀘스트마다 STATE 한 장씩 ----
+    case P.MSG.S2C_QUEST_STATE: onQuestState(p); break;
+    case P.MSG.S2C_QUEST_FAIL: {
+      quest.lastFail=p.reasonName; quest.asked.delete(p.questId);
+      const t=QUEST_FAIL_TEXT[p.reasonName] || ('하지 못했습니다 ('+p.reasonName+')');
+      questNote(t); sysMsg(t); questChanged(); break; }
 
     // ---- 스탯·장착 (USE_COMBAT · USE_EQUIP) ----
     // 내 최종 공격력·방어력 — 입장·레벨업·끼우기·빼기 때 온다. 끼우기 성공은 따로 안 온다(칸 갱신 둘 + 이 한 장이 곧 결과다)
@@ -1095,7 +1213,7 @@ function onPacket(p){
       tradeChanged(); break;
     // 거래창 전체(최종값) — 새 창이면 가방도 연다(가방 칸을 눌러 올린다)
     case P.MSG.S2C_TRADE_STATE:
-      if(!trade.win || trade.win.tradeId!==p.tradeId){ if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; bagChanged(); } closeShop(); closeMail(); }   // 접혀 있으면 펼친다(칸을 눌러 올린다) · 우편 창은 닫는다(가방 칸 누르기가 둘 중 어디로 갈지 헷갈리지 않게)
+      if(!trade.win || trade.win.tradeId!==p.tradeId){ if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; bagChanged(); } closeShop(); closeMail(); closeQuestWin(); }   // 접혀 있으면 펼친다(칸을 눌러 올린다) · 우편 창은 닫는다(가방 칸 누르기가 둘 중 어디로 갈지 헷갈리지 않게)
       trade.win={ tradeId:p.tradeId, partner:p.partner, mine:p.mine, theirs:p.theirs }; trade.hover=null; tradeChanged(); break;
     case P.MSG.S2C_TRADE_END:
       trade.win=null; trade.hover=null; trade.lastEnd=p.reasonName; sysMsg(tradeEndText(p.reasonName, p.actorId)); tradeChanged(); break;
@@ -1296,13 +1414,15 @@ if(!SNAP){
     if(e.code==='KeyP' && !e.repeat){ party.open=!party.open; party.fold=false; party.hover=null; partyChanged(); e.preventDefault(); return; }
     // M = 우편 창 열고 닫기 (I·C 와 같은 까닭으로 e.code) — 거래 중이면 안 열고 안내(openMail)
     if(e.code==='KeyM' && !e.repeat){ if(mail.open) closeMail(); else openMail(); e.preventDefault(); return; }
+    // Q = 퀘스트 창 열고 닫기 (I·C 와 같은 까닭으로 e.code) — 진행 중 목록 · 포기. 거래 중이면 안 열고 안내(openQuestWin)
+    if(e.code==='KeyQ' && !e.repeat){ if(quest.open) closeQuestWin(); else openQuestWin(); e.preventDefault(); return; }
     // Y·N = 받은 파티 요청에 수락·거절 — 요청 창이 떠 있을 때만(아니면 그냥 지나간다)
     if(party.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) partyAnswer(e.code==='KeyY'); e.preventDefault(); return; }
     // 받은 거래 신청도 Y·N — 파티 요청 창이 함께 떠 있으면 위 파티가 먼저(창 둘이 한 번에 답해지지 않게)
     if(trade.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) tradeAnswer(e.code==='KeyY'); e.preventDefault(); return; }
     if(k==='escape' && mail.open && mail.confirm){ mail.confirm=false; mailChanged(); return; }   // 보내기 확인창이 떠 있으면 그것만 닫는다(쓰던 글은 남는다)
-    if(k==='escape' && (bag.open || stw.open || party.open || party.menu || shop.mode || mail.open)){   // 창을 다 닫는다(받은 요청 창은 답해야 닫힌다 — N 이 거절)
-      bag.open=false; bag.hover=null; stw.open=false; stw.hover=false; party.open=false; party.menu=null; party.hover=null; closeShop(); closeMail(); bagChanged(); partyChanged(); return; }
+    if(k==='escape' && (bag.open || stw.open || party.open || party.menu || shop.mode || mail.open || quest.open)){   // 창을 다 닫는다(받은 요청 창은 답해야 닫힌다 — N 이 거절)
+      bag.open=false; bag.hover=null; stw.open=false; stw.hover=false; party.open=false; party.menu=null; party.hover=null; closeShop(); closeMail(); closeQuestWin(); bagChanged(); partyChanged(); return; }
     if(['arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ if(!keys.has(k)){keys.add(k); sendMove();} e.preventDefault(); }});
   addEventListener('keyup',e=>{ if(typing())return; const k=e.key.toLowerCase(); if(keys.delete(k)) sendMove(); });
   // Enter=채팅 열기, 채팅창 내 Enter=전송/Esc=취소
@@ -1337,10 +1457,12 @@ if(!SNAP){
     trade.hover = tu && tu.btn ? tu : null;
     const mu=mailUiHit(e.offsetX,e.offsetY);    // 우편 창 단추 · 줄 · 탭도
     mail.hover = mu && mu.btn ? mu : null;
+    const qu=questUiHit(e.offsetX,e.offsetY);   // 퀘스트 창 단추도
+    quest.hover = qu && qu.btn ? qu : null;
     foldHover = foldHit(e.offsetX,e.offsetY);   // 접기 단추도
     jobHover = jobPicking() ? jobHit(e.offsetX,e.offsetY) : null;   // 직업 고르는 창 단추도
-    cv.style.cursor = (h || s || pu || su || tu || mu || jobHover) ? 'default' : ''; });
-  cv.addEventListener('mouseleave',()=>{ bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; mail.hover=null; foldHover=null; });
+    cv.style.cursor = (h || s || pu || su || tu || mu || qu || jobHover) ? 'default' : ''; });
+  cv.addEventListener('mouseleave',()=>{ bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
   // 누르기 — 위에 그려진 것부터: 받은 파티 요청 창 > 상점 창 > 캐릭터 메뉴·파티 창 > 가방(팔기 모드면 그 칸을 판다)·상태창 > 게임 화면.
   //   게임 화면을 누르면 그 자리의 NPC(말 걸기) 또는 사람 캐릭터(나·몬스터 빼고 — 파티 메뉴)를 고른다 — 10-17 전엔 창 밖 클릭이 아무 일도 안 했다(위 가방 주석).
   cv.addEventListener('mousedown',e=>{ if(e.button!==0) return;
@@ -1355,6 +1477,8 @@ if(!SNAP){
     if(tu){ tradeClick(tu); return; }                        // 받은 거래 신청 창 · 거래 창
     const mu=mailUiHit(x,y);
     if(mu){ mailClick(mu); return; }                         // 우편 창 — 거래 창 뒤 · 상점 앞(10절)
+    const qu=questUiHit(x,y);
+    if(qu){ questClick(qu); return; }                        // 퀘스트 창 — 상점 · 우편과 같은 자리라 서로 닫는다(겹쳐 뜨지 않는다)
     const su=shopUiHit(x,y);
     if(su){ shopClick(su); return; }
     const fk=foldHit(x,y);                                   // 가방·상태창·파티 창 제목 줄의 접기 단추 — 그 창의 다른 누르기보다 먼저
@@ -1704,6 +1828,11 @@ function drawChar(o,isMe,t,fade=1){
   ctx.fillStyle = o.dead ? '#f0b8b8' : isMe ? '#bff0c9' : isNpc ? '#ffe7a8' : '#eaf3e0'; ctx.fillText(tag,px,ny-2.5);
 
   drawHpBar(o,px,ny-22);                  // 이름표 위
+  // 퀘스트 머리 표시(퀘스트 Q-7) — '!' 받을 수 있음 · '?' 완료 가능(questMark — 표시만). 체력 막대가 있으면 그 위로, 내 화살표처럼 살짝 뜬다
+  if(npc){ const mk=questMark(o.defId);
+    if(mk){ const my=ny-(o.hp!=null && o.maxHp>0 ? 30 : 20)+Math.sin(t*3)*2;
+      ctx.font=uiFont(20,700); ctx.lineWidth=4; ctx.strokeStyle='rgba(48,30,0,.85)'; ctx.strokeText(mk,px,my);
+      ctx.fillStyle = mk==='?' ? '#fff07a' : '#ffd84d'; ctx.fillText(mk,px,my); } }
   ctx.restore();
 
   // 내 캐릭터 화살표 — HP 막대와 겹치지 않게 그 위로
@@ -2126,6 +2255,10 @@ function toggleFold(k){
     case 'party': party.fold=!party.fold; party.hover=null; partyChanged(); break;
   }
 }
+// 단축키 안내 판 높이 — 줄 20 × 여덟 줄 + 여백(우편 줄을 더해 138 → 158 · 퀘스트 줄을 더해 158 → 178). 추적 줄이 이 판 위에 놓일 때도 쓴다
+const KEY_HELP_H = 178;
+// (?side 시험) 오른쪽 띠에 레이더가 들어가면 단축키 안내가 레이더 위로 올라간다 — 그 판단 한 곳(안내 판 · 추적 줄)
+function keyHelpUp(){ return VIEW_SIDE && W-(VX+VW) >= RADAR_S+28; }
 function drawHUD(){
   // player banner (top-left) — 이름 · 레벨 · 맵 한 줄, 그 아래 체력 · 마력 · 경험치 막대 세 줄.
   //   값이 아직 안 왔으면(입장 직후 · 스킬을 끈 서버의 마력) 막대를 비우고 숫자 자리에 「—」 — 줄이 들쭉날쭉 움직이지 않게 높이는 늘 같다
@@ -2182,6 +2315,14 @@ function drawHUD(){
     ctx.save(); ctx.globalAlpha=Math.min(1,me.routeT/0.6); ctx.textAlign='center'; ctx.font=uiFont(16,700);
     ctx.lineWidth=4; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.strokeText(me.routeMsg, VX+VW/2, VY+92);
     ctx.fillStyle='#bff0c9'; ctx.fillText(me.routeMsg, VX+VW/2, VY+92);
+    ctx.restore();
+  }
+  // 퀘스트 알림 줄(퀘스트 Q-7) — 스킬 막대 바로 위 가운데. 위 가운데는 NPC 창 · 상점 · 우편이 뜨는 자리라 받기 · 완료 알림이 그 창에 가린다
+  if(quest.noteT>0 && quest.noteMsg){
+    const sb=skillBarLayout(), qy=(sb.cells.length ? sb.cells[0].y : VY+VH-12)-14;
+    ctx.save(); ctx.globalAlpha=Math.min(1,quest.noteT/0.5); ctx.textAlign='center'; ctx.font=uiFont(15,700);
+    ctx.lineWidth=4; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.strokeText(quest.noteMsg, VX+VW/2, qy);
+    ctx.fillStyle='#ffe7a8'; ctx.fillText(quest.noteMsg, VX+VW/2, qy);
     ctx.restore();
   }
 
@@ -2246,11 +2387,11 @@ function drawHUD(){
   ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(10,600); ctx.fillText(SHOW_SERVER ? '레이더 · 주변(AOI)' : '레이더', mx+10, my+16);
 
   // 단축키 안내 (레이더 왼쪽) — 창을 여는 키는 창을 열어야 「I 키로 닫기」로 보여서, 처음 온 사람은 찾을 길이 없었다
-  const KEY_HELP=[['I','가방'],['C','상태창'],['P','파티'],['M','우편'],['Z','줍기'],['F','말 걸기'],['`','서버 정보']];
+  const KEY_HELP=[['I','가방'],['C','상태창'],['P','파티'],['M','우편'],['Q','퀘스트'],['Z','줍기'],['F','말 걸기'],['`','서버 정보']];
   // (?side 시험) 오른쪽 띠에 레이더가 들어가면 안내는 레이더 위로 — 옆에 두면 띠(약 260px)를 넘어 게임 화면 끝에 걸친다
-  const keyUp = VIEW_SIDE && W-(VX+VW) >= ms+28;
+  const keyUp = keyHelpUp();
   const kw=104, kx= keyUp ? W-14-kw : mx-10-kw;
-  const kh=158, ky= keyUp ? my-10-kh : H-14-kh;   // 높이는 일곱 줄에 맞춘다(줄 20 · 우편 줄을 더해 138 → 158) — 레이더를 키워도 아래 끝만 맞춘다(같이 키우면 빈 줄이 생긴다)
+  const kh=KEY_HELP_H, ky= keyUp ? my-10-kh : H-14-kh;   // 높이는 줄 수에 맞춘다(KEY_HELP_H) — 레이더를 키워도 아래 끝만 맞춘다(같이 키우면 빈 줄이 생긴다)
   panel(kx,ky,kw,kh);
   const newMail=mailBadge();   // 새 우편 수 — 두 탭의 합(못 읽은 탭은 0). 0 이면 안 그린다 · 100 이상은 99+
   KEY_HELP.forEach(([k,t],i)=>{ const y=ky+22+i*20;
@@ -2282,12 +2423,14 @@ function drawHUD(){
   drawBossBar();    // 게임 화면 위 가운데(조각 13) — 창들보다 먼저(창이 겹치면 창이 위)
   drawBuffRow();    // 게임 화면 왼쪽 위(조각 13) — 내게 걸린 지속 효과
   drawSkillBar();   // 게임 화면 아래 가운데 — 상태창·가방 창보다 먼저(창이 겹치면 창이 위)
+  drawQuestTrack(); // 오른쪽 레이더 위(퀘스트 Q-7) — 진행 중 셋까지. 창들보다 먼저(가방 · 상태창이 내려오면 창이 위)
   if(stw.open) drawStatus();   // 오른쪽 위 가방 왼쪽 — 채팅 패널 뒤라 창이 낮아도 상태창이 위에 그려진다
   drawPartyPanel();            // 이름표 아래(왼쪽) — 파티에 들면 늘, P 로 연 관리 창이면 파티가 없어도
   if(bag.open) drawBag();   // 맨 마지막 — 창이 낮아 레이더 자리까지 내려와도 가방이 위에 그려진다
   drawShop();               // 상점 창 — 게임 화면 위 가운데(가방과 안 겹친다). 받은 파티 요청 창이 같은 자리면 그 창이 위
   drawTrade();              // 거래 창 — 상점 창과 같은 자리(거래창이 열리면 상점을 닫는다)
   drawMail();               // 우편 창 — 거래 창 뒤(거래창이 열리면 우편을 닫는다 · 상점과는 서로 닫는다)
+  drawQuestWin();           // 퀘스트 창(Q) — 상점 · 우편과 같은 자리(서로 닫는다 · 거래 중엔 안 열린다)
   if(bagTip){ drawItemTip(bagTip.px, bagTip.y, bagTip.e, bagTip.at); bagTip=null; }   // 가방 칸 설명 — 창들 위. 가방 안에서 그리면 우편 창(폭 636)이 덮었다(11-11 사진 w1_send)
   drawChannelList();        // 맵 이름 줄을 눌러 연 채널 목록
   drawPartyMenu();          // 캐릭터를 눌러 연 메뉴와 받은 요청 창은 모든 창 위에 — 답을 기다리는 것이라 가리면 안 된다
@@ -2660,7 +2803,7 @@ function monsterAt(x,y){
 // 창 위인가 — 게임 화면 클릭의 판단과 같은 순서(mousedown). 두 번 클릭이 창을 뚫고 몬스터를 치지 않게
 function overWindow(x,y){
   if(jobPicking() && inRect(x,y,jobLayout())) return true;
-  if(partyUiHit(x,y) || tradeUiHit(x,y) || mailUiHit(x,y) || shopUiHit(x,y) || foldHit(x,y)) return true;
+  if(partyUiHit(x,y) || tradeUiHit(x,y) || mailUiHit(x,y) || questUiHit(x,y) || shopUiHit(x,y) || foldHit(x,y)) return true;
   if(bag.open && bagHit(x,y)) return true;
   if(stw.open && statusHit(x,y)) return true;
   return x<VX || x>VX+VW || y<VY || y>VY+VH;
@@ -2692,15 +2835,141 @@ function npcAt(x,y){
 //   buy  = 파는 물건 줄마다 그림 · 이름 · 값 · 단추(1개 · 10개) + 가진 돈 · 뒤로
 //   sell = 안내(가방 칸을 누르면 1개 · Shift 면 전부) + 가진 돈 · 뒤로 — 가방 창이 같이 열리고 사들이는 칸에 금빛 테두리
 const SHOP_W=320, SHOP_ROW=34;
+// ---- 퀘스트 화면(퀘스트 Q-7) — NPC 창의 퀘스트 줄 · 대사 장 · 추적 줄 · 퀘스트 창(Q). 판단은 위 questLinesFor · questGoalsMet 한 곳 ----
+const QROW_H=26, QTALK_LINE=18;
+const QROW_TAG = {   // NPC 창 퀘스트 줄 — 앞 표시 · 뒤 꼬리표 · 색(머리 표시와 같은 글자)
+  done:   { mark:'?', text:'완료 가능', col:'#9fe0a8' },
+  active: { mark:'…', text:'진행 중',   col:'rgba(222,212,184,.7)' },
+  offer:  { mark:'!', text:'받기',      col:'#ffd84d' },
+};
+const QTALK_BTN = { qnext:'다음', qaccept:'받기', qdecline:'거절', qcomplete:'완료', qback:'뒤로' };
+// 글을 폭에 맞춰 줄로 — 낱말(띄어쓰기) 단위, 한 낱말이 폭보다 길면 글자 단위로 자른다. 지금 ctx.font 로 잰다
+function wrapText(s, maxW){
+  const out=[]; let line='';
+  for(const word of String(s||'').split(' ')){
+    const t=line ? line+' '+word : word;
+    if(ctx.measureText(t).width<=maxW){ line=t; continue; }
+    if(line) out.push(line);
+    line=word;
+    while(line.length>1 && ctx.measureText(line).width>maxW){ let k=line.length-1; while(k>1 && ctx.measureText(line.slice(0,k)).width>maxW) k--; out.push(line.slice(0,k)); line=line.slice(k); }
+  }
+  if(line) out.push(line);
+  return out;
+}
+// 지금 대사 장 — 그 단계(받기 전 · 진행 중 · 완료)의 장들 · 지금 장 · 말하는 이(0 = 나) · 줄. 대사 표에 그 단계가 없으면 글 없는 한 장(요약 · 단추만)
+function questTalkView(s){
+  const t=quest.talk, q=t && questOf(t.qid); if(!q || !s) return null;
+  const d=QDIALOG.get(q.id), pages=(d && d[t.stage]) || [], pg=pages[t.page] || null;
+  const sp = pg ? pg.speaker : s.o.defId;
+  const who = sp===0 ? (selfName || '나') : ((NPCS.get(sp)||{}).name || 'NPC');
+  ctx.font=uiFont(13);
+  return { q, stage:t.stage, pages, page:t.page, last:t.page>=pages.length-1, who, lines: pg ? wrapText(pg.text, SHOP_W-28) : [] };
+}
+// 마지막 장의 요약 — 받기 전 = 목표(몇 마리 · 몇 개) + 보상 · 진행 중 = 목표(지금 수 — 채운 것은 초록) · 완료 = 보상
+function questTalkSummary(V){
+  if(!V || !V.last) return [];
+  const q=V.q, out=[];
+  if(V.stage!=='DONE') for(const g of q.goals) out.push({ t:(V.stage==='OFFER' ? '목표  ' : '')+questGoalText(q, g, V.stage==='OFFER'), met: V.stage==='PROGRESS' && g.kind!=='TALK' && questGoalMet(q,g) });
+  const rw=questRewardText(q); if(rw && V.stage!=='PROGRESS') out.push({ t:'보상  '+rw, reward:true });
+  return out;
+}
+// 추적 줄 — 오른쪽 레이더(또는 그 위로 올라간 단축키 안내) 위. 진행 중 셋까지(받은 순). 다 채운 것은 목표 대신 「완료 가능 — ○○에게」 한 줄
+const QT_W=208;
+function questTrackLayout(){
+  const ids=questActiveIds().filter(id=>questOf(id)).slice(0,3); if(!ids.length) return null;
+  let h=30; const rows=ids.map(id=>{ const q=questOf(id), met=questGoalsMet(q) && q.goals.some(g=>g.kind!=='TALK'), n=met ? 1 : q.goals.length, r={ q, met, dy:h };
+    h+=18+n*15+4; return r; });
+  h+=2;
+  const my=H-14-RADAR_S, bottom = keyHelpUp() ? my-10-KEY_HELP_H : my;
+  return { x:W-14-QT_W, y:bottom-10-h, w:QT_W, h, rows };
+}
+function drawQuestTrack(){
+  const L=questTrackLayout(); if(!L) return;
+  panel(L.x,L.y,L.w,L.h);
+  h2Title('퀘스트', L.x+12, L.y+20, 12);
+  ctx.textAlign='right'; ctx.fillStyle=H2.dim; ctx.font=uiFont(10); ctx.fillText('Q 로 열기', L.x+L.w-12, L.y+20); ctx.textAlign='left';
+  for(const r of L.rows){ let ty=L.y+r.dy+14;
+    ctx.fillStyle=H2.title; ctx.font=uiFont(12,600); ctx.fillText(fitText(r.q.name, L.w-24), L.x+12, ty);
+    if(r.met){ ty+=15; ctx.fillStyle='#9fe0a8'; ctx.font=uiFont(11); ctx.fillText(fitText('완료 가능 — '+questTurnInName(r.q)+'에게', L.w-30), L.x+18, ty); continue; }
+    for(const g of r.q.goals){ ty+=15; ctx.fillStyle = g.kind!=='TALK' && questGoalMet(r.q,g) ? '#9fe0a8' : H2.text; ctx.font=uiFont(11); ctx.fillText(fitText(questGoalText(r.q,g), L.w-30), L.x+18, ty); }
+  }
+}
+// 퀘스트 창(Q) — 게임 화면 위 가운데(상점 · 우편과 같은 자리 — 서로 닫는다). 진행 중 줄마다 이름 · 목표 · 「포기」(두 번 눌러야 보낸다 — 센 수를 버린다)
+const QW_W=340, QW_TOP=38;
+function questWinLayout(){
+  if(!quest.open) return null;
+  const x=Math.round(VX+VW/2-QW_W/2), y=VY+86;
+  let h=QW_TOP; const rows=questActiveIds().map(id=>{ const q=questOf(id), ready=!!q && questGoalsMet(q) && q.goals.some(g=>g.kind!=='TALK');
+    const n=(q ? Math.max(1,q.goals.length) : 1)+(ready ? 1 : 0), r={ id, q, ready, y:y+h, h:24+n*15 };
+    r.abandon={ x:x+QW_W-80, y:r.y+6, w:66, h:20 }; h+=r.h; return r; });
+  if(!rows.length) h+=46;
+  h+=44;   // 아래 줄 — 닫기
+  return { x, y, w:QW_W, h, rows, close:{ x:x+QW_W-84, y:y+h-34, w:70, h:24 } };
+}
+function questUiHit(x,y){
+  const L=questWinLayout(); if(!L || !inRect(x,y,L)) return null;
+  if(inRect(x,y,L.close)) return { btn:'close' };
+  for(const r of L.rows) if(inRect(x,y,r.abandon)) return { btn:'abandon', id:r.id };
+  return { btn:null };
+}
+function questClick(h){
+  if(h.btn==='close'){ closeQuestWin(); return; }
+  if(h.btn==='abandon'){
+    if(quest.confirm!==h.id){ quest.confirm=h.id; questChanged(); return; }   // 첫 번째 — 단추를 「정말 포기」로 바꾸기만
+    if(ws && ws.readyState===1){ ws.send(P.enc.questAbandon(h.id)); quest.sent++; }
+    quest.confirm=0; questChanged(); return;
+  }
+  if(quest.confirm){ quest.confirm=0; questChanged(); }   // 창 안 빈 곳 — 포기 확인을 거둔다(아래 게임 화면으로 새지 않게 여기서 끝)
+}
+const questHover=(btn,id)=>!!quest.hover && quest.hover.btn===btn && (id===undefined || quest.hover.id===id);
+function drawQuestWin(){
+  const L=questWinLayout(); if(!L) return;
+  const { x, y, w, h } = L;
+  panel(x,y,w,h,{solid:true});
+  h2Title('퀘스트', x+14, y+24, 14);
+  ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11);
+  ctx.fillText('진행 '+L.rows.length+'/'+P.QUEST_MAX_ACTIVE+'  ·  Q 로 닫기', x+w-14, y+24); ctx.textAlign='left';
+  if(!L.rows.length){
+    ctx.fillStyle='#eceae2'; ctx.font=uiFont(12); ctx.fillText('진행 중인 퀘스트가 없습니다', x+14, y+QW_TOP+18);
+    ctx.fillStyle=H2.dim; ctx.font=uiFont(11); ctx.fillText(fitText('머리 위에 ! 가 뜬 NPC 에게 말을 거세요', w-28), x+14, y+QW_TOP+36);
+  }
+  for(const r of L.rows){
+    ctx.strokeStyle=H2.div; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x+14, r.y+0.5); ctx.lineTo(x+w-14, r.y+0.5); ctx.stroke();
+    ctx.fillStyle=H2.title; ctx.font=uiFont(12,600); ctx.fillText(fitText(r.q ? r.q.name : '퀘스트 #'+r.id, w-120), x+14, r.y+19);
+    let ty=r.y+19;
+    if(r.q) for(const g of r.q.goals){ ty+=15; ctx.fillStyle = g.kind!=='TALK' && questGoalMet(r.q,g) ? '#9fe0a8' : H2.text; ctx.font=uiFont(11); ctx.fillText(fitText(questGoalText(r.q,g), w-120), x+22, ty); }
+    if(r.ready){ ty+=15; ctx.fillStyle='#9fe0a8'; ctx.font=uiFont(11); ctx.fillText(fitText('완료 가능 — '+questTurnInName(r.q)+'에게', w-120), x+22, ty); }
+    const c=quest.confirm===r.id;
+    smallBtn(r.abandon, c ? '정말 포기' : '포기', questHover('abandon', r.id) || c, true);
+  }
+  smallBtn(L.close,'닫기',questHover('close'),false);
+}
 function shopLayout(){
   const s=shopNpc(); if(!shop.mode || !s) return null;
   const lines=shopLines(), sells=lines.filter(l=>l.sells), buys=lines.filter(l=>l.buys);
-  const x=Math.round(VX+VW/2-SHOP_W/2), y=VY+86, L={ x, y, w:SHOP_W, h:104, s, sells, buys, btns:{}, rows:[] };
+  const x=Math.round(VX+VW/2-SHOP_W/2), y=VY+86, L={ x, y, w:SHOP_W, h:104, s, sells, buys, btns:{}, rows:[], qrows:[] };
+  if(shop.mode==='quest' && !questTalkView(s)){ shop.mode='menu'; quest.talk=null; }   // 표를 다시 받아 그 번호가 사라졌다 — 메뉴로
   if(shop.mode==='menu'){
+    // 퀘스트 줄(퀘스트 Q-7) — 인사 아래 한 줄씩(완료 가능 · 진행 중 · 받을 수 있음 순). 상점이 없는 NPC 는 「사고팔 것이 없습니다」 자리에 이 줄이 선다
+    const qs = s.n ? questLinesFor(s.o.defId) : [];
+    qs.forEach((l,i)=>L.qrows.push({ x:x+10, y:y+60+i*QROW_H, w:SHOP_W-20, h:QROW_H-4, qid:l.q.id, kind:l.kind, q:l.q }));
+    L.h = 104 + qs.length*QROW_H;
     const by=y+L.h-36; let bx=x+14;
     if(sells.length){ L.btns.buy={ x:bx, y:by, w:70, h:24 }; bx+=78; }
     if(buys.length){ L.btns.sell={ x:bx, y:by, w:70, h:24 }; }
     L.btns.close={ x:x+SHOP_W-84, y:by, w:70, h:24 };
+  } else if(shop.mode==='quest'){
+    // 대사 장 — 말하는 이 · 글(폭에 맞춰 줄바꿈) · 마지막 장이면 목표 · 보상 요약 · 단추(긍정이 왼쪽 · 부정이 오른쪽 — 받은 요청 창과 같은 자리)
+    const V=questTalkView(s); L.V=V;
+    L.sum=questTalkSummary(V);
+    const textBottom = y+68+(Math.max(1,V.lines.length)-1)*QTALK_LINE;
+    L.sumY = textBottom + (L.sum.length ? 24 : 0);
+    L.h = (L.sumY + (L.sum.length ? (L.sum.length-1)*16 : 0) - y) + 50;
+    const by=y+L.h-36, b1={ x:x+SHOP_W-162, y:by, w:70, h:24 }, b2={ x:x+SHOP_W-84, y:by, w:70, h:24 };
+    if(!V.last){ L.btns.qnext=b1; L.btns[V.stage==='OFFER' ? 'qdecline' : 'qback']=b2; }
+    else if(V.stage==='OFFER'){ L.btns.qaccept=b1; L.btns.qdecline=b2; }
+    else if(V.stage==='DONE'){ L.btns.qcomplete=b1; L.btns.qback=b2; }
+    else L.btns.qback=b2;
   } else {
     if(shop.mode==='buy'){
       L.h=40+sells.length*SHOP_ROW+48;
@@ -2716,10 +2985,16 @@ function shopUiHit(x,y){
   const L=shopLayout(); if(!L || !inRect(x,y,L)) return null;
   for(const [k,r] of Object.entries(L.btns)) if(inRect(x,y,r)) return { btn:k };
   for(const r of L.rows){ if(inRect(x,y,r.b1)) return { btn:'buy1', itemId:r.itemId }; if(inRect(x,y,r.b10)) return { btn:'buy10', itemId:r.itemId }; }
+  for(const r of L.qrows) if(inRect(x,y,r)) return { btn:'quest', itemId:r.qid, kind:r.kind };   // itemId 자리에 퀘스트 번호(shopHover 가 같은 칸으로 가른다)
   return { btn:null };
 }
 function shopClick(h){
   switch(h.btn){
+    case 'quest':     shop.mode='quest'; quest.talk={ qid:h.itemId, stage: h.kind==='offer' ? 'OFFER' : h.kind==='done' ? 'DONE' : 'PROGRESS', page:0 }; questChanged(); break;
+    case 'qnext':     if(quest.talk) quest.talk.page++; questChanged(); break;
+    case 'qaccept':   questSend('accept');   shop.mode='menu'; quest.talk=null; questChanged(); break;   // 답(STATE · FAIL)이 오면 메뉴 줄이 바뀐다
+    case 'qcomplete': questSend('complete'); shop.mode='menu'; quest.talk=null; questChanged(); break;
+    case 'qdecline': case 'qback': shop.mode='menu'; quest.talk=null; questChanged(); break;
     case 'buy':   shop.mode='buy'; break;
     case 'sell':  shop.mode='sell'; if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; bagChanged(); } break;
     case 'back':  shop.mode='menu'; break;
@@ -2739,11 +3014,27 @@ function drawShop(){
   panel(x,y,w,h,{solid:true});
   h2Title(n ? n.name : 'NPC', x+14, y+24, 14);
   ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11);
-  ctx.fillText(shop.mode==='buy' ? '사기' : shop.mode==='sell' ? '팔기' : 'Esc 로 닫기', x+w-14, y+24);
+  const V=L.V, pageTag = V && V.pages.length>1 ? '  '+(V.page+1)+'/'+V.pages.length : '';
+  ctx.fillText(shop.mode==='buy' ? '사기' : shop.mode==='sell' ? '팔기' : V ? fitText(V.q.name, w-150)+pageTag : 'Esc 로 닫기', x+w-14, y+24);
   ctx.textAlign='left';
+  if(shop.mode==='quest'){
+    ctx.fillStyle='#ffd98a'; ctx.font=uiFont(12,600); ctx.fillText(fitText(V.who, w-28), x+14, y+48);
+    ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); V.lines.forEach((ln,i)=>ctx.fillText(ln, x+14, y+68+i*QTALK_LINE));
+    if(L.sum.length){ ctx.strokeStyle=H2.div; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(x+14, L.sumY-15.5); ctx.lineTo(x+w-14, L.sumY-15.5); ctx.stroke(); }
+    L.sum.forEach((sm,i)=>{ ctx.fillStyle = sm.reward ? '#ffe98a' : sm.met ? '#9fe0a8' : 'rgba(228,222,206,.85)'; ctx.font=uiFont(11); ctx.fillText(fitText(sm.t, w-28), x+14, L.sumY+i*16); });
+    for(const [k,r] of Object.entries(L.btns)) smallBtn(r, QTALK_BTN[k], shopHover(k), false);
+    return;
+  }
   if(shop.mode==='menu'){
     ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(n ? n.greeting : '', w-28), x+14, y+50);
-    if(!L.sells.length && !L.buys.length){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('사고팔 것이 없습니다', x+14, y+68); }
+    if(!L.sells.length && !L.buys.length && !L.qrows.length){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('사고팔 것이 없습니다', x+14, y+68); }
+    for(const r of L.qrows){
+      const on=shopHover('quest', r.qid), tag=QROW_TAG[r.kind];
+      ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : 'rgba(255,255,255,.05)'; rrq(r.x,r.y,r.w,r.h,3); ctx.fill();
+      ctx.textAlign='center'; ctx.fillStyle=tag.col; ctx.font=uiFont(13,700); ctx.fillText(tag.mark, r.x+12, r.y+16);
+      ctx.textAlign='right'; ctx.font=uiFont(11); ctx.fillText(tag.text, r.x+r.w-8, r.y+15);
+      ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText(fitText(r.q.name, r.w-100), r.x+26, r.y+15);
+    }
     if(L.btns.buy)  smallBtn(L.btns.buy,'사기',shopHover('buy'),false);
     if(L.btns.sell) smallBtn(L.btns.sell,'팔기',shopHover('sell'),false);
     smallBtn(L.btns.close,'닫기',shopHover('close'),false);
@@ -3343,6 +3634,7 @@ function step(dt,t){
   if(me.routeT>0) me.routeT=Math.max(0,me.routeT-dt);         // 길 안내 줄도(조각 13)
   ground.forEach(g=>{ if(g.dropT>0) g.dropT=Math.max(0,g.dropT-dt); });   // 떨어지는 그림
   if(me.moneyT>0) me.moneyT=Math.max(0,me.moneyT-dt);                      // 상점 창의 「방금 바뀐 돈」
+  if(quest.noteT>0){ quest.noteT=Math.max(0,quest.noteT-dt); if(!quest.noteT) questChanged(); }   // 퀘스트 알림 줄 — 다 지나면 요약(data-quest note)도 비운다
   // 상점 창 — 그 NPC 가 사라졌거나(시야 밖 · 존 이동) 손 닿는 범위에서 1칸 넘게 벗어나면 닫는다(화면 정리만 — 서버는 상점 상태를 안 든다)
   if(shop.mode){ const s=shopNpc(); if(!s || !s.n || !self || !inReach(self.x,self.y,s.o.x,s.o.y,s.n.radius+1)) closeShop(); }
 }
@@ -3709,7 +4001,37 @@ function loadWorldTables(){
   const block = fetch('/data/BlockTable.csv', {cache:'no-store'})
     .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status)).then(parseBlockTable)
     .catch(e=>console.warn('[block] 막힌 칸 표를 못 받았다 — 집을 지나가 보이고 서버가 되돌린다:', e));
-  return Promise.all([map, portal, monster, npc, shopT, block]).then(()=>{ portalChanged(); shopChanged(); });
+  const questT = fetch('/data/QuestTable.csv', {cache:'no-store'})
+    .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status)).then(parseQuestTable)
+    .catch(e=>console.warn('[quest] 퀘스트 표를 못 받았다 — NPC 창 퀘스트 줄 · 머리 표시 · 추적 줄이 안 뜬다(진행은 서버가 그대로 센다):', e));
+  const questD = fetch('/data/QuestDialog.csv', {cache:'no-store'})
+    .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status)).then(parseQuestDialog)
+    .catch(e=>console.warn('[quest] 대사 표를 못 받았다 — 대사 없이 목표 · 보상 · 단추만 뜬다:', e));
+  return Promise.all([map, portal, monster, npc, shopT, block, questT, questD]).then(()=>{ portalChanged(); shopChanged(); questChanged(); });
+}
+// 칸 위치로 읽는다 — questId,name,giverNpcId,turnInNpcId,minLevel,prevQuestId,repeat,goal1Kind,goal1Id,goal1Count,(goal2 · goal3 같은 셋),rewardExp,rewardMoney,rewardItemId,rewardItemCount
+//   (서버 QuestTable.cpp 와 같은 순서 · 값 검사는 서버가 기동 때 했다). 빈 목표 칸은 건너뛰되 칸 번호(slot)는 지킨다 — STATE 의 progress 가 칸 번호로 온다
+function parseQuestTable(text){
+  for(const c of csvRows(text)) if(c.length>=7+P.QUEST_GOAL_SLOTS*3+4){
+    const goals=[]; for(let k=0;k<P.QUEST_GOAL_SLOTS;k++){ const kind=c[7+k*3]; if(kind) goals.push({ slot:k, kind, id:Number(c[8+k*3]||0), count:Number(c[9+k*3]||0) }); }
+    const e=7+P.QUEST_GOAL_SLOTS*3;
+    QUESTS.set(Number(c[0]), { id:Number(c[0]), name:c[1], giver:Number(c[2]), turnIn:Number(c[3]), minLevel:Number(c[4]), prev:Number(c[5]), repeat:c[6]==='1', goals,
+      exp:Number(c[e]), money:Number(c[e+1]), itemId:Number(c[e+2]), itemCount:Number(c[e+3]) });
+  }
+}
+// questId,stage,page,speaker,text — 마지막 칸 text 는 줄 끝까지(대사에 쉼표를 쓴다 · 대사 표 머리 주석). 그래서 csvRows(쉼표마다 자름)를 안 쓴다
+function parseQuestDialog(text){
+  for(const raw of text.split(/\r?\n/)){
+    const line=raw.replace(/^﻿/,'').trim();
+    if(!line || line[0]==='#' || !/^\d/.test(line)) continue;
+    const c=[]; let at=0;
+    for(let i=0;i<4;i++){ const k=line.indexOf(',',at); if(k<0) break; c.push(line.slice(at,k).trim()); at=k+1; }
+    if(c.length<4) continue;
+    const id=Number(c[0]), stage=c[1], page=Number(c[2]);
+    if(!QDIALOG.has(id)) QDIALOG.set(id, { OFFER:[], PROGRESS:[], DONE:[] });
+    const d=QDIALOG.get(id); if(!d[stage] || !(page>=1)) continue;
+    d[stage][page-1]={ speaker:Number(c[3]), text:line.slice(at).trim() };
+  }
 }
 // 칸 위치로 읽는다 — npcId,mapId,x,y,radius,name,look,greeting,shopId (서버 NpcTable.cpp 와 같은 순서). 인사에 쉼표는 없다(서버 파서도 쉼표로 자른다)
 function parseNpcTable(text){

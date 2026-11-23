@@ -33,6 +33,8 @@ const DATA = new Map([
   ['/data/NpcTable.csv', path.join(ROOT, '..', 'Run', 'bin', 'NpcTable.csv')],         // NPC 번호(defId) → 이름·생김새·인사·상점
   ['/data/ShopTable.csv', path.join(ROOT, '..', 'Run', 'bin', 'ShopTable.csv')],       // 상점마다 파는 것 · 사들이는 것
   ['/data/BlockTable.csv', path.join(ROOT, '..', 'Run', 'bin', 'BlockTable.csv')],     // 막힌 칸 — 서버와 같은 표로 미리 걷는다(live.html walkResolve)
+  ['/data/QuestTable.csv', path.join(ROOT, '..', 'Run', 'bin', 'QuestTable.csv')],     // 퀘스트 — 이름 · 주는/끝내는 NPC · 목표 · 보상(NPC 창 줄 · 머리 표시 · 퀘스트 창)
+  ['/data/QuestDialog.csv', path.join(ROOT, '..', 'Run', 'bin', 'QuestDialog.csv')],   // 퀘스트 대사 — 장마다 한 줄(웹만 읽음 · 고치면 새로 고침만 · 서버는 기동 검사만)
 ]);
 
 http.createServer((req, res) => {
