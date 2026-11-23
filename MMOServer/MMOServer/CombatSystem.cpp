@@ -8,9 +8,11 @@
 #include "Player.h"          // GetSectorPlayers 가 CPlayer* 를 돌려준다 — CCharacter* 로 넘기려면 완전한 타입이 필요
 #include "GameMonitor.h"     // 공격·죽음 카운터
 #include "CharacterComponents.h"  // 체력·공격 컴포넌트 — 입구에서 꺼내 쓴다
+#include <algorithm>         // std::find — 필드 보스를 때린 사람 목록(ApplyHit)
 #include <cassert>
 #if USE_MONSTER
 #include "Monster.h"         // 죽음을 몬스터·플레이어로 갈라 셀 때 As<CMonster> — 완전한 타입이 필요
+#include "MonsterTable.h"    // MonsterDef::fieldBoss — 필드 보스를 때린 사람 적기(ApplyHit)
 #endif
 
 namespace
@@ -271,6 +273,20 @@ void CCombatSystem::ApplyHit(CZone* zone, CCharacter* attacker, CCharacter* targ
     const int32_t remainHp = targetHealth.Hp();
 
     _events.OnHit(zone, attacker, target, damage, remainHp);
+
+#if USE_MONSTER
+    // 필드 보스를 때린 사람 적기(CMonster::_hitters · 사냥터 조각 8) — 죽이는 한 대도 들어가야 해서 아래 죽음 갈림보다 앞이다.
+    //   처음 때릴 때 한 번만 — 같은 사람은 한 줄. 목록이 짧아(그 보스를 때린 사람 수) 차례로 찾는다
+    if (CMonster* boss = As<CMonster>(target); boss != nullptr && boss->_def.fieldBoss)
+    {
+        if (const CPlayer* hitter = As<CPlayer>(attacker))
+        {
+            std::vector<CharacterId>& list = boss->_hitters;
+            if (std::find(list.begin(), list.end(), hitter->_characterId) == list.end())
+                list.push_back(hitter->_characterId);
+        }
+    }
+#endif
 
     if (!died)
     {

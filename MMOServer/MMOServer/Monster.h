@@ -2,6 +2,7 @@
 
 #include <Identity/GameIds.h>
 #include <cstdint>
+#include <vector>
 
 #include "BuildConfig.h"
 
@@ -79,6 +80,14 @@ public:
     //   시야 6 몬스터는 때리고 시야 밖으로 물러난 사람을 쫓는다. 대상처럼 번호로 든다([대상] 참조).
     //   찾다가 죽었거나 존을 떠났거나 추적 포기 거리(MonsterAI::LEASH_RANGE) 밖이면 그 판단이 지운다(CMonsterManager::Think).
     ActorId  _lastAttackerId = NO_TARGET_ACTOR;
+
+    // 나를 한 번이라도 때린 사람 — 필드 보스(몬스터 표 fieldBoss)만 든다(사냥터 조각 8, 11-23). 맞힌 뒤 처리(CCombatSystem::ApplyHit)가 처음 때릴 때 적는다.
+    //   필드 보스가 죽으면 보상이 막타 한 명이 아니라 이 사람들 각자다 — 경험치 전액(CRewardHandler::RewardFieldBoss) · 땅 드랍을 먼저 주울 묶음(DropLoot).
+    //   방 보스(boss)는 안 든다 — 보상이 방 안 사람 각자라(RewardRoom) 누가 때렸나를 안 본다.
+    //   ★ 포인터가 아니라 캐릭터 번호로 든다([대상] 과 같은 까닭 — 나간 사람을 퇴장 경로가 훑어 지울 대기열이 하나 더 늘지 않게).
+    //     죽을 때 이 존에 지금 있는 사람과 맞춰 본다 — 그 사이 존을 떠난 사람은 거기서 빠진다(맞춘 수 · 빠진 수 = GameMonitor _monster).
+    //   일반 몬스터는 비어 있다 — 보상 길이 막타 한 명 그대로라 적을 까닭이 없다
+    std::vector<CharacterId> _hitters;
 
     // 스폰 지점 — 귀환(RETURN 상태)을 넣을 때 쓴다. 지금은 기록만 한다.
     float _spawnX = 0.0f;

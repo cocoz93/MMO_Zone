@@ -15,6 +15,16 @@
 #include <cassert>
 #include <string>
 #include <random>             // USE_DROP — 드랍 굴림 난수
+#include <algorithm>          // std::find — 필드 보스를 때린 사람(RewardFieldBoss)
+#include "MonsterTable.h"     // MonsterDef — 경험치 · 이름(필드 보스 로그)
+
+#if USE_DROP && USE_PARTY
+namespace
+{
+    // 주인 묶음 없음 — 방 보상이 넘쳐 발밑에 놓인 것은 그 사람 한 명 것이다(묶음은 필드 보스 드랍만 — DropLoot)
+    const std::vector<CharacterId> NO_OWNER_GROUP;
+}
+#endif
 
 #if USE_EXP && USE_MONSTER
 void CRewardHandler::GrantMonsterExp(CPlayer* killer, int32_t reward)
@@ -49,6 +59,34 @@ void CRewardHandler::GrantMonsterExp(CPlayer* killer, int32_t reward)
 #endif
         }
     }
+}
+#endif
+
+#if USE_EXP && USE_MONSTER
+// 필드 보스 경험치(RewardHandler.h 선언 주석 · 사냥터 조각 8). OnDeath 가 몬스터를 지우기 "앞"에 부른다 — boss 는 아직 살아 있는 객체다.
+void CRewardHandler::RewardFieldBoss(CZone* zone, CMonster* boss)
+{
+    // 받는 사람 = 이 존의 사람 중 때린 사람 목록에 있는 사람. 목록을 먼저 떠 둔다 — 방 보상과 같은 까닭(도는 목록의 주인이 존이다)
+    const std::vector<CharacterId>& hitters = boss->_hitters;
+    _fieldBossPeople.clear();
+    for (CCharacter* c : zone->GetCharacters())
+    {
+        CPlayer* p = As<CPlayer>(c);
+        if (p != nullptr && std::find(hitters.begin(), hitters.end(), p->_characterId) != hitters.end())
+            _fieldBossPeople.push_back(p);
+    }
+
+    for (CPlayer* p : _fieldBossPeople)
+        GrantMonsterExp(p, boss->_def.exp);   // 전액 — 나누지 않는다(사용자 11-22 「한번이라도 때리면」 · 경험치는 내 기본값, 플랜 15줄)
+
+    // 등식: 받은 수 + 빠진 수 = 때린 사람 목록 길이(같은 사람은 한 줄 — ApplyHit). 존에 같은 캐릭터가 둘일 수 없어 받은 수가 목록보다 클 수 없다
+    const int64_t rewarded = static_cast<int64_t>(_fieldBossPeople.size());
+    const int64_t gone     = static_cast<int64_t>(hitters.size()) - rewarded;
+    assert(gone >= 0 && "때린 사람 목록에 없는 사람이 보상을 받았다");
+    _gameMonitor._monster._fieldBossKills.Inc();
+    _gameMonitor._monster._fieldBossRewarded.Add(rewarded);
+    _gameMonitor._monster._fieldBossHittersGone.Add(gone);
+    SLOG_INFO("[FieldBoss] zone {} — {} 보상 {}명 (때린 사람 {} · 존을 떠난 사람 {})", zone->GetZoneId(), boss->_def.name, rewarded, hitters.size(), gone);
 }
 #endif
 
@@ -127,7 +165,7 @@ void CRewardHandler::RewardRoom(CZone* zone, CMonster* monster)
         }
         _itemHandler.FlushInventory(p);   // 칸 패킷 + 그 틱 끝 저장 요청(줍기와 같은 길 · 레벨업과 같은 묶음) — 바뀐 칸이 없으면 아무것도 안 간다
         if (!_roomOverflow.empty())
-            zone->GetGroundItemManager().Drop(_itemHandler.MakeGroundItemContext(), _roomOverflow, p->_x, p->_y, p->_characterId, _frameCount);
+            zone->GetGroundItemManager().Drop(_itemHandler.MakeGroundItemContext(), _roomOverflow, p->_x, p->_y, p->_characterId, NO_OWNER_GROUP, _frameCount);
 #endif
 
         // 잠금은 캐릭터 데이터다 — 이 틱 끝 묶음에 보상과 같이 실린다. 서버가 죽어도 「보상은 받았는데 잠금은 없는」 상태가 안 남는다(world-server-plan.md 5.10)
@@ -158,8 +196,9 @@ void CRewardHandler::DropLoot(CZone* zone, CPlayer* killer, CMonster* monster)
         return;
 
     // 땅에 놓기는 존의 관리자가 — 아이템마다 OnGroundItemDrop 으로 돌아와 주변에 CREATE(DROP)
+    //   주인 묶음 = 때린 사람(필드 보스만 차 있다 — CMonster::_hitters · 일반 몬스터는 빈 목록이라 막타 한 명 그대로)
     zone->GetGroundItemManager().Drop(_itemHandler.MakeGroundItemContext(), _lootBuffer, monster->_x, monster->_y,
-                                      killer->_characterId, _frameCount);
+                                      killer->_characterId, monster->_hitters, _frameCount);
 }
 #endif // USE_DROP
 

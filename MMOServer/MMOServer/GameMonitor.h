@@ -683,6 +683,12 @@ public:
         //   든 수 − 놓은 수 ≠ 지금 든 몬스터 수 — 든 채 죽은 몬스터(대개 그 사람이 잡은 것)는 놓지 않고 사라진다
         Counter _retaliateStarted;
         Counter _retaliateDropped;
+
+        // 필드 보스 보상(사냥터 조각 8, 11-23 — CRewardHandler::RewardFieldBoss). 등식: 맞춘 수 + 빠진 수 = 죽을 때 그 보스의 때린 사람 목록 길이의 합
+        //   맞춘 수 = 때린 사람 중 죽을 때 그 존에 있어 경험치를 받은 사람 수 · 빠진 수 = 그 사이 존을 떠난 사람 수(CMonster::_hitters 는 번호라 남아 있다)
+        Counter _fieldBossKills;          // 사람이 잡은 필드 보스 수
+        Counter _fieldBossRewarded;
+        Counter _fieldBossHittersGone;
     } _monster;
 #endif
 

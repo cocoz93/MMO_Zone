@@ -473,6 +473,15 @@ private:
         WriteCounter(ss, "mmo_monster_retaliate_dropped_total",
                      "Monsters that let go of the player who hit them (dead, left the zone or beyond the leash range)",
                      _gameMonitor._monster._retaliateDropped);
+        WriteCounter(ss, "mmo_field_boss_kills_total",
+                     "Field bosses killed by players (their reward goes to everyone who hit them, not only the last hitter)",
+                     _gameMonitor._monster._fieldBossKills);
+        WriteCounter(ss, "mmo_field_boss_rewarded_total",
+                     "Players rewarded by a field boss kill (hit it at least once and still in its zone when it died)",
+                     _gameMonitor._monster._fieldBossRewarded);
+        WriteCounter(ss, "mmo_field_boss_hitters_gone_total",
+                     "Players who hit a field boss but had left its zone when it died (no reward; rewarded + gone = hitters)",
+                     _gameMonitor._monster._fieldBossHittersGone);
 #endif
 
         // NPC — 토글 없음. 존의 첫 틱마다 그 맵의 NPC 표 줄 수만큼(안 죽고 다시 안 깔린다 — 새 채널마다 그만큼 는다)

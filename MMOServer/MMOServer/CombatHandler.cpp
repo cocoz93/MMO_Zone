@@ -14,7 +14,7 @@
 #include "Player.h"
 #include "Monster.h"
 #include "MonsterManager.h"   // USE_MONSTER — 되살리기 요청 · 방 클리어 · 죽은 몬스터 지우기
-#include "MonsterTable.h"     // MonsterDef — 처치 알림이 경험치(_def.exp)·보스 표식(_def.boss)을 읽는다
+#include "MonsterTable.h"     // MonsterDef — 처치 알림이 경험치(_def.exp)·보스 표식(_def.boss · 필드 보스 _def.fieldBoss)을 읽는다
 #include "SkillTable.h"       // USE_SKILL — SkillDef(시전 알림이 비용·번호를 읽는다)
 #include "GameMonitor.h"
 #include "PacketRoutes.h"
@@ -216,14 +216,23 @@ void CCombatHandler::OnDeath(CZone* zone, CCharacter* attacker, CCharacter* targ
     //     그건 퇴장 경로가 훑어야 할 대기열이 하나 더 느는 일이다(Monster.h [대상] 과 같은 이유).
     //   때린 쪽은 CCharacter* 라 As<CPlayer> 로 확인 후 내려 바꾼다.
     //   PvP 는 안 준다: 당한 쪽이 몬스터일 때만이다. 방 맵은 위 RewardRoom 이 이미 줬다.
+    //   필드 보스(몬스터 표 fieldBoss · 사냥터 조각 8)만 다르다 — 막타 한 명이 아니라 한 번이라도 때린 사람 각자(CMonster::_hitters 를
+    //   그 보스가 들고 있다 — 위 ★ 의 걱정은 번호로 들고 죽을 때 존과 맞춰 풀었다. Monster.h)
     CPlayer* killer = As<CPlayer>(attacker);
     if (!roomReward && killer != nullptr && target->_kind == CharacterKind::MONSTER)
-        _rewardHandler.GrantMonsterExp(killer, As<CMonster>(target)->_def.exp);   // 잡힌 몬스터 종류의 경험치(몬스터 표)
+    {
+        CMonster* prey = As<CMonster>(target);
+        if (prey->_def.fieldBoss)
+            _rewardHandler.RewardFieldBoss(zone, prey);
+        else
+            _rewardHandler.GrantMonsterExp(killer, prey->_def.exp);   // 잡힌 몬스터 종류의 경험치(몬스터 표)
+    }
 #endif
 
 #if USE_DROP
     // ── 7) 드랍 — 사람이 몬스터를 잡았을 때만(경험치와 같은 조건) ──
     //   막타 한 명이 주인이다(경험치와 같은 이유 — 누가 얼마나 때렸는지 몬스터가 들고 있지 않다). 방 맵은 위 RewardRoom 이 이미 줬다.
+    //   필드 보스는 때린 사람 묶음도 주인이다 — 굴림은 한 번, 땅에(DropLoot 가 CMonster::_hitters 를 넘긴다)
     CPlayer*  looter = As<CPlayer>(attacker);
     CMonster* prey   = As<CMonster>(target);
     if (!roomReward && looter != nullptr && prey != nullptr)

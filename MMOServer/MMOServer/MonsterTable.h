@@ -39,6 +39,9 @@ struct MonsterDef
                                      //   표의 열째 칸(없거나 비면 0). 「방 맵에만 · 방 맵마다 하나 · count 1」은 스폰 표 읽기가 본다(CSpawnRegionTable::Load)
     float       sightRange = SIGHT_DEFAULT;   // 시야(칸) — 이 안의 산 플레이어를 먼저 쫓는다. 0 = 먼저 안 덤빔(맞으면 반격만 — CMonster::_lastAttackerId).
                                               //   표의 열한째 칸(없거나 비면 SIGHT_DEFAULT = AI 기본 시야 MonsterAI::SIGHT_RANGE). 위쪽 한도는 AI 사정이라 CheckSight
+    bool        fieldBoss = false;   // 필드 보스(사냥터 조각 8, 11-23) — 보상이 막타 한 명이 아니라 한 번이라도 때린 사람 각자다
+                                     //   (경험치 전액 — CRewardHandler::RewardFieldBoss · 땅 드랍을 먼저 주울 묶음 — DropLoot · 때린 사람 = CMonster::_hitters).
+                                     //   표의 열두째 칸(없거나 비면 0). 방 보스(boss)와 같이 켤 수 없다 — 방 보스의 보상은 방 안 사람 각자라 길이 둘이 된다
     int32_t     fileLine  = 0;   // 대조(CheckSpeed · CheckSight)에서 틀렸을 때 가리킬 줄
 
     static constexpr float SIGHT_DEFAULT = -1.0f;   // 칸이 비었다 — AI 기본 시야를 쓴다(MonsterAI::SightOf). 표는 AI 를 모른다(헤더 [속도 상한])

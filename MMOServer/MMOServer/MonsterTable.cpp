@@ -36,7 +36,7 @@ bool CMonsterTable::Load(const std::string& path)
         SplitCsv(dl.text, cell);
         if (cell.size() < 8)
         {
-            SLOG_ERROR("[MonsterTable] {}줄: 칸이 {}개입니다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite 여덟(+ bodyRadius, boss, sightRange)이 필요합니다",
+            SLOG_ERROR("[MonsterTable] {}줄: 칸이 {}개입니다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite 여덟(+ bodyRadius, boss, sightRange, fieldBoss)이 필요합니다",
                        dl.fileLine, cell.size());
             return false;
         }
@@ -47,13 +47,15 @@ bool CMonsterTable::Load(const std::string& path)
         const std::string bossText   = (cell.size() > 9) ? cell[9] : std::string();
         //   열한째 sightRange 칸도 같다(없거나 비면 기본 시야 — MonsterDef::SIGHT_DEFAULT). 시야를 적는 줄은 사이 칸(bodyRadius·boss)을 비워 둘 수 있다
         const std::string sightText  = (cell.size() > 10) ? cell[10] : std::string();
+        //   열두째 fieldBoss 칸도 같다(없거나 비면 0 — 11-23 사냥터 조각 8). 필드 보스 줄은 사이 칸(boss·sightRange)을 비워 둘 수 있다
+        const std::string fieldBossText = (cell.size() > 11) ? cell[11] : std::string();
         // 여덟째 sprite 칸(웹 그림 이름)은 서버가 안 읽는다 — 헤더 [겉모습]
-        int64_t monsterId = 0, maxHp = 0, attack = 0, defense = 0, speed = 0, exp = 0, boss = 0;
+        int64_t monsterId = 0, maxHp = 0, attack = 0, defense = 0, speed = 0, exp = 0, boss = 0, fieldBoss = 0;
         double  bodyRadius = 0.0, sightRange = static_cast<double>(MonsterDef::SIGHT_DEFAULT);
         if (!ParseInt(cell[0], monsterId) || !ParseInt(cell[2], maxHp) || !ParseInt(cell[3], attack) ||
             !ParseInt(cell[4], defense) || !ParseInt(cell[5], speed) || !ParseInt(cell[6], exp) ||
             (!radiusText.empty() && !ParseFloat(radiusText, bodyRadius)) || (!bossText.empty() && !ParseInt(bossText, boss)) ||
-            (!sightText.empty() && !ParseFloat(sightText, sightRange)))
+            (!sightText.empty() && !ParseFloat(sightText, sightRange)) || (!fieldBossText.empty() && !ParseInt(fieldBossText, fieldBoss)))
         {
             SLOG_ERROR("[MonsterTable] {}줄: 숫자여야 하는 칸이 숫자가 아닙니다 — \"{}\"", dl.fileLine, dl.text);
             return false;
@@ -124,6 +126,18 @@ bool CMonsterTable::Load(const std::string& path)
             return false;
         }
 
+        // ⑽ 필드 보스 — 0 · 1 만(⑻ 과 같은 까닭). 방 보스와 같이 켜면 보상 길(방 안 사람 각자 · 때린 사람 각자)이 둘이 된다
+        if (fieldBoss != 0 && fieldBoss != 1)
+        {
+            SLOG_ERROR("[MonsterTable] {}줄: fieldBoss {} 는 0 · 1 이거나 비워야 합니다 (몬스터 {})", dl.fileLine, fieldBoss, monsterId);
+            return false;
+        }
+        if (fieldBoss == 1 && boss == 1)
+        {
+            SLOG_ERROR("[MonsterTable] {}줄: 몬스터 {} 는 boss(방 보스)와 fieldBoss(필드 보스)를 같이 켤 수 없습니다", dl.fileLine, monsterId);
+            return false;
+        }
+
         if (static_cast<int64_t>(_rows.size()) <= monsterId)
             _rows.resize(static_cast<size_t>(monsterId) + 1);
 
@@ -138,6 +152,7 @@ bool CMonsterTable::Load(const std::string& path)
         d.bodyRadius = static_cast<float>(bodyRadius);
         d.boss      = (boss == 1);
         d.sightRange = static_cast<float>(sightRange);
+        d.fieldBoss = (fieldBoss == 1);
         d.fileLine  = dl.fileLine;
         ++_count;
     }

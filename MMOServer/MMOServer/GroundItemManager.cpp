@@ -4,6 +4,7 @@
 #include "SectorManager.h"    // 좌표 → 칸 번호 (CalcSectorX/Y)
 #include "Player.h"           // 줍는 사람의 생사·좌표·캐릭터 번호
 #include "GameMonitor.h"      // 드랍 카운터 (사유 enum 은 GroundItem.h — 이 파일은 Protocol.h 를 모른다, 10-06)
+#include <algorithm>          // std::find — 주인 묶음(필드 보스 드랍) 찾기
 #include <cassert>
 
 const std::vector<CGroundItem> CGroundItemManager::EMPTY_ITEMS;
@@ -48,7 +49,7 @@ void CGroundItemManager::RemoveAt(int32_t sectorX, int32_t sectorY, size_t index
 }
 
 void CGroundItemManager::Drop(const GroundItemContext& ctx, const std::vector<Item>& loot,
-                              float x, float y, CharacterId ownerCharacterId, uint64_t frame)
+                              float x, float y, CharacterId ownerCharacterId, const std::vector<CharacterId>& ownerGroup, uint64_t frame)
 {
     // 놓는 자리 — 첫 아이템은 죽은 자리, 다음부터 옆 칸. 한 점에 포개면 웹이 그림 하나만 그린다.
     static constexpr float OFFSETS[][2] = {
@@ -68,6 +69,7 @@ void CGroundItemManager::Drop(const GroundItemContext& ctx, const std::vector<It
         g.x               = fx;
         g.y               = fy;
         g.ownerCharacterId  = ownerCharacterId;
+        g.ownerGroup      = ownerGroup;   // 필드 보스만 차 있다 — 일반 몬스터는 빈 목록이라 할당 없음
         g.ownerUntilFrame = frame + LOOT_LOCK_FRAMES;
         g.expireFrame     = frame + GROUND_ITEM_LIFE_FRAMES;
 
@@ -168,9 +170,10 @@ PickupReject CGroundItemManager::FindPickup(const CPlayer* player, uint64_t fram
                 continue;
             anyInRange = true;
 
-            // 내 것이거나(막타 친 캐릭터) 우선 시간이 끝났으면 주울 수 있다
+            // 내 것이거나(막타 친 캐릭터 · 필드 보스면 그 보스를 때린 묶음) 우선 시간이 끝났으면 주울 수 있다
             const bool mine = g.ownerCharacterId == NO_CHARACTER || g.ownerCharacterId == player->_characterId ||
-                              frame >= g.ownerUntilFrame;
+                              frame >= g.ownerUntilFrame ||
+                              std::find(g.ownerGroup.begin(), g.ownerGroup.end(), player->_characterId) != g.ownerGroup.end();
             if (!mine)
                 continue;
 

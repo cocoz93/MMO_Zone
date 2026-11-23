@@ -2,6 +2,7 @@
 
 #include <Identity/GameIds.h>
 #include <cstdint>
+#include <vector>
 
 #include "BuildConfig.h"
 
@@ -18,6 +19,7 @@
 //        가리키던 것이 사라진 포인터도 없다. 벡터 안 자리는 빼면 바뀌므로 자리 번호를 들고 다니지 않는다.
 //
 // [주인] 막타 친 캐릭터 번호. 액터 번호는 다시 들어오면 바뀐다(접속마다 새로 뽑는다).
+//        필드 보스 드랍은 주인 묶음(때린 사람 전부)도 든다 — 묶음 안 사람은 주인과 같이 먼저 줍는다(11-23 사냥터 조각 8).
 //        주인 우선 시간이 지나면 누구나 줍는다. 주인은 와이어에 안 실린다(Protocol.h MSG_S2C_GROUND_ITEM_CREATE).
 // ==========================================================================
 struct CGroundItem
@@ -27,7 +29,10 @@ struct CGroundItem
     float    x               = 0.0f;
     float    y               = 0.0f;
     CharacterId  ownerCharacterId  = NO_CHARACTER;     // 막타 친 캐릭터 (0 = 주인 없음)
-    uint64_t ownerUntilFrame = 0;     // 이 틱 전까지는 주인만 줍는다
+    // 주인 묶음 — 필드 보스 드랍이면 그 보스를 때린 사람 전부(CMonster::_hitters 사본 · 사냥터 조각 8). 우선 시간 안에는 이 사람들도 줍는다.
+    //   일반 몬스터 드랍 · 방 보상이 넘친 것은 비어 있다(주인 한 명). 보스 드랍 몇 개만 들어 사본으로 둔다(값으로 담는다 — 위 [값으로 담는다])
+    std::vector<CharacterId> ownerGroup;
+    uint64_t ownerUntilFrame = 0;     // 이 틱 전까지는 주인(과 주인 묶음)만 줍는다
     uint64_t expireFrame     = 0;     // 이 틱이 지나면 사라진다
 };
 

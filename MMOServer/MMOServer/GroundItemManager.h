@@ -86,10 +86,11 @@ public:
     const std::vector<CGroundItem>& GetSectorItems(int32_t sectorX, int32_t sectorY) const;
 
     // 떨어뜨리기 — 굴림 결과(loot)를 (x, y) 둘레에 놓는다. 첫 것은 그 자리, 다음부터 옆 칸.
-    //   주인 = ownerCharacterId(막타 친 캐릭터), LOOT_LOCK_FRAMES 동안 먼저 줍는다. GROUND_ITEM_LIFE_FRAMES 뒤 사라진다.
+    //   주인 = ownerCharacterId(막타 친 캐릭터) + ownerGroup(필드 보스를 때린 사람 — 일반 몬스터·방 보상은 빈 목록),
+    //   LOOT_LOCK_FRAMES 동안 먼저 줍는다. GROUND_ITEM_LIFE_FRAMES 뒤 사라진다.
     //   아이템마다 목록에 넣은 뒤 OnGroundItemDrop 으로 알린다.
     void Drop(const GroundItemContext& ctx, const std::vector<Item>& loot,
-              float x, float y, CharacterId ownerCharacterId, uint64_t frame);
+              float x, float y, CharacterId ownerCharacterId, const std::vector<CharacterId>& ownerGroup, uint64_t frame);
 
     // 땅에서 빼는 한 자리 — 알림(OnGroundItemGone) · 사유별 계수 · 게이지 · 목록에서 빼기(자리 바꿔 빼기).
     //   줍기(PICKED)·사라지기(EXPIRED) 둘 다 여기로 온다. 채널 정리(CLEANED)는 알릴 사람이 없어 ForgetAll 이 센다.
