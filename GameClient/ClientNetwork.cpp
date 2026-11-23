@@ -464,6 +464,12 @@ void CClientNetwork::DispatchPacket(const char* data, uint16_t size)
     case MsgType::S2C_CHANNEL_MOVE:
         break;
 
+    // 퀘스트(서버 USE_QUEST) — 콘솔 클라는 NPC 창이 없어 받기 · 완료 · 포기를 안 보낸다. 다만 ClientConfig 의 DevCharId 를 웹에서 퀘스트를
+    //   받아 둔 번호로 두면 입장 때 진행 줄마다 STATE 가 오고, 그 퀘스트의 몬스터를 잡으면 센 수가 온다 — 모르는 타입 로그만 막는다(전례). FAIL 은 올 일이 없다.
+    case MsgType::S2C_QUEST_STATE:
+    case MsgType::S2C_QUEST_FAIL:
+        break;
+
     default:
         LOG_ERROR_STREAM("Unknown message type: " << static_cast<int>(header->type));
         break;

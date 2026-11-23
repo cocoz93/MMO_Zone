@@ -237,7 +237,16 @@ enum class MsgType : uint16_t
     C2S_CHANNEL_LIST_REQ = 1093, // 클라이언트 → 서버: 이 맵의 채널 목록을 달라
     S2C_CHANNEL_LIST,            // 서버 → 클라이언트: 채널 목록(모든 존 서버)
     C2S_CHANNEL_MOVE_REQ,        // 클라이언트 → 서버: 다른 존 서버의 채널로 바꾸기
-    S2C_CHANNEL_MOVE             // 서버 → 클라이언트: 이 주소로 입장 번호를 들고 다시 접속하라
+    S2C_CHANNEL_MOVE,            // 서버 → 클라이언트: 이 주소로 입장 번호를 들고 다시 접속하라
+
+    //--------------------------------------------------
+    // 퀘스트 (USE_QUEST — baram-quest-plan.md 4절) — 말 걸기 · 대사는 웹 혼자(대사 표를 같은 파일로 읽는다). 받기 · 완료 · 포기만 서버가 본다
+    //--------------------------------------------------
+    C2S_QUEST_ACCEPT,            // 클라이언트 → 서버: 이 NPC 에게서 이 퀘스트를 받는다
+    C2S_QUEST_COMPLETE,          // 클라이언트 → 서버: 이 NPC 에게 이 퀘스트를 끝낸다(모은 물건을 내고 보상을 받는다)
+    C2S_QUEST_ABANDON,           // 클라이언트 → 서버: 진행 중인 이 퀘스트를 그만둔다(센 수는 버린다)
+    S2C_QUEST_STATE,             // 서버 → 클라이언트: 이 퀘스트의 내 진행(최종값) — 입장 때 줄마다 · 받기 · 세기 · 완료 · 포기 뒤 (본인)
+    S2C_QUEST_FAIL               // 서버 → 클라이언트: 받기 · 완료 · 포기 거절 + 사유 (본인 — 아무것도 안 바뀌었다)
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -2143,5 +2152,109 @@ static_assert(sizeof(MSG_C2S_CHANNEL_MOVE_REQ) == 8, "CHANNEL_MOVE_REQ 는 8B (p
 static_assert(sizeof(MSG_S2C_CHANNEL_MOVE) == 132, "CHANNEL_MOVE 는 132B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_CHANNEL_LIST_REQ) == 1093, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_CHANNEL_MOVE) == 1096, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 퀘스트 (USE_QUEST) — baram-quest-plan.md 3 · 4절
+//==================================================
+//   퀘스트는 번호(questId — Run/bin/QuestTable.csv)로 가리킨다. 이름 · 목표 · 대사는 웹이 같은 표를 읽어 그린다 — 와이어에 글이 없다.
+//   받기 · 완료는 요청마다 서버가 처음부터 다시 본다 — 서버는 「NPC 창을 열었다」는 상태를 안 든다(멀어지면 다음 요청이 NOT_IN_REACH · 상점과 같은 꼴).
+//   성공 알림은 따로 없다 — S2C_QUEST_STATE 가 결과다(완료의 보상은 칸 패킷 · S2C_MONEY · 경험치 패킷이 따로 온다).
+
+// 한 사람의 퀘스트 상태 — DB character_quest.state 와 같은 값(퀘스트 플랜 2-2). ★ 값이 와이어에 실린다 — 끝에만 붙인다.
+enum class QuestState : uint8_t
+{
+    NONE,     // 안 받았다 · 포기했다 · 반복 퀘스트를 끝내 다시 받을 수 있다(doneCount 로 가른다)
+    ACTIVE,   // 진행 중 — progress 가 센 수
+    DONE,     // 한 번짜리를 끝냈다 — 다시 못 받는다
+    COUNT
+};
+
+// 받기 · 완료 · 포기 거절 사유 — 확인 순서는 동작마다 다르다(퀘스트 플랜 3절 · 판정은 서버 CQuestSystem 이 맡는다 — 퀘스트 플랜 조각 3). ★ 값이 와이어에 실린다 — 끝(COUNT 앞)에만 붙인다.
+enum class QuestFail : uint8_t
+{
+    DEAD,           // 쓰러져 있다
+    NO_NPC,         // 주변에 그 번호의 캐릭터가 없다 · NPC 가 아니다(말 걸기 칸 없음)
+    NOT_IN_REACH,   // 그 NPC 가 있지만 손이 안 닿는다(반경 밖 — 상점과 같은 반경)
+    NOT_GIVER,      // 받기 = 이 NPC 가 주는 퀘스트가 아니다 · 완료 = 이 NPC 가 끝내는 퀘스트가 아니다(표에 없는 번호 포함)
+    LEVEL,          // 받기 — 레벨이 minLevel 밑이다
+    PREV,           // 받기 — 선행 퀘스트를 아직 안 끝냈다
+    ALREADY,        // 받기 — 이미 진행 중이다 · 한 번짜리를 이미 끝냈다
+    FULL,           // 받기 — 진행 중인 퀘스트가 상한(QUEST_MAX_ACTIVE)이다
+    IN_TRADE,       // 완료 — 거래창이 열려 있다(모은 물건을 가방에서 빼야 한다 · 상점 팔기와 같은 까닭)
+    NOT_ACTIVE,     // 완료 · 포기 — 진행 중인 퀘스트가 아니다
+    NOT_DONE,       // 완료 — 잡을 몬스터를 다 못 셌다
+    NO_ITEM,        // 완료 — 모을 물건이 가방에 다 없다
+    COUNT
+};
+
+// 한 사람이 동시에 진행할 수 있는 퀘스트 수 — 추적 줄과 퀘스트 창이 한 화면에 들어오는 수(퀘스트 플랜 3절 1)
+constexpr int32_t QUEST_MAX_ACTIVE = 10;
+// 목표 칸 수 — 서버 QuestDef::MAX_GOALS · DB progress1~3 과 같아야 한다(늘리면 셋 다 바꾼다 · 퀘스트 플랜 2-1)
+constexpr int32_t QUEST_GOAL_SLOTS = 3;
+
+// C2S: 받기 — 이 NPC(액터 번호)에게서 이 퀘스트를
+struct MSG_C2S_QUEST_ACCEPT
+{
+    static constexpr MsgType TYPE = MsgType::C2S_QUEST_ACCEPT;
+    MsgHeader header;
+    int32_t   npcActorId;   // 등장 엔트리의 playerId(NPC 의 액터 번호) — NPC 표 번호(defId)가 아니다
+    uint16_t  questId;      // Run/bin/QuestTable.csv (1..CQuestTable::MAX_QUEST_ID)
+
+    MSG_C2S_QUEST_ACCEPT() : header{ sizeof(*this), TYPE }, npcActorId(0), questId(0) {}
+};
+
+// C2S: 완료 — 이 NPC(끝내는 NPC)에게 이 퀘스트를. 말 전하기(TALK) 목표는 이 요청이 곧 「가서 말했다」다
+struct MSG_C2S_QUEST_COMPLETE
+{
+    static constexpr MsgType TYPE = MsgType::C2S_QUEST_COMPLETE;
+    MsgHeader header;
+    int32_t   npcActorId;
+    uint16_t  questId;
+
+    MSG_C2S_QUEST_COMPLETE() : header{ sizeof(*this), TYPE }, npcActorId(0), questId(0) {}
+};
+
+// C2S: 포기 — 어디서든(NPC 없이 퀘스트 창에서)
+struct MSG_C2S_QUEST_ABANDON
+{
+    static constexpr MsgType TYPE = MsgType::C2S_QUEST_ABANDON;
+    MsgHeader header;
+    uint16_t  questId;
+
+    MSG_C2S_QUEST_ABANDON() : header{ sizeof(*this), TYPE }, questId(0) {}
+};
+
+// S2C: 이 퀘스트의 내 진행 — 최종값(증감이 아니라 두 번 와도 같다)
+struct MSG_S2C_QUEST_STATE
+{
+    static constexpr MsgType TYPE = MsgType::S2C_QUEST_STATE;
+    MsgHeader header;
+    uint16_t  questId;
+    uint8_t   state;                        // QuestState
+    uint16_t  progress[QUEST_GOAL_SLOTS];   // 목표마다 센 수 — 목표 번호와 같은 칸(빈 목표는 0) · 상한은 목표 수(CQuestTable::MAX_GOAL_COUNT = u16 끝)
+    uint16_t  doneCount;                    // 반복 퀘스트를 끝낸 횟수 — DB 는 INT 라 65535 에서 멈춰 싣는다
+
+    MSG_S2C_QUEST_STATE() : header{ sizeof(*this), TYPE }, questId(0), state(0), progress{}, doneCount(0) {}
+};
+
+// S2C: 받기 · 완료 · 포기 거절
+struct MSG_S2C_QUEST_FAIL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_QUEST_FAIL;
+    MsgHeader header;
+    uint16_t  questId;   // 요청에 실려 온 번호 그대로(웹이 어느 줄의 거절인지 안다)
+    uint8_t   reason;    // QuestFail
+
+    MSG_S2C_QUEST_FAIL() : header{ sizeof(*this), TYPE }, questId(0), reason(0) {}
+};
+
+static_assert(sizeof(MSG_C2S_QUEST_ACCEPT)   == 10, "C2S_QUEST_ACCEPT 는 10B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_QUEST_COMPLETE) == 10, "C2S_QUEST_COMPLETE 는 10B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_QUEST_ABANDON)  == 6,  "C2S_QUEST_ABANDON 은 6B (proto.js 와 맞출 것)");
+static_assert(offsetof(MSG_S2C_QUEST_STATE, progress) == 7, "QUEST_STATE 의 progress 는 7B 자리 (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_QUEST_STATE)    == 15, "QUEST_STATE 는 15B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_QUEST_FAIL)     == 7,  "QUEST_FAIL 은 7B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_QUEST_ACCEPT) == 1097, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_QUEST_FAIL)   == 1101, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)

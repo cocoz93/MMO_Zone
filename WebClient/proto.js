@@ -61,7 +61,9 @@
     C2S_MAIL_LIST:1083, C2S_MAIL_READ:1084, C2S_MAIL_SEND:1085, C2S_MAIL_TAKE:1086, C2S_ACCMAIL_TAKE:1087, C2S_MAIL_DELETE:1088,
     S2C_MAIL_LIST:1089, S2C_MAIL_BODY:1090, S2C_MAIL_RESULT:1091, S2C_MAIL_COUNT:1092,
     // 채널 목록 · 다른 존 서버로 채널 바꾸기 — 1083~1092 는 우편 몫
-    C2S_CHANNEL_LIST_REQ:1093, S2C_CHANNEL_LIST:1094, C2S_CHANNEL_MOVE_REQ:1095, S2C_CHANNEL_MOVE:1096
+    C2S_CHANNEL_LIST_REQ:1093, S2C_CHANNEL_LIST:1094, C2S_CHANNEL_MOVE_REQ:1095, S2C_CHANNEL_MOVE:1096,
+    // 퀘스트 (USE_QUEST) — 말 걸기 · 대사는 웹 혼자(QuestDialog.csv). 받기 · 완료 · 포기만 서버가 본다. STATE 는 최종값(본인)
+    C2S_QUEST_ACCEPT:1097, C2S_QUEST_COMPLETE:1098, C2S_QUEST_ABANDON:1099, S2C_QUEST_STATE:1100, S2C_QUEST_FAIL:1101
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -92,6 +94,11 @@
     'NOT_TRADABLE','NOT_ENOUGH_MONEY','NO_TARGET','SELF','TARGET_DELETED','TARGET_FULL','BAG_CHANGED','GONE','NO_ATTACH','CANNOT_DELETE',
     'ITEM_UNKNOWN','BAG_FULL','MONEY_FULL','ACC_OFFLINE','ACC_TIMEOUT','OTHER_CHARACTER'];
   const MAIL_COUNT_KIND = ['UNKNOWN','EXACT','ARRIVED'];
+  // 퀘스트 — Protocol.h QuestState · QuestFail 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
+  const QUEST_STATE = ['NONE','ACTIVE','DONE'];
+  const QUEST_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_GIVER','LEVEL','PREV','ALREADY','FULL','IN_TRADE','NOT_ACTIVE','NOT_DONE','NO_ITEM'];
+  const QUEST_MAX_ACTIVE = 10;      // Protocol.h QUEST_MAX_ACTIVE — 동시에 진행할 수 있는 수(웹은 받기 단추를 미리 막는 데만 쓴다 · 판정은 서버)
+  const QUEST_GOAL_SLOTS = 3;       // Protocol.h QUEST_GOAL_SLOTS — STATE 의 progress 칸 수
   const MAIL_MAX_ITEMS = 8;         // Protocol.h MAIL_MAX_ITEMS — 첨부 칸 상한
   const MAIL_TITLE_MAX = 20;        // Protocol.h MAIL_TITLE_MAX — 제목 칸(UTF-16 칸 · maxlength 와 같은 단위)
   const MAIL_BODY_MAX = 200;        // Protocol.h MAIL_BODY_MAX — 본문 칸(줄바꿈도 1칸)
@@ -434,6 +441,15 @@
         p.wsAddr=addr; p.enterCode=new Uint8Array(dv.buffer.slice(dv.byteOffset+o+64, dv.byteOffset+o+128));
         break;
       }
+      // ---- 퀘스트 (USE_QUEST) ----
+      //   QUEST_STATE 15B = questId u16 · state u8 (QUEST_STATE) · progress u16 × 3 · doneCount u16 — 최종값(두 번 와도 같다)
+      case MSG.S2C_QUEST_STATE:
+        p.questId=dv.getUint16(o,true); p.state=dv.getUint8(o+2); p.stateName=QUEST_STATE[p.state] || ('?'+p.state);
+        p.progress=[]; for(let i=0;i<QUEST_GOAL_SLOTS;i++) p.progress.push(dv.getUint16(o+3+i*2,true));
+        p.doneCount=dv.getUint16(o+3+QUEST_GOAL_SLOTS*2,true); break;
+      //   QUEST_FAIL 7B = questId u16(요청에 실려 온 번호) · reason u8 (QUEST_FAIL)
+      case MSG.S2C_QUEST_FAIL:
+        p.questId=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=QUEST_FAIL[p.reason] || ('?'+p.reason); break;
       default: break; // ADMIN_* etc. — not needed for the view
     }
     return p;
@@ -471,6 +487,12 @@
     channelListReq(mapId){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_LIST_REQ); d.setInt32(4, mapId, true); return b; },
     // C2S_CHANNEL_MOVE_REQ: header(4) + visibleNo i32 = 8B
     channelMoveReq(visibleNo){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_MOVE_REQ); d.setInt32(4, visibleNo, true); return b; },
+    // ---- 퀘스트 (USE_QUEST) ----
+    // C2S_QUEST_ACCEPT · COMPLETE: header(4) + npcActorId i32 + questId u16 = 10B · npcActorId = 등장 엔트리의 playerId(NPC 표 번호 아님)
+    questAccept(npcActorId, questId){ const {b,d}=hdr(10,MSG.C2S_QUEST_ACCEPT); d.setInt32(4, npcActorId, true); d.setUint16(8, questId, true); return b; },
+    questComplete(npcActorId, questId){ const {b,d}=hdr(10,MSG.C2S_QUEST_COMPLETE); d.setInt32(4, npcActorId, true); d.setUint16(8, questId, true); return b; },
+    // C2S_QUEST_ABANDON: header(4) + questId u16 = 6B — NPC 없이(퀘스트 창에서)
+    questAbandon(questId){ const {b,d}=hdr(6,MSG.C2S_QUEST_ABANDON); d.setUint16(4, questId, true); return b; },
     // C2S_ZONE_CHANGE: header(4) + targetMapId i32 + targetChannelIndex i32 = 12B — 같은 존 서버 안의 채널로 옮길 때
     zoneChange(mapId, channelIndex){ const {b,d}=hdr(12,MSG.C2S_ZONE_CHANGE); d.setInt32(4, mapId, true); d.setInt32(8, channelIndex, true); return b; },
     // C2S_ATTACK: header(4) + targetId i32 = 8B — 방향은 서버가 들고 있다. 대상은 원거리 직업(살수)만 본다(0 = 안 고름 · 근접은 서버가 "앞 한 칸"으로 고른다)
@@ -548,6 +570,7 @@
                 PARTY_ASK_KIND, PARTY_NOTICE, PARTY_MAX_MEMBERS, DISPLAY_MONSTER, DISPLAY_NPC, CREATE_ENTRY_BYTES, SHOP_FAIL,
                 TRADE_FAIL, TRADE_END, TRADE_MAX_ITEMS,
                 MAIL_TAB, MAIL_ACTION, MAIL_RESULT, MAIL_COUNT_KIND, MAIL_MAX_ITEMS, MAIL_TITLE_MAX, MAIL_BODY_MAX, MAIL_LINE_READ, MAIL_LINE_CLAIMING,
+                QUEST_STATE, QUEST_FAIL, QUEST_MAX_ACTIVE, QUEST_GOAL_SLOTS,
                 decodePacket, Reassembler, enc };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else global.Proto = API;

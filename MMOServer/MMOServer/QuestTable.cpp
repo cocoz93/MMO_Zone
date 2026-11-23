@@ -11,6 +11,12 @@
 #include "MonsterTable.h"   // KILL 목표의 몬스터 번호 대조
 #include "ItemTable.h"      // COLLECT 목표 · 아이템 보상 번호 · 담는 자리 · 쌓임 한도 대조
 #include "LevelTable.h"     // minLevel 을 만렙과 대조
+#include <Protocol/Protocol.h>   // 와이어 칸 수 · 번호 폭과 표 상한 대조(아래 static_assert)
+
+// 표 상한이 와이어에 들어가는가 — 진행 패킷 progress 칸 수 · questId(u16) · progress(u16)
+static_assert(QuestDef::MAX_GOALS == QUEST_GOAL_SLOTS, "목표 칸 수 — QuestDef 와 S2C_QUEST_STATE progress 칸 수가 같아야 한다(DB progress1~3 도)");
+static_assert(CQuestTable::MAX_QUEST_ID <= UINT16_MAX, "questId 는 와이어 u16 에 들어가야 한다");
+static_assert(CQuestTable::MAX_GOAL_COUNT <= UINT16_MAX, "목표 수는 와이어 progress u16 에 들어가야 한다");
 
 using GameDataCsv::DataLine;
 using GameDataCsv::ReadDataLines;

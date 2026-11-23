@@ -310,6 +310,10 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
     // 채널 — 더미는 목록을 안 묻고 바꾸지도 않아 안 온다. 등록은 같은 까닭(전례)
     case MsgType::S2C_CHANNEL_LIST:       return static_cast<uint16_t>(offsetof(MSG_S2C_CHANNEL_LIST, entries));   // 가변 길이 — 머리 크기
     case MsgType::S2C_CHANNEL_MOVE:       return sizeof(MSG_S2C_CHANNEL_MOVE);
+    // USE_QUEST: 퀘스트 — 더미는 NPC 에게 말을 안 걸어 진행 줄이 안 생기고, 늘 자동 번호로 들어와(SendEnterGame) 그 입장은
+    //   퀘스트를 안 불러온다(퀘스트 플랜 6절) — 올 일이 없다. 등록은 같은 까닭(전례)
+    case MsgType::S2C_QUEST_STATE:        return sizeof(MSG_S2C_QUEST_STATE);
+    case MsgType::S2C_QUEST_FAIL:         return sizeof(MSG_S2C_QUEST_FAIL);
     default: return 0;
     }
 }
