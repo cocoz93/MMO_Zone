@@ -97,6 +97,13 @@ void CQuestHandler::Finish(CPlayer* player, int32_t questId, QuestReject reject)
     }
     // 성공 알림은 따로 없다 — 진행 패킷이 결과다(Protocol.h S2C_QUEST_STATE 주석)
     FlushQuests(player);
+#if USE_DB_WORKER
+    // 받기 · 완료 · 포기는 이 틱 끝에 저장한다 — 사람이 누른 일이라 서버가 죽어도 되돌아가면 안 된다(퀘스트 플랜 2-3).
+    //   대화 보상만 있는 완료는 칸 · 돈 · 레벨이 안 바뀌어 다른 계기가 없다 — 이 줄이 없으면 5분 주기까지 진행 줄이 안 나간다.
+    //   같은 틱의 다른 요청(레벨업 · 가방 내보내기)과는 저장소가 한 묶음으로 합친다. 처치 세기는 여기를 안 탄다(표시만 → 주기)
+    if (_characterStore.IsRunning())
+        _characterStore.RequestSave(player, SaveReason::QUEST);
+#endif
 }
 
 void CQuestHandler::FinishReward(CPlayer* player, const QuestCompleteResult& result)

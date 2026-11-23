@@ -352,13 +352,14 @@ enum class SaveReason : uint8_t
     HANDOFF,   // 다른 존 서버로 넘어가기 전 확정 저장(CChannelMoveFlow)
     ROOM_LOCK, // 보스방 보상과 잠금 — 같은 틱 끝 묶음에 실려 「보상은 받았는데 잠금은 없는」 상태가 안 남는다
     MAIL,      // 우편 보내기 · 받기 — 칸 · 돈과 우편 문장이 같은 묶음에 실린다(mail-plan.md 5절)
+    QUEST,     // 퀘스트 받기 · 완료 · 포기 — 사람이 누른 일이라 되돌아가면 안 된다(처치 세기는 표시만 → 주기 · 퀘스트 플랜 2-3)
     AGAIN,     // 비행 중에 계기가 와서 다시 필요가 섰다 — 성공 회신 때
     COUNT
 };
 
 inline const char* SaveReasonName(SaveReason r)
 {
-    static_assert(static_cast<int>(SaveReason::COUNT) == 7, "SaveReason 을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(SaveReason::COUNT) == 8, "SaveReason 을 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case SaveReason::BAG:     return "bag";
@@ -366,6 +367,7 @@ inline const char* SaveReasonName(SaveReason r)
     case SaveReason::JOB:     return "job";
     case SaveReason::ROOM_LOCK: return "room_lock";
     case SaveReason::MAIL:    return "mail";
+    case SaveReason::QUEST:   return "quest";
     case SaveReason::HANDOFF: return "handoff";
     case SaveReason::AGAIN:   return "again";
     case SaveReason::COUNT:   break;
