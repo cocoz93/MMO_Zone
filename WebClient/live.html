@@ -1782,6 +1782,20 @@ function charPose(o,row,t,mon){
   if(o.moveState!==1 && !o.dead && I){ const sheet=sheetFor(o,row,'idle'); if(sheet) return { sheet, frame:step(I) }; }
   return { sheet:sheetFor(o,row), frame: o.moveState===1 ? step(W) : W.idle };
 }
+// 이름표와 머리 끝 사이(px · 판정 #1 「머리 바로 위」) — 화면 px 로 둔다(이름표 · 막대가 px 크기라 ZOOM 과 상관없이 같은 틈)
+const TAG_GAP = 4;
+// 사람 겹 그림(64칸)의 머리 끝 줄 — 그 조합 걷기 시트의 정지 장(ANIM.walk.idle)에서 가운데 16칸 폭만 본다(손에 든 무기가 머리보다 높아도 머리를 잰다).
+//   시트(캔버스)마다 한 번 재서 둔다 — 걷기 · 베기 장마다 재면 이름표가 걸음마다 들썩인다. 못 재면(시트가 아직 · 캔버스를 못 읽음) 12(j/2/base_now.out 의 12~14)
+const LPC_TOP = new WeakMap();
+function lpcHeadTop(o,row){
+  const sh=sheetFor(o,row); if(!sh) return 12;
+  let t=LPC_TOP.get(sh); if(t!==undefined) return t;
+  t=12;
+  try{ const F=ANIM.frame, d=sh.getContext('2d').getImageData(ANIM.walk.idle*F+F/2-8,0,16,F).data;
+    let f=-1; for(let y=0;y<F && f<0;y++) for(let x=0;x<16;x++) if(d[(y*16+x)*4+3]>=128){ f=y; break; }
+    if(f>=0) t=f; }catch(e){}
+  LPC_TOP.set(sh,t); return t;
+}
 function drawChar(o,isMe,t,fade=1){
   const row=rowOf(o.dir);
   const mon=monMeta(o);
@@ -1820,7 +1834,12 @@ function drawChar(o,isMe,t,fade=1){
   //   높이는 "머리 끝 위 같은 간격" — 사람 머리 끝은 칸 안 y=12, 몬스터는 방향(행)마다 top 이 달라
   //   그만큼 내린다(뱀은 옆을 볼 때 머리가 6px 낮다).
   //   NPC 는 표의 이름(NPC 부류 값은 글리프가 없는 제어문자다) — 사람 이름표와 바탕색을 달리한다(누르면 말 걸기). 표를 못 받았으면 「NPC」
-  const ny = head!==undefined ? dy+dh*head-20 : mon ? dy + dh*((top!==undefined ? top : mon.top[row])-12)/64 - 4 : py-dh*0.92-4 + dh*drop/64;   // 쓰러진 사람은 머리 끝이 내려간 만큼(drop) 내린다 · 쓰러지는 몬스터는 그 장의 머리 끝(top)
+  // 이름표 아래 끝 = 그 장의 머리 끝 − TAG_GAP(판정 #1 · 11-24). 머리 끝 = 88px 벌 · 사냥터 몬스터는 head(칸 비율) · 옛 몬스터는 top(64 기준) ·
+  //   사람 겹 그림은 lpcHeadTop(그 조합 걷기 시트 정지 장을 잰 줄) + 쓰러져 내려간 만큼(drop). 쓰러지는 몬스터 · 88px 벌은 그 장의 머리 끝(top · fall.top)
+  //   그 전: 88px 벌 · 사냥터 몬스터 = 머리 끝에서 20px · 사람 겹 그림 · NPC = 칸 위 끝에서 4px — 머리 끝까지 31~36px 더 떠 있었다(ZOOM 50 · j/2/base_now.out)
+  const headY = head!==undefined ? dy+dh*head : mon ? dy+dh*(top!==undefined ? top : mon.top[row])/64 : dy+dh*(lpcHeadTop(o,row)+drop)/64;
+  const ny = headY-TAG_GAP-1;   // 이름표 글자 바닥줄 — 상자는 ny-14 ~ ny+1
+  o.tagOff = ny-py;             // 말풍선이 이 자리를 따라온다(drawBubble 은 사람을 다 그린 뒤라 발에서 잰 거리로 넘긴다)
   const isNpc = o.disp===P.DISPLAY_NPC, npc = isNpc ? npcOf(o) : null;
   const tag = mon ? mon.label : isNpc ? (npc ? npc.name : 'NPC') : nameText(o===self ? selfName : o.name, o.disp);
   ctx.save(); ctx.globalAlpha=fade*monA;  // 이름표·막대도 몸과 같이 흐려진다
@@ -1842,7 +1861,7 @@ function drawChar(o,isMe,t,fade=1){
   if(isMe){ const ay=ny-36+Math.sin(t*3)*3; ctx.fillStyle='#ffd84d'; ctx.strokeStyle='rgba(90,70,0,.5)'; ctx.lineWidth=1;
     ctx.beginPath(); ctx.moveTo(px,ay+9); ctx.lineTo(px-6,ay); ctx.lineTo(px+6,ay); ctx.closePath(); ctx.fill(); ctx.stroke(); }
   ctx.textAlign='left';
-  drawDamage(o,px,py);                    // 숫자는 맨 위 (이름표·막대에 안 가리게)
+  drawDamage(o,px,ny);                    // 숫자는 맨 위 (이름표·막대에 안 가리게) — 이름표 자리에서 잰다
 }
 
 // ---- 전투 표시 ----
@@ -1888,9 +1907,9 @@ function pushDmg(o, v, kind){
   o.dmgs.push({ v, kind, t:DMG_LIFE, lift:0 });
   if(o.dmgs.length>DMG_MAX) o.dmgs.shift();
 }
-function drawDamage(o,px,py){
+function drawDamage(o,px,ny){
   if(!o.dmgs || !o.dmgs.length) return;
-  const base=py-3.0*ZOOM*0.92-30;                  // 머리 위
+  const base=ny-26;                                // 머리 위 — 이름표 글자 바닥줄(ny)에서 26px 위. 그 전 식(발 − 3칸·0.92 − 30)은 사람 겹 그림 이름표에서 26px 위였다(판정 #1 로 이름표가 내려와 따라 내림)
   const dx=px+16;                                  // 살짝 오른쪽 — 내 캐릭터 화살표와 겹치지 않게
   ctx.save(); ctx.textAlign='center';
   ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.75)';
@@ -2080,7 +2099,8 @@ function fitText(s, maxW){ s=s||''; if(ctx.measureText(s).width<=maxW) return s;
   let t=s; while(t.length>1 && ctx.measureText(t+'…').width>maxW) t=t.slice(0,-1); return t+'…'; }
 function drawBubble(o){
   const a=Math.max(0,Math.min(1,o.chatT/0.6));   // 마지막 0.6초만 페이드아웃
-  const px=sx(o.rx), py=Math.max(VY+30, sy(o.ry)-3.0*ZOOM*0.92-18);   // 게임 화면 위쪽으로 넘치지 않게
+  // 이름표 바로 위(tagOff — drawChar 가 남김 · 이름표 글자 바닥줄에서 14px 위 = 그 전 사람 겹 그림에서의 거리 그대로) · 아직 안 그린 사람은 옛 자리 · 게임 화면 위쪽으로 넘치지 않게
+  const px=sx(o.rx), py=Math.max(VY+30, sy(o.ry)+(o.tagOff!=null ? o.tagOff-14 : -3.0*ZOOM*0.92-18));
   ctx.font=uiFont(13); const txt=fitText(o.chat,230); const w=ctx.measureText(txt).width+20;
   ctx.globalAlpha=a; ctx.fillStyle='rgba(255,255,255,.96)'; rr(px-w/2,py-24,w,26,8); ctx.fill();
   ctx.beginPath(); ctx.moveTo(px-6,py+1); ctx.lineTo(px+6,py+1); ctx.lineTo(px,py+9); ctx.closePath(); ctx.fill();
