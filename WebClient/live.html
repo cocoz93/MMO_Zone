@@ -192,6 +192,12 @@ const DIE_FADE_LIFE = 0.4;                   // 쓰러지는 그림(ANIM.hurt)�
 const MON_ATK_LIFE = 0.36;                   // 일반 공격 그림 — 뱀은 무는 장(MON_META.attack), 뱀왕은 주문 동작(cast)을 줄여서. 서버 공격 간격 0.48초보다 짧아야 공격마다 끊겨 보인다
 const MON_DIE_MS = 125;                      // 죽는 그림(MON_META.die — 뱀왕 쓰러짐 · 뱀 부스러짐) 장당 시간 — 사람 쓰러짐(anim.json hurt)과 같은 값. 다 돈 뒤 dieHoldMs 를 두고 DIE_FADE_LIFE 동안 0 까지 옅어진다
 const LEVELUP_LIFE = 1.6;                    // 레벨업 문구 표시 시간(초)
+// 조각 13 연출 — 피해 숫자 쌓기 · 체력 막대 잔상 · 길 안내 줄
+const DMG_LIFE = 0.9;                        // 피해·회복 숫자 하나가 떠올라 사라지는 시간(초) — 피격 점멸(HIT_LIFE 0.5)보다 길게: 연타 숫자가 겹쳐 쌓인 채로 읽히게
+const DMG_MAX = 5;                           // 한 캐릭터 위에 쌓아 두는 숫자 수 — 공격 간격 0.48초라 한 사람은 DMG_LIFE 안에 둘. 파티 넷이 한 마리를 때리면 넘쳐 오래된 것부터 버린다(쌓인 키 ≈ 75px)
+const DMG_STEP = 25;                         // 쌓인 숫자 한 칸 간격(px) — 가장 큰 숫자(금색 24px)의 실제 키 22px(measureText — 헤드리스 시험 D7) + 테 3px. 15 로 뒀더니 가운데 숫자가 위아래에 덮여 안 읽혔다(사진 11-23)
+const TRAIL_HOLD = 0.35;                     // 체력 막대 잔상 — 깎인 뒤 이만큼 옛 값에 멈췄다가 따라 내려온다(얼마나 깎였는지 눈에 남게 · 다음 공격 0.48초 전에 내려오기 시작)
+const ROUTE_LIFE = 4.0;                      // 「이제 ○○ 1층」 알림 줄 표시 시간(초) — 레벨업 문구(1.6초)보다 길게: 읽고 갈 곳을 정할 시간
 // 경험치·레벨 (USE_EXP) — 본인 것만 서버가 보낸다. self 에 안 넣는 이유는 self 가
 //   존을 넘을 때 통째로 새로 만들어져서 레벨이 같이 날아가기 때문이다(서버가 다시 보내 주긴 한다).
 //   level===null = "아직 한 장도 못 받음" → HUD 에 레벨 줄을 안 그린다.
@@ -199,7 +205,7 @@ const LEVELUP_LIFE = 1.6;                    // 레벨업 문구 표시 시간(�
 //     클라는 합을 계산하지 않는다(판정은 서버). null = 아직 한 장도 못 받음 → 상태창에 「—」.
 //   돈(money)도 여기 — 서버가 보낸 최종값(S2C_MONEY — 입장 때 가방 전체 바로 뒤 한 장 · 바뀔 때마다). null = 아직 못 받음 → 상태창에 「—」.
 //     moneyDelta·moneyT = 방금 바뀐 몫과 그 표시 시간(초) — 상점 창 아래에 잠깐(사고팔기는 성공 알림이 따로 없다 — 돈·칸 패킷이 결과)
-const me = { level:null, exp:0, base:0, next:0, levelUpT:0, attack:null, defense:null, money:null, moneyDelta:0, moneyT:0 };
+const me = { level:null, exp:0, base:0, next:0, levelUpT:0, attack:null, defense:null, money:null, moneyDelta:0, moneyT:0, routeMsg:'', routeT:0 };   // routeMsg · routeT = 길 안내 줄(routeAlert)
 const MONEY_DELTA_LIFE = 2.0;
 function fmtMoney(n){ return n===null ? '—' : Number(n).toLocaleString('ko-KR')+'전'; }
 // 가방 (USE_INVENTORY) — 본인 것만 온다. self 밖에 두는 이유는 me 와 같다(존을 넘을 때 self 가 새로 만들어진다).
@@ -755,6 +761,7 @@ function rowOf(dir){ return dir===1?0 : dir===3?1 : dir===4?3 : 2; }  // UP/LEFT
 //   시트 규격이 사람(LPC 9열)과 달라(뱀 7열) 조합 캐시와 따로 굽는다 — 종류×방향이라 몇 장뿐이다.
 const MONIMG = {};                                   // kind -> Image (MON 전역에서 적재)
 const MON_SPRITE = new Map();                        // monsterId -> 그림 이름(MON_META 열쇠) — loadWorldTables 가 채운다. 표를 못 받으면 비어 몬스터를 사람 모양으로 그린다
+const MON_BOSS = new Set();                          // 보스 막대를 띄울 몬스터 번호 — 몬스터 표 boss(열째) · fieldBoss(열두째) 칸이 1. 이름표가 같은 몬스터도 보스로 친다(isBossLike — 가짜 뱀왕)
 const MON_NAME = new Map();                          // monsterId -> 표 이름(둘째 칸) — 이름표. 사냥터 그림은 여러 몬스터가 한 장을 같이 써서(반달곰 · 큰 반달곰) 그림 이름으로는 못 가른다
 const MONSHEET = new Map();                          // 'kind:행' -> 구운 캔버스(cols*칸 x 칸 — 칸 = 메타 cell · 옛 LPC 64) — 상한 불필요(종류×4장)
 function monMeta(o){
@@ -895,7 +902,8 @@ function onPacket(p){
     // 서버가 판정한 결과만 그린다 — 클라는 HP를 스스로 깎지 않는다(권위는 서버).
     case P.MSG.S2C_ACTOR_STATS: {
       // 체력 갱신(물약·레벨업) — 본인 것도 온다. 등장 순간의 체력은 위 CREATE 셋이 싣는다.
-      const a=actorOf(p.actorId); if(a){ a.hp=p.hp; a.maxHp=p.maxHp; }
+      // 최대 체력이 그대로인데 체력이 오르면 회복(물약 · 회복 스킬) — 초록 숫자. 최대가 바뀌는 레벨업 채움은 숫자를 안 띄운다
+      const a=actorOf(p.actorId); if(a){ if(a.hp!=null && p.hp>a.hp && p.maxHp===a.maxHp) pushDmg(a, p.hp-a.hp, 'heal'); a.hp=p.hp; a.maxHp=p.maxHp; }
       break; }
     case P.MSG.S2C_ACTOR_MP: {
       // 마력 갱신(접속·존 이동·레벨업·스킬 소모·마력 물약) — 본인 것만 온다. 체력과 같은 한 줄(번호로 찾는다 — 내 액터를 따로 다루지 않는다)
@@ -936,11 +944,11 @@ function onPacket(p){
       const a=actorOf(p.targetId);
       // 그 사람이 던진 수리검이 아직 날아가는 중이면 숫자·체력 막대를 닿을 때로 미룬다 — 판정은 서버에서 끝났다.
       //   체력 값 자체는 바로 고친다(뒤에 다른 사람이 때린 값이 먼저 와도 덮이지 않게) — 막대만 닿기 전 값(hpHold)을 그린다
-      if(a && holdForShot(p.attackerId, p.targetId, ()=>{ a.hitT=HIT_LIFE; a.hitDmg=p.damage; })){
+      if(a && holdForShot(p.attackerId, p.targetId, ()=>{ a.hitT=HIT_LIFE; a.hitDmg=p.damage; pushDmg(a, p.damage, dmgKind(a, p.attackerId)); })){
         if(a.hpHold==null) a.hpHold=a.hp;
         a.hp=p.remainHp; break;
       }
-      if(a){ a.hp=p.remainHp; a.hitT=HIT_LIFE; a.hitDmg=p.damage; }
+      if(a){ a.hp=p.remainHp; a.hitT=HIT_LIFE; a.hitDmg=p.damage; pushDmg(a, p.damage, dmgKind(a, p.attackerId)); }
       // 때린 쪽이 방금 스킬을 썼으면 스킬에 맞은 것 — 발밑에 표시한다(아래 S2C_SKILL_CAST)
       const by=actorOf(p.attackerId);
       if(a && by && by.castSkill){
@@ -1010,7 +1018,7 @@ function onPacket(p){
     // 본인에게만 온다 — actorId 가 안 실려 있고, 실을 이유도 없다.
     //   nextLevelExp===0 은 만렙. 그때 비율을 계산하면 0 으로 나눈다.
     case P.MSG.S2C_EXP: {
-      if(me.level!==null && p.level>me.level) me.levelUpT=LEVELUP_LIFE;
+      if(me.level!==null && p.level>me.level){ me.levelUpT=LEVELUP_LIFE; routeAlert(me.level, p.level); }   // 첫 장(입장)은 레벨업이 아니다 — 알림도 없다
       me.level=p.level; me.exp=p.exp; me.base=p.levelBaseExp; me.next=p.nextLevelExp;
       break; }
 
@@ -1732,20 +1740,35 @@ function drawHpBar(o,px,y){
   const r=Math.max(0,Math.min(1,(o.hpHold!=null ? o.hpHold : o.hp)/o.maxHp));   // 수리검이 날아가는 중이면 닿기 전 값(S2C_DAMAGE)
   ctx.fillStyle='rgba(0,0,0,.85)'; ctx.fillRect(x-2,y-2,w+4,h+4);
   ctx.fillStyle='rgba(28,38,28,.95)'; ctx.fillRect(x,y,w,h);
+  const tr=Math.max(r, Math.min(1,(o.hpTrail!=null ? o.hpTrail : 0)/o.maxHp));   // 잔상 — 방금 깎인 몫(decayCombat 이 TRAIL_HOLD 뒤에 따라 내린다)
+  if(tr>r){ ctx.fillStyle='rgba(255,240,205,.9)'; ctx.fillRect(x+w*r,y,w*(tr-r),h); }
   ctx.fillStyle = r>0.5 ? '#54d46e' : r>0.25 ? '#e6c24a' : '#e2574a';
   ctx.fillRect(x,y,w*r,h);
 }
+// 피해·회복 숫자(조각 13) — 캐릭터마다 쌓아 둔다(o.dmgs · 많아야 DMG_MAX). 새 숫자가 아래, 앞 숫자는 뒤에 온 수만큼 DMG_STEP 씩 밀려 올라간다(lift — decayCombat 이 부드럽게 따라간다).
+//   색 = 누가 누구에게 — 내가 때림(mine · 금색 크게) · 내가 맞음(hurt · 빨강) · 남끼리(other · 흰색 작게) · 회복(heal · 초록 +). 숫자 하나는 DMG_LIFE 동안 20px 떠오르며 흐려진다
+//   크기는 픽셀 글꼴이 있는 벌(uiFont — 8 · 10 · 12 · 15 · 24)에서 고른다: 내 것만 24(Galmuri11 두 배 · 한 벌 위가 없다) · 맞음·회복 15(옛 drawDamage 와 같은 크기) · 남끼리 12
+const DMG_STYLE = { mine:{ size:24, color:'#ffd84d', sign:'-' }, hurt:{ size:15, color:'#ff5a4a', sign:'-' }, other:{ size:12, color:'#e6e6e6', sign:'-' }, heal:{ size:15, color:'#6ee38a', sign:'+' } };
+function dmgKind(a, attackerId){ return a===self ? 'hurt' : (self && attackerId===self.id) ? 'mine' : 'other'; }
+function pushDmg(o, v, kind){
+  if(!(v>0)) return;                               // 0 은 안 띄운다(옛 drawDamage 와 같음)
+  if(!o.dmgs) o.dmgs=[];
+  o.dmgs.push({ v, kind, t:DMG_LIFE, lift:0 });
+  if(o.dmgs.length>DMG_MAX) o.dmgs.shift();
+}
 function drawDamage(o,px,py){
-  if(o.hitT<=0 || !o.hitDmg) return;
-  const k=1-o.hitT/HIT_LIFE;                       // 0 → 1 로 진행
-  const y=py-3.0*ZOOM*0.92-30-k*20;                // 위로 떠오른다
+  if(!o.dmgs || !o.dmgs.length) return;
+  const base=py-3.0*ZOOM*0.92-30;                  // 머리 위
   const dx=px+16;                                  // 살짝 오른쪽 — 내 캐릭터 화살표와 겹치지 않게
-  ctx.save();
-  ctx.globalAlpha=Math.max(0,1-k*k);
-  ctx.font=uiFont(16,700,true); ctx.textAlign='center';
+  ctx.save(); ctx.textAlign='center';
   ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.75)';
-  ctx.strokeText('-'+o.hitDmg,dx,y);
-  ctx.fillStyle='#ff6f5c'; ctx.fillText('-'+o.hitDmg,dx,y);
+  for(const e of o.dmgs){
+    const k=1-e.t/DMG_LIFE, st=DMG_STYLE[e.kind]||DMG_STYLE.other, y=base-k*20-e.lift, txt=st.sign+e.v;   // k = 0 → 1 로 진행
+    ctx.globalAlpha=Math.max(0,1-k*k);
+    ctx.font=uiFont(st.size,700,true);
+    ctx.strokeText(txt,dx,y);
+    ctx.fillStyle=st.color; ctx.fillText(txt,dx,y);
+  }
   ctx.restore(); ctx.textAlign='left';
 }
 function drawSwing(o,px,py){
@@ -2048,16 +2071,17 @@ function drawHUD(){
   // 누를 자리 — 채널이 있는 맵에서만. 파티 방은 번호에 뜻이 없다
   { const mw=ctx.measureText(mapTxt).width, was=chan.label; chan.label=(mk==='town'||mk==='dungeon') ? { x:Math.round(222-mw-4), y:24, w:Math.round(mw+8), h:16 } : null; if(JSON.stringify(was)!==JSON.stringify(chan.label)) channelChanged(); }
   // 막대 한 줄 — 이름 · 막대 · 숫자. ratio 가 null 이면 빈 막대
-  const bannerBar=(y,label,col,ratio,txt)=>{
+  const bannerBar=(y,label,col,ratio,txt,trail=null)=>{   // trail = 잔상 비율(체력만 — 머리 위 막대와 같은 hpTrail)
     ctx.fillStyle=col; ctx.font=uiFont(10,600); ctx.fillText(label, 26, y+7);
     const bx=58, bw=104;
     ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(bx,y,bw,8);
+    if(ratio!==null && trail!==null && trail>ratio){ const a=Math.max(0,Math.min(1,ratio)), b=Math.min(1,trail); ctx.fillStyle='rgba(255,240,205,.85)'; ctx.fillRect(bx+Math.round(bw*a),y,Math.round(bw*(b-a)),8); }
     if(ratio!==null){ ctx.fillStyle=col; ctx.fillRect(bx,y,Math.round(bw*Math.max(0,Math.min(1,ratio))),8); }
     ctx.textAlign='right'; ctx.fillStyle='#eaf3e0'; ctx.font=uiFont(10,400,true); ctx.fillText(txt, 222, y+8); ctx.textAlign='left';
   };
   // 체력·마력 — 서버가 보낸 그대로(S2C_ACTOR_STATS · S2C_ACTOR_MP — 클라는 스스로 깎지 않는다)
   const hasHp = !!self && self.maxHp>0, hasMp = !!self && self.maxMp>0;
-  bannerBar(50, '체력', '#e2574a', hasHp ? self.hp/self.maxHp : null, hasHp ? self.hp+'/'+self.maxHp : '—');
+  bannerBar(50, '체력', '#e2574a', hasHp ? self.hp/self.maxHp : null, hasHp ? self.hp+'/'+self.maxHp : '—', hasHp && self.hpTrail!=null ? self.hpTrail/self.maxHp : null);
   bannerBar(68, '마력', '#3d7bff', hasMp ? self.mp/self.maxMp : null, hasMp ? self.mp+'/'+self.maxMp : '—');
   // 경험치 — 누적 기준이라 "이 레벨에서 번 것 / 이 레벨이 요구하는 것"으로 환산해 그린다.
   //   서버가 base(현 레벨 도달치)와 next(다음 레벨 도달치)를 같이 줘서 클라가 표를 몰라도 된다.
@@ -2080,6 +2104,13 @@ function drawHUD(){
     ctx.strokeText('LEVEL UP!  Lv.'+me.level, VX+VW/2, VY+64);
     ctx.fillStyle='#ffe98a';
     ctx.fillText('LEVEL UP!  Lv.'+me.level, VX+VW/2, VY+64);
+    ctx.restore();
+  }
+  // 길 안내 한 줄(조각 13) — 레벨업으로 어느 사냥터 1층의 권장 레벨에 닿았을 때(routeAlert). 레벨업 문구 바로 아래에, 그보다 오래
+  if(me.routeT>0 && me.routeMsg){
+    ctx.save(); ctx.globalAlpha=Math.min(1,me.routeT/0.6); ctx.textAlign='center'; ctx.font=uiFont(16,700);
+    ctx.lineWidth=4; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.strokeText(me.routeMsg, VX+VW/2, VY+92);
+    ctx.fillStyle='#bff0c9'; ctx.fillText(me.routeMsg, VX+VW/2, VY+92);
     ctx.restore();
   }
 
@@ -2177,6 +2208,8 @@ function drawHUD(){
     ctx.fillStyle = e.sys ? '#f3ecd0' : e.cmd ? 'rgba(200,215,200,.6)' : '#dfeadd'; ctx.fillText(fitText(e.msg, bw-28-nmw), bx+14+nmw, yy);
   }
 
+  drawBossBar();    // 게임 화면 위 가운데(조각 13) — 창들보다 먼저(창이 겹치면 창이 위)
+  drawBuffRow();    // 게임 화면 왼쪽 위(조각 13) — 내게 걸린 지속 효과
   drawSkillBar();   // 게임 화면 아래 가운데 — 상태창·가방 창보다 먼저(창이 겹치면 창이 위)
   if(stw.open) drawStatus();   // 오른쪽 위 가방 왼쪽 — 채팅 패널 뒤라 창이 낮아도 상태창이 위에 그려진다
   drawPartyPanel();            // 이름표 아래(왼쪽) — 파티에 들면 늘, P 로 연 관리 창이면 파티가 없어도
@@ -2191,6 +2224,81 @@ function drawHUD(){
   drawJobPick();            // 직업 고르는 창 — 처음 입장 때만
   drawTradeAsk();           // 받은 거래 신청 — 파티 요청 창 아래 줄(둘이 같이 떠도 안 겹친다)
   syncMailInputs();         // 우편 입력 칸(DOM) — 그린 뒤에 자리 · 보임을 맞춘다(받은 요청 창 · 확인창이 떠 있으면 숨긴다)
+}
+
+// ---- 보스 큰 체력 막대(조각 13) — 게임 화면 위 가운데. 시야 안 보스 하나: 고른 대상이 보스면 그것, 아니면 나와 가장 가까운 것 ----
+//   보스 = 몬스터 표 boss · fieldBoss 칸이 1(MON_BOSS) + 이름표가 그 보스와 같은 몬스터 — 가짜 뱀왕(이름표 「뱀왕」 · 10-18)에 막대가 안 뜨면 막대로 진짜를 가려낸다.
+//   숫자는 비율(%)만 — 체력 칸 수를 적으면 가짜(150)와 진짜(1000)가 갈린다. 잔상은 머리 위 막대와 같은 값(hpTrail). 레벨업 문구(VY+64) 위에 들어간다
+//   자리 계산 한 곳 — 그리기와 헤드리스 시험이 같이 쓴다(skillBarLayout 과 같은 꼴)
+const BOSS_BAR_W=440, BOSS_BAR_H=14;
+// 막대 자리 — 가운데. 단 왼끝은 버프 줄 첫 칸(이름표 오른쪽 244 ~ 276) 오른쪽 8px 밑으로 안 내려간다(좁은 창에서 버프 · 이름표와 안 겹치게 — 그만큼 오른쪽으로 밀고 오른쪽 여백 40px 까지 줄인다)
+function bossBarRect(){
+  const lim=14+220+10+BUFF_ICON+8; let w=Math.min(BOSS_BAR_W, VW-80), x=Math.round(VX+VW/2-w/2);
+  if(x<lim){ x=lim; w=Math.min(w, VX+VW-40-x); }
+  return { x, y:VY+26, w, h:BOSS_BAR_H };
+}
+function isBossLike(o){
+  if(!o || o.disp!==P.DISPLAY_MONSTER) return false;
+  if(MON_BOSS.has(o.defId)) return true;
+  const m=monMeta(o); if(!m) return false;
+  for(const id of MON_BOSS){ const b=monMeta({disp:P.DISPLAY_MONSTER, defId:id}); if(b && b.label===m.label) return true; }
+  return false;
+}
+function bossBarLayout(){
+  if(!self) return null;
+  const live=o=>o && !o.dead && o.maxHp>0 && o.hp!=null && isBossLike(o);
+  const tg=targetId ? others.get(targetId) : null;
+  let pick=live(tg) ? tg : null;
+  if(!pick){
+    const hw=VW/2/ZOOM, hh=VH/2/ZOOM; let best=Infinity;   // 화면 안만 — 유효범위(60칸) 끝의 보스까지 띄우면 안 보이는 것의 막대가 된다
+    others.forEach(o=>{ if(Math.abs(o.rx-cam.x)>hw || Math.abs(o.ry-cam.y)>hh || !live(o)) return;
+      const d=(o.rx-self.rx)*(o.rx-self.rx)+(o.ry-self.ry)*(o.ry-self.ry); if(d<best){ best=d; pick=o; } });
+  }
+  if(!pick) return null;
+  return Object.assign({ o:pick }, bossBarRect());
+}
+function drawBossBar(){
+  const L=bossBarLayout(); if(!L) return;
+  const {o,x,y,w,h}=L, m=monMeta(o), name=m ? m.label : '';
+  const r=Math.max(0,Math.min(1,(o.hpHold!=null ? o.hpHold : o.hp)/o.maxHp)), tr=Math.max(r, Math.min(1,(o.hpTrail!=null ? o.hpTrail : 0)/o.maxHp));
+  ctx.save(); ctx.textAlign='center';
+  ctx.font=uiFont(14,700); ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.7)';
+  ctx.strokeText(name, x+w/2, y-6); ctx.fillStyle='#ffe2a8'; ctx.fillText(name, x+w/2, y-6);
+  ctx.fillStyle='rgba(0,0,0,.85)'; ctx.fillRect(x-3,y-3,w+6,h+6);
+  ctx.fillStyle='rgba(40,20,20,.95)'; ctx.fillRect(x,y,w,h);
+  if(tr>r){ ctx.fillStyle='rgba(255,236,200,.85)'; ctx.fillRect(x+w*r,y,w*(tr-r),h); }   // 잔상
+  ctx.fillStyle='#c8323a'; ctx.fillRect(x,y,w*r,h);
+  ctx.fillStyle='rgba(255,255,255,.18)'; ctx.fillRect(x,y,w*r,Math.round(h/3));          // 위쪽 윤
+  const pct=Math.ceil(r*100)+'%';   // 올림 — 살아 있으면 0% 로 안 보이게
+  ctx.font=uiFont(11,700,true); ctx.lineWidth=2.5; ctx.strokeStyle='rgba(0,0,0,.6)'; ctx.strokeText(pct, x+w/2, y+h-3);
+  ctx.fillStyle='#ffffff'; ctx.fillText(pct, x+w/2, y+h-3);
+  ctx.restore(); ctx.textAlign='left';
+}
+
+// ---- 내 버프 아이콘 줄(조각 13) — 게임 화면 왼쪽 위. 걸린 지속 효과(self.buffs)마다 한 칸: 버프 이름 앞 두 글자 · 남은 초 · 지난 몫만큼 위에서부터 어둡게 ----
+//   스킬 막대 띠(drawSkillBar)는 「내 막대에 있는 버프 스킬」만 — 남이 걸어 준 것 · 몬스터가 건 것(속박)은 여기에만 보인다. 해로운 것(root · 음수 값)은 붉은 테
+//   왼쪽 끝은 이름표(14 ~ 234) 오른쪽 — 게임 화면이 창 전체일 때(VX 0) 이름표를 덮지 않게. 보스 막대 왼끝(bossBarRect) 앞에서 다음 줄로(한 줄에 적어도 하나). 자리 계산 한 곳(시험이 같이 쓴다)
+const BUFF_ICON=32, BUFF_GAP=6;
+function buffRowLayout(){
+  if(!self || !self.buffs || !self.buffs.size) return [];
+  const now=performance.now(), x0=Math.max(VX+10, 14+220+10), y0=VY+10, out=[];
+  const per=Math.max(1, Math.floor((bossBarRect().x-8-x0+BUFF_GAP)/(BUFF_ICON+BUFF_GAP)));   // 한 줄 칸 수
+  for(const [id,until] of self.buffs){ const left=until-now, i=out.length; if(left>0) out.push({ id, left, x:x0+(i%per)*(BUFF_ICON+BUFF_GAP), y:y0+Math.floor(i/per)*(BUFF_ICON+BUFF_GAP) }); }
+  return out;
+}
+function drawBuffRow(){
+  for(const c of buffRowLayout()){
+    const d=BUFFS.get(c.id), name=d ? d.name : String(c.id), r=(d && d.durationMs>0) ? Math.min(1, c.left/d.durationMs) : 1;
+    const bad=!!d && d.mods.some(m=>m.stat==='root' || m.value<0);
+    panel(c.x,c.y,BUFF_ICON,BUFF_ICON);
+    ctx.save(); rr(c.x,c.y,BUFF_ICON,BUFF_ICON,8); ctx.clip();
+    ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(c.x,c.y,BUFF_ICON,Math.round(BUFF_ICON*(1-r)));   // 지난 몫 — 위에서부터
+    ctx.restore();
+    if(bad){ ctx.lineWidth=2; ctx.strokeStyle='rgba(230,80,70,.95)'; rr(c.x+1,c.y+1,BUFF_ICON-2,BUFF_ICON-2,7); ctx.stroke(); }
+    ctx.textAlign='center'; ctx.fillStyle=bad ? '#ffb8b0' : '#bff0c9'; ctx.font=uiFont(11,700); ctx.fillText(name.slice(0,2), c.x+BUFF_ICON/2, c.y+15);
+    ctx.fillStyle='#ffffff'; ctx.font=uiFont(9,700,true); ctx.fillText(Math.ceil(c.left/1000)+'s', c.x+BUFF_ICON/2, c.y+27);
+  }
+  ctx.textAlign='left';
 }
 
 // ---- 스킬 막대 (USE_SKILL) — 게임 화면 아래 가운데. 표에 있는 스킬마다 한 칸: 키 번호 · 이름 · 쿨타임 덮개 · (지속 효과 스킬) 남은 시간 띠 ----
@@ -3168,6 +3276,7 @@ function step(dt,t){
   fading.forEach((o,id)=>{ advance(o,dt,Math.min(1,dt*9)); decayCombat(o,dt); o.fadeT-=dt; if(o.fadeT<=0) fading.delete(id); });
   stepShots(dt);   // 수리검 — 닿은 것은 미뤄 둔 표시를 풀고 빠진다
   if(me.levelUpT>0) me.levelUpT=Math.max(0,me.levelUpT-dt);   // 레벨업 문구는 나 하나뿐이라 decayCombat 밖이다
+  if(me.routeT>0) me.routeT=Math.max(0,me.routeT-dt);         // 길 안내 줄도(조각 13)
   ground.forEach(g=>{ if(g.dropT>0) g.dropT=Math.max(0,g.dropT-dt); });   // 떨어지는 그림
   if(me.moneyT>0) me.moneyT=Math.max(0,me.moneyT-dt);                      // 상점 창의 「방금 바뀐 돈」
   // 상점 창 — 그 NPC 가 사라졌거나(시야 밖 · 존 이동) 손 닿는 범위에서 1칸 넘게 벗어나면 닫는다(화면 정리만 — 서버는 상점 상태를 안 든다)
@@ -3202,14 +3311,32 @@ function drawPortals(t){
     ctx.restore();
   }
 }
+// 길 안내(조각 13) — 레벨업으로 어느 사냥터 1층의 권장 레벨 아래 끝에 닿았나. 사냥터 1층 = 마을 포털이 가리키는 맵(사냥터 플랜 5 — 마을에서 사냥터마다 1층으로 바로 간다).
+//   이름은 그 포털 이름(뱀굴 · 숲 …) + 「1층」. 한 번에 여러 레벨을 넘으면 그 사이 것 중 가장 높은 곳 하나만. 맵 표에 권장 레벨이 없으면 조용하다
+function routeAlert(from, to){
+  let best=null;
+  for(const pt of PORTALS){
+    if((MAPS.get(pt.mapId)||{}).kind!=='town') continue;
+    const t=MAPS.get(pt.targetMapId); if(!t || !t.rec) continue;
+    if(t.rec[0]>from && t.rec[0]<=to && (!best || t.rec[0]>best.lv)) best={ name:pt.name, lv:t.rec[0] };
+  }
+  if(!best) return;
+  me.routeMsg='이제 '+best.name+' 1층'; me.routeT=ROUTE_LIFE; sysMsg(me.routeMsg);
+}
+// 포털 이름표 — 이름 뒤에 가는 맵의 권장 레벨(맵 표 · 조각 13). 색 = 내 레벨과 견줌: 아직 이르다 붉게 · 맞다 초록 · 지났다 회색 · 레벨을 아직 모르면 옅은 보라
+function recColor(rec){ return me.level===null ? '#cfc8e8' : me.level<rec[0] ? '#ff9a8a' : me.level>rec[1] ? '#a8a8b8' : '#9ff0a8'; }
 function drawPortalLabels(){
   const reach=portalInReach();
   for(const pt of portalsInView()){
     const X=sx(pt.x), Y=sy(pt.y), R=pt.radius*ZOOM, on=(reach===pt);
     const y1=Y+R*0.5+16;
-    ctx.save(); ctx.textAlign='center'; ctx.font=uiFont(12,600);
-    ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillText(pt.name, X+1, y1+1);
-    ctx.fillStyle='#e6dcff'; ctx.fillText(pt.name, X, y1);
+    const rec=(MAPS.get(pt.targetMapId)||{}).rec, lv=rec ? '  Lv'+rec[0]+'~'+rec[1] : '';
+    ctx.save(); ctx.textAlign='left'; ctx.font=uiFont(12,600);
+    const nw=ctx.measureText(pt.name).width, x0=X-(nw+(lv ? ctx.measureText(lv).width : 0))/2;   // 이름 + 레벨을 한 줄로 가운데
+    ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillText(pt.name+lv, x0+1, y1+1);
+    ctx.fillStyle='#e6dcff'; ctx.fillText(pt.name, x0, y1);
+    if(lv){ ctx.fillStyle=recColor(rec); ctx.fillText(lv, x0+nw, y1); }
+    ctx.textAlign='center';
     if(on){
       ctx.font=uiFont(12,700);
       ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillText('F 키로 이동', X+1, y1+17);
@@ -3245,6 +3372,22 @@ function decayCombat(o,dt){
   if(o.skillHitT>0) o.skillHitT=Math.max(0,o.skillHitT-dt);
   if(o.castT>0)  o.castT =Math.max(0,o.castT-dt);
   if(o.castAnimT>0) o.castAnimT=Math.max(0,o.castAnimT-dt);
+  // 피해 숫자(조각 13) — 줄이고, 다 된 것(맨 앞 = 가장 오래된 것)부터 뺀다. 자리(lift)는 뒤에 온 숫자 수 × DMG_STEP 으로 따라간다(초당 18배 — 0.15초에 95%: 새 숫자가 생기자마자 비켜야 겹쳐 보이는 때가 짧다)
+  if(o.dmgs && o.dmgs.length){
+    const n=o.dmgs.length;
+    o.dmgs.forEach((e,i)=>{ e.t-=dt; e.lift+=((n-1-i)*DMG_STEP-e.lift)*Math.min(1,dt*18); });
+    while(o.dmgs.length && o.dmgs[0].t<=0) o.dmgs.shift();
+  }
+  // 체력 막대 잔상(조각 13) — 보이는 체력(수리검이 나는 중이면 hpHold)이 내려가면 TRAIL_HOLD 동안 옛 값에 멈췄다가 따라 내려온다. 오르면(물약 · 회복) 바로 따라간다
+  const shown=o.hpHold!=null ? o.hpHold : o.hp;
+  if(shown==null) o.hpTrail=null;
+  else if(o.hpTrail==null || shown>=o.hpTrail){ o.hpTrail=shown; o.trailT=0; }
+  else {
+    if(o.trailSeen!=null && shown<o.trailSeen) o.trailT=TRAIL_HOLD;   // 방금 또 깎였다 — 다시 멈춘다
+    if(o.trailT>0) o.trailT=Math.max(0,o.trailT-dt);
+    else o.hpTrail=Math.max(shown, o.hpTrail-Math.max((o.hpTrail-shown)*dt*6, (o.maxHp||0)*dt*0.2));   // 남은 차의 초당 6배(0.17초에 63%) · 느려도 최대의 초당 20%
+  }
+  o.trailSeen=shown;
 }
 function render(t){
   ctx.clearRect(0,0,W,H);
@@ -3516,8 +3659,14 @@ function parseShopTable(text){
     SHOPS.get(id).push({ itemId:Number(c[1]), sells:c[2]==='1', buys:c[3]==='1' });
   }
 }
-// 칸 위치로 읽는다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite,… (서버 MonsterTable.cpp 와 같은 순서). 그림 이름(여덟째)과 이름표(둘째)를 쓴다
-function parseMonsterTable(text){ for(const c of csvRows(text)) if(c.length>=8 && c[7]){ MON_SPRITE.set(Number(c[0]), c[7]); if(c[1]) MON_NAME.set(Number(c[0]), c[1]); } }
+// 칸 위치로 읽는다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite,bodyRadius,boss,sightRange,fieldBoss (서버 MonsterTable.cpp 와 같은 순서).
+//   그림 이름(여덟째)과 이름표(둘째) · 보스 막대(boss 열째 · fieldBoss 열두째 — 조각 13)를 쓴다
+function parseMonsterTable(text){
+  for(const c of csvRows(text)){
+    if(c.length>=8 && c[7]){ MON_SPRITE.set(Number(c[0]), c[7]); if(c[1]) MON_NAME.set(Number(c[0]), c[1]); }
+    if(c[9]==='1' || c[11]==='1') MON_BOSS.add(Number(c[0]));
+  }
+}
 function csvRows(text){
   const rows=[];
   for(const raw of text.split(/\r?\n/)){
@@ -3533,8 +3682,9 @@ function parseBlockTable(text){
     if(!BLOCKS.has(m)) BLOCKS.set(m, new Set()); const s=BLOCKS.get(m);
     for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) s.add(y*1024+x); }
 }
-// 칸 위치로 읽는다 — mapId,width,height,kind,… (서버 MapTable.cpp 와 같은 순서). 땅 모양에는 kind 만 쓴다
-function parseMapTable(text){ for(const c of csvRows(text)) if(c.length>=4) MAPS.set(Number(c[0]), { kind:c[3] }); }
+// 칸 위치로 읽는다 — mapId,width,height,kind,…,lockoutSec,recLevelMin,recLevelMax (서버 MapTable.cpp 와 같은 순서).
+//   땅 모양에는 kind · 길 안내(포털 이름표 · 레벨업 알림 — 조각 13)에는 권장 레벨(열째·열한째 — 비웠으면 null)
+function parseMapTable(text){ for(const c of csvRows(text)) if(c.length>=4) MAPS.set(Number(c[0]), { kind:c[3], rec: c[9] && c[10] ? [Number(c[9]), Number(c[10])] : null }); }
 // 칸 위치로 읽는다 — portalId,mapId,x,y,radius,targetMapId,targetX,targetY,name (서버 PortalTable.cpp 와 같은 순서)
 function parsePortalTable(text){
   for(const c of csvRows(text)) if(c.length>=9)
