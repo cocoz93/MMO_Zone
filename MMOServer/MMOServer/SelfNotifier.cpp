@@ -6,6 +6,7 @@
 #include "SerialBuffer.h"
 #include "NetIoModel.h"   // MAX_PACKET_SIZE — 가방 전체 한 장 검사(static_assert)
 #include <Protocol/Protocol.h>
+#include <algorithm> // std::min — 퀘스트 끝낸 횟수를 와이어 폭에서 멈춤
 #include <cassert>
 #include <cstddef>  // offsetof
 #include <cstring>  // memcpy — 알림 문구를 고정 배열에 옮겨 담는다
@@ -260,6 +261,43 @@ void CSelfNotifier::SendMoney(CPlayer* player)
     _sessionHub.SendPacket(player, MakeMoney(player->_inventory.Money()));
 }
 #endif // USE_INVENTORY
+
+#if USE_QUEST
+namespace
+{
+    // 필드 순서는 Protocol.h MSG_S2C_QUEST_STATE 와 글자 그대로 같아야 한다.
+    //   센 수는 목표 수에서 멈추고 목표 수 상한이 65535 라 그대로 들어간다(QuestTable.cpp static_assert). 끝낸 횟수만 65535 에서 멈춰 싣는다(와이어 칸이 uint16)
+    CSerialBuffer* MakeQuestState(const QuestProgress& row)
+    {
+        CSerialBuffer* buf = CSerialBuffer::Alloc();
+        BeginPacket(buf, MSG_S2C_QUEST_STATE::TYPE);
+        *buf << static_cast<uint16_t>(row.questId);
+        *buf << static_cast<uint8_t>(row.state);
+        for (uint16_t v : row.progress)
+            *buf << v;
+        *buf << static_cast<uint16_t>((std::min)(row.doneCount, static_cast<int32_t>(UINT16_MAX)));
+        FinalizePacket(buf);
+        assert(buf->GetDataSize() == sizeof(MSG_S2C_QUEST_STATE));
+        return buf;
+    }
+}
+
+void CSelfNotifier::SendQuestState(CPlayer* player, const QuestProgress& row)
+{
+    _sessionHub.SendPacket(player, MakeQuestState(row));
+    _gameMonitor._quest._stateSent.Inc();
+}
+
+void CSelfNotifier::SendQuestList(CPlayer* player)
+{
+    player->_quests.ForEach([&](const QuestProgress& row)
+    {
+        // 받은 적 없는 줄(NONE · 끝낸 횟수 0 — 포기한 줄)은 안 보낸다: 웹은 줄이 없으면 「안 받음」으로 그린다
+        if (row.state != QuestState::NONE || row.doneCount > 0)
+            SendQuestState(player, row);
+    });
+}
+#endif // USE_QUEST
 
 // 토글 밖 — 채팅 명령 답과 방 보상이 같이 부른다(위 MakeError 주석)
 void CSelfNotifier::SendSystemMessage(CPlayer* player, const std::string& utf8)

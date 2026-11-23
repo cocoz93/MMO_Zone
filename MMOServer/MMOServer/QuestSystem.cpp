@@ -10,11 +10,20 @@
 #include "GameDataFiles.h"   // 퀘스트 표 · 아이템 표 · NPC 줄(NpcDef)
 #include "StatSystem.h"      // GainExp — 몬스터 경험치와 같은 길
 #include "Reach.h"           // 손 닿는 범위 식 — 상점 · 포털과 같은 한 곳
+#include "GameMonitor.h"     // 성공 · 거절 · 처치 세기 · 땅으로 간 보상(_quest)
 
-CQuestSystem::CQuestSystem(const CGameDataFiles& tables, CStatSystem& statSystem)
+CQuestSystem::CQuestSystem(const CGameDataFiles& tables, CStatSystem& statSystem, CGameMonitor& gameMonitor)
     : _tables(tables)
     , _statSystem(statSystem)
+    , _gameMonitor(gameMonitor)
 {
+}
+
+QuestReject CQuestSystem::Count(QuestReject r)
+{
+    if (r != QuestReject::COUNT)
+        _gameMonitor._quest._rejected[static_cast<int>(r)].Inc();
+    return r;
 }
 
 QuestAsker CQuestSystem::Ask(const CPlayer* player, const CCharacter* npc) const
@@ -59,7 +68,7 @@ void CQuestSystem::RemoveFromBag(CInventory& bag, int32_t itemId, int32_t count)
         if (s.itemId != itemId)
             continue;
         assert(!bag.IsLocked(i) && "거래 잠금 칸 — 판정(IN_TRADE)이 막는다");
-        const int32_t take = std::min(left, s.count);
+        const int32_t take = (std::min)(left, s.count);   // 괄호 — GameMonitor.h 가 끌고 오는 windows.h 의 min 매크로를 피한다
         bag.Remove(i, take);   // 칸이 바뀐 표시는 가방이 스스로(FlushInventory 가 내보낸다)
         left -= take;
     }
@@ -69,10 +78,11 @@ void CQuestSystem::RemoveFromBag(CInventory& bag, int32_t itemId, int32_t count)
 QuestReject CQuestSystem::Accept(CPlayer* player, const CCharacter* npc, int32_t questId)
 {
     const QuestDef* def = _tables.Quests().Find(questId);
-    const QuestReject r = QuestRules::CheckAccept(def, player->_quests, Ask(player, npc));
+    const QuestReject r = Count(QuestRules::CheckAccept(def, player->_quests, Ask(player, npc)));
     if (r != QuestReject::COUNT)
         return r;
     player->_quests.Begin(questId);
+    _gameMonitor._quest._accepted.Inc();
     return QuestReject::COUNT;
 }
 
@@ -88,7 +98,7 @@ QuestReject CQuestSystem::Complete(CPlayer* player, const CCharacter* npc, int32
                 have[g] = CountInBag(player->_inventory, def->goals[g].id);
         }
     }
-    const QuestReject r = QuestRules::CheckComplete(def, player->_quests, Ask(player, npc), have);
+    const QuestReject r = Count(QuestRules::CheckComplete(def, player->_quests, Ask(player, npc), have));
     if (r != QuestReject::COUNT)
         return r;
 
@@ -122,22 +132,28 @@ QuestReject CQuestSystem::Complete(CPlayer* player, const CCharacter* npc, int32
 
     // ⑸ 상태 — 한 번짜리 = DONE · 반복 = NONE 으로 돌리고 끝낸 횟수 +1
     player->_quests.Finish(questId, def->repeat);
+    _gameMonitor._quest._completed.Inc();
+    _gameMonitor._quest._rewardToGround.Add(static_cast<int64_t>(out.overflow.size()));
     return QuestReject::COUNT;
 }
 
 QuestReject CQuestSystem::Abandon(CPlayer* player, int32_t questId)
 {
-    const QuestReject r = QuestRules::CheckAbandon(player->_quests, questId);
+    const QuestReject r = Count(QuestRules::CheckAbandon(player->_quests, questId));
     if (r != QuestReject::COUNT)
         return r;
     player->_quests.Abandon(questId);
+    _gameMonitor._quest._abandoned.Inc();
     return QuestReject::COUNT;
 }
 
 bool CQuestSystem::OnKill(CPlayer* player, int32_t monsterId)
 {
-    return QuestRules::CountKill(player->_quests, monsterId,
-                                 [this](int32_t questId) { return _tables.Quests().Find(questId); });
+    const bool raised = QuestRules::CountKill(player->_quests, monsterId,
+                                              [this](int32_t questId) { return _tables.Quests().Find(questId); });
+    if (raised)
+        _gameMonitor._quest._killsCounted.Inc();
+    return raised;
 }
 
 #endif // USE_QUEST

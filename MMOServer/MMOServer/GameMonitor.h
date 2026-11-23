@@ -29,6 +29,7 @@
 #include <Protocol/PartyNoticeName.h>   // 존 서버가 낸 파티 거절의 지표 이름
 #include "Room.h"             // USE_PARTY — 방 들어가기 결과(RoomEntryReject) 수만큼 칸을 잡는다
 #include "ShopSystem.h"       // USE_SHOP — 사고팔기 거절 사유(ShopReject) 수만큼 칸을 잡는다
+#include "QuestRules.h"       // USE_QUEST — 퀘스트 거절 사유(QuestReject) 수만큼 칸을 잡는다
 
 // [사유 enum 의 집 — 규칙 하나] 사유는 그것을 정하는 층의 헤더에 산다(10-06, 아키텍처 전수검사 7번).
 //   존·엔티티 층이 정하는 것: GroundItemRemoval·PickupReject(GroundItem.h) · ZoneChangeReject(MapManager.h) · InvAddResult(Inventory.h)
@@ -523,6 +524,31 @@ inline const char* ShopRejectName(ShopReject r)
 }
 #endif
 
+#if USE_QUEST
+// 퀘스트 거절의 지표 라벨 — 사유 enum 은 QuestRules 가 정한다(QuestRules.h). 와이어 값으로는 CQuestHandler 가 바꾼다.
+inline const char* QuestRejectName(QuestReject r)
+{
+    static_assert(static_cast<int>(QuestReject::COUNT) == 12, "QuestReject 를 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case QuestReject::DEAD:         return "dead";
+    case QuestReject::NO_NPC:       return "no_npc";
+    case QuestReject::NOT_IN_REACH: return "not_in_reach";
+    case QuestReject::NOT_GIVER:    return "not_giver";
+    case QuestReject::LEVEL:        return "level";
+    case QuestReject::PREV:         return "prev";
+    case QuestReject::ALREADY:      return "already";
+    case QuestReject::FULL:         return "full";
+    case QuestReject::IN_TRADE:     return "in_trade";
+    case QuestReject::NOT_ACTIVE:   return "not_active";
+    case QuestReject::NOT_DONE:     return "not_done";
+    case QuestReject::NO_ITEM:      return "no_item";
+    case QuestReject::COUNT:        break;
+    }
+    return "?";
+}
+#endif
+
 #if USE_COMBAT
 // 지속 효과의 지표 라벨 — 끝난 사유(BuffEnd — Buff.h). 버프 라벨은 버프 번호 그대로다(BuffCounters::_buffIdOf).
 inline const char* BuffEndName(BuffEnd e)
@@ -767,6 +793,23 @@ public:
         Counter _rejected[static_cast<int>(ShopReject::COUNT)];     // 거절, 사유별
     } _shop;
 #endif
+#endif
+
+#if USE_QUEST
+    // ══════════════════════════════════════════════════════════════
+    // 퀘스트 (USE_QUEST) — 성공은 요청마다 한 칸(받기 · 완료 · 포기), 거절은 사유마다 한 칸(배열).
+    //   세는 곳은 CQuestSystem::Accept · Complete · Abandon · OnKill 한 곳씩 — 「사유 칸 합 = 거절 수」. 보낸 진행 패킷은 CSelfNotifier::SendQuestState 한 곳.
+    // ══════════════════════════════════════════════════════════════
+    struct alignas(64) QuestCounters
+    {
+        Counter _accepted;                                          // 받기 성공
+        Counter _completed;                                         // 완료 성공
+        Counter _abandoned;                                         // 포기 성공
+        Counter _rejected[static_cast<int>(QuestReject::COUNT)];    // 거절, 사유별(받기 · 완료 · 포기 합)
+        Counter _killsCounted;                                      // 처치 중 진행 줄 하나 이상을 올린 수(보상 받는 사람마다 — 막타 · 방 · 필드 보스)
+        Counter _rewardToGround;                                    // 완료 보상 중 가방 · 돈에 안 들어가 발밑 땅으로 간 무더기 수
+        Counter _stateSent;                                         // 보낸 S2C_QUEST_STATE(바뀐 줄 · 입장 목록)
+    } _quest;
 #endif
 
 #if USE_DROP

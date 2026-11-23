@@ -6,10 +6,8 @@
 #include "ItemHandler.h"     // FlushInventory — 칸 패킷 + S2C_MONEY + 틱 끝 저장 요청
 #include "SessionHub.h"
 #include "MapManager.h"
-#include "Zone.h"
-#include "SectorManager.h"
+#include "NpcLookup.h"       // 요청이 가리킨 NPC 를 주변에서 찾기(퀘스트와 같이 쓴다)
 #include "Player.h"
-#include "NpcTable.h"        // MAX_RADIUS — NPC 를 찾는 섹터 범위
 #include "PacketRoutes.h"
 #include "SerialBuffer.h"
 #include <Protocol/Protocol.h>
@@ -64,28 +62,6 @@ bool CShopHandler::RegisterRoutes(CPacketRoutes& routes)
     return ok;
 }
 
-const CCharacter* CShopHandler::FindAround(const CPlayer* player, ActorId actorId) const
-{
-    const CZone* zone = _mapManager.GetZone(player->_zoneId);
-    if (zone == nullptr)
-        return nullptr;
-
-    // 반경 상한만큼의 섹터만 참조로 훑는다(줍기 · 공격 대상 찾기와 같은 꼴 — 복사 0). 상한 밖의 같은 번호는 「주변에 없음」이다
-    const CSectorManager& sectors = zone->GetSectorManager();
-    const CCharacter* found = nullptr;
-    sectors.ForEachSectorInRange(player->_x, player->_y, static_cast<float>(CNpcTable::MAX_RADIUS), [&](int32_t sx, int32_t sy)
-    {
-        if (found != nullptr)
-            return;
-        sectors.ForEachInSector(sx, sy, [&](const CCharacter* c)
-        {
-            if (found == nullptr && c->_actorId == actorId)
-                found = c;
-        });
-    });
-    return found;
-}
-
 void CShopHandler::Finish(CPlayer* player, ShopReject reject)
 {
     if (reject != ShopReject::COUNT)
@@ -102,7 +78,7 @@ void CShopHandler::RecvShopBuy(CPlayer* player, CSerialBuffer* pMsg)
     MSG_C2S_SHOP_BUY recvMsg{};
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
 
-    const CCharacter* npc = FindAround(player, ActorId{ recvMsg.npcActorId });
+    const CCharacter* npc = NpcLookup::FindAround(_mapManager, player, ActorId{ recvMsg.npcActorId });
     Finish(player, _shopSystem.Buy(player, npc, recvMsg.itemId, recvMsg.count));
 }
 
@@ -111,7 +87,7 @@ void CShopHandler::RecvShopSell(CPlayer* player, CSerialBuffer* pMsg)
     MSG_C2S_SHOP_SELL recvMsg{};
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
 
-    const CCharacter* npc = FindAround(player, ActorId{ recvMsg.npcActorId });
+    const CCharacter* npc = NpcLookup::FindAround(_mapManager, player, ActorId{ recvMsg.npcActorId });
     Finish(player, _shopSystem.Sell(player, npc, recvMsg.slot, recvMsg.count));
 }
 

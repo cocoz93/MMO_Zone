@@ -270,6 +270,12 @@ void CPlayerPlacement::NotifyArrival(CPlayer* player, CZone* zone, ArrivalKind k
         _selfNotifier.SendMoney(player);
 #endif
 
+#if USE_QUEST
+        // 3-1c) 퀘스트 진행 목록 — 받은 줄마다 한 장(없으면 0장). 접속 때만 — 같은 서버의 존 이동은 사람 객체가 그대로라 진행이 안 바뀐다.
+        //   다른 존 서버로 넘어가면 그쪽에서 새 접속(CONNECT)이라 여기를 다시 지난다(퀘스트 플랜 3절 5)
+        _selfNotifier.SendQuestList(player);
+#endif
+
 #if USE_COMBAT
         // 3-2) 최종 공격력·방어력 — 가방 전체 뒤(클라가 무기 칸을 알고 나서 숫자를 채우게).
         //   ★ 부하 더미도 이 한 장을 반드시 받는다 — 가방 전체와 같은 함정(등록을 빼면 전원 떨어진다).

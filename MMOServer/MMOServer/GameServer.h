@@ -313,10 +313,15 @@ private:
 #endif
 
 #if USE_QUEST
-    // 퀘스트 — 규칙(받기 · 세기 · 완료 · 포기 · QuestSystem.h)과 진행 내보내기 · 처치 세기 받기(QuestHandler.h · 요청 처리는 퀘스트 조각 6).
-    //   ★ _gameDataFiles · _statSystem · _sessionHub 보다 뒤, 이것의 참조를 받는 _rewardHandler 보다 앞에 선언(멤버는 선언 순서로 세워진다).
-    CQuestSystem  _questSystem{ _gameDataFiles, _statSystem };
-    CQuestHandler _questHandler{ _sessionHub, _questSystem };
+    // 퀘스트 — 규칙(받기 · 세기 · 완료 · 포기 · 지표 · QuestSystem.h)과 요청 셋 · 진행 내보내기 · 처치 세기 받기(QuestHandler.h).
+    //   ★ _gameDataFiles · _statSystem · _gameMonitor · _sessionHub · _selfNotifier · _itemHandler · _characterStore · _mapManager · _frameCount 보다 뒤,
+    //     이것의 참조를 받는 _rewardHandler 보다 앞에 선언(멤버는 선언 순서로 세워진다).
+    CQuestSystem  _questSystem{ _gameDataFiles, _statSystem, _gameMonitor };
+    CQuestHandler _questHandler{ _sessionHub, _selfNotifier, _itemHandler,
+#if USE_DB_WORKER
+                                 _characterStore,
+#endif
+                                 _questSystem, _mapManager, _frameCount };
 #endif
 
 #if USE_TRADE

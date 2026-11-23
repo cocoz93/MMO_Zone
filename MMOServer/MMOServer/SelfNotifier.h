@@ -26,6 +26,9 @@ class CPlayer;
 class CSessionHub;
 class CGameMonitor;
 class CGameDataFiles;
+#if USE_QUEST
+struct QuestProgress;
+#endif
 
 class CSelfNotifier
 {
@@ -73,6 +76,16 @@ public:
     // 가진 돈(최종값) — 입장 때 가방 전체 바로 뒤 한 장 · 돈이 바뀐 내보내기마다(CItemHandler::FlushInventory).
     //   돈 패킷을 만드는 곳은 여기 하나다(npc-shop-plan.md 결정 감사). ★ 부하 더미도 입장 때 받는다 — 더미 크기 표에 있어야 한다.
     void SendMoney(CPlayer* player);
+#endif
+
+#if USE_QUEST
+    // 퀘스트 진행 한 줄(S2C_QUEST_STATE · 최종값) — 진행 패킷을 만드는 곳은 여기 하나다(바뀐 줄 내보내기 CQuestHandler::FlushQuests · 입장 목록이 같이 쓴다).
+    void SendQuestState(CPlayer* player, const QuestProgress& row);
+
+    // 입장 목록 — 진행 중 · 끝낸(한 번짜리 DONE · 반복을 한 번이라도 끝낸) 줄마다 한 장. 받은 적 없는 줄은 안 보낸다(0장일 수 있다).
+    //   접속 때만(NotifyArrival firstEntry) — 같은 서버의 존 이동은 사람 객체가 그대로라 다시 보낼 것이 없다.
+    //   부하 더미는 늘 0장이다(퀘스트를 안 받고 불러오지도 않는다 — 퀘스트 플랜 6절). 크기 등록은 해 뒀다(DummyClient.cpp).
+    void SendQuestList(CPlayer* player);
 #endif
 
     // 본인에게 알림 한 줄 — 기존 S2C_ERROR 를 쓴다(콘솔은 이미 UTF-8 로 풀어 보여 준다).

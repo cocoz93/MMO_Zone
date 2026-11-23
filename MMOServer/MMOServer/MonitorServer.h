@@ -605,6 +605,25 @@ private:
 #endif
 #endif
 
+#if USE_QUEST
+        // 퀘스트 — 성공은 요청마다, 거절은 사유마다 한 줄(받기 · 완료 · 포기 합). 사유는 표를 돈다(늘어도 노출에서 안 빠진다)
+        const auto& qu = _gameMonitor._quest;
+        WriteCounter(ss, "mmo_quest_accepted_total",  "Quest accept requests that succeeded", qu._accepted);
+        WriteCounter(ss, "mmo_quest_completed_total", "Quest complete requests that succeeded (rewards granted)", qu._completed);
+        WriteCounter(ss, "mmo_quest_abandoned_total", "Quest abandon requests that succeeded", qu._abandoned);
+        ss << "# HELP mmo_quest_rejected_total Quest accept / complete / abandon requests refused, split by reason (nothing changed)\n";
+        ss << "# TYPE mmo_quest_rejected_total counter\n";
+        for (int i = 0; i < static_cast<int>(QuestReject::COUNT); ++i)
+        {
+            ss << "mmo_quest_rejected_total{reason=\"" << QuestRejectName(static_cast<QuestReject>(i))
+               << "\"} " << qu._rejected[i] << "\n";
+        }
+        ss << "\n";
+        WriteCounter(ss, "mmo_quest_kills_counted_total", "Monster kills that raised at least one quest goal (one per rewarded player)", qu._killsCounted);
+        WriteCounter(ss, "mmo_quest_reward_to_ground_total", "Quest reward stacks that did not fit the bag / money and were dropped at the player's feet", qu._rewardToGround);
+        WriteCounter(ss, "mmo_quest_state_sent_total", "S2C_QUEST_STATE packets sent (changed rows and entry list)", qu._stateSent);
+#endif
+
 #if USE_SKILL
         // 스킬 — 시전·맞힌 수는 스킬마다, 거절은 사유마다 한 줄. 다 표를 돈다(늘어도 노출에서 안 빠진다).
         //   스킬 줄은 표의 줄마다 하나(칸 = 안쪽 순번, 라벨 = 스킬 번호 — GameMonitor.h _skillIdOf). 표에 없는 번호는 줄이 없다.

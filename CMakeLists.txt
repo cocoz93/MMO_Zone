@@ -190,6 +190,7 @@ set(GAME_SOURCES
     ${SRV_DIR}/CombatHandler.cpp
     ${SRV_DIR}/MonsterHandler.cpp
     ${SRV_DIR}/NpcHandler.cpp
+    ${SRV_DIR}/NpcLookup.cpp
     ${SRV_DIR}/ShopHandler.cpp
     ${SRV_DIR}/TradeHandler.cpp
     ${SRV_DIR}/MailHandler.cpp

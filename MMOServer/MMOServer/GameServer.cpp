@@ -642,6 +642,10 @@ bool CGameServer::RegisterRoutes()
     // 사기 · 팔기 — CShopHandler 가 자기 줄을 등록한다(CShopHandler::RegisterRoutes · NPC·상점 플랜 4판 C10). 끄면 크기 줄도 없어 요청이 조용히 버려진다
     ok &= _shopHandler.RegisterRoutes(_routes);
 #endif
+#if USE_QUEST
+    // 퀘스트 받기 · 완료 · 포기 — CQuestHandler 가 자기 줄을 등록한다(CQuestHandler::RegisterRoutes · 퀘스트 플랜 3절). 끄면 크기 줄도 없어 요청이 조용히 버려진다
+    ok &= _questHandler.RegisterRoutes(_routes);
+#endif
 #if USE_TRADE
     // 거래 요청 여섯 — CTradeHandler 가 자기 줄을 등록한다(CTradeHandler::RegisterRoutes · trade-plan.md). 끄면 크기 줄도 없어 요청이 조용히 버려진다
     ok &= _tradeHandler.RegisterRoutes(_routes);

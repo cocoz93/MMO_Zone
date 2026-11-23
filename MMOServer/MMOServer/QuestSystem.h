@@ -33,6 +33,7 @@ class CCharacter;
 class CInventory;
 class CGameDataFiles;
 class CStatSystem;
+class CGameMonitor;
 
 // 완료 결과 — 판정을 통과했을 때만 채운다
 struct QuestCompleteResult
@@ -46,7 +47,8 @@ class CQuestSystem
 {
 public:
     // 표는 게임 서버가 든 것을 참조한다 — 기동 때 LoadGameDataFiles 가 채운 뒤에만 부른다.
-    CQuestSystem(const CGameDataFiles& tables, CStatSystem& statSystem);
+    //   성공 · 거절 · 처치 세기 · 땅으로 간 보상은 여기서 센다(GameMonitor _quest — 상점 CShopSystem 과 같은 자리)
+    CQuestSystem(const CGameDataFiles& tables, CStatSystem& statSystem, CGameMonitor& gameMonitor);
 
     // 받기 — npc = 요청이 가리킨 캐릭터(부르는 쪽이 주변에서 찾았다 · 못 찾았으면 nullptr). 순서는 QuestRules::CheckAccept. 통과면 COUNT.
     QuestReject Accept(CPlayer* player, const CCharacter* npc, int32_t questId);
@@ -65,11 +67,14 @@ public:
 
 private:
     QuestAsker Ask(const CPlayer* player, const CCharacter* npc) const;
+    // 거절이면 사유 칸을 세고 그대로 돌려준다(통과 COUNT 는 안 센다)
+    QuestReject Count(QuestReject r);
     // 가방(착용 칸 빼고)에서 그 물건을 count 개 뺀다 — 칸 번호 작은 칸부터. 있는지는 판정이 봤다(어기면 단언)
     static void RemoveFromBag(CInventory& bag, int32_t itemId, int32_t count);
 
     const CGameDataFiles& _tables;
     CStatSystem&          _statSystem;
+    CGameMonitor&         _gameMonitor;
 };
 
 #endif // USE_QUEST
