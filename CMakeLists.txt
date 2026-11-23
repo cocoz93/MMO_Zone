@@ -246,6 +246,9 @@ set(GAME_SOURCES
     ${SRV_DIR}/SkillTable.cpp
     ${SRV_DIR}/MonsterSkillTable.cpp
     ${SRV_DIR}/QuestTable.cpp
+    ${SRV_DIR}/QuestLog.cpp
+    ${SRV_DIR}/QuestRules.cpp
+    ${SRV_DIR}/QuestSystem.cpp
     ${SRV_DIR}/DB/DBWorker.cpp
     ${SRV_DIR}/CooldownBuffBlob.cpp
     ${SRV_DIR}/RoomLockoutBlob.cpp
@@ -514,3 +517,8 @@ target_link_libraries(account_unit_test PRIVATE ServerCommonLib)
 add_executable(character_unit_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/CharacterUnitTest.cpp ${CHAR_LOGIC_SOURCES})
 target_include_directories(character_unit_test PRIVATE ${CHAR_DIR})
 target_link_libraries(character_unit_test PRIVATE ServerCommonLib)
+
+# 퀘스트 판정 · 사람별 진행 · 처치 세기 — 판정은 표 줄 · 진행 · 요청한 사람에 대해 본 것만 받아 게임을 안 띄운다(QuestRules.h)
+add_executable(quest_rule_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/QuestRuleTest.cpp ${SRV_DIR}/QuestLog.cpp ${SRV_DIR}/QuestRules.cpp)
+target_include_directories(quest_rule_test PRIVATE ${SRV_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Shared)
+target_link_libraries(quest_rule_test PRIVATE ServerCommonLib)

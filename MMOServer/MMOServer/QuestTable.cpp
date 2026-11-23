@@ -250,6 +250,17 @@ bool CQuestTable::LoadQuests(const std::string& path, const CNpcTable& npcs, con
                         return false;
                     }
                 }
+                // ⑽-나 같은 목표 두 번 금지 — 같은 몬스터 KILL 둘이면 한 마리가 두 칸에 다 세이고, 같은 물건 COLLECT 둘이면
+                //   완료 판정은 칸마다 따로 「가방에 N 개 있나」를 봐 통과하는데 빼기는 두 칸 몫을 다 빼려 해 모자란다(Q-3 에서 막음)
+                for (int k = 0; k < g; ++k)
+                {
+                    if (q.goals[k].kind == goal.kind && q.goals[k].id == static_cast<int32_t>(id))
+                    {
+                        SLOG_ERROR("[QuestTable] {}줄: 목표 {} 가 목표 {} 와 같습니다({} {}) — 수를 한 목표에 합칠 것 (퀘스트 {})",
+                                   dl.fileLine, g + 1, k + 1, cell[kc], id, q.questId);
+                        return false;
+                    }
+                }
             }
             goal.id    = static_cast<int32_t>(id);
             goal.count = static_cast<int32_t>(count);
@@ -257,12 +268,24 @@ bool CQuestTable::LoadQuests(const std::string& path, const CNpcTable& npcs, con
             ++q.goalCount;
         }
 
-        // ⑾ 경험치 · 돈 보상 — 0 이상 · 돈은 땅 한 무더기 상한 이하(완료 보상이 가방에 안 들어가면 발밑에 그 사람 것으로 떨굴 예정 — 방 보상과 같은 길 · 퀘스트 플랜 3절 3)
+        // ⑾ 경험치 · 돈 보상 — 0 이상 · 돈은 땅 한 무더기 상한 이하(들 수 있는 돈을 넘으면 발밑 땅에 그 사람 것으로 한 무더기 — 방 보상과 같은 길 · CQuestSystem)
         if (v[16] < 0 || v[17] < 0 || v[17] > CItemTable::MAX_MONEY_STACK)
         {
             SLOG_ERROR("[QuestTable] {}줄: rewardExp {} · rewardMoney {} — 0 이상 · 돈은 {} 이하여야 합니다 (퀘스트 {})",
                        dl.fileLine, v[16], v[17], CItemTable::MAX_MONEY_STACK, q.questId);
             return false;
+        }
+        // ⑾-나 돈 보상이 있으면 아이템 표에 돈 줄이 있고 그 한 무더기 한도(maxStack) 이하 — 넘친 돈을 땅에 놓을 번호 · 한 무더기가 그 줄이다(Q-3 에서 더함)
+        if (v[17] > 0)
+        {
+            const ItemDef* money = items.Find(items.MoneyItemId());
+            if (money == nullptr || v[17] > money->maxStack)
+            {
+                SLOG_ERROR("[QuestTable] {}줄: rewardMoney {} — {} (퀘스트 {})", dl.fileLine, v[17],
+                           money == nullptr ? std::string("아이템 표에 돈(money) 줄이 없습니다") : "돈 줄 한 무더기 한도 " + std::to_string(money->maxStack) + " 를 넘습니다",
+                           q.questId);
+                return false;
+            }
         }
         q.rewardExp   = v[16];
         q.rewardMoney = v[17];

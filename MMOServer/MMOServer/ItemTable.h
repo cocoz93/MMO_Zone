@@ -89,10 +89,13 @@ public:
     }
 
     int32_t Count() const { return _count; }
+    // 돈 줄의 번호 — 표에 돈 줄이 없으면 0. 돈을 땅에 놓을 때 쓴다(퀘스트 돈 보상이 넘쳐 발밑에 놓일 때 — 드랍 표는 번호를 표에 직접 적는다)
+    int32_t MoneyItemId() const { return _moneyId; }
 
 private:
     std::vector<ItemDef> _rows;   // 색인 = 아이템 번호. 구멍은 itemId 0
     int32_t _count = 0;           // 실제로 정의된 아이템 수
+    int32_t _moneyId = 0;         // 돈 줄의 번호(하나만 — 둘째는 Load 가 거절) · 0 = 없음
 };
 
 // 탭의 파일 속 이름(equip·use·etc)과 사람이 읽는 이름(장비·소비·기타) — InvTab 순서.

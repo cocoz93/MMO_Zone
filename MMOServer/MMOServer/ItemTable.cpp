@@ -54,6 +54,7 @@ bool CItemTable::Load(const std::string& path)
 {
     _rows.clear();
     _count = 0;
+    _moneyId = 0;
 
     std::vector<DataLine> lines;
     if (!ReadDataLines(path, lines))
@@ -213,6 +214,8 @@ bool CItemTable::Load(const std::string& path)
             _rows.resize(static_cast<size_t>(itemId) + 1);
         _rows[static_cast<size_t>(itemId)] = std::move(d);
         ++_count;
+        if (isMoney)
+            _moneyId = static_cast<int32_t>(itemId);
         if (!isMoney)
             ++perTab[static_cast<int>(tab)];   // 돈 줄의 탭은 COUNT — 색인으로 쓰면 배열 밖이다
     }

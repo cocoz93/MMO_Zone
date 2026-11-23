@@ -14,6 +14,7 @@
 #include "SkillTable.h"  // USE_SKILL — MAX_SKILL_BOOK(저장 사본 칸 수). 헤더 안에서 스스로 토글을 본다
 #include "Inventory.h"   // USE_INVENTORY — 헤더 안에서 스스로 토글을 본다
 #include "RoomLockoutBlob.h"   // 보스방 잠금 목록의 칸 꼴
+#include "QuestLog.h"    // USE_QUEST — 헤더 안에서 스스로 토글을 본다
 
 #if USE_MAIL
 struct MailDraft;   // 우편 대기 문장 — 정의는 MailDraft.h(DB 헤더를 여기서 안 읽는다 · 생성자·소멸자가 Player.cpp 에 있어 앞 선언으로 된다)
@@ -220,6 +221,12 @@ public:
     //   (DB 는 틱 끝 묶음 하나라 연타가 저장 수를 늘리진 않는다 — 저장 플랜 C 전에는 「DB 두 줄」도 까닭이었다).
     uint64_t _equipReadyFrame = 0;
 #endif
+#endif
+
+#if USE_QUEST
+    // ── 퀘스트 진행 ── 정본(QuestLog.h). 바꾸는 곳은 CQuestSystem 하나(불러오기 빼고). 처치마다 세기가 진행 중 목록만 훑는다.
+    //   맨 끝에 두는 까닭 — 가방과 같다(받기 · 완료 · 처치 때만 본다 · 이동 쪽 필드를 밀지 않게)
+    CQuestLog _quests;
 #endif
 
 private:
