@@ -20,12 +20,12 @@
 #include <cassert>
 #include <cstdint>
 
-#include "BuildConfig.h"   // USE_COMBAT · USE_PARTY — 안 읽으면 아래 #if 가 조용히 0 이 된다
+#include "BuildConfig.h"   // USE_COMBAT · USE_PARTY · USE_TRADE — 안 읽으면 아래 #if 가 조용히 0 이 된다
 #include <Protocol/Protocol.h>
 #include "SerialBuffer.h"
 #include "Character.h"     // WriteSnapshot · WriteCreateEntry 가 캐릭터 칸을 읽는다
 #include "CharacterComponents.h" // WriteSnapshot — 체력 컴포넌트(없으면 0/0)
-#if USE_PARTY
+#if USE_PARTY || USE_TRADE   // 거래도 WritePartyPerson 으로 상대 칸을 쓴다(아래) — 파티만 끈 빌드에서 Player.h 가 빠지지 않게(11-24 판정 #16)
 #include "Player.h"        // 파티원 정보 쓰기 — 레벨(_level)은 플레이어 칸
 #include "MapManager.h"    // 파티원 한 줄 — 존 번호를 맵 번호로 푼다
 #endif
@@ -220,8 +220,10 @@ namespace PacketBuild
     }
 #endif // USE_COMBAT
 
-#if USE_PARTY
+#if USE_TRADE
     // 파티원 정보 구조체(Protocol.h PartyPerson 30B) — 거래의 상대 칸. p 가 nullptr 이면 0 으로 채운다
+    //   부르는 곳 = 거래(TradeHandler.cpp) 뿐 — 파티는 월드 서버로 옮겨 가 존 서버에서 안 부른다. 그래서 USE_TRADE 로 감싼다
+    //   (11-24 판정 #16 · 그 전 USE_PARTY 라 파티만 끈 빌드에서 거래가 이 함수를 못 찾았다)
     inline void WritePartyPerson(CSerialBuffer* buf, const CPlayer* p)
     {
         *buf << static_cast<int64_t>(p != nullptr ? ToInt(p->_characterId) : 0);
@@ -232,5 +234,5 @@ namespace PacketBuild
         for (int i = 0; i < CHAR_NAME_MAX_LEN; ++i)
             *buf << static_cast<uint16_t>(p != nullptr ? p->_name[i] : 0);
     }
-#endif // USE_PARTY
+#endif // USE_TRADE
 }
