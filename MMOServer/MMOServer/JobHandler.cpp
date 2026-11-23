@@ -2,6 +2,9 @@
 
 #include "SessionHub.h"
 #include "SelfNotifier.h"
+#include "SightBroadcaster.h"  // 고른 직업을 주변에(겉모습)
+#include "MapManager.h"
+#include "Zone.h"
 #include "StatSystem.h"       // USE_COMBAT
 #include "Player.h"
 #include "GameMonitor.h"
@@ -13,6 +16,9 @@
 #endif
 #include <Protocol/Protocol.h>
 #include <Common/ErrorLog.h>
+#include "PacketBuild.h"      // MakeActorLook · LookOf
+
+using namespace PacketBuild;
 
 bool CJobHandler::RegisterRoutes(CPacketRoutes& routes)
 {
@@ -58,5 +64,10 @@ JobChoose CJobHandler::Choose(CPlayer* player, int32_t jobId)
     _characterStore.RequestSave(player, SaveReason::JOB);
 #endif
     SLOG_INFO("[JOB] 고름 (character={}, job={})", player->_characterId, jobId);
+
+    // 겉모습 — 주변에(본인 빼고 — 본인은 S2C_MY_JOB 으로 안다). 직업이 남의 화면 그림을 가른다(웹 live.html rigOf)
+    //   끼우기·벗기 뒤의 같은 방송(CItemHandler · ItemHandler.cpp 「겉모습」)과 같은 꼴 — 처음 보일 때의 직업은 보이기 함수들이 싣는다
+    if (CZone* zone = _mapManager.GetZone(player->_zoneId))
+        _sightBroadcaster.BroadcastAroundSector(zone, player, MakeActorLook(player, LookOf(player)), true);
     return JobChoose::OK;
 }

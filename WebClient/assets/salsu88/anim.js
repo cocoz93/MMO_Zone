@@ -1,4 +1,4 @@
-// 살수 시험 그림(?salsu) — warrior88/anim.js 와 같은 꼴. 칸 160px, 발 기준점 (80,133).
+// 살수 그림(직업 2 — live.html RIGS · ?salsu 는 내 캐릭터를 직업과 상관없이 이 그림으로) — warrior88/anim.js 와 같은 꼴. 칸 160px, 발 기준점 (80,133).
 //   그림 = MyDocs/claude-plans/art-tone/salsu-20261119/build_game_s3n.py 가 만든다(쿠나이 F 묶음 s3n_kunai_final_f → 정지 네 방향 + 걷기 네 방향 여섯 장씩).
 //     (11-22) 그 전 그림(원화 s3i · 칼 없음 · 아래 걷기만)은 같은 폴더 s3n/game_backup_1122/ 에 있다. 더 전(s5)은 s5/game_backup/.
 //   쿠나이는 왼손 역수 — 앞은 날이 등 뒤라 주먹 · 고리만. 오른쪽은 왼쪽을 칸마다 좌우로 뒤집은 것이라 칼이 오른손에 있다(11-22 「좌우 대칭으로 통일」).
@@ -11,9 +11,14 @@ window.SALSU88 = {
     walkNorth:'assets/salsu88/walk-north.png', walkWest:'assets/salsu88/walk-west.png',
     walkSouth:'assets/salsu88/walk-south.png', walkEast:'assets/salsu88/walk-east.png',
     slashNorth:'assets/salsu88/attack-north.png', slashWest:'assets/salsu88/attack-west.png',
-    slashSouth:'assets/salsu88/attack-south.png', slashEast:'assets/salsu88/attack-east.png' },
+    slashSouth:'assets/salsu88/attack-south.png', slashEast:'assets/salsu88/attack-east.png',
+    fallNorth:'assets/salsu88/death-north.png', fallWest:'assets/salsu88/death-west.png',
+    fallSouth:'assets/salsu88/death-south.png', fallEast:'assets/salsu88/death-east.png' },
   walk:{ frames:6, frameMs:100, sheets:{ 0:'walkNorth', 1:'walkWest', 2:'walkSouth', 3:'walkEast' } },
   slash:{ durationMs:360, frames:[0,1,2], frameDurationsMs:[180,60,120],
     sheets:{ 0:{ body:'slashNorth' }, 1:{ body:'slashWest' }, 2:{ body:'slashSouth' }, 3:{ body:'slashEast' } } },
-  trail:[]
+  trail:[],
+  // 쓰러짐 — warrior88/anim.js fall 과 같은 꼴(그림 = 같은 대본 build_fall.py · 여섯 방향 다 깨진 장 없음 · top = 장마다 머리 끝 y)
+  fall:{ frames:7, frameMs:125, sheets:{ 0:'fallNorth', 1:'fallWest', 2:'fallSouth', 3:'fallEast' },
+    top:{ 0:[46,51,57,66,80,82,81], 1:[55,60,70,84,97,97,97], 2:[45,57,72,88,103,106,106], 3:[55,60,70,84,97,97,97] } }
 };

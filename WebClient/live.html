@@ -680,10 +680,19 @@ const LPC_ANIMS = Object.keys(ANIM).filter(k=>ANIM[k] && ANIM[k].cols);   // 그
 const LAYER = Object.fromEntries(LPC_ANIMS.map(a=>[a,{}]));                 // 동작 -> 부위 이름 -> Image
 // 무기 그림 — 동작 -> 겉모습 이름(ItemTable.csv look 칸 · 장면 표 weapons) -> {front, behind}. behind = 몸 뒤에 깔리는 몫(위를 볼 때 칼이 몸에 가린다)
 const WEAPON_IMG = Object.fromEntries(LPC_ANIMS.map(a=>[a,{}]));
-// 새 전사는 내 캐릭터만 시험 표시한다. 네 그림이 모두 있어야 전환하며 ?lpc 로 기존 외형을 비교한다.
-//   (?salsu 시험) 내 캐릭터를 살수 시험 그림(assets/salsu88/anim.js — 아래 걷기만 있음)으로 바꿔 본다. 꼴이 같아 아래 그리는 길은 그대로 쓴다
-const WARRIOR = (q.has('salsu') && window.SALSU88) || window.WARRIOR88, WARRIOR_IMG = {};
-function isWarrior(o){ return !!(o && o===self && !q.has('lpc') && WARRIOR && Object.keys(WARRIOR.images).every(k=>WARRIOR_IMG[k])); }
+// 88px 그림 벌 — 직업 번호(JobTable.csv · 나 = S2C_MY_JOB · 남 = S2C_ACTOR_LOOK 의 jobId)마다 하나. 1 검사 = warrior88 · 2 살수 = salsu88 ·
+//   그 밖(3 주술사 · 4 도사 · 0 아직 안 고름 · 직업을 안 고르는 부하 더미 · NPC · 몬스터) = 옛 LPC 조합(도사 그림 미룸 — baram-hunt-plan.md 「그대로 둠」 표)
+//   두 벌은 꼴이 같아(assets/*/anim.js — 칸·발·걷기·베기·쓰러짐) 그리는 길(rigPose)이 하나다. 그림이 하나라도 안 실린 벌은 옛 그림으로(반쪽 그림 금지)
+//   ?lpc = 모두 옛 그림(비교용) · ?salsu = 내 캐릭터만 직업과 상관없이 살수(옛 시험 스위치 그대로)
+const RIGS = { 1: window.WARRIOR88, 2: window.SALSU88 };
+const RIG_IMG = new Map();   // 그림 벌 → { images 이름 → Image } — loadAssets 가 채운다
+function rigReady(R){ const im=R && RIG_IMG.get(R); return !!(im && Object.keys(R.images).every(k=>im[k])); }
+function jobOf(o){ return o===self ? (myJob||0) : ((o.look && o.look.jobId) || 0); }
+function rigOf(o){
+  if(!o || q.has('lpc')) return null;
+  const R = (o===self && q.has('salsu')) ? window.SALSU88 : RIGS[jobOf(o)];
+  return rigReady(R) ? R : null;
+}
 // 이 캐릭터가 손에 든 무기의 겉모습 이름 — 없으면 ''. 경우가 셋이라 차례대로:
 //   나 = 가방 착용 칸(900 — 서버가 내 겉모습은 안 보낸다 · Protocol.h 겉모습 절) · 남 = S2C_ACTOR_LOOK 이 담은 번호(o.look) · 몬스터·NPC = 늘 맨손(서버가 안 보낸다)
 //   번호 → 그림 이름은 아이템 표 look 칸(표를 못 받았으면 '' — 맨손으로 그린다)
@@ -696,11 +705,12 @@ function weaponLookOf(o){
   return (it && it.look) || '';
 }
 // 베는 동작 한 번의 길이(초) = 장 수 × 장당 시간. 장면 표에 베기가 없으면 0(안 벤다)
-function slashLen(o){ if(isWarrior(o) && WARRIOR.slash.sheets[rowOf(o.dir)]) return WARRIOR.slash.durationMs/1000;
+function slashLen(o){ const R=rigOf(o); if(R && R.slash.sheets[rowOf(o.dir)]) return R.slash.durationMs/1000;
   const S=ANIM.slash; return S ? S.frames.length*S.frameMs/1000 : 0; }
-// 쓰러지는 동작 한 번의 길이(초) · 그 뒤 옅어짐까지 더한 길이. 장면 표에 쓰러짐이 없으면 0(옛 그대로 바로 흐린 시체)
-function fallLen(){ const H=ANIM.hurt; return H ? H.frames.length*H.frameMs/1000 : 0; }
-function dieLen(){ return ANIM.hurt ? fallLen()+DIE_FADE_LIFE : 0; }
+// 쓰러지는 동작 한 번의 길이(초) · 그 뒤 옅어짐까지 더한 길이. 88px 그림 벌로 그리는 사람은 그 벌의 fall, 그 밖은 장면 표 ANIM.hurt.
+//   둘 다 없으면 0(옛 그대로 바로 흐린 시체). o 를 안 주면 옛 LPC 길이
+function fallLen(o){ const F=(rigOf(o)||{}).fall; if(F) return F.frames*F.frameMs/1000; const H=ANIM.hurt; return H ? H.frames.length*H.frameMs/1000 : 0; }
+function dieLen(o){ const f=fallLen(o); return f>0 ? f+DIE_FADE_LIFE : 0; }
 // 몬스터가 죽는 연출 전체 길이(초) = 죽는 그림 + 다 돈 뒤 두는 시간(dieHoldMs) + 옅어짐.
 //   죽는 그림이 없는 몬스터는 0 — 옛 그대로 흐린 시체(0.32)였다가 삭제 뒤 FADE_LIFE 동안 흐려진다(removeOther)
 function monDieLen(m){ return m.die ? (m.die.length*MON_DIE_MS+(m.dieHoldMs||0))/1000+DIE_FADE_LIFE : 0; }
@@ -912,7 +922,7 @@ function onPacket(p){
       break; }
     case P.MSG.S2C_DEATH: {
       const a=actorOf(p.targetId);
-      if(a){ const m=monMeta(a); a.dead=true; a.hp=0; a.moveState=0; a.atkT=0; a.dieT=m ? monDieLen(m) : dieLen(); }   // 베던 중이어도 쓰러짐이 이긴다
+      if(a){ const m=monMeta(a); a.dead=true; a.hp=0; a.moveState=0; a.atkT=0; a.dieT=m ? monDieLen(m) : dieLen(a); }   // 베던 중이어도 쓰러짐이 이긴다 · 사람은 그리는 그림(88px 벌 · LPC)의 쓰러짐 길이
       break; }
     case P.MSG.S2C_RESPAWN: {
       const a=actorOf(p.targetId);
@@ -1079,6 +1089,7 @@ function onPacket(p){
 
     // ---- 겉모습 (USE_EQUIP) — 남의 것만 온다(나는 가방 900 칸). 모르는 번호면 버린다(등장 뒤에 다시 온다 — Protocol.h 겉모습 절) ----
     //   등장 엔트리에는 겉모습이 없어 새로 만든 상대는 look 이 null(맨손) — 겉모습이 있으면 등장 바로 뒤에 이 장이 온다
+    //   look.jobId = 그 사람의 직업(0 = 안 고름) — 그림 벌(rigOf)을 가른다. 직업을 고르는 순간에도 한 장 온다(JobHandler.cpp)
     case P.MSG.S2C_ACTOR_LOOK: {
       const o=others.get(p.actorId); if(o){ o.look=p.look; lookChanged(); }
       break; }
@@ -1542,27 +1553,37 @@ function drawProp(pr,see){
 //   그 밖의 사람 = 걸으면 걷기 시트의 loop 를 장당 frameMs 로 돌고(번호마다 어긋나게 id 를 더한다),
 //     서 있으면 숨쉬기 시트(ANIM.idle)의 loop 를 같은 식으로 되풀이 — 서 있는지는 서버가 준 moveState 그대로 · 쓰러진 사람은 숨 안 쉼
 //   베기·숨쉬기 그림이 없으면(장면 표·PNG 를 못 받음) 걷기 시트로 그린다(서 있으면 walk.idle 한 장)
-function warriorPose(o,row,t){
-  const pose={ sheet:WARRIOR_IMG.idle, frame:row, frameSize:WARRIOR.frame,
-    sizeTiles:WARRIOR.sizeTiles, foot:WARRIOR.foot, head:WARRIOR.top };
-  if(o.dead) return {...pose, alpha:0.32};
+//   88px 그림 벌로 그리는 사람(rigOf — 직업 1·2) = rigPose. 칸 160 · 정지 시트는 방향마다 한 칸 · 쓰러짐은 그 벌의 fall(방향마다 7장)을 한 번 돌고 끝장에 멈춘다 —
+//     이름표는 그 장의 머리 끝(fall.top)을 따라 내려간다(LPC 의 drop 과 같은 일) · 흐림은 LPC 쓰러짐과 같은 식
+function rigPose(R,o,row,t){
+  const IM=RIG_IMG.get(R);
+  const pose={ sheet:IM.idle, frame:row, frameSize:R.frame,
+    sizeTiles:R.sizeTiles, foot:R.foot, head:R.top };
+  if(o.dead){
+    const F=R.fall, fs=F && IM[F.sheets[row]];
+    if(!fs) return {...pose, alpha:0.32};   // 쓰러짐 그림이 없는 벌·방향 — 옛 그대로 흐린 정지 그림
+    const el=dieLen(o)-o.dieT, fl=fallLen(o), k=Math.max(0,Math.min(F.frames-1,Math.floor(el*1000/F.frameMs)));
+    const alpha = el<fl ? 1 : 1-(1-0.32)*Math.min(1,(el-fl)/DIE_FADE_LIFE);
+    const top=(F.top||{})[row];
+    return {...pose, sheet:fs, frame:k, alpha, head: top ? top[k]/R.frame : R.top };
+  }
   if(o.atkT>0){
-    const sl=WARRIOR.slash.sheets[row]; if(!sl) return pose;   // 공격 그림이 있는 방향만 — 없는 방향은 정지 그림 + 기본 호
-    const S=WARRIOR.slash, elapsed=Math.max(0,S.durationMs-o.atkT*1000);
+    const sl=R.slash.sheets[row]; if(!sl) return pose;   // 공격 그림이 있는 방향만 — 없는 방향은 정지 그림 + 기본 호
+    const S=R.slash, elapsed=Math.max(0,S.durationMs-o.atkT*1000);
     let frame=0, end=S.frameDurationsMs[0];
     while(frame<S.frames.length-1 && elapsed>=end) end+=S.frameDurationsMs[++frame];
-    const tr=WARRIOR.trail.find(p=>elapsed>=p.startMs && elapsed<p.endMs);
-    return {...pose, sheet:WARRIOR_IMG[sl.body], frame:S.frames[frame], slashing:true,
-      trail:tr && {...tr, sheet:WARRIOR_IMG[sl.trail], behind:!!sl.behind} };
+    const tr=R.trail.find(p=>elapsed>=p.startMs && elapsed<p.endMs);
+    return {...pose, sheet:IM[sl.body], frame:S.frames[frame], slashing:true,
+      trail:tr && {...tr, sheet:IM[sl.trail], behind:!!sl.behind} };
   }
-  const walk=WARRIOR.walk.sheets[row];   // 걷기 그림이 있는 방향만 — 없는 방향은 정지 그림
-  if(o.moveState===1 && walk) return {...pose, sheet:WARRIOR_IMG[walk],
-    frame:Math.floor(t*1000/((WARRIOR.walk.frameMsByRow||{})[row]||WARRIOR.walk.frameMs))%WARRIOR.walk.frames };   // 방향별 장 시간이 있으면 그것(앞·뒤는 더 빠르게)
+  const walk=R.walk.sheets[row];   // 걷기 그림이 있는 방향만 — 없는 방향은 정지 그림
+  if(o.moveState===1 && walk) return {...pose, sheet:IM[walk],
+    frame:Math.floor(t*1000/((R.walk.frameMsByRow||{})[row]||R.walk.frameMs))%R.walk.frames };   // 방향별 장 시간이 있으면 그것(앞·뒤는 더 빠르게)
   return pose;
 }
 function charPose(o,row,t,mon){
   if(mon) return monPose(mon,o,row,t);
-  if(isWarrior(o)) return warriorPose(o,row,t);
+  const R=rigOf(o); if(R) return rigPose(R,o,row,t);
   const H=ANIM.hurt;
   if(o.dead && H){ const sheet=sheetFor(o,0,'hurt');
     if(sheet){ const el=dieLen()-o.dieT, k=Math.max(0,Math.min(H.frames.length-1,Math.floor(el*1000/H.frameMs)));
@@ -3238,8 +3259,10 @@ function loadAssets(){
   // 무기 — 장면 표의 weapons 마다 동작 × 앞·뒤 한 장씩(weapon_<이름>_<동작>_<front|behind>.png)
   const weapons=LPC_ANIMS.flatMap(a=>(ANIM.weapons||[]).flatMap(wn=>{ const box=(WEAPON_IMG[a][wn]={});
     return load({ front:'assets/lpc/weapon_'+wn+'_'+a+'_front.png', behind:'assets/lpc/weapon_'+wn+'_'+a+'_behind.png' }, box); }));
+  // 88px 그림 벌 — 직업마다 한 벌(RIGS). 벌마다 이름 → Image 상자를 RIG_IMG 에 두고 채운다
+  const rigs=Object.values(RIGS).filter(Boolean).flatMap(R=>{ const box={}; RIG_IMG.set(R,box); return load(R.images,box); });
   return Promise.all([...load(window.IMG,IMG), ...lpc, ...weapons, ...load(window.MON,MONIMG),
-    ...load(WARRIOR && WARRIOR.images,WARRIOR_IMG)]);   // 타일(IMG) + LPC 부위(LAYER) + 무기(WEAPON_IMG) + 몬스터(MONIMG)
+    ...rigs]);   // 타일(IMG) + LPC 부위(LAYER) + 무기(WEAPON_IMG) + 몬스터(MONIMG) + 88px 그림 벌(RIG_IMG)
 }
 // 조합이 쓰는 레이어가 실제로 다 실렸는지 확인. 하나라도 없으면 sheetFor 가 조용히 건너뛰어
 // 그 부위가 통째로 안 그려진다(머리 레이어 누락으로 얼굴이 안 보이던 사고와 같은 형태).

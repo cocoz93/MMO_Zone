@@ -398,7 +398,8 @@ void CSightBroadcaster::SendCreatePlayerBatch(CPlayer* target, CCharacter* const
         int chunk = (std::min)(count - i, CREATE_PLAYER_BATCH_MAX_ENTRIES);
         _sessionHub.SendPacket(target, MakeCreatePlayerBatch(others + i, chunk));
     }
-    // 겉모습 — 묶음을 다 보낸 뒤 겉모습이 있는 사람마다 한 장(맨몸은 안 보낸다 — 더미 묶음 바이트 그대로)
+    // 겉모습 — 묶음을 다 보낸 뒤 겉모습이 있는 사람마다 한 장(맨몸은 안 보낸다 — 묶음 바이트는 그대로)
+    //   직업도 겉모습 칸이라(PacketBuild.h HasLook) DB 행에 직업이 있는 부하 더미도 한 장씩 받는다
     for (int i = 0; i < count; ++i)
     {
         const ActorLook look = LookOf(others[i]);

@@ -405,8 +405,8 @@ private:
     // 입장·존 이동 요청 — 접속 · 대기표 · 불러오기 결과(ICharacterLoadEvents) · 스폰 · 같은 캐릭터 걷어내기 · 존 이동 · 포털(EntryHandler.h).
     //   ★ _sessionHub · _placement · _characterStore · _mailHandler · _partyHandler · _statSystem · _mapManager · _gameMonitor · _gameDataFiles
     //     보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다). 저장소(_characterStore)는 거꾸로 이것의 참조를 받는다 — 묶기만 한다.
-    // 직업 고르기(JobHandler.h) — ★ _selfNotifier · _statSystem · _characterStore · _gameMonitor · _gameDataFiles 보다 뒤에 선언
-    CJobHandler _jobHandler{ _selfNotifier,
+    // 직업 고르기(JobHandler.h) — ★ _selfNotifier · _sightBroadcaster · _mapManager · _statSystem · _characterStore · _gameMonitor · _gameDataFiles 보다 뒤에 선언
+    CJobHandler _jobHandler{ _selfNotifier, _sightBroadcaster, _mapManager,
 #if USE_COMBAT
                              _statSystem,
 #endif

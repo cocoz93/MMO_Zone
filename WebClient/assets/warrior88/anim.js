@@ -7,13 +7,15 @@ window.WARRIOR88 = {
     slashWest:'assets/warrior88/attack-west.png', trailWest:'assets/warrior88/trail-west.png',
     slashEast:'assets/warrior88/attack-east.png', trailEast:'assets/warrior88/trail-east.png',
     slashNorth:'assets/warrior88/attack-north.png', trailNorth:'assets/warrior88/trail-north.png',
-    slashSouth:'assets/warrior88/attack-south.png', trailSouth:'assets/warrior88/trail-south.png' },
+    slashSouth:'assets/warrior88/attack-south.png', trailSouth:'assets/warrior88/trail-south.png',
+    fallNorth:'assets/warrior88/death-north.png', fallWest:'assets/warrior88/death-west.png',
+    fallSouth:'assets/warrior88/death-south.png', fallEast:'assets/warrior88/death-east.png' },
   // 걷기 그림 — 정지 시트 칸 번호(위 0 · 왼쪽 1 · 아래 2 · 오른쪽 3) → images 이름. 없는 방향은 정지 그림으로 움직인다.
   //   오른쪽은 왼쪽을 칸마다 뒤집은 것(tools/warrior88/mirror.js)
   //   frameMs = 장 시간. 위·아래가 먼저 100ms가 됐다(그때는 frameMsByRow 로 방향별) — 이동 7칸/초(252px/초)에서 200ms면 한 걸음(3장)에 151px,
   //   키(88px)의 1.7배를 미끄러진다. 앞·뒤 모습은 발이 이동 방향으로 6~7px밖에 안 벌어져 옆모습보다 미끄러짐이 더 보여 반으로 줄였다.
   //   왼쪽·오른쪽도 100ms — 2026-11-17 칼이 손을 따라 흔들리는 옆 걷기(README)로 바꾸며 사용자가 100ms 미리보기로 골랐다.
-  //   네 방향이 같아 frameMs 하나로 둔다. 방향마다 달라지면 frameMsByRow:{ 칸: ms } 를 다시 넣으면 된다(live.html warriorPose 가 읽는다)
+  //   네 방향이 같아 frameMs 하나로 둔다. 방향마다 달라지면 frameMsByRow:{ 칸: ms } 를 다시 넣으면 된다(live.html rigPose 가 읽는다)
   walk:{ frames:6, frameMs:100, sheets:{ 0:'walkNorth', 1:'walkWest', 2:'walkSouth', 3:'walkEast' } },
   // 공격 그림 — 칸 번호 → { 몸 시트, 궤적 시트, behind }. 없는 방향은 정지 그림 + 기본 호. 오른쪽 궤적은 왼쪽을 칸마다 뒤집은 것,
   //   오른쪽 몸은 2026-11-17부터 따로 그린 것(뒤집으면 칼이 왼손이 되어 위·아래와 손이 바뀜 — README)
@@ -26,5 +28,11 @@ window.WARRIOR88 = {
     { startMs:180, endMs:260, frame:1, alpha:1 },
     { startMs:260, endMs:300, frame:1, alpha:0.55 },
     { startMs:300, endMs:320, frame:1, alpha:0.25 }
-  ]
+  ],
+  // 쓰러짐 — 칸 번호 → images 이름. 7장을 장당 frameMs 로 한 번 돌고 끝장에 멈춘다(live.html rigPose). 125ms = 옛 사람 쓰러짐(lpc anim.js hurt)·몬스터(MON_DIE_MS)와 같은 값
+  //   그림 = PixelLab skeleton-v3 「앞으로 쓰러져 엎드림」 → MyDocs/claude-plans/baram-hunt-work/pl/p88/build_fall.py
+  //     (방향마다 첫 장 발끝을 133 에 맞춤 · 오른쪽 = 왼쪽을 장마다 뒤집기 · 아래는 6·7장에 칼이 하나 더 생겨 5장을 끝까지 유지)
+  //   top = 장마다 머리 끝 y(160칸 기준 · 그림에서 잰 값) — 이름표가 쓰러지는 머리를 따라 내려간다
+  fall:{ frames:7, frameMs:125, sheets:{ 0:'fallNorth', 1:'fallWest', 2:'fallSouth', 3:'fallEast' },
+    top:{ 0:[47,51,53,59,74,76,75], 1:[54,53,59,69,81,82,83], 2:[45,54,63,71,102,102,102], 3:[54,53,59,69,81,82,83] } }
 };

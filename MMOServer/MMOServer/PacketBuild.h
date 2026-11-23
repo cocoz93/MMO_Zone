@@ -119,11 +119,14 @@ namespace PacketBuild
             look.weaponItemId = static_cast<uint16_t>(p->_inventory.At(WornIndexOf(EquipSlot::WEAPON)).itemId);
 #endif
             look.body = BodyLookOf(p->_body);
+            look.jobId = static_cast<uint16_t>(p->_job);   // 0 = 안 고름 — 웹이 직업마다 다른 몸 그림을 고른다(사냥터 조각 10)
         }
         return look;
     }
-    // 맨몸(모든 칸 0)이면 겉모습 패킷을 안 보낸다 — 무기를 안 든 부하 더미 5,000명의 등장 바이트가 그대로다(Protocol.h 겉모습 절)
-    inline bool HasLook(const ActorLook& look) { return look.weaponItemId != 0 || look.body.gender != 0; }
+    // 맨몸(모든 칸 0)이면 겉모습 패킷을 안 보낸다(Protocol.h 겉모습 절)
+    //   직업도 칸이다(사냥터 조각 10) — 고른 사람은 맨손이어도 보낸다. 부하 더미도 DB 행에 직업이 있으면 보낸다
+    //   (DB/once_job_20261102.sql 이 기존 행 전부에 무작위 직업을 줬다 — 더미는 고르지 않아도 직업을 들고 들어온다). 직업 0 인 맨몸만 등장 바이트가 그대로다
+    inline bool HasLook(const ActorLook& look) { return look.weaponItemId != 0 || look.body.gender != 0 || look.jobId != 0; }
 
     // 몸 겉모습 칸 쓰기 — ACTOR_LOOK 의 뒤쪽 · MY_LOOK 의 몸통
     inline void WriteBodyLook(CSerialBuffer* buf, const BodyLook& body)
