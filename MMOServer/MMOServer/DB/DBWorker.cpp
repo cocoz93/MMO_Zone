@@ -644,7 +644,7 @@ static const std::string kLoadInvSql  = BuildSelectSql("inventory", kInvColumns,
 #if USE_QUEST
 static const std::string kQuestSaveSql = BuildUpsertSql("character_quest", kQuestColumns, kQuestColCount);
 // 진행 불러오기 — 손댄 적 없는 상태(0)이면서 끝낸 적도 없는 줄(포기한 줄)은 안 읽는다. 반복 퀘스트를 끝낸 줄은 상태가 0 으로 돌아가므로
-//   끝낸 횟수로 거른다 — 상태만 보면 반복 퀘스트의 끝낸 횟수와 「선행을 끝냈나」가 다시 들어올 때마다 사라진다(퀘스트 플랜 2-2 를 Q-6 에서 고침).
+//   끝낸 횟수로 거른다 — 상태만 보면 반복 퀘스트의 끝낸 횟수와 「선행을 끝냈나」(CQuestLog::HasFinished)가 다시 들어올 때마다 사라진다(퀘스트 플랜 2-2 의 처음 문장 state<>0 을 고침).
 //   번호 순으로 받는다 — 줄이 넘칠 때 어느 줄을 버릴지가 늘 같게(가방과 같은 까닭).
 static const std::string kLoadQuestSql = BuildSelectSql("character_quest", kQuestColumns, kQuestColCount,
                                                         " AND (state<>0 OR done_count>0) ORDER BY quest_id");
