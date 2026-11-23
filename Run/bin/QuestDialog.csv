@@ -1,0 +1,16 @@
+# Quest dialog - design data. The web will show it (serve.js /data/QuestDialog.csv - quest plan piece 7); the server only checks it at startup (CQuestTable).
+#   One row = one page. stage : OFFER (before accepting - the last page gets Accept / Decline) / PROGRESS (talking while it is active) / DONE (turning in - the last page gets Complete).
+#   page : 1, 2, 3 ... per (questId, stage), no gaps, no duplicates. speaker : NpcTable.csv npcId (its name heads the line) / 0 = me.
+#   text : read to the end of the line, so commas are fine. Once the web reads it: edit this file and reload the web page - no server restart needed (the server does not use the text).
+#   Every quest needs at least one OFFER page.
+questId,stage,page,speaker,text
+1,OFFER,1,1,요즘 들판 멧돼지가 밭을 다 파헤쳐 놓는구려.
+1,OFFER,2,1,열 마리만 잡아 주면, 고기 값은 넉넉히 쳐 드리리다.
+1,PROGRESS,1,1,아직 멧돼지 소리가 들리는구려.
+1,DONE,1,1,고맙소. 이제 밭이 좀 조용하겠구려.
+2,OFFER,1,2,뱀 가죽 다섯 장이면 술독 덮개를 새로 만들 수 있겠는데.
+2,PROGRESS,1,2,가죽은 아직이오?
+2,DONE,1,2,좋은 가죽이구려. 물약 몇 병 가져가시오.
+3,OFFER,1,3,푸줏간 주인에게 칼 다 됐다고 좀 전해 주시오.
+3,DONE,1,1,대장장이가 그럽디까? 고맙소, 이따 들르리다.
+3,DONE,2,0,(말을 전했다.)

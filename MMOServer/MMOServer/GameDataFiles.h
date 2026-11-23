@@ -17,6 +17,7 @@
 #include "ShopTable.h"
 #include "NpcTable.h"
 #include "BlockTable.h"
+#include "QuestTable.h"
 
 // 담는 자리는 늘 있다 — 맵 표는 토글이 없다(MapTable.h [토글 없음]). 나머지 표는 표마다 토글이 따로다
 //   (레벨 표 USE_COMBAT · USE_INVENTORY · USE_MONSTER · USE_DROP · USE_SKILL).
@@ -76,6 +77,9 @@ public:
 #if USE_DROP
     const CDropTable& Drop() const { return _drop; }
 #endif
+#if USE_QUEST
+    const CQuestTable& Quests() const { return _quest; }
+#endif
 #if USE_COMBAT
     const CBuffTable& Buffs() const { return _buff; }
 #endif
@@ -104,6 +108,9 @@ private:
 #if USE_MONSTER
     CMonsterTable _monster;
     CSpawnRegionTable _spawnRegion;   // 맵 표·몬스터 표를 먼저 읽고 그 결과로 대조한다(LoadAll 순서)
+#endif
+#if USE_QUEST
+    CQuestTable _quest;   // NPC 표 · 몬스터 표 · 아이템 표 · 레벨 표를 먼저 읽고 그 결과로 대조한다(LoadAll 순서) · 대사 표(QuestDialog.csv)도 여기서 같이 검사
 #endif
 #if USE_DROP
     CDropTable _drop;   // 아이템 표·몬스터 표를 먼저 읽고 그 결과로 대조한다(LoadAll 순서)

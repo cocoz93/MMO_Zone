@@ -62,6 +62,12 @@ bool CGameDataFiles::LoadAll(const std::string& dir)
     if (!_drop.Load(dir + "DropTable.csv", _item, _monster))
         return false;
 #endif
+#if USE_QUEST
+    // ★ NPC 표 · 몬스터 표 · 아이템 표 · 레벨 표 "뒤" — 주는 · 끝내는 NPC · 목표 몬스터 · 모을 물건 · 보상 아이템 번호와 minLevel 을 대조한다.
+    //   대사 표는 퀘스트 표 "뒤"(퀘스트 번호 대조) — 서버는 글을 안 쓰지만 받기 전 대사가 없는 퀘스트를 띄우지 않는다(QuestTable.h)
+    if (!_quest.Load(dir + "QuestTable.csv", dir + "QuestDialog.csv", _npc, _monster, _item, _level))
+        return false;
+#endif
 #if USE_COMBAT
     if (!_buff.Load(dir + "BuffTable.csv"))
         return false;

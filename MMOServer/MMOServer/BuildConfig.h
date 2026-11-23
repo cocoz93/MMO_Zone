@@ -260,6 +260,20 @@
 	#error "USE_SKILL requires USE_COMBAT=1 (맞힌 뒤 처리를 전투에서 빌린다)"
 #endif
 
+// 퀘스트 — NPC 에게 받고 · 몬스터를 세고 · 모은 물건을 내고 · 끝내는 틀(baram-quest-plan.md). 표는 퀘스트 표(QuestTable.csv) · 대사 표(QuestDialog.csv)
+//   1: 퀘스트 활성 — 두 표를 읽고 기동 때 검사한다 [기본 = 가방 · 몬스터 · 경험치를 따름]
+//   0: 퀘스트 경로가 컴파일에서 빠짐 — 두 표를 안 읽는다
+//   기본값이 셋을 따르는 이유: 목표가 몬스터 잡기(KILL — 몬스터 표) · 모아 오기(COLLECT — 가방에서 빼기)이고 보상이 경험치 · 돈 · 아이템이다.
+//     셋 중 하나를 끄면 같이 꺼져 아래 #error 를 안 만난다. DB 워커는 안 따른다 — 진행은 거래처럼 캐릭터 저장 묶음에 실을 예정이라(퀘스트 플랜 조각 5)
+//     DB 를 끈 빌드에서는 저장만 빠지고 퀘스트는 돈다
+#ifndef USE_QUEST
+#define USE_QUEST (USE_INVENTORY && USE_MONSTER && USE_EXP)
+#endif
+
+#if USE_QUEST && !(USE_INVENTORY && USE_MONSTER && USE_EXP)
+	#error "USE_QUEST requires USE_INVENTORY=1, USE_MONSTER=1 and USE_EXP=1 (목표가 몬스터 · 가방이고 보상이 경험치 · 아이템이다)"
+#endif
+
 // 파티 — 사람끼리 최대 8명(Protocol.h PARTY_MAX_MEMBERS). 규칙은 월드 서버 CPartySystem(WorldServer/PartySystem.h), 존 서버는 사본(PartyCopy.h), 와이어는 Protocol.h 파티 절.
 //   1: 파티 활성 — C2S_PARTY_* 를 받고, 틱마다 요청 시간 지남·파티원 상태 비교를 돈다(파티·요청이 없으면 바로 끝난다) [기본]
 //   0: 파티 경로가 컴파일에서 빠짐 — 요청은 조용히 버려진다(크기 등록이 빠짐). 와이어 정의(Protocol.h)는 그대로 남는다
