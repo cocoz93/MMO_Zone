@@ -365,7 +365,8 @@ void CCommandHandler::RunHelpCommand(CPlayer* player, const std::vector<std::str
 
 // /goto <맵 이름|맵 번호|몬스터 이름> — 그 맵으로 · 그 몬스터가 나오는 자리로(GM 명령 조각 4 · 5 · 11-24).
 //   이름 → 번호는 여기(이름 찾기 한 함수 · 맵 이름은 BuildMapNames · 몬스터 자리는 BuildMonsterSpots), 옮기기 판정과 옮기기는
-//   CEntryHandler::GmGotoMap(존 이동 요청의 운영자 맵 지정과 같은 길). 옮기면 S2C_ZONE_CHANGE_OK 가 먼저 가고 이 답이 뒤에 간다.
+//   CEntryHandler::GmGotoMap(존 이동 요청의 운영자 맵 지정과 같은 길). 옮기면 S2C_ZONE_CHANGE_OK 가 먼저 가고 이 답이 뒤에 간다
+//   (같은 맵 몬스터는 존 안에서 옮겨 S2C_SYNC_POSITION 이 먼저 — 조각 6).
 //   찾는 무더기 = 맵 + 몬스터 자리. 번호 = 맵 번호(몬스터 자리는 음수 번호로 넣어 숫자로는 안 걸린다 — 맵 번호와 안 섞이게).
 //   몬스터 자리는 이름 둘로 넣는다 — 몬스터 이름과, 정확히만 걸리는 「몬스터 이름 + 맵 이름」(같은 이름 몬스터 — 구렁이 — 를 맵으로 고르는 길).
 void CCommandHandler::RunGotoCommand(CPlayer* player, const std::vector<std::string>& words)

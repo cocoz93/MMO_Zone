@@ -3,6 +3,7 @@
 //
 // [책임]
 //  - 존에서 존으로 옮기기 한 곳(TransferPlayer) · 존에서 빼기 한 곳(RemoveFromZone — 플레이어·몬스터 공용)
+//  - 존 안에서 자리만 옮기기 한 곳(MoveWithinZone — 운영자 /goto 몬스터가 같은 맵일 때 · 11-24)
 //  - 떠나보내기 한 곳(LeaveGame: 존에서 빼기 → 놓기) · 놓기(최종 저장 → 「떠남」 알림 → 칸 비우기)
 //  - 도착 차례(NotifyArrival) — 존 정보 → 내 캐릭터 → 본인 상태 → 주변과 서로 생성. ★ 이 차례가 곧 와이어 차례다
 //
@@ -10,7 +11,7 @@
 //  틱 너머로 캐릭터를 드는 컨텐츠 목록(부활 대기열 · 지속 효과 · 파티)은 직접 안 만진다 — 「존에서 빠짐 · 떠남」 알림(IPlacementEvents)으로
 //  알리고 받는 쪽이 뺀다(게임 서버 나누기 0-③ ⑴⑶). 차례는 알림 앞뒤로 지킨다(시야 몫 → 알림 → 존 소속 · 저장 → 알림 → 칸 해제).
 //  보내기는 세 클래스에 맡긴다 — 한 사람 패킷(세션 허브) · 본인 상태(본인 알림) · 주변(시야 방송). 저장은 캐릭터 저장소
-//  (단, 존 이동의 저장 표시 _dbDirty 는 TransferPlayer 가 직접 켠다 — 바꾼 쪽은 표시만, 언제 쓰는지는 저장소가 정한다 · 저장 플랜 C).
+//  (단, 존 이동의 저장 표시 _dbDirty 는 TransferPlayer · MoveWithinZone 이 직접 켠다 — 바꾼 쪽은 표시만, 언제 쓰는지는 저장소가 정한다 · 저장 플랜 C).
 //  들어갈 수 있는지(목적지·정원·같은 존·포털 규칙)는 부르는 쪽이 이미 봤다 — 입장은 실패가 없다(CZone::EnterZone 주석).
 //
 // [모르는 것]
@@ -95,6 +96,12 @@ public:
     //   at == nullptr 이면 그 존의 「자리 없이 들어오는」 규칙(CZone::EnterZone → CalcSpawnPos), 있으면 그 자리(EnterZoneAt).
     //   들어갈 수 있는지(목적지·정원·같은 존)는 부르는 쪽이 이미 봤다 — 입장은 실패가 없다(CZone::EnterZone 주석).
     void TransferPlayer(CPlayer* player, CZone* oldZone, CZone* newZone, ArrivalKind kind, const SpawnAt* at);
+
+    // 존 안에서 자리만 옮기기 한 곳 — 존 · 채널 · 번호는 그대로(나가고 들어오지 않는다 · TransferPlayer 의 「같은 존 막음」과 다른 길).
+    //   멈춤 → 좌표 → 저장 표시 → 동기화 기준 → 섹터 등록 → 본인에게 SYNC_POSITION · 주변에 멈춤(묶음 모드는 표시만 — 틱 끝 SECTOR_UPDATES).
+    //   섹터를 넘으면 시야가 바뀌는 쪽(생성 · 삭제)은 틱 끝(게임 루프 3)의 CSightBroadcaster 가 한다 — 걷다가 섹터를 넘을 때와 같은 길(UpdateSectorAndQueue).
+    //   걸을 수 있는 자리인지는 부르는 쪽이 봤다. 존 이동 수(_zoneChangeCount)는 안 센다 — 존을 안 넘었다.
+    void MoveWithinZone(CPlayer* player, CZone* zone, float x, float y);
 
     //   RemoveFromZone     — 존에서 빼기: 시야 몫(CSightBroadcaster 의 BroadcastLeaveZone) → 「존에서 빠짐」 알림(부활 대기열 정리) → CZone::LeaveZone. 종류를 안 가린다 —
     //                        플레이어 퇴장·존 이동과 죽은 몬스터(OnDeath 끝)·사라지는 몬스터가 같이 쓴다

@@ -8,7 +8,7 @@
 //    동접 게이지(_enter._inGame — 존 정원 카운터의 합, 약 0.5초마다 · TickInGameGauge) · 같은 순회의 존 수 게이지 둘(_enter._zones · _zonesIdle)
 //  - 불러오기 결과 알림(ICharacterLoadEvents — 찾음 · 없음 · 실패 판정 → 자리·레벨·가방·쿨타임) → 스폰(SpawnPlayer — 표시 속성 · 스탯 세우기 · 도착 차례)
 //  - 같은 캐릭터 걷어내기(USE_LOGIN) · 존 이동 요청(맵 관리자의 목적지 고르기 → 배치) · 포털 요청(판정 넷 → 방 맵이면 CPartyHandler)
-//  - 운영자 /goto 맵 · 몬스터(GmGotoMap — 존 이동 요청과 같은 길 · 방 맵 거절 · 도착 자리를 받으면 그 자리에 · 결과를 값으로. 이름 찾기 · 답은 CCommandHandler · 11-24)
+//  - 운영자 /goto 맵 · 몬스터(GmGotoMap — 존 이동 요청과 같은 길 · 방 맵 거절 · 도착 자리를 받으면 그 자리에 · 같은 맵이면 존 안에서 · 결과를 값으로. 이름 찾기 · 답은 CCommandHandler · 11-24)
 //
 // [경계]
 //  저장·불러오기 왕복은 캐릭터 저장소(CCharacterStore), 존에 넣기·옮기기·떠나보내기와 도착 차례는 배치(CPlayerPlacement), 세션 칸·번호 발급·끊기 요청은 세션 허브.
@@ -140,7 +140,7 @@ public:
         MOVED,      // 옮겼다
         DEAD,       // 쓰러진 채 — 존 이동 요청과 같은 까닭(부활 대기열이 옛 존을 가리킨 채 남는다)
         ROOM_MAP,   // 방 맵 — 파티 입장 · 잠금 시간(MapTable lockoutSec)이 따로라 이 길로 넣으면 그 규칙을 건너뛴다(포털 → CPartyHandler::EnterRoom)
-        SAME_ZONE,  // 지금 있는 채널이 골라졌다(그 맵에 이미 있다)
+        SAME_ZONE,  // 지금 있는 채널이 골라졌다(그 맵에 이미 있다) — 맵만 친 /goto. 도착 자리가 있으면(몬스터) 같은 맵은 존 안에서 옮긴다(MOVED)
         NO_ZONE,    // 들어갈 채널이 없다(맵 관리자가 못 골랐다)
         BAD_SPOT,   // 도착 자리가 맵 밖 · 막힌 칸 — 출현 구역은 읽을 때 막힌 칸을 안 닿게 막아서(CBlockTable::CheckSpawnRegions) 지금 표로는 안 온다
     };

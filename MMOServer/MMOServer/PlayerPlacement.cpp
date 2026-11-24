@@ -170,6 +170,30 @@ void CPlayerPlacement::TransferPlayer(CPlayer* player, CZone* oldZone, CZone* ne
     NotifyArrival(player, newZone, kind);
 }
 
+// 존 안에서 자리만 옮기기 한 곳(PlayerPlacement.h 선언 주석).
+//   벽 앞에서 이동 시작을 받아 주지 않을 때(CMoveHandler::RecvMoveStart)와 같은 셋을 쓴다 — 본인에게 SYNC_POSITION · 주변에 알림 · 섹터 등록.
+//   주변에는 SYNC_POSITION 이 아니라 멈춤으로 알린다 — 걷던 중이었으면 웹(live.html)은 SYNC_POSITION 에 자리만 바꾸고 걷기는 그대로 그린다.
+void CPlayerPlacement::MoveWithinZone(CPlayer* player, CZone* zone, float x, float y)
+{
+    assert(zone != nullptr && zone->GetZoneId() == player->_zoneId);
+
+    player->_moveState = MoveState::IDLE;   // 걷던 중이면 멈춘다 — 새 자리에서 옛 방향으로 계속 걷지 않게
+    player->_x = x;
+    player->_y = y;
+
+#if USE_DB_WORKER
+    player->_dbDirty = true;   // 위치 변경, 저장 대상
+#endif
+
+    // 델타 동기화 기준 좌표 — 옮긴 자리부터 다시 잰다(TransferPlayer 와 같은 까닭)
+    player->_lastSyncX = x;
+    player->_lastSyncY = y;
+
+    zone->UpdateSectorAndQueue(player);
+    _sightBroadcaster.SendSyncPosition(player);              // 본인 — 서버 자리로
+    _sightBroadcaster.NotifyMoveStop(zone, player, true);    // 주변 — 새 자리에 멈춘 채로(본인은 위 한 장)
+}
+
 void CPlayerPlacement::SendZoneChangeOk(CPlayer* target, MapId mapId, int32_t channelIndex)
 {
     _sessionHub.SendPacket(target, MakeZoneChangeOk(target, mapId, channelIndex));

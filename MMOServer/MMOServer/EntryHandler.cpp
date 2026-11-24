@@ -806,6 +806,16 @@ CEntryHandler::GmGotoResult CEntryHandler::GmGotoMap(CPlayer* player, MapId mapI
     if (oldZone == nullptr || player->_sessionId == NO_SESSION)
         return GmGotoResult::NO_ZONE;
 
+    // 같은 맵의 도착 자리(몬스터) — 채널은 그대로 두고 존 안에서 자리만 옮긴다(GM 명령 조각 6 · 11-24).
+    //   채널 자동 배정을 타면 다른 채널로 건너갈 수 있다 — 몬스터는 채널마다 있으니 지금 채널에서 보는 게 맞다
+    if (at != nullptr && oldZone->GetMapId() == mapId)
+    {
+        if (!oldZone->IsWalkable(at->x, at->y))
+            return GmGotoResult::BAD_SPOT;
+        _placement.MoveWithinZone(player, oldZone, at->x, at->y);
+        return GmGotoResult::MOVED;
+    }
+
     const ZoneChangeTarget target = _mapManager.PickZoneChangeTarget(oldZone->GetZoneId(), mapId, -1, player->_isAdmin);
     switch (target.reject)
     {
