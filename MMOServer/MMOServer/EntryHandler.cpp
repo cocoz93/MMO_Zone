@@ -789,6 +789,39 @@ void CEntryHandler::RecvZoneChange(CPlayer* player, CSerialBuffer* pMsg)
     _placement.TransferPlayer(player, oldZone, target.zone, CPlayerPlacement::ArrivalKind::ZONE_CHANGE, nullptr);
 }
 
+// 운영자 /goto 맵 — 위 존 이동 요청의 맵 지정(채널 -1 · 자동 배정)과 같은 판정 · 같은 옮기기. 다른 점은 둘:
+//   방 맵을 먼저 거절한다(요청 길은 FindOrCreateChannel 이 방 맵에 nullptr 을 돌려 「없음」으로 끝난다 — 까닭을 답하려고 앞에서 가른다) ·
+//   결과를 패킷 대신 값으로 돌려준다(답은 채팅 명령이 알림 한 줄로).
+CEntryHandler::GmGotoResult CEntryHandler::GmGotoMap(CPlayer* player, MapId mapId)
+{
+#if USE_COMBAT
+    if (player->_health.IsDead())
+        return GmGotoResult::DEAD;
+#endif
+    if (_mapManager.IsRoomMap(mapId))
+        return GmGotoResult::ROOM_MAP;
+
+    CZone* oldZone = _mapManager.GetZone(player->_zoneId);
+    if (oldZone == nullptr || player->_sessionId == NO_SESSION)
+        return GmGotoResult::NO_ZONE;
+
+    const ZoneChangeTarget target = _mapManager.PickZoneChangeTarget(oldZone->GetZoneId(), mapId, -1, player->_isAdmin);
+    switch (target.reject)
+    {
+    case ZoneChangeReject::NONE:
+        break;
+    case ZoneChangeReject::SAME_ZONE:
+        return GmGotoResult::SAME_ZONE;
+    case ZoneChangeReject::NOT_FOUND:
+    case ZoneChangeReject::FULL:          // 운영자는 정원에 안 걸린다 — 여기 오면 맵 관리자 규칙이 바뀐 것
+    case ZoneChangeReject::NOT_ALLOWED:   // 운영자 명령 뒤라 안 온다 — 같은 까닭
+    case ZoneChangeReject::COUNT:
+        return GmGotoResult::NO_ZONE;
+    }
+    _placement.TransferPlayer(player, oldZone, target.zone, CPlayerPlacement::ArrivalKind::ZONE_CHANGE, nullptr);
+    return GmGotoResult::MOVED;
+}
+
 // 포털 사용 — 어디로 가는지는 포털 표가 정한다(클라는 번호만 보낸다 — PortalTable.h [무엇]).
 //   판정 = 살았나 · 표에 있나 · 지금 맵의 포털인가 · 반경 안인가. 넷을 다 지나야 옮긴다(옮긴 뒤 되돌리는 길은 없다 — TransferPlayer).
 //   목적지가 방 맵이면 넷 뒤에 파티 판정이 하나 더 있다(EnterRoom — 파티장이 누르면 파티원 전원이 새 방으로).

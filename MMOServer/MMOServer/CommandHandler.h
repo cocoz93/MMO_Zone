@@ -7,7 +7,7 @@
 //  - 이름 찾기 — 명령 인자의 이름(아이템 · 뒤에 맵 · 몬스터 · 퀘스트 · 직업)을 번호로 바꾸는 한 함수(띄어쓰기 무시 · 일부만 쳐도 하나로 좁혀지면 받음 · 11-24)
 //  - /item(가방에 바로 넣기 — USE_INVENTORY) · /gm(GM 모드 켜고 끄기 — USE_COMBAT) · /die(그 자리에서 쓰러지기 — USE_COMBAT)
 //  - /party(파티에 부르기 — USE_PARTY) · /accmail(계정 우편 지급의 입구 — USE_MAIL · 검사 · 대기 · 보내기는 CMailHandler)
-//  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음)
+//  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음) · /goto(맵 이름 · 번호로 옮기기 — 토글 없음 · 옮기기는 CEntryHandler::GmGotoMap)
 //
 // [경계]
 //  '/' 가로채기(방송 안 함)는 CChatHandler::RecvChat 이 하고 여기로 넘긴다. 운영자 표시(_isAdmin)를 세우는 곳은 /test 한 곳이다 — 나머지 명령은
@@ -39,8 +39,9 @@ class CCombatSystem;
 #endif
 #if USE_INVENTORY
 class CItemHandler;
-class CGameDataFiles;
 #endif
+class CGameDataFiles;
+class CEntryHandler;
 
 class CPartyHandler;
 class CMailHandler;
@@ -51,13 +52,14 @@ class CCommandHandler
 public:
     // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 것들(CSightBroadcaster · CSelfNotifier · 게임 지표 · 맵 관리자와, 명령이 쓰는 스탯 규칙 ·
     //   공격 흐름 · 틱 번호 · CItemHandler · 기획 데이터)보다 뒤에 이것을 선언해야 한다(멤버는 선언 순서로 세워진다). 생성 중엔 쓰지 않는다.
-    //   명령 하나만 쓰는 것은 그 명령의 토글 안에서 받는다 — /gm 의 스탯 규칙 · /die 의 공격 흐름과 틱 번호(USE_COMBAT) · /item 의 CItemHandler 와 기획 데이터(USE_INVENTORY).
+    //   명령 하나만 쓰는 것은 그 명령의 토글 안에서 받는다 — /gm 의 스탯 규칙 · /die 의 공격 흐름과 틱 번호(USE_COMBAT) · /item 의 CItemHandler(USE_INVENTORY).
+    //   기획 데이터 · CEntryHandler 는 토글 밖 — /goto(토글 없음)가 맵 · 포털 표로 이름을 찾고 CEntryHandler 로 옮긴다(11-24 · 전에는 /item 만 써서 USE_INVENTORY 안이었다).
     CCommandHandler(CSightBroadcaster& sightBroadcaster, CSelfNotifier& selfNotifier, CGameMonitor& gameMonitor,
 #if USE_COMBAT
                     CStatSystem& statSystem, CCombatSystem& combatSystem, const uint64_t& frameCount,
 #endif
 #if USE_INVENTORY
-                    CItemHandler& itemHandler, const CGameDataFiles& gameDataFiles,
+                    CItemHandler& itemHandler,
 #endif
 #if USE_PARTY
                     CPartyHandler& partyHandler,
@@ -65,13 +67,13 @@ public:
 #if USE_MAIL
                     CMailHandler& mailHandler,
 #endif
-                    CMapManager& mapManager)
+                    const CGameDataFiles& gameDataFiles, CEntryHandler& entryHandler, CMapManager& mapManager)
         : _sightBroadcaster(sightBroadcaster), _selfNotifier(selfNotifier), _gameMonitor(gameMonitor),
 #if USE_COMBAT
           _statSystem(statSystem), _combatSystem(combatSystem), _frameCount(frameCount),
 #endif
 #if USE_INVENTORY
-          _itemHandler(itemHandler), _gameDataFiles(gameDataFiles),
+          _itemHandler(itemHandler),
 #endif
 #if USE_PARTY
           _partyHandler(partyHandler),
@@ -79,7 +81,7 @@ public:
 #if USE_MAIL
           _mailHandler(mailHandler),
 #endif
-          _mapManager(mapManager) {}
+          _gameDataFiles(gameDataFiles), _entryHandler(entryHandler), _mapManager(mapManager) {}
 
     // '/' 로 시작하는 채팅 — CChatHandler::RecvChat 이 방송하지 않고 넘긴다. 답은 본인에게 S2C_ERROR 한 줄.
     //   명령은 이름 → 처리 함수 표(CommandHandler.cpp COMMANDS). 지금 셋 다 운영자 전용이다. 표는 늘 있고 줄만 토글을 본다.
@@ -105,6 +107,7 @@ private:
     void ReplyUsage(CPlayer* player, const char* name);
 
     void RunHelpCommand(CPlayer* player, const std::vector<std::string>& words);   // /help — 이 빌드의 명령 표를 쓰는 법으로 한 줄씩(토글 없음)
+    void RunGotoCommand(CPlayer* player, const std::vector<std::string>& words);   // /goto <맵 이름|번호> — 그 맵으로(토글 없음)
 
 #if USE_PARTY
     void RunPartyCommand(CPlayer* player, const std::vector<std::string>& words);  // /party <이름> — 파티에 부르기
@@ -130,8 +133,9 @@ private:
 #endif
 #if USE_INVENTORY
     CItemHandler&          _itemHandler;        // /item 뒤 바뀐 칸 내보내기(칸 패킷 + DB)
-    const CGameDataFiles&  _gameDataFiles;      // 아이템 표(/item 번호 찾기)
 #endif
+    const CGameDataFiles&  _gameDataFiles;      // 아이템 표(/item 이름 찾기) · 맵 · 포털 표(/goto 이름 찾기)
+    CEntryHandler&         _entryHandler;       // /goto 의 옮기기(GmGotoMap)
 #if USE_PARTY
     CPartyHandler&         _partyHandler;       // /party 이름
 #endif

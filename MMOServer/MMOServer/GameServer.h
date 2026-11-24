@@ -486,13 +486,13 @@ private:
 
     // 채팅 명령 — '/' 채팅의 명령 표 · 운영자 권한 · /item(USE_INVENTORY) · /gm · /die(USE_COMBAT)(CommandHandler.h · 10-26 CChatHandler 에서 떼어 냄).
     //   ★ _sightBroadcaster · _selfNotifier · _gameMonitor · _mapManager 와 명령이 쓰는 _statSystem · _combatSystem · _frameCount · _itemHandler · _gameDataFiles ·
-    //     _partyHandler · _mailHandler 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
+    //     _partyHandler · _mailHandler · _entryHandler(/goto) 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
     CCommandHandler _commandHandler{ _sightBroadcaster, _selfNotifier, _gameMonitor,
 #if USE_COMBAT
                                      _statSystem, _combatSystem, _frameCount,
 #endif
 #if USE_INVENTORY
-                                     _itemHandler, _gameDataFiles,
+                                     _itemHandler,
 #endif
 #if USE_PARTY
                                      _partyHandler,
@@ -500,7 +500,7 @@ private:
 #if USE_MAIL
                                      _mailHandler,
 #endif
-                                     _mapManager };
+                                     _gameDataFiles, _entryHandler, _mapManager };
 
     // 채팅·운영 — 채팅 · '/' 채팅을 CCommandHandler 로 넘기기(ChatHandler.h).
     //   ★ _sightBroadcaster · _commandHandler · _mapManager 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).

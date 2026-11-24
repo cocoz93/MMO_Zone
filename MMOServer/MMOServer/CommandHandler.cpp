@@ -14,6 +14,11 @@
 #include <cstring>            // 쓰는 법 찾기(strcmp)
 #include "SelfNotifier.h"     // 명령 답(알림 한 줄)
 #include "GameMonitor.h"      // 명령 거절 · /gm 켜고 끈 수(_chat)
+#include "GameDataFiles.h"    // 아이템 표(/item) · 맵 · 포털 표(/goto)
+#include "MapTable.h"         // /goto — 맵 종류(마을 이름)
+#include "PortalTable.h"      // /goto — 맵 이름(그 맵으로 들어오는 포털 이름)
+#include "EntryHandler.h"     // /goto — 옮기기(GmGotoMap)
+#include <unordered_map>      // /goto — 맵 이름 만들기(마을에서 거친 포털 수)
 #if USE_COMBAT
 #include "StatSystem.h"       // /gm 의 스탯 다시 세우기
 #include "CombatSystem.h"     // /die 의 쓰러뜨리기
@@ -27,7 +32,6 @@
 #endif
 #if USE_INVENTORY
 #include "ItemHandler.h"
-#include "GameDataFiles.h"
 #include <Data/GameDataCsv.h> // 채팅 명령 인자를 숫자로 읽는다(표 파서와 같은 규칙)
 #endif
 
@@ -93,10 +97,8 @@ namespace
             out.push_back(cur);
     }
 
-    // ★ 아래 이름 찾기 묶음(JoinWords · StripSpaces · CandidatesLine)은 [[maybe_unused]] — 이름을 받는 명령이 다 꺼진 빌드(인벤토리를 끈 빌드)에서
-    //   안 쓴 함수 경고(GCC -Wunused-function · MSVC C4505)가 나지 않게. FindByName 은 틀(template)이라 안 쓰면 만들어지지도 않는다.
     // 낱말 [from, to) 를 띄어쓰기 하나로 잇는다 — 여러 낱말 이름(「작은 물약」)을 답에 친 그대로 돌려줄 때
-    [[maybe_unused]] std::string JoinWords(const std::vector<std::string>& words, size_t from, size_t to)
+    std::string JoinWords(const std::vector<std::string>& words, size_t from, size_t to)
     {
         std::string out;
         for (size_t i = from; i < to && i < words.size(); ++i)
@@ -108,7 +110,7 @@ namespace
         return out;
     }
 
-    [[maybe_unused]] std::string StripSpaces(const std::string& s)
+    std::string StripSpaces(const std::string& s)
     {
         std::string out;
         out.reserve(s.size());
@@ -194,7 +196,7 @@ namespace
 
     // 후보 답 한 줄 — 「아이템 후보 3개: 작은 물약 · 큰 물약 · 마력 물약」. 넷까지만 적고 나머지는 「외 N개」 —
     //   웹 채팅 한 줄은 넘치면 끝을 「…」로 자른다(live.html fitText) — 길게 적어도 안 보인다.
-    [[maybe_unused]] std::string CandidatesLine(const char* kind, const NameMatch& m)
+    std::string CandidatesLine(const char* kind, const NameMatch& m)
     {
         constexpr size_t SHOW = 4;
         std::string line = std::string(kind) + " 후보 " + std::to_string(m.candidates.size()) + "개: ";
@@ -207,6 +209,55 @@ namespace
         if (m.candidates.size() > SHOW)
             line += " 외 " + std::to_string(m.candidates.size() - SHOW) + "개";
         return line;
+    }
+
+    // 맵 이름 — 웹 상태줄과 같은 규칙(live.html mapName · entryName — 판정 #3 · 11-24). 마을(town)은 「마을」, 나머지는 그 맵으로 들어오는 포털 가운데
+    //   마을에서 포털을 덜 거쳐 닿는 맵에서 출발하는 것의 이름(포털 표 name 칸 그대로 — 들판 · 들판 2층 · 구렁이 굴(파티)). 거친 수가 같으면 표에서 앞 줄.
+    //   이름 끝말(「으로」)로 가르지 않는다 — 웹과 같은 까닭(표 문구를 바꿔도 안 깨지게). 마을에서 못 닿는 맵은 이름이 빈 채 — 번호로만 찾힌다.
+    //   웹 mapName 은 방 맵을 「파티 방 N」으로 적지만 여기는 포털 이름을 쓴다 — 「/goto 구렁이」가 「없는 맵」이 아니라 방 맵 거절 답을 받게.
+    //   돌려주는 순서 = 맵 표 순서. 명령을 칠 때마다 만든다(맵 17 · 포털 32 줄 — 운영자 명령 한 번에 한 번이라 들고 있지 않는다).
+    std::vector<std::pair<int32_t, std::string>> BuildMapNames(const CMapTable& maps, const CPortalTable& portals)
+    {
+        std::unordered_map<int32_t, int> hops;   // 맵 번호 → 마을에서 거친 포털 수
+        std::vector<int32_t> frontier;
+        for (const MapDef& m : maps.All())
+            if (m.kind == MapKind::TOWN)
+            {
+                hops.emplace(ToInt(m.mapId), 0);
+                frontier.push_back(ToInt(m.mapId));
+            }
+        while (!frontier.empty())   // 너비 우선 — 한 단계씩
+        {
+            std::vector<int32_t> next;
+            for (const int32_t from : frontier)
+            {
+                const int fromHops = hops.at(from);
+                for (const PortalDef& pt : portals.All())
+                    if (ToInt(pt.mapId) == from && hops.emplace(ToInt(pt.targetMapId), fromHops + 1).second)
+                        next.push_back(ToInt(pt.targetMapId));
+            }
+            frontier.swap(next);
+        }
+
+        std::unordered_map<int32_t, std::pair<int, const std::string*>> entry;   // 맵 번호 → (출발 맵의 거친 수 · 포털 이름)
+        for (const PortalDef& pt : portals.All())
+        {
+            const auto h = hops.find(ToInt(pt.mapId));
+            if (h == hops.end())
+                continue;
+            const auto cur = entry.find(ToInt(pt.targetMapId));
+            if (cur == entry.end() || h->second < cur->second.first)
+                entry[ToInt(pt.targetMapId)] = { h->second, &pt.name };
+        }
+
+        std::vector<std::pair<int32_t, std::string>> out;
+        for (const MapDef& m : maps.All())
+        {
+            const int32_t id = ToInt(m.mapId);
+            const auto    e  = entry.find(id);
+            out.emplace_back(id, m.kind == MapKind::TOWN ? std::string("마을") : e != entry.end() ? *e->second.second : std::string());
+        }
+        return out;
     }
 
 }
@@ -230,6 +281,7 @@ const CCommandHandler::Command CCommandHandler::COMMANDS[] =
     //   /accmail 의 인자 거절 답은 우편 규칙(CMailSystem — MailSystem.cpp 「쓰는 법: /accmail …」)이 따로 낸다. 이 칸은 그 글자에 「· /accmail confirm」을 더해 둔다(명령 목록에 보일 글자)
     { "/accmail", &CCommandHandler::RunAccMailCommand, "/accmail <계정번호|all> <돈> <아이템:개수,…|-> <제목> <본문…> · /accmail confirm", ChatCommand::ACCMAIL },
 #endif
+    { "/goto",    &CCommandHandler::RunGotoCommand,    "/goto <맵 이름|맵 번호>",                                              ChatCommand::GOTO    },
     // /help 는 토글 밖이라 표가 비는 빌드가 없다 — 그래서 전에 두던 빈 줄(크기 0 배열 막기 · 전투를 끈 빌드)을 뺐다
     { "/help",    &CCommandHandler::RunHelpCommand,    "/help (이 빌드에 있는 명령과 쓰는 법)",                                  ChatCommand::HELP    },
 };
@@ -260,6 +312,69 @@ void CCommandHandler::RunHelpCommand(CPlayer* player, const std::vector<std::str
     }
     for (const Command& c : COMMANDS)
         _selfNotifier.SendSystemMessage(player, c.usage);
+}
+
+// /goto <맵 이름|맵 번호> — 그 맵으로(GM 명령 조각 4 · 11-24). 이름 → 번호는 여기(이름 찾기 한 함수 · 맵 이름은 BuildMapNames),
+//   옮기기 판정과 옮기기는 CEntryHandler::GmGotoMap(존 이동 요청의 운영자 맵 지정과 같은 길). 옮기면 S2C_ZONE_CHANGE_OK 가 먼저 가고 이 답이 뒤에 간다.
+void CCommandHandler::RunGotoCommand(CPlayer* player, const std::vector<std::string>& words)
+{
+    if (words.size() < 2)
+    {
+        ReplyUsage(player, "/goto");
+        return;
+    }
+    const std::string query = JoinWords(words, 1, words.size());
+    const auto names = BuildMapNames(_gameDataFiles.Maps(), _gameDataFiles.Portals());
+    const NameMatch match = FindByName(query, [&](auto&& visit)
+    {
+        for (const auto& [id, name] : names)
+            visit(id, name);
+    });
+
+    if (match.result == NameMatchResult::AMBIGUOUS)
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::AMBIGUOUS_NAME)].Inc();
+        _selfNotifier.SendSystemMessage(player, CandidatesLine("맵", match));
+        return;
+    }
+    if (match.result == NameMatchResult::NOT_FOUND)
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::UNKNOWN_NAME)].Inc();
+        _selfNotifier.SendSystemMessage(player, std::string(match.byNumber ? "없는 맵 번호입니다: " : "없는 맵 이름입니다: ") + query);
+        return;
+    }
+
+    // 답에 적을 이름 — 번호로 쳤어도 표의 이름으로(이름이 없는 맵은 「맵 N」) + 번호
+    std::string label;
+    for (const auto& [id, name] : names)
+        if (id == match.id)
+            label = name.empty() ? "맵 " + std::to_string(id) : name;
+    label += " (맵 " + std::to_string(match.id) + ")";
+
+    const CEntryHandler::GmGotoResult result = _entryHandler.GmGotoMap(player, MapId{ match.id });
+    switch (result)
+    {
+    case CEntryHandler::GmGotoResult::MOVED:
+        SLOG_INFO("[CMD] /goto {} (character={}) -> map {}", query, player->_characterId, match.id);
+        _selfNotifier.SendSystemMessage(player, "옮겼습니다: " + label);
+        return;
+    case CEntryHandler::GmGotoResult::DEAD:
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::DEAD)].Inc();
+        _selfNotifier.SendSystemMessage(player, "쓰러진 채로는 옮길 수 없습니다");
+        return;
+    case CEntryHandler::GmGotoResult::ROOM_MAP:
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::GOTO_REJECTED)].Inc();
+        _selfNotifier.SendSystemMessage(player, "파티 방은 /goto 로 못 갑니다(파티로 포털을 지나 들어갈 것): " + label);
+        return;
+    case CEntryHandler::GmGotoResult::SAME_ZONE:
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::GOTO_REJECTED)].Inc();
+        _selfNotifier.SendSystemMessage(player, "이미 그 맵에 있습니다: " + label);
+        return;
+    case CEntryHandler::GmGotoResult::NO_ZONE:
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::GOTO_REJECTED)].Inc();
+        _selfNotifier.SendSystemMessage(player, "들어갈 채널이 없습니다: " + label);
+        return;
+    }
 }
 
 void CCommandHandler::Handle(CPlayer* player, const ChatChar* msg, uint16_t len)
