@@ -23,6 +23,7 @@
 #if USE_MONSTER
 #include "MonsterTable.h"     // /goto 몬스터 — 몬스터 이름
 #include "SpawnRegionTable.h" // /goto 몬스터 — 출현 구역
+#include "MonsterManager.h"   // /regen — 존의 몬스터 관리자에 다시 채우기 요청
 #endif
 #if USE_COMBAT
 #include "StatSystem.h"       // /gm 의 스탯 다시 세우기
@@ -336,6 +337,7 @@ const CCommandHandler::Command CCommandHandler::COMMANDS[] =
 #endif
 #if USE_MONSTER
     { "/goto",    &CCommandHandler::RunGotoCommand,    "/goto <맵 이름|맵 번호|몬스터 이름> (같은 이름 몬스터는 뒤에 맵 이름)",       ChatCommand::GOTO    },
+    { "/regen",   &CCommandHandler::RunRegenCommand,   "/regen (지금 맵의 출현 구역을 다 채운다 — 필드 보스 포함 · 인자 없음)",      ChatCommand::REGEN   },
 #else
     { "/goto",    &CCommandHandler::RunGotoCommand,    "/goto <맵 이름|맵 번호>",                                              ChatCommand::GOTO    },
 #endif
@@ -684,6 +686,41 @@ void CCommandHandler::RunLevelCommand(CPlayer* player, const std::vector<std::st
         + " — 체력 " + std::to_string(player->_health.MaxHp()) + " · 공격력 " + std::to_string(player->_attack._attackPower));
 }
 #endif // USE_EXP
+
+#if USE_MONSTER
+// /regen — 지금 존(이 맵 · 이 채널)의 출현 구역을 다 채운다(GM 명령 조각 8 · 11-24). 잡은 필드 보스(리젠 30분)를 바로 다시 보려고 넣었다.
+//   깔기는 몬스터 관리자(CMonsterManager::RequestRegenAll — 표시만 세우고 다음 틱의 리젠이 빈 점마다 하나 · 깐 수는 mmo_monster_spawned_total).
+//   살아 있는 몬스터는 안 늘어난다 — 점 하나에 하나라서(빈 점만 채운다).
+//   방 맵은 거절 — 방은 처음 한 번만 깔고 보스를 잡으면 클리어다(다시 채우면 그 규칙을 건너뛰게 된다).
+void CCommandHandler::RunRegenCommand(CPlayer* player, const std::vector<std::string>& words)
+{
+    if (words.size() != 1)
+    {
+        ReplyUsage(player, "/regen");
+        return;
+    }
+
+    // CChatHandler::RecvChat 은 존을 찾은 뒤에만 명령을 넘긴다 — 없을 수 없지만 /die 와 같이 본다
+    CZone* zone = _mapManager.GetZone(player->_zoneId);
+    if (zone == nullptr)
+        return;
+
+    const int32_t mapId = ToInt(zone->GetMapId());
+    if (_mapManager.IsRoomMap(zone->GetMapId()))
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::REGEN_REJECTED)].Inc();
+        _selfNotifier.SendSystemMessage(player, "파티 방에서는 /regen 을 못 씁니다 (맵 " + std::to_string(mapId) + ")");
+        return;
+    }
+
+    const int32_t vacant = zone->GetMonsterManager().RequestRegenAll();
+    SLOG_INFO("[GM] /regen (character={}, player={}) zone {} map {} vacant {}",
+              player->_characterId, player->_actorId, zone->GetZoneId(), mapId, vacant);
+    _selfNotifier.SendSystemMessage(player, vacant > 0
+        ? "빈 자리 " + std::to_string(vacant) + "곳에 몬스터를 다시 깝니다 (맵 " + std::to_string(mapId) + ")"
+        : "빈 자리가 없습니다 (맵 " + std::to_string(mapId) + ")");
+}
+#endif // USE_MONSTER
 
 #if USE_INVENTORY
 // /item <이름|번호> [개수] — 개수를 안 적으면 1. 가방에 바로 넣는다(드랍이 생기기 전까지 가방을 채우던 길).

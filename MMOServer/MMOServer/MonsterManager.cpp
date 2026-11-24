@@ -15,7 +15,7 @@
 #include "SkillSystem.h"     // 스킬 쓰기 — 몬스터가 스킬을 쓸 때 플레이어와 같은 것을 부른다(규칙 목록은 몬스터 스킬 표 · GameDataFiles.h)
 #endif
 #include <Common/ErrorLog.h> // 스폰 로그 한 줄
-#include <algorithm>         // find_if — Despawn
+#include <algorithm>         // find_if — Despawn · count — RequestRegenAll
 #include <cassert>
 #include <random>            // 점의 범위 안 자리 뽑기
 #include <string>
@@ -261,17 +261,21 @@ void CMonsterManager::RegenDue(const MonsterContext& ctx, uint64_t frame)
     const std::vector<SpawnRegion>& regions = _gameData.SpawnRegions().RegionsOf(_zone.GetMapId());
     assert(_regions.size() == regions.size() && "Init 이 같은 목록으로 세웠다");
 
+    // 운영자 다시 채우기(RequestRegenAll) — 이 패스 한 번 모든 구역의 빈 점을 채운다
+    const bool regenAll = _regenAllDue;
+    _regenAllDue = false;
+
     int32_t spawned = 0;
     for (size_t region = 0; region < _regions.size(); ++region)
     {
         RegionState& st = _regions[region];
         const bool due    = (frame >= st.nextRegenFrame);
         const bool revive = st.reviveDue;   // 되살리기 요청(RequestRevive) — 주기와 따로 빈 점만 채운다
-        if (!due && !revive)
+        if (!due && !revive && !regenAll)
             continue;
         st.reviveDue = false;
         // 주기 0 = 한 번만(방 맵 줄 — 스폰 표가 방 맵에만 허용한다). 첫 채우기 뒤 다음 리젠을 끝없이 미룬다 — 잡은 보스가 다시 안 깔린다.
-        //   되살리기만으로 온 패스는 주기를 안 민다(주기 리젠 구역이어도 그 박자가 그대로다)
+        //   되살리기 · 운영자 다시 채우기만으로 온 패스는 주기를 안 민다(주기 리젠 구역이어도 그 박자가 그대로다)
         if (due)
         {
             st.nextRegenFrame = regions[region].regenFrames == 0
@@ -396,6 +400,19 @@ void CMonsterManager::RequestRevive(int32_t monsterId)
         if (regions[i].monsterId == monsterId)
             _regions[i].reviveDue = true;
     }
+}
+
+// 운영자 다시 채우기 — 빈 점을 세고 표시만(까닭은 헤더). 깔기는 다음 Tick 의 RegenDue(빈 점마다 하나).
+int32_t CMonsterManager::RequestRegenAll()
+{
+    assert(!_cleared && "클리어는 방에만 서고 방 맵은 부르는 쪽(/regen)이 거절한다");
+
+    int32_t vacant = 0;
+    for (const RegionState& st : _regions)
+        vacant += static_cast<int32_t>(std::count(st.taken.begin(), st.taken.end(), static_cast<uint8_t>(0)));
+    if (vacant > 0)
+        _regenAllDue = true;
+    return vacant;
 }
 
 // 클리어 — 남은 몬스터를 하나씩 알리고(받는 쪽이 존에서 뺀다 — 주변 DELETE) 목록을 비운다. 점도 비운다(차 있음은 Spawn 이 세우고 지우는 쪽이 내린다).

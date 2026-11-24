@@ -7,6 +7,7 @@
 //  - 이름 찾기 — 명령 인자의 이름(아이템 · 뒤에 맵 · 몬스터 · 퀘스트 · 직업)을 번호로 바꾸는 한 함수(띄어쓰기 무시 · 일부만 쳐도 하나로 좁혀지면 받음 · 11-24)
 //  - /item(가방에 바로 넣기 — USE_INVENTORY) · /gm(GM 모드 켜고 끄기 — USE_COMBAT) · /die(그 자리에서 쓰러지기 — USE_COMBAT)
 //  - /level(레벨을 그 값으로 — 올리기 · 내리기 · USE_EXP. 바꾸기는 스탯 규칙 CStatSystem::SetLevel · 알림과 올렸을 때 저장 요청은 여기 — 처치 보상과 같은 나눔 · 11-24)
+//  - /regen(지금 존의 출현 구역을 다 채우기 — 필드 보스 포함 · USE_MONSTER. 깔기는 몬스터 관리자 CMonsterManager::RequestRegenAll · 방 맵은 여기서 거절 · 11-24)
 //  - /party(파티에 부르기 — USE_PARTY) · /accmail(계정 우편 지급의 입구 — USE_MAIL · 검사 · 대기 · 보내기는 CMailHandler)
 //  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음) · /goto(맵 이름 · 번호로 옮기기 — 토글 없음 · 몬스터 이름이면 그 출현 구역 가운데로 — USE_MONSTER · 옮기기는 CEntryHandler::GmGotoMap)
 //
@@ -136,6 +137,9 @@ private:
 #if USE_EXP
     void RunLevelCommand(CPlayer* player, const std::vector<std::string>& words);  // /level <레벨> — 레벨을 그 값으로(CStatSystem::SetLevel)
 #endif
+#if USE_MONSTER
+    void RunRegenCommand(CPlayer* player, const std::vector<std::string>& words);  // /regen — 지금 존의 출현 구역을 다 채우기(CMonsterManager::RequestRegenAll)
+#endif
 
     CSightBroadcaster&     _sightBroadcaster;   // /gm 의 체력·속도 알림(본인 + 주변)
     CSelfNotifier&         _selfNotifier;       // 명령 답(알림 한 줄) · /gm 의 내 스탯·마력
@@ -159,6 +163,6 @@ private:
 #if USE_EXP && USE_DB_WORKER
     CCharacterStore&       _characterStore;     // /level 로 올렸을 때 틱 끝 저장 요청(SaveReason::LEVELUP — 처치 보상과 같은 길)
 #endif
-    CMapManager&           _mapManager;         // 존 찾기(/gm · /die)
+    CMapManager&           _mapManager;         // 존 찾기(/gm · /die · /regen) · 방 맵인가(/regen)
     bool                   _allowDevAdmin = false;   // SetAllowDevAdmin
 };

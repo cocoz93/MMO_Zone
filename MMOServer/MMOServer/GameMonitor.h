@@ -239,12 +239,13 @@ enum class ChatCommandReject : uint8_t
     AMBIGUOUS_NAME,    // 이름 일부가 둘 이상에 걸렸다(/item 물약 — 후보 이름을 답한다 · 11-24 GM 명령)
     UNKNOWN_NAME,      // 그 이름 · 번호가 없다(/goto 맵 — /item 의 없는 아이템은 넣기 거절 unknown_item 으로 센다 · 그 전부터 그 칸이었다)
     GOTO_REJECTED,     // /goto 가 못 옮겼다 — 방 맵 · 이미 그 맵 · 들어갈 채널 없음 · 도착 자리가 막힌 칸(까닭은 답 글자 · CEntryHandler::GmGotoResult)
+    REGEN_REJECTED,    // /regen 을 안 받았다 — 방 맵(방은 한 번만 깔기 · 보스 처치 = 클리어 규칙이 따로 · 11-24)
     COUNT
 };
 
 inline const char* ChatCommandRejectName(ChatCommandReject r)
 {
-    static_assert(static_cast<int>(ChatCommandReject::COUNT) == 7, "사유를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommandReject::COUNT) == 8, "사유를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case ChatCommandReject::NOT_ADMIN:       return "not_admin";
@@ -254,6 +255,7 @@ inline const char* ChatCommandRejectName(ChatCommandReject r)
     case ChatCommandReject::AMBIGUOUS_NAME:  return "ambiguous_name";
     case ChatCommandReject::UNKNOWN_NAME:    return "unknown_name";
     case ChatCommandReject::GOTO_REJECTED:   return "goto_rejected";
+    case ChatCommandReject::REGEN_REJECTED:  return "regen_rejected";
     case ChatCommandReject::COUNT:           break;
     }
     return "?";
@@ -271,12 +273,13 @@ enum class ChatCommand : uint8_t
     HELP,
     GOTO,
     LEVEL,
+    REGEN,
     COUNT
 };
 
 inline const char* ChatCommandName(ChatCommand c)
 {
-    static_assert(static_cast<int>(ChatCommand::COUNT) == 8, "명령을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommand::COUNT) == 9, "명령을 늘렸으면 이름도 붙일 것");
     switch (c)
     {
     case ChatCommand::ITEM:    return "item";
@@ -287,6 +290,7 @@ inline const char* ChatCommandName(ChatCommand c)
     case ChatCommand::HELP:    return "help";
     case ChatCommand::GOTO:    return "goto";
     case ChatCommand::LEVEL:   return "level";
+    case ChatCommand::REGEN:   return "regen";
     case ChatCommand::COUNT:   break;
     }
     return "?";

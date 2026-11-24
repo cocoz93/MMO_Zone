@@ -14,6 +14,7 @@
 //    효과가 없었고, 사람 옆에 깔려도 돌아다니던 뱀이 다가온 것과 같다. 깔 때 섹터를 훑는 일도 없어진다.
 //  - 방 클리어(RequestClear — 남은 몬스터를 사라지게)와 되살리기(RequestRevive — 죽은 만큼 다시 깔기, 10-18 뱀왕)는 표시만 세우고
 //    다음 Tick 이 한다 — 둘 다 목록을 도는 중(범위 스킬의 대상 버퍼 · 판단 순회)에 불리기 때문이다
+//  - 운영자 다시 채우기(RequestRegenAll — /regen · 11-24)도 표시만 세우고 다음 Tick 의 리젠이 모든 구역의 빈 점을 채운다
 //  - 송신·번호 발급은 하지 않는다 — 일이 생기면 IMonsterEvents·IZoneEvents(걷기·멈춤)로 알리고, 받는 쪽(CMonsterHandler · 걷기·멈춤은 CSightBroadcaster)이 한다
 //
 // [왜 떼어냈나]
@@ -130,6 +131,13 @@ public:
     //   VanishAll(표시를 내린다)이 막는다(세 겹).
     void RequestRevive(int32_t monsterId);
 
+    // 운영자 다시 채우기(/regen — GM 명령 조각 8 · 11-24) — 이 존의 모든 구역에 「다음 Tick 의 리젠에서 빈 점 채우기」 표시만 세운다.
+    //   돌려주는 값 = 지금 빈 점 수(명령 답에 싣는다 — 다음 틱 전에 더 죽은 것도 그 틱에 같이 찬다). 0 이면 표시를 안 세운다.
+    //   명령은 패킷 처리(게임 루프 1)에서 와 판단 순회 밖이지만 여기서 깔지 않는다 — 깔기에 쓰는 것(MonsterContext — 알림 · 지표)은 Tick 이 받고,
+    //   깔기를 RegenDue 한 곳에 둔다. 주기는 안 민다(되살리기와 같음). 되살리기 수(_revivedTotal — 되살리기 스킬 몫)는 안 센다.
+    //   ★ 방 맵은 부르는 쪽(CCommandHandler)이 거절한다 — 방은 「한 번만 깔기 · 보스 처치 = 클리어」 규칙이 따로다(클리어 표시도 방에만 선다).
+    int32_t RequestRegenAll();
+
     // 목록을 밖에 내주는 함수는 두지 않는다 — 몬스터를 도는 자리(판단·정리)가 전부 이 클래스 안이다.
 
 private:
@@ -193,6 +201,7 @@ private:
     uint32_t _spawnSeq = 0;    // 깐 순번 — 첫 판단 시점을 흩는 데 쓴다
     bool     _thinking = false;   // 판단 순회 중인가 — 그동안 Despawn 이 불리면 단언이 잡는다
     bool     _cleared  = false;   // 방이 클리어됐나(RequestClear) — 세운 뒤 첫 Tick 이 남은 몬스터를 지우고, 그 뒤로 리젠·판단을 안 한다
+    bool     _regenAllDue = false;   // 운영자 다시 채우기 요청(RequestRegenAll) — 다음 RegenDue 가 모든 구역의 빈 점을 채우고 내린다
 };
 
 #endif // USE_MONSTER
