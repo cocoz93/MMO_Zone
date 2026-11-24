@@ -5,8 +5,8 @@
 //   걷기에는 몸 들썩임을 구워 넣었다 — 앞 · 뒤 = 검사와 같은 [0,-2,-1,0,-2,-1], 옆 = [-2,-1,0,-2,-1,0](두 발이 겹치는 0 · 3번이 가장 높음, 11-22 저녁).
 //   공격 = 던지기 세 장(준비 · 놓기 · 마무리). 장 시간 180/60/120 — 놓는 장이 검사처럼 20ms 면 눈에 안 띈다. 합 360 은 검사와 같다(slashLen).
 //     궤적(trail)은 없다 — 손에서 떠난 뒤는 수리검이 맡는다(11-23 사냥터 조각 11 · 평타가 원거리가 됐다).
-//   수리검 = shuriken.png — 16px 칸 4장(날 넷 별을 22.5도씩 돌림 — 넷이면 한 바퀴처럼 보인다 · 장 45ms).
-//     MyDocs/claude-plans/baram-hunt-work/shuriken/build_shuriken.py 가 점을 직접 찍어 만든다(외부 그림 없음).
+//   수리검 = kunai.png — 24px 칸 한 장(손에 쥔 쿠나이와 같은 꼴 · 끝이 오른쪽 · 날아가는 쪽으로 돌려 그림). 11-24 판정 결과 #1 로
+//     네 날 별 shuriken.png(16px 4장 회전)에서 바꿨다. MyDocs/claude-plans/baram-hunt-work/j/12/build_kunai.py 가 점을 직접 찍어 만든다(외부 그림 없음).
 //     live.html 이 S2C_ATTACK targetId 로 던진 이 → 대상 사이를 날린다(throwShot · drawShots). 이 표(SALSU88)에는 안 싣는다 — 직업이 아니라 원거리 평타가 쓰는 그림.
 window.SALSU88 = {
   frame:160, sizeTiles:160/36, foot:133/160, top:46/160,

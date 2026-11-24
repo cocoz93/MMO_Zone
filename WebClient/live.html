@@ -1052,6 +1052,8 @@ function onPacket(p){
       if(a){ a.dir=p.direction; a.swingT=SWING_LIFE; a.atkT=monMeta(a) ? MON_ATK_LIFE : slashLen(a); a.castSkill=0; }   // 헛스윙도 온다 — 휘두르는 호 · 베는(몬스터는 무는·주문) 동작을 그린다
       // 원거리 평타(살수) — 휘두르는 호 대신 던진 사람에서 대상으로 수리검. 뒤따르는 DAMAGE·DEATH 는 닿을 때까지 미룬다(holdForShot)
       if(a && p.targetId){ a.swingT=0; throwShot(a, p.attackerId, p.targetId); }
+      //   대상 없이 온 원거리 직업의 휘두름 = 헛던지기 — 호 대신 바라보는 쪽으로 사거리만큼 날아가 사라지는 쿠나이. 몬스터는 사거리 칸이 없어(늘 근접) 안 온다
+      else if(a && !monMeta(a) && (JOB_RANGE.get(jobOf(a))||0)>0){ a.swingT=0; throwMiss(a, p.attackerId, p.direction, JOB_RANGE.get(jobOf(a))); }
       break; }
     case P.MSG.S2C_DAMAGE: {
       const a=actorOf(p.targetId);
@@ -1296,7 +1298,10 @@ function sendAttack(){
   const range=myAttackRange();
   if(range>0){                                // 원거리 직업(살수) — 대상을 실어 보낸다. 고른 대상이 없거나 사거리 밖이면 사거리 안 가장 가까운 몬스터로 네모를 옮긴다
     const id=rangedTarget(range);
-    if(!id){ sysMsg('대상 없음 — '+range+'칸 안에 몬스터가 없습니다'); return; }   // 보내 봐야 서버가 no_target 으로 막는다
+    // 사거리 안에 몬스터가 없으면 대상 없이 보낸다 = 헛던지기. 서버는 근접 헛스윙처럼 휘두름을 알린다(CombatSystem.cpp PerformAttack 2-원거리 —
+    //   OnSwing(NO_ACTOR) 뒤 rejected{no_target}) → 화면은 던지는 몸짓 + 바라보는 쪽으로 사거리만큼 날아가 사라지는 쿠나이(throwMiss).
+    //   그 전에는 「대상 없음」 한 줄만 띄우고 안 보냈다 — 몬스터가 없으면 평타가 아예 안 나가 근접 직업과 어긋났다(11-24 사용자 「몬스터가 없어도 일반공격은 되어야」)
+    if(!id){ ws.send(P.enc.attack()); return; }
     if(id!==targetId){ targetId=id; targetChanged(); }
     ws.send(P.enc.attack(id));
     return;
@@ -2025,14 +2030,24 @@ function drawSkillHits(near){
 // 날아가는 수리검(살수 원거리 평타) — S2C_ATTACK 의 targetId 로 만든다. 닿으면(life) 미뤄 둔 맞은 표시·쓰러짐(pending)을 푼다.
 //   끝점은 매 프레임 대상의 그리는 자리라 대상이 움직이면 따라간다. 판정은 서버에서 끝났으니 빗나가는 일은 없다
 const shots = [];
-const shotState = { thrown:0, landed:0 };                               // 헤드리스 검증용
-const SHURIKEN = { img:null, cell:16, frames:4, frameMs:45 };            // 그림 = assets/salsu88/shuriken.png(16×16 네 장 · 22.5°씩)
-function shotChanged(){ document.documentElement.setAttribute('data-shots', JSON.stringify({ flying:shots.length, thrown:shotState.thrown, landed:shotState.landed })); }
+const shotState = { thrown:0, landed:0, missed:0 };                     // 헤드리스 검증용 — missed = 헛던지기(throwMiss) 수. thrown · landed 는 대상 있는 것만 센다
+// 그림 = assets/salsu88/kunai.png(24×24 한 장 · 끝이 오른쪽) — 뇌전수리검 = 살수가 손에 쥔 쿠나이 꼴(은색 날 · 붉은 끈 · 고리 — 11-24 판정 결과 #1).
+//   그 전 네 날 별 4장 회전(shuriken.png)은 손에 든 것과 다른 물건으로 보여 바꿨다. 돌리지 않고 끝을 날아가는 쪽으로 향한다
+//   크기는 살수 그림과 같은 밀도(1칸 36px — anim.js sizeTiles 160/36)라야 손에 든 것과 같은 물건으로 보인다
+const SHURIKEN = { img:null, cell:24, tilePx:36 };
+function shotChanged(){ document.documentElement.setAttribute('data-shots', JSON.stringify({ flying:shots.length, thrown:shotState.thrown, landed:shotState.landed, missed:shotState.missed })); }
 function throwShot(by, byId, tgId){
   const tg=actorOf(tgId); if(!tg) return;   // 모르는 상대(시야 밖) — 그릴 끝점이 없다. 뒤따르는 DAMAGE 는 그냥 보인다
   const life=Math.min(SHOT_MAX, Math.max(0.08, Math.hypot(tg.rx-by.rx, tg.ry-by.ry)/SHOT_SPEED));
   shots.push({ byId, tgId, tg, x0:by.rx, y0:by.ry, t:0, life, pending:[] });
   shotState.thrown++; shotChanged();
+}
+// 헛던지기 — 대상 없이 온 원거리 휘두름. 끝점은 던진 자리에서 바라보는 쪽(dvec — 네 방향)으로 사거리만큼 떨어진 고정된 점이라
+//   tg 를 그 점만 든 상자로 둔다(drawShots 가 대상과 같은 식으로 그린다). tgId 0 이라 미루기(holdForShot) · 되살아남(landShotsTo)에 안 걸리고, 닿을 일이 없어 landShot 도 안 부른다
+function throwMiss(by, byId, dir, range){
+  const v=dvec(dir); if(!v.x && !v.y) return;
+  shots.push({ byId, tgId:0, miss:true, tg:{ rx:by.rx+v.x*range, ry:by.ry+v.y*range }, x0:by.rx, y0:by.ry, t:0, life:Math.min(SHOT_MAX, range/SHOT_SPEED), pending:[] });
+  shotState.missed++; shotChanged();
 }
 // 미루기 — 그 상대로 가는 수리검이 있으면 fn 을 닿을 때로 넘기고 true. byId 0 = 던진 사람 상관없이.
 //   닿는 중인 것(landed)은 안 본다 — 미뤄 둔 fn 이 다시 미루기를 부르면(removeOther) 같은 목록에 붙어 끝없이 돈다
@@ -2052,17 +2067,18 @@ function landShotsTo(tgId){
   if(n!==shots.length){ shots.length=n; shotChanged(); }
 }
 function stepShots(dt){
-  let n=0; for(const s of shots){ s.t+=dt; if(s.t>=s.life) landShot(s); else shots[n++]=s; }
+  let n=0; for(const s of shots){ s.t+=dt; if(s.t>=s.life){ if(!s.miss) landShot(s); } else shots[n++]=s; }   // 헛던지기는 끝점에서 그냥 사라진다
   if(n!==shots.length){ shots.length=n; shotChanged(); }
 }
 function drawShots(){
   for(const s of shots){
     const k=Math.min(1,s.t/s.life), x=s.x0+(s.tg.rx-s.x0)*k, y=s.y0+(s.tg.ry-s.y0)*k;
-    const px=sx(x), py=sy(y)-SHOT_LIFT*ZOOM, size=Math.round(0.8*ZOOM);   // 0.8칸 — 기본 확대(20)에서 16px 원화 그대로
+    const px=sx(x), py=sy(y)-SHOT_LIFT*ZOOM;
     if(SHURIKEN.img){
-      const f=Math.floor(s.t*1000/SHURIKEN.frameMs)%SHURIKEN.frames, c=SHURIKEN.cell;
-      ctx.imageSmoothingEnabled=false;
-      ctx.drawImage(SHURIKEN.img, f*c,0,c,c, Math.round(px-size/2),Math.round(py-size/2),size,size);
+      const size=Math.round(SHURIKEN.cell/SHURIKEN.tilePx*ZOOM), ang=Math.atan2(s.tg.ry-s.y0, s.tg.rx-s.x0);   // 끝 = 던진 자리 → 대상의 지금 자리 쪽
+      ctx.save(); ctx.imageSmoothingEnabled=false; ctx.translate(Math.round(px),Math.round(py)); ctx.rotate(ang);
+      ctx.drawImage(SHURIKEN.img, -size/2,-size/2,size,size);
+      ctx.restore();
     } else { ctx.fillStyle='#d6dee6'; ctx.fillRect(px-2,py-2,4,4); }   // 그림을 못 받았으면 점 하나 — 안 그리면 맞은 표시가 왜 늦는지 안 보인다
   }
 }
@@ -3168,7 +3184,8 @@ function partyClick(h){
 function personName(pp){ return nameText(pp.name, pp.displayChar); }
 // 파티원이 있는 자리 — 방 맵은 채널이 없어(0) 맵 이름만
 function partyPlace(m){ return m.visibleChannel>0 ? mapName(m.mapId)+' · '+m.visibleChannel+'채널' : mapName(m.mapId); }
-function mapName(id){ const k=(MAPS.get(id)||{}).kind; return k==='town' ? '마을' : k==='dungeon' ? '던전 '+id : k==='instance' ? '파티 방 '+id : '맵 '+id; }
+//   사냥터(던전)는 상태줄과 같은 포털 이름(entryName — 11-24 판정 결과 #6). 포털 표가 없으면 옛 「던전 번호」
+function mapName(id){ const k=(MAPS.get(id)||{}).kind; return k==='town' ? '마을' : k==='dungeon' ? (entryName(id)||'던전 '+id) : k==='instance' ? '파티 방 '+id : '맵 '+id; }
 function smallBtn(r, label, on, danger){
   ctx.fillStyle = on ? (danger?'rgba(226,87,74,.35)':'rgba(214,182,112,.30)') : 'rgba(255,255,255,.07)'; rrq(r.x,r.y,r.w,r.h,3); ctx.fill();
   ctx.strokeStyle = danger ? 'rgba(226,120,100,.5)' : 'rgba(214,182,112,.55)'; ctx.lineWidth=1; ctx.stroke();
@@ -3907,7 +3924,7 @@ function loadAssets(){
     return load({ front:'assets/lpc/weapon_'+wn+'_'+a+'_front.png', behind:'assets/lpc/weapon_'+wn+'_'+a+'_behind.png' }, box); }));
   // 88px 그림 벌 — 직업마다 한 벌(RIGS). 벌마다 이름 → Image 상자를 RIG_IMG 에 두고 채운다
   const rigs=Object.values(RIGS).filter(Boolean).flatMap(R=>{ const box={}; RIG_IMG.set(R,box); return load(R.images,box); });
-  const shur={}, shuriken=load({ s:'assets/salsu88/shuriken.png' }, shur).map(p=>p.then(()=>{ SHURIKEN.img=shur.s||null; }));
+  const shur={}, shuriken=load({ s:'assets/salsu88/kunai.png' }, shur).map(p=>p.then(()=>{ SHURIKEN.img=shur.s||null; }));
   return Promise.all([...load(window.IMG,IMG), ...lpc, ...weapons, ...load(window.MON,MONIMG),
     ...rigs, ...shuriken]);   // 타일(IMG) + LPC 부위(LAYER) + 무기(WEAPON_IMG) + 몬스터(MONIMG) + 88px 그림 벌(RIG_IMG) + 수리검
 }
