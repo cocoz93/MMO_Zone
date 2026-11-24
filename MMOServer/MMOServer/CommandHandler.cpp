@@ -230,7 +230,8 @@ const CCommandHandler::Command CCommandHandler::COMMANDS[] =
     //   /accmail 의 인자 거절 답은 우편 규칙(CMailSystem — MailSystem.cpp 「쓰는 법: /accmail …」)이 따로 낸다. 이 칸은 그 글자에 「· /accmail confirm」을 더해 둔다(명령 목록에 보일 글자)
     { "/accmail", &CCommandHandler::RunAccMailCommand, "/accmail <계정번호|all> <돈> <아이템:개수,…|-> <제목> <본문…> · /accmail confirm", ChatCommand::ACCMAIL },
 #endif
-    { nullptr, nullptr, nullptr, ChatCommand::COUNT },   // 빈 줄 — 명령이 하나도 없는 빌드(전투를 끈 빌드)에서도 표가 크기 0 이 되지 않게(C++ 는 크기 0 배열을 못 둔다)
+    // /help 는 토글 밖이라 표가 비는 빌드가 없다 — 그래서 전에 두던 빈 줄(크기 0 배열 막기 · 전투를 끈 빌드)을 뺐다
+    { "/help",    &CCommandHandler::RunHelpCommand,    "/help (이 빌드에 있는 명령과 쓰는 법)",                                  ChatCommand::HELP    },
 };
 
 void CCommandHandler::ReplyUsage(CPlayer* player, const char* name)
@@ -238,13 +239,27 @@ void CCommandHandler::ReplyUsage(CPlayer* player, const char* name)
     _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::BAD_ARGS)].Inc();
     for (const Command& c : COMMANDS)
     {
-        if (c.name != nullptr && std::strcmp(c.name, name) == 0)
+        if (std::strcmp(c.name, name) == 0)
         {
             _selfNotifier.SendSystemMessage(player, std::string("쓰는 법: ") + c.usage);
             return;
         }
     }
     assert(false && "명령 표에 없는 이름으로 쓰는 법을 찾았다");
+}
+
+// /help — 이 빌드의 명령 표를 표 순서대로 한 줄씩(줄 = 쓰는 법 칸 그대로). 토글로 빠진 명령은 표에 없으니 답에도 없다.
+//   운영자 전용 — 표의 명령이 다 운영자 전용이라, 운영자가 아닌 사람에게 목록을 보여 줘도 쓸 수 있는 것이 없다.
+//   ★ 웹 채팅창은 최근 8줄만 남긴다(live.html chatLog) — 명령이 그보다 많으면 위 줄은 웹에서 밀려 안 보인다(와이어로는 다 간다)
+void CCommandHandler::RunHelpCommand(CPlayer* player, const std::vector<std::string>& words)
+{
+    if (words.size() != 1)
+    {
+        ReplyUsage(player, "/help");
+        return;
+    }
+    for (const Command& c : COMMANDS)
+        _selfNotifier.SendSystemMessage(player, c.usage);
 }
 
 void CCommandHandler::Handle(CPlayer* player, const ChatChar* msg, uint16_t len)
@@ -271,7 +286,7 @@ void CCommandHandler::Handle(CPlayer* player, const ChatChar* msg, uint16_t len)
     const Command* found = nullptr;
     for (const Command& c : COMMANDS)
     {
-        if (c.name != nullptr && cmd == c.name)
+        if (cmd == c.name)
         {
             found = &c;
             break;

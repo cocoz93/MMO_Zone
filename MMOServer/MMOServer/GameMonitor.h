@@ -264,12 +264,13 @@ enum class ChatCommand : uint8_t
     DIE,
     PARTY,
     ACCMAIL,
+    HELP,
     COUNT
 };
 
 inline const char* ChatCommandName(ChatCommand c)
 {
-    static_assert(static_cast<int>(ChatCommand::COUNT) == 5, "명령을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommand::COUNT) == 6, "명령을 늘렸으면 이름도 붙일 것");
     switch (c)
     {
     case ChatCommand::ITEM:    return "item";
@@ -277,6 +278,7 @@ inline const char* ChatCommandName(ChatCommand c)
     case ChatCommand::DIE:     return "die";
     case ChatCommand::PARTY:   return "party";
     case ChatCommand::ACCMAIL: return "accmail";
+    case ChatCommand::HELP:    return "help";
     case ChatCommand::COUNT:   break;
     }
     return "?";

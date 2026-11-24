@@ -7,6 +7,7 @@
 //  - 이름 찾기 — 명령 인자의 이름(아이템 · 뒤에 맵 · 몬스터 · 퀘스트 · 직업)을 번호로 바꾸는 한 함수(띄어쓰기 무시 · 일부만 쳐도 하나로 좁혀지면 받음 · 11-24)
 //  - /item(가방에 바로 넣기 — USE_INVENTORY) · /gm(GM 모드 켜고 끄기 — USE_COMBAT) · /die(그 자리에서 쓰러지기 — USE_COMBAT)
 //  - /party(파티에 부르기 — USE_PARTY) · /accmail(계정 우편 지급의 입구 — USE_MAIL · 검사 · 대기 · 보내기는 CMailHandler)
+//  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음)
 //
 // [경계]
 //  '/' 가로채기(방송 안 함)는 CChatHandler::RecvChat 이 하고 여기로 넘긴다. 운영자 표시(_isAdmin)를 세우는 곳은 /test 한 곳이다 — 나머지 명령은
@@ -15,8 +16,8 @@
 //
 // [모르는 것]
 //  받은 패킷 · 파티 · 입장 · 저장. 어떤 명령을 더 갖출지 · 권한 단계 · 명령 기록은 아직 안 정했다(운영자 명령 설계는 따로 — 10-26).
-//  명령 틀은 토글 없이 늘 있고, 명령 줄만 그 명령이 기대는 토글을 본다. 명령이 하나도 없는 빌드(전투를 끈 빌드 — 가방도 전투가 있어야 켜진다)에서도
-//  '/' 채팅은 「모르는 명령」으로 답한다.
+//  명령 틀은 토글 없이 늘 있고, 명령 줄만 그 명령이 기대는 토글을 본다. 전투를 끈 빌드(가방도 전투가 있어야 켜진다)에도 /help 한 줄은 남고(토글 없음 · 11-24),
+//  표에 없는 '/' 채팅은 「모르는 명령」으로 답한다.
 // ==========================================================================
 #pragma once
 
@@ -102,6 +103,8 @@ private:
 
     // 인자 거절 — 그 명령 줄의 쓰는 법을 답하고 거절 지표(BAD_ARGS)를 센다. 명령마다 같은 두 줄을 적던 것을 모았다
     void ReplyUsage(CPlayer* player, const char* name);
+
+    void RunHelpCommand(CPlayer* player, const std::vector<std::string>& words);   // /help — 이 빌드의 명령 표를 쓰는 법으로 한 줄씩(토글 없음)
 
 #if USE_PARTY
     void RunPartyCommand(CPlayer* player, const std::vector<std::string>& words);  // /party <이름> — 파티에 부르기

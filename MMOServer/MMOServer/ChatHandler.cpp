@@ -73,7 +73,7 @@ void CChatHandler::RecvChat(CPlayer* player, CSerialBuffer* pMsg)
 
     // '/' 로 시작하면 명령이다 — 방송하지 않는다. 운영자가 아닌 사람의 /item 이 채팅으로 새지 않게,
     //   권한 검사보다 "방송 안 함"이 먼저다. 부하 더미의 채팅 문구에는 '/' 로 시작하는 것이 없다.
-    //   토글이 없다 — 명령이 하나도 없는 빌드에서도 가로챈다(명령 줄만 토글을 본다 · 게임 서버 나누기 14 단계 전에는 USE_INVENTORY 안).
+    //   토글이 없다 — 명령이 /help 하나만 남는 빌드(전투를 끈 빌드)에서도 가로챈다(명령 줄만 토글을 본다 · 게임 서버 나누기 14 단계 전에는 USE_INVENTORY 안).
     if (msgLen > 0 && recvMsg.message[0] == u'/')
     {
         _commandHandler.Handle(player, recvMsg.message, msgLen);   // CCommandHandler(CommandHandler.h)
