@@ -6,6 +6,7 @@
 //  - 명령 틀 — 낱말 나누기 · 이름 → 처리 함수 표(줄마다 쓰는 법 · 쓴 수 지표 칸) · 운영자 권한 · 거절 지표(_chat — 지표 이름은 떼기 전 그대로)
 //  - 이름 찾기 — 명령 인자의 이름(아이템 · 뒤에 맵 · 몬스터 · 퀘스트 · 직업)을 번호로 바꾸는 한 함수(띄어쓰기 무시 · 일부만 쳐도 하나로 좁혀지면 받음 · 11-24)
 //  - /item(가방에 바로 넣기 — USE_INVENTORY) · /gm(GM 모드 켜고 끄기 — USE_COMBAT) · /die(그 자리에서 쓰러지기 — USE_COMBAT)
+//  - /level(레벨을 그 값으로 — 올리기 · 내리기 · USE_EXP. 바꾸기는 스탯 규칙 CStatSystem::SetLevel · 알림과 올렸을 때 저장 요청은 여기 — 처치 보상과 같은 나눔 · 11-24)
 //  - /party(파티에 부르기 — USE_PARTY) · /accmail(계정 우편 지급의 입구 — USE_MAIL · 검사 · 대기 · 보내기는 CMailHandler)
 //  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음) · /goto(맵 이름 · 번호로 옮기기 — 토글 없음 · 몬스터 이름이면 그 출현 구역 가운데로 — USE_MONSTER · 옮기기는 CEntryHandler::GmGotoMap)
 //
@@ -42,6 +43,9 @@ class CItemHandler;
 #endif
 class CGameDataFiles;
 class CEntryHandler;
+#if USE_EXP && USE_DB_WORKER
+class CCharacterStore;
+#endif
 
 class CPartyHandler;
 class CMailHandler;
@@ -52,7 +56,8 @@ class CCommandHandler
 public:
     // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 것들(CSightBroadcaster · CSelfNotifier · 게임 지표 · 맵 관리자와, 명령이 쓰는 스탯 규칙 ·
     //   공격 흐름 · 틱 번호 · CItemHandler · 기획 데이터)보다 뒤에 이것을 선언해야 한다(멤버는 선언 순서로 세워진다). 생성 중엔 쓰지 않는다.
-    //   명령 하나만 쓰는 것은 그 명령의 토글 안에서 받는다 — /gm 의 스탯 규칙 · /die 의 공격 흐름과 틱 번호(USE_COMBAT) · /item 의 CItemHandler(USE_INVENTORY).
+    //   명령 하나만 쓰는 것은 그 명령의 토글 안에서 받는다 — /gm 의 스탯 규칙 · /die 의 공격 흐름과 틱 번호(USE_COMBAT) · /item 의 CItemHandler(USE_INVENTORY)
+    //   · /level 의 캐릭터 저장소(USE_EXP && USE_DB_WORKER).
     //   기획 데이터 · CEntryHandler 는 토글 밖 — /goto(토글 없음)가 맵 · 포털 표로 이름을 찾고 CEntryHandler 로 옮긴다(11-24 · 전에는 /item 만 써서 USE_INVENTORY 안이었다).
     CCommandHandler(CSightBroadcaster& sightBroadcaster, CSelfNotifier& selfNotifier, CGameMonitor& gameMonitor,
 #if USE_COMBAT
@@ -67,6 +72,9 @@ public:
 #if USE_MAIL
                     CMailHandler& mailHandler,
 #endif
+#if USE_EXP && USE_DB_WORKER
+                    CCharacterStore& characterStore,
+#endif
                     const CGameDataFiles& gameDataFiles, CEntryHandler& entryHandler, CMapManager& mapManager)
         : _sightBroadcaster(sightBroadcaster), _selfNotifier(selfNotifier), _gameMonitor(gameMonitor),
 #if USE_COMBAT
@@ -80,6 +88,9 @@ public:
 #endif
 #if USE_MAIL
           _mailHandler(mailHandler),
+#endif
+#if USE_EXP && USE_DB_WORKER
+          _characterStore(characterStore),
 #endif
           _gameDataFiles(gameDataFiles), _entryHandler(entryHandler), _mapManager(mapManager) {}
 
@@ -122,6 +133,9 @@ private:
     void RunGmCommand(CPlayer* player, const std::vector<std::string>& words);     // /gm — GM 모드 켜고 끄기(Player.h GM 칸)
     void RunDieCommand(CPlayer* player, const std::vector<std::string>& words);    // /die — 그 자리에서 쓰러지기(CCombatSystem::Kill)
 #endif
+#if USE_EXP
+    void RunLevelCommand(CPlayer* player, const std::vector<std::string>& words);  // /level <레벨> — 레벨을 그 값으로(CStatSystem::SetLevel)
+#endif
 
     CSightBroadcaster&     _sightBroadcaster;   // /gm 의 체력·속도 알림(본인 + 주변)
     CSelfNotifier&         _selfNotifier;       // 명령 답(알림 한 줄) · /gm 의 내 스탯·마력
@@ -141,6 +155,9 @@ private:
 #endif
 #if USE_MAIL
     CMailHandler&          _mailHandler;        // /accmail
+#endif
+#if USE_EXP && USE_DB_WORKER
+    CCharacterStore&       _characterStore;     // /level 로 올렸을 때 틱 끝 저장 요청(SaveReason::LEVELUP — 처치 보상과 같은 길)
 #endif
     CMapManager&           _mapManager;         // 존 찾기(/gm · /die)
     bool                   _allowDevAdmin = false;   // SetAllowDevAdmin

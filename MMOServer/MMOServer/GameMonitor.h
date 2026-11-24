@@ -270,12 +270,13 @@ enum class ChatCommand : uint8_t
     ACCMAIL,
     HELP,
     GOTO,
+    LEVEL,
     COUNT
 };
 
 inline const char* ChatCommandName(ChatCommand c)
 {
-    static_assert(static_cast<int>(ChatCommand::COUNT) == 7, "명령을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommand::COUNT) == 8, "명령을 늘렸으면 이름도 붙일 것");
     switch (c)
     {
     case ChatCommand::ITEM:    return "item";
@@ -285,6 +286,7 @@ inline const char* ChatCommandName(ChatCommand c)
     case ChatCommand::ACCMAIL: return "accmail";
     case ChatCommand::HELP:    return "help";
     case ChatCommand::GOTO:    return "goto";
+    case ChatCommand::LEVEL:   return "level";
     case ChatCommand::COUNT:   break;
     }
     return "?";
@@ -384,7 +386,7 @@ inline const char* ChannelMoveResultName(ChannelMoveResult r)
 enum class SaveReason : uint8_t
 {
     BAG,       // 가방이 바뀌었다(FlushInventory)
-    LEVELUP,   // 레벨이 올랐다(GrantKillReward)
+    LEVELUP,   // 레벨이 올랐다(GrantKillReward · 퀘스트 보상 · 운영자 /level 올리기 — 내리기는 주기 저장)
     JOB,       // 직업을 골랐다(CJobHandler)
     HANDOFF,   // 다른 존 서버로 넘어가기 전 확정 저장(CChannelMoveFlow)
     ROOM_LOCK, // 보스방 보상과 잠금 — 같은 틱 끝 묶음에 실려 「보상은 받았는데 잠금은 없는」 상태가 안 남는다

@@ -294,6 +294,26 @@ bool CStatSystem::GainExp(CPlayer* player, int64_t amount)
     _gameMonitor._exp._levelUps.Inc();
     return true;
 }
+
+bool CStatSystem::SetLevel(CPlayer* player, int32_t level)
+{
+    const CLevelTable& table = _tables.Level();
+    assert(level >= 1 && level <= table.MaxLevel() && level != player->_level);
+
+    const int64_t startExp = table.RequiredExp(level);
+    if (level > player->_level)
+    {
+        // 지금 경험치는 지금 레벨 다음 칸보다 적다(GainExp 의 while 이 그렇게 남긴다) — 그래서 모자란 몫은 늘 양수이고,
+        //   필요 경험치가 단조 증가라(LevelTable.cpp ⑷) 시작값에 딱 맞추면 그 레벨에서 멈춘다
+        GainExp(player, startExp - player->_exp);
+        return true;
+    }
+
+    player->_level = level;
+    player->_exp   = startExp;
+    RecalcStats(player, false);
+    return false;
+}
 #endif // USE_EXP
 
 #endif // USE_COMBAT

@@ -37,7 +37,12 @@
 #endif
 #if USE_INVENTORY
 #include "ItemHandler.h"
-#include <Data/GameDataCsv.h> // 채팅 명령 인자를 숫자로 읽는다(표 파서와 같은 규칙)
+#endif
+#if USE_INVENTORY || USE_EXP
+#include <Data/GameDataCsv.h> // 채팅 명령 인자를 숫자로 읽는다(표 파서와 같은 규칙 — /item 개수 · /level)
+#endif
+#if USE_EXP && USE_DB_WORKER
+#include "CharacterStore.h"   // /level 로 올렸을 때 틱 끝 저장 요청
 #endif
 
 using namespace PacketBuild;   // 아래 조립 함수(MakeActorSpeed)가 머리 쓰기·닫기를 이름만으로 부른다
@@ -318,6 +323,9 @@ const CCommandHandler::Command CCommandHandler::COMMANDS[] =
 #if USE_COMBAT
     { "/gm",      &CCommandHandler::RunGmCommand,      "/gm (켜고 끈다 — 인자 없음)",                                           ChatCommand::GM      },
     { "/die",     &CCommandHandler::RunDieCommand,     "/die (그 자리에서 쓰러진다 — 인자 없음)",                               ChatCommand::DIE     },
+#endif
+#if USE_EXP
+    { "/level",   &CCommandHandler::RunLevelCommand,   "/level <레벨> (1 ~ 최고 레벨 · 올리기 · 내리기)",                       ChatCommand::LEVEL   },
 #endif
 #if USE_PARTY
     { "/party",   &CCommandHandler::RunPartyCommand,   "/party 이름 (다른 존 서버의 사람도 부른다)",                            ChatCommand::PARTY   },
@@ -631,6 +639,51 @@ void CCommandHandler::RunDieCommand(CPlayer* player, const std::vector<std::stri
     _selfNotifier.SendSystemMessage(player, "쓰러졌습니다 (/die)");
 }
 #endif // USE_COMBAT
+
+#if USE_EXP
+// /level <레벨> — 레벨을 그 값으로(올리기 · 내리기 · GM 명령 조각 7 · 11-24). 층마다 권장 레벨 · 그 레벨 스탯을 바로 보려고 넣었다.
+//   바꾸기는 스탯 규칙(CStatSystem::SetLevel — 올리기는 GainExp 길), 경험치 알림 · 저장 요청은 여기 — 처치 보상(CRewardHandler::GrantKillReward)과 같은 나눔.
+//   바뀐 체력 · 공격력 · 방어력 · 마력은 스탯 세우기가 남긴 표시로 틱 끝 스탯 알림(CStatSync)이 보낸다.
+//   쓰러져 있어도 받는다 — 올리기는 GainExp 가 쓰러진 사람을 안 채우고(방 보상과 같은 규칙), 내리기는 넘은 몫만 깎아 체력 0 은 0 이다.
+void CCommandHandler::RunLevelCommand(CPlayer* player, const std::vector<std::string>& words)
+{
+    int64_t level = 0;
+    if (words.size() != 2 || !GameDataCsv::ParseInt(words[1], level))
+    {
+        ReplyUsage(player, "/level");
+        return;
+    }
+    // 범위 밖은 쓰는 법이 아니라 범위를 답한다 — 쓰는 법 칸은 고정 글자라 최고 레벨(레벨 표)을 못 싣는다
+    const int32_t maxLevel = _gameDataFiles.Level().MaxLevel();
+    if (level < 1 || level > maxLevel)
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::BAD_ARGS)].Inc();
+        _selfNotifier.SendSystemMessage(player, "레벨은 1 ~ " + std::to_string(maxLevel) + " 입니다: " + words[1]);
+        return;
+    }
+    const int32_t before = player->_level;
+    if (level == before)
+    {
+        _selfNotifier.SendSystemMessage(player, "이미 레벨 " + std::to_string(before) + " 입니다");
+        return;
+    }
+
+    const bool raised = _statSystem.SetLevel(player, static_cast<int32_t>(level));
+    _selfNotifier.SendExp(player);
+#if USE_DB_WORKER
+    // 올렸으면 이 틱 끝에 저장 — 처치 보상의 레벨업과 같은 길(RewardHandler.cpp). 내린 것은 주기 저장 · 나갈 때 저장이 싣는다
+    //   (CCharacterStore::CharRowChanged 가 레벨 · 경험치를 마지막 저장값과 견준다)
+    if (raised && _characterStore.IsRunning())
+        _characterStore.RequestSave(player, SaveReason::LEVELUP);
+#endif
+
+    SLOG_INFO("[GM] /level (character={}, player={}) {} -> {} (exp {}, maxHp {}, attack {})",
+              player->_characterId, player->_actorId, before, player->_level,
+              player->_exp, player->_health.MaxHp(), player->_attack._attackPower);
+    _selfNotifier.SendSystemMessage(player, "레벨 " + std::to_string(before) + " → " + std::to_string(player->_level)
+        + " — 체력 " + std::to_string(player->_health.MaxHp()) + " · 공격력 " + std::to_string(player->_attack._attackPower));
+}
+#endif // USE_EXP
 
 #if USE_INVENTORY
 // /item <이름|번호> [개수] — 개수를 안 적으면 1. 가방에 바로 넣는다(드랍이 생기기 전까지 가방을 채우던 길).

@@ -88,6 +88,12 @@ public:
     //   ★ 접근자가 조용히 clamp 하지 않는 이유가 이것 — 여기서 한 번 내리고 세야
     //     "표 밖 레벨이 몇 건이었나"가 지표에 남는다.
     bool ClampLevelToTable(CPlayer* player);
+
+    // 운영자 /level — 레벨을 그 값으로 놓고 경험치를 그 레벨 시작값(RequiredExp)으로(GM 명령 조각 7 · 11-24). 올렸으면 true.
+    //   올리기 = 모자란 경험치를 GainExp 로 — 처치 보상과 같은 길(레벨업 수 · 쓰러져 있지 않으면 가득 채움).
+    //   내리기 = 레벨 · 경험치를 바로 놓고 스탯을 다시 세운다(refill false — 최대치를 넘은 체력 · 마력만 깎는다 · 레벨업 수는 안 센다).
+    //   level 은 부르는 쪽이 1 ~ MaxLevel 이고 지금 레벨과 다른지 봤다. 알림(SendExp) · 저장 요청은 부르는 쪽(CCommandHandler — GrantKillReward 와 같은 나눔).
+    bool SetLevel(CPlayer* player, int32_t level);
 #endif
 
 private:
