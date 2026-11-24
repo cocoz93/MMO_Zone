@@ -19,6 +19,11 @@
 #include "PortalTable.h"      // /goto — 맵 이름(그 맵으로 들어오는 포털 이름)
 #include "EntryHandler.h"     // /goto — 옮기기(GmGotoMap)
 #include <unordered_map>      // /goto — 맵 이름 만들기(마을에서 거친 포털 수)
+#include <algorithm>          // /goto 몬스터 — 맵마다 넣은 몬스터 거르기(std::find)
+#if USE_MONSTER
+#include "MonsterTable.h"     // /goto 몬스터 — 몬스터 이름
+#include "SpawnRegionTable.h" // /goto 몬스터 — 출현 구역
+#endif
 #if USE_COMBAT
 #include "StatSystem.h"       // /gm 의 스탯 다시 세우기
 #include "CombatSystem.h"     // /die 의 쓰러뜨리기
@@ -126,6 +131,8 @@ namespace
     //    ② 띄어쓰기를 지운 이름이 똑같은 것 — 하나면 찾음(「작은물약」 = 「작은 물약」). 둘 이상이면 후보(같은 이름이 두 번호에 붙은 표)
     //    ③ 띄어쓰기를 지운 이름에 친 글자가 들어 있는 것 — 하나면 찾음(「작은」 → 작은 물약) · 둘 이상이면 후보 · 없으면 없음
     //   ②가 ③보다 먼저라 「큰 물약」은 「큰 물약」을 품은 다른 이름이 생겨도 그대로 찾힌다.
+    //   한 번호를 이름 둘로 넣을 수 있다(/goto 몬스터 — 「구렁이」와 「구렁이 뱀굴 2층」). 둘째 이름은 exactOnly — ②에만 걸리고 ③에는 안 걸린다.
+    //   그래서 한 번호가 후보에 두 번 들지 않는다 — ③에는 첫째 이름만 가고, ②에는 둘 중 하나만 맞는다(두 이름은 서로 다르다).
     //   ③의 「들어 있다」는 UTF-8 바이트로 본다 — 친 글자도 이름도 온전한 UTF-8 이면 글자 중간에서 걸리는 일은 없다(UTF-8 은 글자 첫 바이트와 이음 바이트가 겹치지 않는다).
     enum class NameMatchResult : uint8_t
     {
@@ -139,10 +146,11 @@ namespace
         NameMatchResult          result   = NameMatchResult::NOT_FOUND;
         bool                     byNumber = false;   // 친 글자가 숫자였다 — 없음 답을 「없는 … 번호」로
         int32_t                  id       = 0;       // FOUND 일 때
-        std::vector<std::string> candidates;         // AMBIGUOUS 일 때 — 후보 이름(표를 돈 순서)
+        std::vector<std::string> candidates;         // AMBIGUOUS 일 때 — 후보 이름(표를 돈 순서 · 걸린 이름)
+        std::vector<int32_t>     candidateIds;       // AMBIGUOUS 일 때 — 후보 번호(candidates 와 같은 순서 — 답에 다른 글자를 붙일 때)
     };
 
-    // forEach(visit) 가 후보마다 visit(번호, 이름) 을 부른다 — 표마다 도는 법이 달라 부르는 쪽이 넘긴다.
+    // forEach(visit) 가 후보마다 visit(번호, 이름[, exactOnly]) 을 부른다 — 표마다 도는 법이 달라 부르는 쪽이 넘긴다.
     template <class ForEach>
     NameMatch FindByName(const std::string& query, ForEach&& forEach)
     {
@@ -158,7 +166,7 @@ namespace
             const auto [end, ec] = std::from_chars(q.data(), q.data() + q.size(), number);
             if (ec != std::errc() || end != q.data() + q.size())
                 return m;   // int32 를 넘는 숫자 — 그런 번호는 없다
-            forEach([&](int32_t id, const std::string&)
+            forEach([&](int32_t id, const std::string&, bool = false)
             {
                 if (id == number)
                 {
@@ -170,12 +178,12 @@ namespace
         }
 
         std::vector<std::pair<int32_t, std::string>> exact, part;
-        forEach([&](int32_t id, const std::string& name)
+        forEach([&](int32_t id, const std::string& name, bool exactOnly = false)
         {
             const std::string n = StripSpaces(name);
             if (n == q)
                 exact.emplace_back(id, name);
-            else if (n.find(q) != std::string::npos)
+            else if (!exactOnly && n.find(q) != std::string::npos)
                 part.emplace_back(id, name);
         });
 
@@ -189,7 +197,10 @@ namespace
         {
             m.result = NameMatchResult::AMBIGUOUS;
             for (const auto& h : hits)
+            {
                 m.candidates.push_back(h.second);
+                m.candidateIds.push_back(h.first);
+            }
         }
         return m;
     }
@@ -260,6 +271,40 @@ namespace
         return out;
     }
 
+#if USE_MONSTER
+    // /goto 몬스터의 갈 자리 — (몬스터 · 맵) 마다 하나: 출현 구역 표에서 그 맵 그 몬스터의 앞 줄 구역 가운데(GM 명령 조각 5 · 11-24).
+    //   한 맵에 같은 몬스터 구역이 여럿이면 앞 줄 하나만 — 「그 몬스터가 나오는 자리」를 보러 가는 것이라 어느 구역이든 된다.
+    //   가운데 칸은 막힌 칸이 아니다 — 출현 구역은 막힌 칸에 안 닿게 읽을 때 막는다(CBlockTable::CheckSpawnRegions).
+    //   순서 = 맵 표 순서 · 그 맵의 구역 순. 몬스터 표에 있어도 출현 구역이 없는 몬스터(지금 표에서는 뱀 1)는 없다.
+    struct MonsterSpot
+    {
+        int32_t     mapId = 0;
+        float       x     = 0.0f;   // 구역 가운데
+        float       y     = 0.0f;
+        std::string name;           // 몬스터 이름(「반달곰」)
+        std::string mapName;        // 그 맵 이름(BuildMapNames — 없으면 빈 채)
+    };
+    std::vector<MonsterSpot> BuildMonsterSpots(const CMonsterTable& monsters, const CSpawnRegionTable& regions,
+                                               const std::vector<std::pair<int32_t, std::string>>& mapNames)
+    {
+        std::vector<MonsterSpot> out;
+        for (const auto& [mapId, mapName] : mapNames)
+        {
+            std::vector<int32_t> seen;   // 이 맵에서 이미 넣은 몬스터 번호
+            for (const SpawnRegion& r : regions.RegionsOf(MapId{ mapId }))
+            {
+                const MonsterDef* def = monsters.Find(r.monsterId);
+                if (def == nullptr || std::find(seen.begin(), seen.end(), r.monsterId) != seen.end())
+                    continue;
+                seen.push_back(r.monsterId);
+                out.push_back({ mapId, (static_cast<float>(r.x0) + static_cast<float>(r.x1)) * 0.5f,
+                                (static_cast<float>(r.y0) + static_cast<float>(r.y1)) * 0.5f, def->name, mapName });
+            }
+        }
+        return out;
+    }
+#endif
+
 }
 
 // 명령 표 — 이름 → 처리 함수 · 쓰는 법 · 쓴 수 지표 칸(if 사슬 금지 — 명령이 늘면 한 줄 더한다).
@@ -281,7 +326,11 @@ const CCommandHandler::Command CCommandHandler::COMMANDS[] =
     //   /accmail 의 인자 거절 답은 우편 규칙(CMailSystem — MailSystem.cpp 「쓰는 법: /accmail …」)이 따로 낸다. 이 칸은 그 글자에 「· /accmail confirm」을 더해 둔다(명령 목록에 보일 글자)
     { "/accmail", &CCommandHandler::RunAccMailCommand, "/accmail <계정번호|all> <돈> <아이템:개수,…|-> <제목> <본문…> · /accmail confirm", ChatCommand::ACCMAIL },
 #endif
+#if USE_MONSTER
+    { "/goto",    &CCommandHandler::RunGotoCommand,    "/goto <맵 이름|맵 번호|몬스터 이름> (같은 이름 몬스터는 뒤에 맵 이름)",       ChatCommand::GOTO    },
+#else
     { "/goto",    &CCommandHandler::RunGotoCommand,    "/goto <맵 이름|맵 번호>",                                              ChatCommand::GOTO    },
+#endif
     // /help 는 토글 밖이라 표가 비는 빌드가 없다 — 그래서 전에 두던 빈 줄(크기 0 배열 막기 · 전투를 끈 빌드)을 뺐다
     { "/help",    &CCommandHandler::RunHelpCommand,    "/help (이 빌드에 있는 명령과 쓰는 법)",                                  ChatCommand::HELP    },
 };
@@ -314,8 +363,11 @@ void CCommandHandler::RunHelpCommand(CPlayer* player, const std::vector<std::str
         _selfNotifier.SendSystemMessage(player, c.usage);
 }
 
-// /goto <맵 이름|맵 번호> — 그 맵으로(GM 명령 조각 4 · 11-24). 이름 → 번호는 여기(이름 찾기 한 함수 · 맵 이름은 BuildMapNames),
-//   옮기기 판정과 옮기기는 CEntryHandler::GmGotoMap(존 이동 요청의 운영자 맵 지정과 같은 길). 옮기면 S2C_ZONE_CHANGE_OK 가 먼저 가고 이 답이 뒤에 간다.
+// /goto <맵 이름|맵 번호|몬스터 이름> — 그 맵으로 · 그 몬스터가 나오는 자리로(GM 명령 조각 4 · 5 · 11-24).
+//   이름 → 번호는 여기(이름 찾기 한 함수 · 맵 이름은 BuildMapNames · 몬스터 자리는 BuildMonsterSpots), 옮기기 판정과 옮기기는
+//   CEntryHandler::GmGotoMap(존 이동 요청의 운영자 맵 지정과 같은 길). 옮기면 S2C_ZONE_CHANGE_OK 가 먼저 가고 이 답이 뒤에 간다.
+//   찾는 무더기 = 맵 + 몬스터 자리. 번호 = 맵 번호(몬스터 자리는 음수 번호로 넣어 숫자로는 안 걸린다 — 맵 번호와 안 섞이게).
+//   몬스터 자리는 이름 둘로 넣는다 — 몬스터 이름과, 정확히만 걸리는 「몬스터 이름 + 맵 이름」(같은 이름 몬스터 — 구렁이 — 를 맵으로 고르는 길).
 void CCommandHandler::RunGotoCommand(CPlayer* player, const std::vector<std::string>& words)
 {
     if (words.size() < 2)
@@ -325,37 +377,86 @@ void CCommandHandler::RunGotoCommand(CPlayer* player, const std::vector<std::str
     }
     const std::string query = JoinWords(words, 1, words.size());
     const auto names = BuildMapNames(_gameDataFiles.Maps(), _gameDataFiles.Portals());
-    const NameMatch match = FindByName(query, [&](auto&& visit)
+    const auto mapLabel = [&](int32_t mapId)   // 답에 적을 맵 이름 — 이름이 없는 맵은 「맵 N」
     {
         for (const auto& [id, name] : names)
-            visit(id, name);
+            if (id == mapId && !name.empty())
+                return name;
+        return "맵 " + std::to_string(mapId);
+    };
+#if USE_MONSTER
+    const auto spots = BuildMonsterSpots(_gameDataFiles.Monsters(), _gameDataFiles.SpawnRegions(), names);
+    const auto spotOf = [&](int32_t id) -> const MonsterSpot* { return id < 0 ? &spots[static_cast<size_t>(-id - 1)] : nullptr; };
+#endif
+    NameMatch match = FindByName(query, [&](auto&& visit)
+    {
+        for (const auto& [id, name] : names)
+            visit(id, name, false);
+#if USE_MONSTER
+        for (size_t i = 0; i < spots.size(); ++i)
+        {
+            const int32_t id = -static_cast<int32_t>(i) - 1;
+            visit(id, spots[i].name, false);
+            if (!spots[i].mapName.empty())
+                visit(id, spots[i].name + spots[i].mapName, true);
+        }
+#endif
     });
 
     if (match.result == NameMatchResult::AMBIGUOUS)
     {
+        // 후보 글자 — 맵은 맵 이름, 몬스터는 「이름(맵 이름)」(같은 이름 몬스터가 어느 맵 것인지 보이게). 종류가 섞이면 「갈 곳」
+        int monstersIn = 0;
+        for (size_t i = 0; i < match.candidateIds.size(); ++i)
+        {
+            const int32_t id = match.candidateIds[i];
+#if USE_MONSTER
+            if (const MonsterSpot* sp = spotOf(id))
+            {
+                match.candidates[i] = sp->name + "(" + mapLabel(sp->mapId) + ")";
+                ++monstersIn;
+                continue;
+            }
+#endif
+            match.candidates[i] = mapLabel(id);
+        }
+        const char* kind = monstersIn == 0 ? "맵" : monstersIn == static_cast<int>(match.candidateIds.size()) ? "몬스터" : "갈 곳";
         _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::AMBIGUOUS_NAME)].Inc();
-        _selfNotifier.SendSystemMessage(player, CandidatesLine("맵", match));
+        _selfNotifier.SendSystemMessage(player, CandidatesLine(kind, match));
         return;
     }
     if (match.result == NameMatchResult::NOT_FOUND)
     {
+#if USE_MONSTER
+        constexpr const char* NOT_FOUND_NAME = "없는 맵 · 몬스터 이름입니다: ";
+#else
+        constexpr const char* NOT_FOUND_NAME = "없는 맵 이름입니다: ";
+#endif
         _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::UNKNOWN_NAME)].Inc();
-        _selfNotifier.SendSystemMessage(player, std::string(match.byNumber ? "없는 맵 번호입니다: " : "없는 맵 이름입니다: ") + query);
+        _selfNotifier.SendSystemMessage(player, std::string(match.byNumber ? "없는 맵 번호입니다: " : NOT_FOUND_NAME) + query);
         return;
     }
 
-    // 답에 적을 이름 — 번호로 쳤어도 표의 이름으로(이름이 없는 맵은 「맵 N」) + 번호
-    std::string label;
-    for (const auto& [id, name] : names)
-        if (id == match.id)
-            label = name.empty() ? "맵 " + std::to_string(id) : name;
-    label += " (맵 " + std::to_string(match.id) + ")";
+    // 갈 맵 · 도착 자리 · 답에 적을 이름 — 맵이면 「숲 2층 (맵 9)」, 몬스터면 「덩굴 반달곰 (숲 3층 · 맵 10)」
+    int32_t mapId = match.id;
+    std::string label = mapLabel(mapId) + " (맵 " + std::to_string(mapId) + ")";
+    const CEntryHandler::GmArrival* at = nullptr;
+#if USE_MONSTER
+    CEntryHandler::GmArrival arrival{};   // at 이 가리킨다 — GmGotoMap 부를 때까지 살아 있어야 한다
+    if (const MonsterSpot* sp = spotOf(match.id))
+    {
+        mapId   = sp->mapId;
+        label   = sp->name + " (" + mapLabel(mapId) + " · 맵 " + std::to_string(mapId) + ")";
+        arrival = { sp->x, sp->y };
+        at      = &arrival;
+    }
+#endif
 
-    const CEntryHandler::GmGotoResult result = _entryHandler.GmGotoMap(player, MapId{ match.id });
+    const CEntryHandler::GmGotoResult result = _entryHandler.GmGotoMap(player, MapId{ mapId }, at);
     switch (result)
     {
     case CEntryHandler::GmGotoResult::MOVED:
-        SLOG_INFO("[CMD] /goto {} (character={}) -> map {}", query, player->_characterId, match.id);
+        SLOG_INFO("[CMD] /goto {} (character={}) -> map {} ({:.1f}, {:.1f})", query, player->_characterId, mapId, player->_x, player->_y);
         _selfNotifier.SendSystemMessage(player, "옮겼습니다: " + label);
         return;
     case CEntryHandler::GmGotoResult::DEAD:
@@ -373,6 +474,10 @@ void CCommandHandler::RunGotoCommand(CPlayer* player, const std::vector<std::str
     case CEntryHandler::GmGotoResult::NO_ZONE:
         _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::GOTO_REJECTED)].Inc();
         _selfNotifier.SendSystemMessage(player, "들어갈 채널이 없습니다: " + label);
+        return;
+    case CEntryHandler::GmGotoResult::BAD_SPOT:
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::GOTO_REJECTED)].Inc();
+        _selfNotifier.SendSystemMessage(player, "도착 자리가 막힌 칸입니다: " + label);
         return;
     }
 }

@@ -7,7 +7,7 @@
 //  - 이름 찾기 — 명령 인자의 이름(아이템 · 뒤에 맵 · 몬스터 · 퀘스트 · 직업)을 번호로 바꾸는 한 함수(띄어쓰기 무시 · 일부만 쳐도 하나로 좁혀지면 받음 · 11-24)
 //  - /item(가방에 바로 넣기 — USE_INVENTORY) · /gm(GM 모드 켜고 끄기 — USE_COMBAT) · /die(그 자리에서 쓰러지기 — USE_COMBAT)
 //  - /party(파티에 부르기 — USE_PARTY) · /accmail(계정 우편 지급의 입구 — USE_MAIL · 검사 · 대기 · 보내기는 CMailHandler)
-//  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음) · /goto(맵 이름 · 번호로 옮기기 — 토글 없음 · 옮기기는 CEntryHandler::GmGotoMap)
+//  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음) · /goto(맵 이름 · 번호로 옮기기 — 토글 없음 · 몬스터 이름이면 그 출현 구역 가운데로 — USE_MONSTER · 옮기기는 CEntryHandler::GmGotoMap)
 //
 // [경계]
 //  '/' 가로채기(방송 안 함)는 CChatHandler::RecvChat 이 하고 여기로 넘긴다. 운영자 표시(_isAdmin)를 세우는 곳은 /test 한 곳이다 — 나머지 명령은
@@ -107,7 +107,7 @@ private:
     void ReplyUsage(CPlayer* player, const char* name);
 
     void RunHelpCommand(CPlayer* player, const std::vector<std::string>& words);   // /help — 이 빌드의 명령 표를 쓰는 법으로 한 줄씩(토글 없음)
-    void RunGotoCommand(CPlayer* player, const std::vector<std::string>& words);   // /goto <맵 이름|번호> — 그 맵으로(토글 없음)
+    void RunGotoCommand(CPlayer* player, const std::vector<std::string>& words);   // /goto <맵 이름|번호|몬스터 이름> — 그 맵으로 · 그 몬스터가 나오는 자리로(토글 없음 · 몬스터는 USE_MONSTER)
 
 #if USE_PARTY
     void RunPartyCommand(CPlayer* player, const std::vector<std::string>& words);  // /party <이름> — 파티에 부르기
@@ -134,7 +134,7 @@ private:
 #if USE_INVENTORY
     CItemHandler&          _itemHandler;        // /item 뒤 바뀐 칸 내보내기(칸 패킷 + DB)
 #endif
-    const CGameDataFiles&  _gameDataFiles;      // 아이템 표(/item 이름 찾기) · 맵 · 포털 표(/goto 이름 찾기)
+    const CGameDataFiles&  _gameDataFiles;      // 아이템 표(/item 이름 찾기) · 맵 · 포털 표 · 몬스터 · 출현 구역 표(/goto 이름 찾기)
     CEntryHandler&         _entryHandler;       // /goto 의 옮기기(GmGotoMap)
 #if USE_PARTY
     CPartyHandler&         _partyHandler;       // /party 이름

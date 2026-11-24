@@ -792,7 +792,8 @@ void CEntryHandler::RecvZoneChange(CPlayer* player, CSerialBuffer* pMsg)
 // 운영자 /goto 맵 — 위 존 이동 요청의 맵 지정(채널 -1 · 자동 배정)과 같은 판정 · 같은 옮기기. 다른 점은 둘:
 //   방 맵을 먼저 거절한다(요청 길은 FindOrCreateChannel 이 방 맵에 nullptr 을 돌려 「없음」으로 끝난다 — 까닭을 답하려고 앞에서 가른다) ·
 //   결과를 패킷 대신 값으로 돌려준다(답은 채팅 명령이 알림 한 줄로).
-CEntryHandler::GmGotoResult CEntryHandler::GmGotoMap(CPlayer* player, MapId mapId)
+//   at(도착 자리)이 있으면 그 자리에 — 고른 채널에서 걸을 수 있는지 옮기기 "전에" 본다(막힌 칸은 같은 맵의 채널끼리 같지만, 나간 뒤 들어가다 실패하면 되돌릴 길이 없다 — CPlayerPlacement::TransferPlayer 주석).
+CEntryHandler::GmGotoResult CEntryHandler::GmGotoMap(CPlayer* player, MapId mapId, const GmArrival* at)
 {
 #if USE_COMBAT
     if (player->_health.IsDead())
@@ -818,7 +819,15 @@ CEntryHandler::GmGotoResult CEntryHandler::GmGotoMap(CPlayer* player, MapId mapI
     case ZoneChangeReject::COUNT:
         return GmGotoResult::NO_ZONE;
     }
-    _placement.TransferPlayer(player, oldZone, target.zone, CPlayerPlacement::ArrivalKind::ZONE_CHANGE, nullptr);
+    if (at == nullptr)
+    {
+        _placement.TransferPlayer(player, oldZone, target.zone, CPlayerPlacement::ArrivalKind::ZONE_CHANGE, nullptr);
+        return GmGotoResult::MOVED;
+    }
+    if (!target.zone->IsWalkable(at->x, at->y))
+        return GmGotoResult::BAD_SPOT;
+    const CPlayerPlacement::SpawnAt spot{ at->x, at->y };
+    _placement.TransferPlayer(player, oldZone, target.zone, CPlayerPlacement::ArrivalKind::ZONE_CHANGE, &spot);
     return GmGotoResult::MOVED;
 }
 

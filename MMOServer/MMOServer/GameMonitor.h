@@ -238,7 +238,7 @@ enum class ChatCommandReject : uint8_t
     DEAD,              // 쓰러진 채다 — /gm 이 체력을 가득 채우면 부활 절차 없이 되살아난다 · /die 는 이미 쓰러졌다
     AMBIGUOUS_NAME,    // 이름 일부가 둘 이상에 걸렸다(/item 물약 — 후보 이름을 답한다 · 11-24 GM 명령)
     UNKNOWN_NAME,      // 그 이름 · 번호가 없다(/goto 맵 — /item 의 없는 아이템은 넣기 거절 unknown_item 으로 센다 · 그 전부터 그 칸이었다)
-    GOTO_REJECTED,     // /goto 가 못 옮겼다 — 방 맵 · 이미 그 맵 · 들어갈 채널 없음(까닭은 답 글자 · CEntryHandler::GmGotoResult)
+    GOTO_REJECTED,     // /goto 가 못 옮겼다 — 방 맵 · 이미 그 맵 · 들어갈 채널 없음 · 도착 자리가 막힌 칸(까닭은 답 글자 · CEntryHandler::GmGotoResult)
     COUNT
 };
 
