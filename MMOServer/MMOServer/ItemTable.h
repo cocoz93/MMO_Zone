@@ -89,6 +89,8 @@ public:
     }
 
     int32_t Count() const { return _count; }
+    // 번호 범위의 끝(가장 큰 번호 + 1) — 이름으로 찾는 명령(/item 작은 물약)이 1 부터 여기 앞까지 Find 로 돈다(구멍은 Find 가 nullptr)
+    int32_t IdEnd() const { return static_cast<int32_t>(_rows.size()); }
     // 돈 줄의 번호 — 표에 돈 줄이 없으면 0. 돈을 땅에 놓을 때 쓴다(퀘스트 돈 보상이 넘쳐 발밑에 놓일 때 — 드랍 표는 번호를 표에 직접 적는다)
     int32_t MoneyItemId() const { return _moneyId; }
 

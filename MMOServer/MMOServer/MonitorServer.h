@@ -102,6 +102,11 @@ private:
                << "\"} " << _gameMonitor._chat._commandRejected[i] << "\n";
         }
         ss << "\n";
+        ss << "# HELP mmo_chat_command_used_total Chat commands that passed the admin check and reached their handler, split by command\n";
+        ss << "# TYPE mmo_chat_command_used_total counter\n";
+        for (int i = 0; i < static_cast<int>(ChatCommand::COUNT); ++i)
+            ss << "mmo_chat_command_used_total{command=\"" << ChatCommandName(static_cast<ChatCommand>(i)) << "\"} " << _gameMonitor._chat._commandUsed[i] << "\n";
+        ss << "\n";
         ss << "# HELP mmo_chat_gm_toggles_total GM mode switched by /gm, split by the state after the switch\n";
         ss << "# TYPE mmo_chat_gm_toggles_total counter\n";
         ss << "mmo_chat_gm_toggles_total{state=\"off\"} " << _gameMonitor._chat._gmToggled[0] << "\n";

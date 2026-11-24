@@ -10,6 +10,8 @@
 #include <Common/ErrorLog.h>  // SLOG_INFO — /item · /gm · /die 기록
 #include <Text/TextUtf.h>     // 대리쌍 가르기(낱말 나누기)
 #include <cassert>            // 직렬화 크기 검증
+#include <charconv>           // 이름 찾기의 번호 읽기(from_chars — int32 를 넘으면 실패로)
+#include <cstring>            // 쓰는 법 찾기(strcmp)
 #include "SelfNotifier.h"     // 명령 답(알림 한 줄)
 #include "GameMonitor.h"      // 명령 거절 · /gm 켜고 끈 수(_chat)
 #if USE_COMBAT
@@ -91,6 +93,158 @@ namespace
             out.push_back(cur);
     }
 
+    // ★ 아래 이름 찾기 묶음(JoinWords · StripSpaces · CandidatesLine)은 [[maybe_unused]] — 이름을 받는 명령이 다 꺼진 빌드(인벤토리를 끈 빌드)에서
+    //   안 쓴 함수 경고(GCC -Wunused-function · MSVC C4505)가 나지 않게. FindByName 은 틀(template)이라 안 쓰면 만들어지지도 않는다.
+    // 낱말 [from, to) 를 띄어쓰기 하나로 잇는다 — 여러 낱말 이름(「작은 물약」)을 답에 친 그대로 돌려줄 때
+    [[maybe_unused]] std::string JoinWords(const std::vector<std::string>& words, size_t from, size_t to)
+    {
+        std::string out;
+        for (size_t i = from; i < to && i < words.size(); ++i)
+        {
+            if (!out.empty())
+                out += ' ';
+            out += words[i];
+        }
+        return out;
+    }
+
+    [[maybe_unused]] std::string StripSpaces(const std::string& s)
+    {
+        std::string out;
+        out.reserve(s.size());
+        for (const char c : s)
+            if (c != ' ' && c != '\t')
+                out += c;
+        return out;
+    }
+
+    // ── 이름 찾기 — 명령이 같이 쓰는 한 함수(아이템 · 뒤에 맵 · 몬스터 · 퀘스트 · 직업 — gm-commands-plan.md 1절 · 11-24) ──
+    //   위에서부터 먼저 걸린 규칙으로 정한다.
+    //    ① 친 글자가 숫자뿐이면 번호로만 본다 — 그 번호가 후보에 있으면 찾음, 없으면 없음(「100」이 이름 일부로 걸리면 안 된다)
+    //    ② 띄어쓰기를 지운 이름이 똑같은 것 — 하나면 찾음(「작은물약」 = 「작은 물약」). 둘 이상이면 후보(같은 이름이 두 번호에 붙은 표)
+    //    ③ 띄어쓰기를 지운 이름에 친 글자가 들어 있는 것 — 하나면 찾음(「작은」 → 작은 물약) · 둘 이상이면 후보 · 없으면 없음
+    //   ②가 ③보다 먼저라 「큰 물약」은 「큰 물약」을 품은 다른 이름이 생겨도 그대로 찾힌다.
+    //   ③의 「들어 있다」는 UTF-8 바이트로 본다 — 친 글자도 이름도 온전한 UTF-8 이면 글자 중간에서 걸리는 일은 없다(UTF-8 은 글자 첫 바이트와 이음 바이트가 겹치지 않는다).
+    enum class NameMatchResult : uint8_t
+    {
+        FOUND,
+        AMBIGUOUS,
+        NOT_FOUND,
+    };
+
+    struct NameMatch
+    {
+        NameMatchResult          result   = NameMatchResult::NOT_FOUND;
+        bool                     byNumber = false;   // 친 글자가 숫자였다 — 없음 답을 「없는 … 번호」로
+        int32_t                  id       = 0;       // FOUND 일 때
+        std::vector<std::string> candidates;         // AMBIGUOUS 일 때 — 후보 이름(표를 돈 순서)
+    };
+
+    // forEach(visit) 가 후보마다 visit(번호, 이름) 을 부른다 — 표마다 도는 법이 달라 부르는 쪽이 넘긴다.
+    template <class ForEach>
+    NameMatch FindByName(const std::string& query, ForEach&& forEach)
+    {
+        NameMatch m;
+        const std::string q = StripSpaces(query);
+        if (q.empty())
+            return m;
+
+        if (q.find_first_not_of("0123456789") == std::string::npos)
+        {
+            m.byNumber = true;
+            int32_t number = 0;
+            const auto [end, ec] = std::from_chars(q.data(), q.data() + q.size(), number);
+            if (ec != std::errc() || end != q.data() + q.size())
+                return m;   // int32 를 넘는 숫자 — 그런 번호는 없다
+            forEach([&](int32_t id, const std::string&)
+            {
+                if (id == number)
+                {
+                    m.result = NameMatchResult::FOUND;
+                    m.id     = id;
+                }
+            });
+            return m;
+        }
+
+        std::vector<std::pair<int32_t, std::string>> exact, part;
+        forEach([&](int32_t id, const std::string& name)
+        {
+            const std::string n = StripSpaces(name);
+            if (n == q)
+                exact.emplace_back(id, name);
+            else if (n.find(q) != std::string::npos)
+                part.emplace_back(id, name);
+        });
+
+        const auto& hits = !exact.empty() ? exact : part;
+        if (hits.size() == 1)
+        {
+            m.result = NameMatchResult::FOUND;
+            m.id     = hits[0].first;
+        }
+        else if (hits.size() > 1)
+        {
+            m.result = NameMatchResult::AMBIGUOUS;
+            for (const auto& h : hits)
+                m.candidates.push_back(h.second);
+        }
+        return m;
+    }
+
+    // 후보 답 한 줄 — 「아이템 후보 3개: 작은 물약 · 큰 물약 · 마력 물약」. 넷까지만 적고 나머지는 「외 N개」 —
+    //   웹 채팅 한 줄은 넘치면 끝을 「…」로 자른다(live.html fitText) — 길게 적어도 안 보인다.
+    [[maybe_unused]] std::string CandidatesLine(const char* kind, const NameMatch& m)
+    {
+        constexpr size_t SHOW = 4;
+        std::string line = std::string(kind) + " 후보 " + std::to_string(m.candidates.size()) + "개: ";
+        for (size_t i = 0; i < m.candidates.size() && i < SHOW; ++i)
+        {
+            if (i > 0)
+                line += " · ";
+            line += m.candidates[i];
+        }
+        if (m.candidates.size() > SHOW)
+            line += " 외 " + std::to_string(m.candidates.size() - SHOW) + "개";
+        return line;
+    }
+
+}
+
+// 명령 표 — 이름 → 처리 함수 · 쓰는 법 · 쓴 수 지표 칸(if 사슬 금지 — 명령이 늘면 한 줄 더한다).
+//   줄마다 그 명령이 기대는 토글을 본다 — 줄이 빠진 빌드에서 그 명령은 「모르는 명령」이다.
+//   쓰는 법은 인자 거절 답(ReplyUsage)이 읽는다 — 명령마다 따로 적던 글자를 여기 한 곳으로 모았다(11-24).
+const CCommandHandler::Command CCommandHandler::COMMANDS[] =
+{
+#if USE_INVENTORY
+    { "/item",    &CCommandHandler::RunItemCommand,    "/item <이름|번호> [개수 1~9999]",                                      ChatCommand::ITEM    },
+#endif
+#if USE_COMBAT
+    { "/gm",      &CCommandHandler::RunGmCommand,      "/gm (켜고 끈다 — 인자 없음)",                                           ChatCommand::GM      },
+    { "/die",     &CCommandHandler::RunDieCommand,     "/die (그 자리에서 쓰러진다 — 인자 없음)",                               ChatCommand::DIE     },
+#endif
+#if USE_PARTY
+    { "/party",   &CCommandHandler::RunPartyCommand,   "/party 이름 (다른 존 서버의 사람도 부른다)",                            ChatCommand::PARTY   },
+#endif
+#if USE_MAIL
+    //   /accmail 의 인자 거절 답은 우편 규칙(CMailSystem — MailSystem.cpp 「쓰는 법: /accmail …」)이 따로 낸다. 이 칸은 그 글자에 「· /accmail confirm」을 더해 둔다(명령 목록에 보일 글자)
+    { "/accmail", &CCommandHandler::RunAccMailCommand, "/accmail <계정번호|all> <돈> <아이템:개수,…|-> <제목> <본문…> · /accmail confirm", ChatCommand::ACCMAIL },
+#endif
+    { nullptr, nullptr, nullptr, ChatCommand::COUNT },   // 빈 줄 — 명령이 하나도 없는 빌드(전투를 끈 빌드)에서도 표가 크기 0 이 되지 않게(C++ 는 크기 0 배열을 못 둔다)
+};
+
+void CCommandHandler::ReplyUsage(CPlayer* player, const char* name)
+{
+    _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::BAD_ARGS)].Inc();
+    for (const Command& c : COMMANDS)
+    {
+        if (c.name != nullptr && std::strcmp(c.name, name) == 0)
+        {
+            _selfNotifier.SendSystemMessage(player, std::string("쓰는 법: ") + c.usage);
+            return;
+        }
+    }
+    assert(false && "명령 표에 없는 이름으로 쓰는 법을 찾았다");
 }
 
 void CCommandHandler::Handle(CPlayer* player, const ChatChar* msg, uint16_t len)
@@ -112,33 +266,8 @@ void CCommandHandler::Handle(CPlayer* player, const ChatChar* msg, uint16_t len)
         return;
     }
 
-    // 명령 표 — 이름 → 처리 함수(if 사슬 금지 — 명령이 늘면 한 줄 더한다).
+    // 명령 표(COMMANDS — 이 파일 위)에서 찾는다.
     //   지금 명령은 전부 운영자 전용이라 권한은 표에서 찾은 뒤 한 번 본다. 누구나 쓰는 명령이 생기면 칸을 더한다.
-    using Runner = void (CCommandHandler::*)(CPlayer*, const std::vector<std::string>&);
-    struct Command
-    {
-        const char* name;
-        Runner      run;
-    };
-    //   줄마다 그 명령이 기대는 토글을 본다 — 줄이 빠진 빌드에서 그 명령은 「모르는 명령」이다.
-    static constexpr Command COMMANDS[] =
-    {
-#if USE_INVENTORY
-        { "/item", &CCommandHandler::RunItemCommand },   // /item <아이템번호> [개수]
-#endif
-#if USE_COMBAT
-        { "/gm",   &CCommandHandler::RunGmCommand   },   // /gm — GM 모드 켜고 끄기
-        { "/die",  &CCommandHandler::RunDieCommand  },   // /die — 그 자리에서 쓰러지기
-#endif
-#if USE_PARTY
-        { "/party", &CCommandHandler::RunPartyCommand },   // /party <이름> — 다른 존 서버의 사람도 부른다
-#endif
-#if USE_MAIL
-        { "/accmail", &CCommandHandler::RunAccMailCommand },   // /accmail <계정번호|all> <돈> <아이템:개수,…|-> <제목> <본문…> · /accmail confirm
-#endif
-        { nullptr, nullptr },   // 빈 줄 — 명령이 하나도 없는 빌드(전투를 끈 빌드)에서도 표가 크기 0 이 되지 않게(C++ 는 크기 0 배열을 못 둔다)
-    };
-
     const Command* found = nullptr;
     for (const Command& c : COMMANDS)
     {
@@ -163,6 +292,7 @@ void CCommandHandler::Handle(CPlayer* player, const ChatChar* msg, uint16_t len)
         return;
     }
 
+    counters._commandUsed[static_cast<int>(found->id)].Inc();
     (this->*(found->run))(player, words);
 }
 
@@ -173,8 +303,7 @@ void CCommandHandler::RunPartyCommand(CPlayer* player, const std::vector<std::st
     char16_t name[CHAR_NAME_MAX_LEN];
     if (words.size() != 2 || !CharacterName::FromUtf8(words[1].data(), words[1].size(), name))
     {
-        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::BAD_ARGS)].Inc();
-        _selfNotifier.SendSystemMessage(player, "사용법: /party 이름");
+        ReplyUsage(player, "/party");
         return;
     }
     _partyHandler.InviteByName(player, name);
@@ -203,8 +332,7 @@ void CCommandHandler::RunGmCommand(CPlayer* player, const std::vector<std::strin
 
     if (words.size() != 1)
     {
-        counters._commandRejected[static_cast<int>(ChatCommandReject::BAD_ARGS)].Inc();
-        _selfNotifier.SendSystemMessage(player, "쓰는 법: /gm (켜고 끈다 — 인자 없음)");
+        ReplyUsage(player, "/gm");
         return;
     }
 
@@ -245,8 +373,7 @@ void CCommandHandler::RunDieCommand(CPlayer* player, const std::vector<std::stri
 
     if (words.size() != 1)
     {
-        counters._commandRejected[static_cast<int>(ChatCommandReject::BAD_ARGS)].Inc();
-        _selfNotifier.SendSystemMessage(player, "쓰는 법: /die (그 자리에서 쓰러진다 — 인자 없음)");
+        ReplyUsage(player, "/die");
         return;
     }
 
@@ -270,31 +397,55 @@ void CCommandHandler::RunDieCommand(CPlayer* player, const std::vector<std::stri
 #endif // USE_COMBAT
 
 #if USE_INVENTORY
-// /item <아이템번호> [개수] — 개수를 안 적으면 1. 가방에 바로 넣는다(드랍이 생기기 전까지 가방을 채우던 길).
+// /item <이름|번호> [개수] — 개수를 안 적으면 1. 가방에 바로 넣는다(드랍이 생기기 전까지 가방을 채우던 길).
+//   이름은 띄어쓰기를 무시하고 일부만 쳐도 하나로 좁혀지면 받는다(이름 찾기 FindByName — 11-24 GM 명령).
 void CCommandHandler::RunItemCommand(CPlayer* player, const std::vector<std::string>& words)
 {
     CGameMonitor::InventoryCounters& counters = _gameMonitor._inventory;
 
-    // /item <아이템번호> [개수]  — 개수를 안 적으면 1
-    int64_t itemId = 0;
-    int64_t count  = 1;
-    const bool okId    = words.size() >= 2 && GameDataCsv::ParseInt(words[1], itemId);
-    const bool okCount = words.size() < 3 || GameDataCsv::ParseInt(words[2], count);
-    if (!okId || !okCount || words.size() > 3 || count < 1 || count > 9999)
+    // 마지막 낱말이 정수이고 그 앞에 낱말이 둘 이상이면(/item 다음에 이름 + 개수) 그것이 개수다 — 「/item 작은 물약 5」 · 「/item 2 3」.
+    //   아니면 /item 뒤가 다 이름이고 개수는 1 — 「/item 작은 물약」 · 「/item 5」(번호 5 를 하나).
+    //   그래서 숫자 낱말로 끝나는 이름은 개수를 꼭 붙여야 한다(지금 표엔 없다).
+    if (words.size() < 2)
     {
-        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::BAD_ARGS)].Inc();   // 명령 거절은 채팅 묶음 — 넣기 거절과 다른 사실
-        _selfNotifier.SendSystemMessage(player, "쓰는 법: /item <아이템번호> [개수 1~9999]");
+        ReplyUsage(player, "/item");   // 명령 거절은 채팅 묶음 — 넣기 거절과 다른 사실
         return;
     }
+    int64_t count   = 1;
+    size_t  nameEnd = words.size();
+    int64_t last    = 0;
+    if (words.size() >= 3 && GameDataCsv::ParseInt(words.back(), last))
+    {
+        count   = last;
+        nameEnd = words.size() - 1;
+    }
+    if (count < 1 || count > 9999)
+    {
+        ReplyUsage(player, "/item");
+        return;
+    }
+    const std::string query = JoinWords(words, 1, nameEnd);
 
-    // 번호 범위를 먼저 본다 — int32 로 줄이기 전에 걸러야 큰 값이 엉뚱한 번호로 접히지 않는다
-    const ItemDef* def = (itemId > 0 && itemId <= CItemTable::MAX_ITEM_ID)
-                       ? _gameDataFiles.Item().Find(static_cast<int32_t>(itemId))
-                       : nullptr;
+    const CItemTable& table = _gameDataFiles.Item();
+    const NameMatch   match = FindByName(query, [&](auto&& visit)
+    {
+        for (int32_t id = 1; id < table.IdEnd(); ++id)
+            if (const ItemDef* d = table.Find(id))
+                visit(id, d->name);
+    });
+
+    if (match.result == NameMatchResult::AMBIGUOUS)
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::AMBIGUOUS_NAME)].Inc();
+        _selfNotifier.SendSystemMessage(player, CandidatesLine("아이템", match));
+        return;
+    }
+    const ItemDef* def = match.result == NameMatchResult::FOUND ? table.Find(match.id) : nullptr;
     if (def == nullptr)
     {
+        // 번호로 쳤든 이름으로 쳤든 「없는 아이템」은 같은 사실 — 넣기 거절 칸 하나에 센다(번호만 받던 때와 같은 칸)
         counters._addRejected[static_cast<int>(InvAddResult::UNKNOWN_ITEM)].Inc();
-        _selfNotifier.SendSystemMessage(player, "없는 아이템 번호입니다: " + words[1]);
+        _selfNotifier.SendSystemMessage(player, std::string(match.byNumber ? "없는 아이템 번호입니다: " : "없는 아이템 이름입니다: ") + query);
         return;
     }
 

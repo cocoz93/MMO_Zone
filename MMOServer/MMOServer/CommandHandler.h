@@ -3,7 +3,8 @@
 //   (10-26 CChatHandler 에서 떼어 냄 — 명령이 늘 때마다 CChatHandler 가 받는 참조가 늘고, /die 가 전투를 부르면 「전투는 모른다」가 깨져서)
 //
 // [책임]
-//  - 명령 틀 — 낱말 나누기 · 이름 → 처리 함수 표 · 운영자 권한 · 거절 지표(_chat — 지표 이름은 떼기 전 그대로)
+//  - 명령 틀 — 낱말 나누기 · 이름 → 처리 함수 표(줄마다 쓰는 법 · 쓴 수 지표 칸) · 운영자 권한 · 거절 지표(_chat — 지표 이름은 떼기 전 그대로)
+//  - 이름 찾기 — 명령 인자의 이름(아이템 · 뒤에 맵 · 몬스터 · 퀘스트 · 직업)을 번호로 바꾸는 한 함수(띄어쓰기 무시 · 일부만 쳐도 하나로 좁혀지면 받음 · 11-24)
 //  - /item(가방에 바로 넣기 — USE_INVENTORY) · /gm(GM 모드 켜고 끄기 — USE_COMBAT) · /die(그 자리에서 쓰러지기 — USE_COMBAT)
 //  - /party(파티에 부르기 — USE_PARTY) · /accmail(계정 우편 지급의 입구 — USE_MAIL · 검사 · 대기 · 보내기는 CMailHandler)
 //
@@ -42,6 +43,7 @@ class CGameDataFiles;
 
 class CPartyHandler;
 class CMailHandler;
+enum class ChatCommand : uint8_t;   // GameMonitor.h — 명령 표 줄의 쓴 수 지표 칸
 
 class CCommandHandler
 {
@@ -79,7 +81,7 @@ public:
           _mapManager(mapManager) {}
 
     // '/' 로 시작하는 채팅 — CChatHandler::RecvChat 이 방송하지 않고 넘긴다. 답은 본인에게 S2C_ERROR 한 줄.
-    //   명령은 이름 → 처리 함수 표(CommandHandler.cpp Handle). 지금 셋 다 운영자 전용이다. 표는 늘 있고 줄만 토글을 본다.
+    //   명령은 이름 → 처리 함수 표(CommandHandler.cpp COMMANDS). 지금 셋 다 운영자 전용이다. 표는 늘 있고 줄만 토글을 본다.
     //   msg 는 NUL 로 끝맺은 채팅 글자(len = 글자 수 — CChatHandler 가 받은 크기로 역산한 값).
     void Handle(CPlayer* player, const ChatChar* msg, uint16_t len);
 
@@ -87,6 +89,20 @@ public:
     void SetAllowDevAdmin(bool allow) { _allowDevAdmin = allow; }
 
 private:
+    // 명령 표의 한 줄 — 표 자체(COMMANDS)는 CommandHandler.cpp 에 있다(줄마다 그 명령이 기대는 토글을 본다).
+    using Runner = void (CCommandHandler::*)(CPlayer*, const std::vector<std::string>&);
+    struct Command
+    {
+        const char* name;    // "/item" — 채팅 첫 낱말과 같아야 한다
+        Runner      run;
+        const char* usage;   // 쓰는 법 — 인자 거절 답(ReplyUsage)이 읽는다. 「쓰는 법: 」 은 답이 붙인다
+        ChatCommand id;      // 쓴 수 지표 칸(GameMonitor _chat._commandUsed)
+    };
+    static const Command COMMANDS[];
+
+    // 인자 거절 — 그 명령 줄의 쓰는 법을 답하고 거절 지표(BAD_ARGS)를 센다. 명령마다 같은 두 줄을 적던 것을 모았다
+    void ReplyUsage(CPlayer* player, const char* name);
+
 #if USE_PARTY
     void RunPartyCommand(CPlayer* player, const std::vector<std::string>& words);  // /party <이름> — 파티에 부르기
 #endif
@@ -94,7 +110,7 @@ private:
     void RunAccMailCommand(CPlayer* player, const std::vector<std::string>& words);   // /accmail — 계정 우편 지급(CMailHandler::RunAdminSend)
 #endif
 #if USE_INVENTORY
-    void RunItemCommand(CPlayer* player, const std::vector<std::string>& words);   // /item <아이템번호> [개수] — 가방에 바로 넣기
+    void RunItemCommand(CPlayer* player, const std::vector<std::string>& words);   // /item <이름|번호> [개수] — 가방에 바로 넣기
 #endif
 #if USE_COMBAT
     void RunGmCommand(CPlayer* player, const std::vector<std::string>& words);     // /gm — GM 모드 켜고 끄기(Player.h GM 칸)

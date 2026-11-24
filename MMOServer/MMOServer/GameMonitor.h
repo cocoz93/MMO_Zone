@@ -236,19 +236,48 @@ enum class ChatCommandReject : uint8_t
     UNKNOWN_COMMAND,   // 모르는 명령
     BAD_ARGS,          // 명령은 맞는데 인자가 틀렸다
     DEAD,              // 쓰러진 채다 — /gm 이 체력을 가득 채우면 부활 절차 없이 되살아난다 · /die 는 이미 쓰러졌다
+    AMBIGUOUS_NAME,    // 이름 일부가 둘 이상에 걸렸다(/item 물약 — 후보 이름을 답한다 · 11-24 GM 명령)
     COUNT
 };
 
 inline const char* ChatCommandRejectName(ChatCommandReject r)
 {
-    static_assert(static_cast<int>(ChatCommandReject::COUNT) == 4, "사유를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommandReject::COUNT) == 5, "사유를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case ChatCommandReject::NOT_ADMIN:       return "not_admin";
     case ChatCommandReject::UNKNOWN_COMMAND: return "unknown_command";
     case ChatCommandReject::BAD_ARGS:        return "bad_args";
     case ChatCommandReject::DEAD:            return "dead";
+    case ChatCommandReject::AMBIGUOUS_NAME:  return "ambiguous_name";
     case ChatCommandReject::COUNT:           break;
+    }
+    return "?";
+}
+
+// 채팅 명령 — 쓴 수를 명령마다 센다(CCommandHandler 명령 표의 줄마다 한 칸). 토글 밖 — 줄이 빠진 빌드의 칸은 0 으로 남는다.
+//   /test 는 없다 — 표 밖의 운영자 켜기라서(CommandHandler.cpp Handle).
+enum class ChatCommand : uint8_t
+{
+    ITEM,
+    GM,
+    DIE,
+    PARTY,
+    ACCMAIL,
+    COUNT
+};
+
+inline const char* ChatCommandName(ChatCommand c)
+{
+    static_assert(static_cast<int>(ChatCommand::COUNT) == 5, "명령을 늘렸으면 이름도 붙일 것");
+    switch (c)
+    {
+    case ChatCommand::ITEM:    return "item";
+    case ChatCommand::GM:      return "gm";
+    case ChatCommand::DIE:     return "die";
+    case ChatCommand::PARTY:   return "party";
+    case ChatCommand::ACCMAIL: return "accmail";
+    case ChatCommand::COUNT:   break;
     }
     return "?";
 }
@@ -1062,6 +1091,7 @@ public:
     struct alignas(64) ChatCounters
     {
         Counter _commandRejected[static_cast<int>(ChatCommandReject::COUNT)]; // 채팅 명령 거절, 사유별
+        Counter _commandUsed[static_cast<int>(ChatCommand::COUNT)];           // 명령마다 쓴 수 — 운영자 확인을 지나 처리 함수까지 간 수(인자 거절도 센다 · 거절 까닭은 위 사유별)
         Counter _gmToggled[2];                                                // /gm 으로 바꾼 수 — [0] 끔 · [1] 켬(바뀐 뒤 상태로 센다)
     } _chat;
 
