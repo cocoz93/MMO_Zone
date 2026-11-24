@@ -10,6 +10,7 @@
 //  - 바뀐 진행 줄 내보내기(FlushQuests — 줄마다 S2C_QUEST_STATE 한 장 · 최종값) — 진행을 바꾸는 길이 늘어도 내보내는 길은 여기 하나다
 //    (가방의 CItemHandler::FlushInventory 와 같은 꼴 · 패킷을 만드는 곳은 CSelfNotifier::SendQuestState)
 //  - 처치 한 번 받기(OnMonsterKill — 보상을 받는 사람마다 CRewardHandler 가 부른다) → 세기(CQuestSystem) → 오른 줄 내보내기
+//  - 운영자 채움 · 처음(GmFill · GmReset — /quest · GM 명령 조각 9) → 규칙(CQuestSystem) → 바뀐 칸 · 진행 줄 내보내기 · 틱 끝 저장
 //
 // [경계]
 //  판정 · 적용 · 지표는 CQuestSystem, 진행 줄 보관은 CPlayer::_quests(CQuestLog). 입장 목록은 도착 차례(CPlayerPlacement::NotifyArrival)가
@@ -40,6 +41,7 @@ class CMapManager;
 class CCharacterStore;
 #endif
 enum class QuestReject : uint8_t;
+enum class QuestGmFill : uint8_t;
 struct QuestCompleteResult;
 
 class CQuestHandler
@@ -68,6 +70,12 @@ public:
 
     // 바뀐 진행 줄을 줄마다 S2C_QUEST_STATE 로(바뀐 줄이 없으면 아무것도 안 간다)
     void FlushQuests(CPlayer* player);
+
+    // 운영자 채움 · 처음(/quest — GM 명령 조각 9 · CCommandHandler 가 부른다). 바꾸기는 규칙(CQuestSystem::GmFill · GmReset),
+    //   내보내기 · 저장은 받기 · 완료 · 포기와 같은 길 — 바뀐 칸(채움의 모으기 물건) · 진행 줄을 내보내고 진행 줄이 바뀌었으면 이 틱 끝 저장(SaveReason::QUEST).
+    //   답 글자는 부르는 쪽이 결과로 고른다.
+    QuestGmFill GmFill(CPlayer* player, int32_t questId);
+    bool GmReset(CPlayer* player, int32_t questId);
 
 private:
     void RecvAccept(CPlayer* player, CSerialBuffer* pMsg);

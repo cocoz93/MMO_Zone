@@ -8,6 +8,8 @@
 //  - /item(가방에 바로 넣기 — USE_INVENTORY) · /gm(GM 모드 켜고 끄기 — USE_COMBAT) · /die(그 자리에서 쓰러지기 — USE_COMBAT)
 //  - /level(레벨을 그 값으로 — 올리기 · 내리기 · USE_EXP. 바꾸기는 스탯 규칙 CStatSystem::SetLevel · 알림과 올렸을 때 저장 요청은 여기 — 처치 보상과 같은 나눔 · 11-24)
 //  - /regen(지금 존의 출현 구역을 다 채우기 — 필드 보스 포함 · USE_MONSTER. 깔기는 몬스터 관리자 CMonsterManager::RequestRegenAll · 방 맵은 여기서 거절 · 11-24)
+//  - /quest(퀘스트 채움 · 처음 — USE_QUEST. 바꾸기 · 내보내기 · 저장은 CQuestHandler::GmFill · GmReset · 11-24) ·
+//    /job(직업 되돌리기 · 바로 그 직업으로 — 토글 없음. 바꾸기는 CJobHandler::GmSetJob — 「한 번뿐」의 운영자 예외 · 11-24)
 //  - /party(파티에 부르기 — USE_PARTY) · /accmail(계정 우편 지급의 입구 — USE_MAIL · 검사 · 대기 · 보내기는 CMailHandler)
 //  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음) · /goto(맵 이름 · 번호로 옮기기 — 토글 없음 · 몬스터 이름이면 그 출현 구역 가운데로 — USE_MONSTER · 옮기기는 CEntryHandler::GmGotoMap)
 //
@@ -50,6 +52,10 @@ class CCharacterStore;
 
 class CPartyHandler;
 class CMailHandler;
+#if USE_QUEST
+class CQuestHandler;
+#endif
+class CJobHandler;
 enum class ChatCommand : uint8_t;   // GameMonitor.h — 명령 표 줄의 쓴 수 지표 칸
 
 class CCommandHandler
@@ -58,7 +64,7 @@ public:
     // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 것들(CSightBroadcaster · CSelfNotifier · 게임 지표 · 맵 관리자와, 명령이 쓰는 스탯 규칙 ·
     //   공격 흐름 · 틱 번호 · CItemHandler · 기획 데이터)보다 뒤에 이것을 선언해야 한다(멤버는 선언 순서로 세워진다). 생성 중엔 쓰지 않는다.
     //   명령 하나만 쓰는 것은 그 명령의 토글 안에서 받는다 — /gm 의 스탯 규칙 · /die 의 공격 흐름과 틱 번호(USE_COMBAT) · /item 의 CItemHandler(USE_INVENTORY)
-    //   · /level 의 캐릭터 저장소(USE_EXP && USE_DB_WORKER).
+    //   · /level 의 캐릭터 저장소(USE_EXP && USE_DB_WORKER) · /quest 의 CQuestHandler(USE_QUEST). /job 의 CJobHandler 는 토글 밖(직업 처리기가 늘 있다).
     //   기획 데이터 · CEntryHandler 는 토글 밖 — /goto(토글 없음)가 맵 · 포털 표로 이름을 찾고 CEntryHandler 로 옮긴다(11-24 · 전에는 /item 만 써서 USE_INVENTORY 안이었다).
     CCommandHandler(CSightBroadcaster& sightBroadcaster, CSelfNotifier& selfNotifier, CGameMonitor& gameMonitor,
 #if USE_COMBAT
@@ -76,6 +82,10 @@ public:
 #if USE_EXP && USE_DB_WORKER
                     CCharacterStore& characterStore,
 #endif
+#if USE_QUEST
+                    CQuestHandler& questHandler,
+#endif
+                    CJobHandler& jobHandler,
                     const CGameDataFiles& gameDataFiles, CEntryHandler& entryHandler, CMapManager& mapManager)
         : _sightBroadcaster(sightBroadcaster), _selfNotifier(selfNotifier), _gameMonitor(gameMonitor),
 #if USE_COMBAT
@@ -93,6 +103,10 @@ public:
 #if USE_EXP && USE_DB_WORKER
           _characterStore(characterStore),
 #endif
+#if USE_QUEST
+          _questHandler(questHandler),
+#endif
+          _jobHandler(jobHandler),
           _gameDataFiles(gameDataFiles), _entryHandler(entryHandler), _mapManager(mapManager) {}
 
     // '/' 로 시작하는 채팅 — CChatHandler::RecvChat 이 방송하지 않고 넘긴다. 답은 본인에게 S2C_ERROR 한 줄.
@@ -120,6 +134,7 @@ private:
 
     void RunHelpCommand(CPlayer* player, const std::vector<std::string>& words);   // /help — 이 빌드의 명령 표를 쓰는 법으로 한 줄씩(토글 없음)
     void RunGotoCommand(CPlayer* player, const std::vector<std::string>& words);   // /goto <맵 이름|번호|몬스터 이름> — 그 맵으로 · 그 몬스터가 나오는 자리로(토글 없음 · 몬스터는 USE_MONSTER)
+    void RunJobCommand(CPlayer* player, const std::vector<std::string>& words);    // /job [직업 이름|번호] — 되돌리기 · 바로 그 직업으로(CJobHandler::GmSetJob · 토글 없음)
 
 #if USE_PARTY
     void RunPartyCommand(CPlayer* player, const std::vector<std::string>& words);  // /party <이름> — 파티에 부르기
@@ -140,6 +155,9 @@ private:
 #if USE_MONSTER
     void RunRegenCommand(CPlayer* player, const std::vector<std::string>& words);  // /regen — 지금 존의 출현 구역을 다 채우기(CMonsterManager::RequestRegenAll)
 #endif
+#if USE_QUEST
+    void RunQuestCommand(CPlayer* player, const std::vector<std::string>& words);  // /quest <이름|번호> <채움|처음> — 퀘스트 채움 · 처음(CQuestHandler::GmFill · GmReset)
+#endif
 
     CSightBroadcaster&     _sightBroadcaster;   // /gm 의 체력·속도 알림(본인 + 주변)
     CSelfNotifier&         _selfNotifier;       // 명령 답(알림 한 줄) · /gm 의 내 스탯·마력
@@ -152,7 +170,7 @@ private:
 #if USE_INVENTORY
     CItemHandler&          _itemHandler;        // /item 뒤 바뀐 칸 내보내기(칸 패킷 + DB)
 #endif
-    const CGameDataFiles&  _gameDataFiles;      // 아이템 표(/item 이름 찾기) · 맵 · 포털 표 · 몬스터 · 출현 구역 표(/goto 이름 찾기)
+    const CGameDataFiles&  _gameDataFiles;      // 아이템 표(/item 이름 찾기) · 맵 · 포털 표 · 몬스터 · 출현 구역 표(/goto 이름 찾기) · 퀘스트 표(/quest) · 직업 표(/job)
     CEntryHandler&         _entryHandler;       // /goto 의 옮기기(GmGotoMap)
 #if USE_PARTY
     CPartyHandler&         _partyHandler;       // /party 이름
@@ -163,6 +181,10 @@ private:
 #if USE_EXP && USE_DB_WORKER
     CCharacterStore&       _characterStore;     // /level 로 올렸을 때 틱 끝 저장 요청(SaveReason::LEVELUP — 처치 보상과 같은 길)
 #endif
+#if USE_QUEST
+    CQuestHandler&         _questHandler;       // /quest 채움 · 처음
+#endif
+    CJobHandler&           _jobHandler;         // /job 되돌리기 · 바로 그 직업으로
     CMapManager&           _mapManager;         // 존 찾기(/gm · /die · /regen) · 방 맵인가(/regen)
     bool                   _allowDevAdmin = false;   // SetAllowDevAdmin
 };

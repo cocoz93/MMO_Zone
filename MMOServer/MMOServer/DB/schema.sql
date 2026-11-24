@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS characters (
 --   old value) - the server never writes one, so it only appears after a hand edit or a broken row.
 
 -- job = the character's job (JobTable.csv jobId). 0 = not chosen yet -> the server sends 0 on enter and the web
---   shows the choosing window. Set once by C2S_CHOOSE_JOB and saved at that moment; it never changes after that.
+--   shows the choosing window. Set once by C2S_CHOOSE_JOB and saved at that moment; it never changes after that
+--   (the one exception is the admin chat command /job - reset to 0 or switch, saved at that moment too).
 --   Rows from before this column: once_job_20261102.sql gives each one a random job.
 
 -- ==========================================================================

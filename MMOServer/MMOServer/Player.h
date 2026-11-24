@@ -90,7 +90,7 @@ public:
         int64_t money = 0;   // 가진 돈 — 가방을 끈 빌드는 늘 0 끼리 견준다(CCharacterStore::MakeCharRow)
         int32_t job   = 0;
 #if USE_SKILL
-        uint64_t skillReadyFrame[MAX_SKILL_BOOK] = {};      // _attack._skillBook 의 readyFrame 사본 — 칸 = 목록 자리(목록은 입장 때 한 번 채우고 순서가 안 바뀐다)
+        uint64_t skillReadyFrame[MAX_SKILL_BOOK] = {};      // _attack._skillBook 의 readyFrame 사본 — 칸 = 목록 자리(목록은 입장 때 한 번 채우고 순서가 안 바뀐다 — 고르기는 뒤에 붙이기만. 운영자 /job 되돌리기만 직업 기술을 빼 자리를 당기고 바로 저장(JOB)으로 사본을 다시 맞춘다)
 #endif
     };
     DbSavedValues _dbSaved;

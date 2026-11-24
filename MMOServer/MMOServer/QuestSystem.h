@@ -35,6 +35,16 @@ class CGameDataFiles;
 class CStatSystem;
 class CGameMonitor;
 
+// 운영자 채움 결과(/quest … 채움 — GM 명령 조각 9). 답 글자는 부르는 쪽(CCommandHandler)이 고른다
+enum class QuestGmFill : uint8_t
+{
+    FILLED,         // 하나라도 채웠다 — 처치 센 수 · 모으기 물건
+    NOT_ACTIVE,     // 진행 중이 아니다(안 받음 · 끝냄) — NPC 에게 받은 뒤에 채운다
+    NO_GOAL,        // 채울 목표가 없다 — 대화 목표뿐(끝내는 NPC 에게 가면 끝)
+    ALREADY_FULL,   // 이미 다 찼다
+    BAG_FULL,       // 모으기 물건이 가방에 안 들어갔다(그 목표만 — 처치 목표는 채웠다)
+};
+
 // 완료 결과 — 판정을 통과했을 때만 채운다
 struct QuestCompleteResult
 {
@@ -61,6 +71,13 @@ public:
 
     // 처치 하나 — 보상을 받는 사람마다 CRewardHandler 가 부른다(퀘스트 플랜 3절 2 · 조각 4). 센 수가 하나라도 올랐으면 true
     bool OnKill(CPlayer* player, int32_t monsterId);
+
+    // 운영자 채움(/quest … 채움 — GM 명령 조각 9) — 진행 중인 퀘스트의 목표를 완료 판정이 통과하게 채운다.
+    //   처치 목표 = 센 수를 목표 수로 · 모으기 목표 = 모자란 수만큼 가방에 넣기(/item 과 같은 TryAdd — 모으기는 센 수가 아니라 완료 때 가방을 센다) ·
+    //   대화 목표 = 할 것 없음. 받기 · 완료 지표는 안 센다(NPC 와 한 일이 아니다). 넣은 물건은 가방에 넣은 개수(_itemsAdded)로 센다 — /item 과 같은 칸
+    QuestGmFill GmFill(CPlayer* player, int32_t questId);
+    // 운영자 처음(/quest … 처음) — 받은 적 없는 상태로(CQuestLog::Reset). 바꿨으면 true · 이미 그 상태면 false
+    bool GmReset(CPlayer* player, int32_t questId);
 
     // 가방(착용 칸 빼고)에 든 그 물건 수 — 완료 판정의 COLLECT 재료
     static int32_t CountInBag(const CInventory& bag, int32_t itemId);

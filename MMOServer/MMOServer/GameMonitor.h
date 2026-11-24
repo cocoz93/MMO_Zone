@@ -240,12 +240,13 @@ enum class ChatCommandReject : uint8_t
     UNKNOWN_NAME,      // 그 이름 · 번호가 없다(/goto 맵 — /item 의 없는 아이템은 넣기 거절 unknown_item 으로 센다 · 그 전부터 그 칸이었다)
     GOTO_REJECTED,     // /goto 가 못 옮겼다 — 방 맵 · 이미 그 맵 · 들어갈 채널 없음 · 도착 자리가 막힌 칸(까닭은 답 글자 · CEntryHandler::GmGotoResult)
     REGEN_REJECTED,    // /regen 을 안 받았다 — 방 맵(방은 한 번만 깔기 · 보스 처치 = 클리어 규칙이 따로 · 11-24)
+    QUEST_REJECTED,    // /quest 채움을 못 했다 — 진행 중이 아님 · 모으기 물건이 가방에 안 들어감(까닭은 답 글자 · QuestGmFill)
     COUNT
 };
 
 inline const char* ChatCommandRejectName(ChatCommandReject r)
 {
-    static_assert(static_cast<int>(ChatCommandReject::COUNT) == 8, "사유를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommandReject::COUNT) == 9, "사유를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case ChatCommandReject::NOT_ADMIN:       return "not_admin";
@@ -256,6 +257,7 @@ inline const char* ChatCommandRejectName(ChatCommandReject r)
     case ChatCommandReject::UNKNOWN_NAME:    return "unknown_name";
     case ChatCommandReject::GOTO_REJECTED:   return "goto_rejected";
     case ChatCommandReject::REGEN_REJECTED:  return "regen_rejected";
+    case ChatCommandReject::QUEST_REJECTED:  return "quest_rejected";
     case ChatCommandReject::COUNT:           break;
     }
     return "?";
@@ -274,12 +276,14 @@ enum class ChatCommand : uint8_t
     GOTO,
     LEVEL,
     REGEN,
+    QUEST,
+    JOB,
     COUNT
 };
 
 inline const char* ChatCommandName(ChatCommand c)
 {
-    static_assert(static_cast<int>(ChatCommand::COUNT) == 9, "명령을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommand::COUNT) == 11, "명령을 늘렸으면 이름도 붙일 것");
     switch (c)
     {
     case ChatCommand::ITEM:    return "item";
@@ -291,6 +295,8 @@ inline const char* ChatCommandName(ChatCommand c)
     case ChatCommand::GOTO:    return "goto";
     case ChatCommand::LEVEL:   return "level";
     case ChatCommand::REGEN:   return "regen";
+    case ChatCommand::QUEST:   return "quest";
+    case ChatCommand::JOB:     return "job";
     case ChatCommand::COUNT:   break;
     }
     return "?";

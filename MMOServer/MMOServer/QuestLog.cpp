@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <iterator>   // std::begin · end — Reset 의 센 수 칸
 
 const QuestProgress* CQuestLog::Find(int32_t questId) const
 {
@@ -108,6 +109,35 @@ void CQuestLog::Abandon(int32_t questId)
         v = 0;
     RemoveActive(questId);
     Mark(*r);
+}
+
+bool CQuestLog::SetProgress(int32_t questId, int goal, uint16_t value)
+{
+    assert(goal >= 0 && goal < QUEST_GOAL_SLOTS);
+    Row* r = FindRow(questId);
+    if (r == nullptr || r->p.state != QuestState::ACTIVE || r->p.progress[goal] == value)
+        return false;
+    r->p.progress[goal] = value;
+    Mark(*r);
+    return true;
+}
+
+bool CQuestLog::Reset(int32_t questId)
+{
+    Row* r = FindRow(questId);
+    if (r == nullptr)
+        return false;
+    const bool zero = std::all_of(std::begin(r->p.progress), std::end(r->p.progress), [](uint16_t v) { return v == 0; });
+    if (r->p.state == QuestState::NONE && r->p.doneCount == 0 && zero)
+        return false;   // 이미 받은 적 없는 줄과 같은 값
+    if (r->p.state == QuestState::ACTIVE)
+        RemoveActive(questId);
+    r->p.state     = QuestState::NONE;
+    r->p.doneCount = 0;
+    for (uint16_t& v : r->p.progress)
+        v = 0;
+    Mark(*r);
+    return true;
 }
 
 bool CQuestLog::Load(const QuestProgress& row)

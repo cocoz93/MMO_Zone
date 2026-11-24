@@ -27,7 +27,7 @@ public:
     struct JobDef
     {
         int32_t     jobId = 0;
-        std::string name;     // UTF-8. 서버는 로그에만 쓴다 — 화면 글자는 웹이 같은 파일에서 읽는다
+        std::string name;     // UTF-8. 서버는 로그와 운영자 /job 이름 찾기에만 쓴다 — 화면 글자는 웹이 같은 파일에서 읽는다
         int32_t     attackRange = 0;   // 평타 사거리(칸, 몸 가장자리 사이). 0 = 근접(앞 한 칸 — Combat::ATTACK_RANGE) · 1 이상 = 고른 대상을 그 거리까지 친다(사냥터 조각 11 — 살수 5)
     };
 
@@ -39,6 +39,9 @@ public:
 
     // 그 직업의 평타 사거리(칸) — 0 = 근접. 0(안 고름)·표에 없는 번호도 0(고르기 전 캐릭터는 근접으로 친다)
     int32_t AttackRange(int32_t jobId) const;
+
+    // 파일 순서 그대로 — 운영자 /job 의 이름 찾기가 훑는다(몇 줄뿐 · GM 명령 조각 9)
+    const std::vector<JobDef>& All() const { return _rows; }
 
 private:
     std::vector<JobDef> _rows;

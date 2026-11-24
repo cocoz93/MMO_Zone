@@ -253,7 +253,7 @@ void CCharacterStore::PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& ro
 bool CCharacterStore::CooldownsChanged(const CPlayer* player)
 {
 #if USE_SKILL
-    // 칸 = 목록 자리 — 목록은 입장 때 한 번 채우고 순서가 안 바뀐다(Player.h _dbSaved). 목록 길이는 MAX_SKILL_BOOK 안(PackCooldownsAndBuffs 의 불변식)
+    // 칸 = 목록 자리 — 목록은 입장 때 한 번 채우고 순서가 안 바뀐다(Player.h _dbSaved — 운영자 /job 되돌리기의 예외도 거기). 목록 길이는 MAX_SKILL_BOOK 안(PackCooldownsAndBuffs 의 불변식)
     const std::vector<CAttackComponent::SkillBookEntry>& book = player->_attack._skillBook;
     for (size_t i = 0; i < book.size() && i < static_cast<size_t>(MAX_SKILL_BOOK); ++i)
     {

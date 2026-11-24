@@ -45,6 +45,11 @@
 #if USE_EXP && USE_DB_WORKER
 #include "CharacterStore.h"   // /level 로 올렸을 때 틱 끝 저장 요청
 #endif
+#if USE_QUEST
+#include "QuestHandler.h"     // /quest — 채움 · 처음(바꾸기 · 내보내기 · 저장)
+#include "QuestSystem.h"      // /quest — 채움 결과(QuestGmFill)
+#endif
+#include "JobHandler.h"       // /job — 되돌리기 · 바로 그 직업으로(GmSetJob)
 
 using namespace PacketBuild;   // 아래 조립 함수(MakeActorSpeed)가 머리 쓰기·닫기를 이름만으로 부른다
 
@@ -341,6 +346,10 @@ const CCommandHandler::Command CCommandHandler::COMMANDS[] =
 #else
     { "/goto",    &CCommandHandler::RunGotoCommand,    "/goto <맵 이름|맵 번호>",                                              ChatCommand::GOTO    },
 #endif
+#if USE_QUEST
+    { "/quest",   &CCommandHandler::RunQuestCommand,   "/quest <이름|번호> <채움|처음> (채움 = 목표를 다 채운다 · 처음 = 안 받은 상태로)", ChatCommand::QUEST   },
+#endif
+    { "/job",     &CCommandHandler::RunJobCommand,     "/job [직업 이름|번호] (없으면 안 고른 상태로 — 고르기 창이 다시 뜬다)",       ChatCommand::JOB     },
     // /help 는 토글 밖이라 표가 비는 빌드가 없다 — 그래서 전에 두던 빈 줄(크기 0 배열 막기 · 전투를 끈 빌드)을 뺐다
     { "/help",    &CCommandHandler::RunHelpCommand,    "/help (이 빌드에 있는 명령과 쓰는 법)",                                  ChatCommand::HELP    },
 };
@@ -489,6 +498,66 @@ void CCommandHandler::RunGotoCommand(CPlayer* player, const std::vector<std::str
     case CEntryHandler::GmGotoResult::BAD_SPOT:
         _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::GOTO_REJECTED)].Inc();
         _selfNotifier.SendSystemMessage(player, "도착 자리가 막힌 칸입니다: " + label);
+        return;
+    }
+}
+
+// /job [직업 이름|번호] — 인자 없음 = 직업을 안 고른 상태로(웹이 고르기 창을 다시 띄운다) · 있으면 바로 그 직업으로(GM 명령 조각 9 · 11-24).
+//   직업마다 그림 · 평타 · 기술을 오가며 보려고 넣었다. 바꾸기는 CJobHandler::GmSetJob(되돌리기 + 고르기 그대로 — 「한 번뿐」의 운영자 예외 ·
+//   gm-commands-plan.md D2), 여기는 이름 찾기와 답 글자. 토글 없음 — 직업 처리기 · 직업 표가 늘 있다.
+void CCommandHandler::RunJobCommand(CPlayer* player, const std::vector<std::string>& words)
+{
+    const CJobTable& table = _gameDataFiles.Jobs();
+    const auto jobName = [&](int32_t jobId) -> std::string
+    {
+        if (jobId == 0)
+            return "없음";
+        for (const CJobTable::JobDef& j : table.All())
+            if (j.jobId == jobId)
+                return j.name;
+        return "직업 " + std::to_string(jobId);   // 표를 고쳐 그 줄이 없어진 채 들어온 캐릭터 — 번호로 적는다
+    };
+
+    int32_t jobId = 0;
+    if (words.size() >= 2)
+    {
+        const std::string query = JoinWords(words, 1, words.size());
+        const NameMatch   match = FindByName(query, [&](auto&& visit)
+        {
+            for (const CJobTable::JobDef& j : table.All())
+                visit(j.jobId, j.name);
+        });
+        if (match.result == NameMatchResult::AMBIGUOUS)
+        {
+            _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::AMBIGUOUS_NAME)].Inc();
+            _selfNotifier.SendSystemMessage(player, CandidatesLine("직업", match));
+            return;
+        }
+        if (match.result == NameMatchResult::NOT_FOUND)
+        {
+            _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::UNKNOWN_NAME)].Inc();
+            _selfNotifier.SendSystemMessage(player, std::string(match.byNumber ? "없는 직업 번호입니다: " : "없는 직업 이름입니다: ") + query);
+            return;
+        }
+        jobId = match.id;
+    }
+
+    const int32_t before = player->_job;
+    switch (_jobHandler.GmSetJob(player, jobId))
+    {
+    case JobChoose::OK:
+        _selfNotifier.SendSystemMessage(player, "직업 " + jobName(before) + " → " + jobName(jobId));
+        return;
+    case JobChoose::ALREADY:
+        _selfNotifier.SendSystemMessage(player, jobId == 0 ? std::string("이미 직업을 안 고른 상태입니다") : "이미 " + jobName(jobId) + " 입니다");
+        return;
+    case JobChoose::DEAD:
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::DEAD)].Inc();
+        _selfNotifier.SendSystemMessage(player, "쓰러진 채로는 직업을 바꿀 수 없습니다");
+        return;
+    case JobChoose::BAD_JOB:   // 위 이름 찾기가 표에서 고른 번호다
+    case JobChoose::COUNT:
+        assert(false && "GmSetJob 이 표에서 찾은 번호에 BAD_JOB · COUNT 를 돌려줄 수는 없다");
         return;
     }
 }
@@ -721,6 +790,73 @@ void CCommandHandler::RunRegenCommand(CPlayer* player, const std::vector<std::st
         : "빈 자리가 없습니다 (맵 " + std::to_string(mapId) + ")");
 }
 #endif // USE_MONSTER
+
+#if USE_QUEST
+// /quest <이름|번호> <채움|처음> — 바로 완료할 수 있게 채우기 · 안 받은 상태로 되돌리기(GM 명령 조각 9 · 11-24). 시험용 퀘스트를 NPC 와 오가며 다시 보려고 넣었다.
+//   마지막 낱말이 할 일이고 그 앞이 다 이름이다(「/quest 멧돼지 잡기 채움」). 채움은 진행 중인 퀘스트만 — 받기는 NPC 에게서(받기 판정 · 받은 수를 건너뛰지 않게).
+//   바꾸기 · 내보내기 · 저장은 CQuestHandler(GmFill · GmReset), 여기는 이름 찾기와 답 글자.
+void CCommandHandler::RunQuestCommand(CPlayer* player, const std::vector<std::string>& words)
+{
+    const std::string& action = words.back();
+    if (words.size() < 3 || (action != "채움" && action != "처음"))
+    {
+        ReplyUsage(player, "/quest");
+        return;
+    }
+    const std::string query = JoinWords(words, 1, words.size() - 1);
+
+    const CQuestTable& table = _gameDataFiles.Quests();
+    const NameMatch    match = FindByName(query, [&](auto&& visit)
+    {
+        for (const QuestDef& q : table.All())
+            visit(q.questId, q.name);
+    });
+    if (match.result == NameMatchResult::AMBIGUOUS)
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::AMBIGUOUS_NAME)].Inc();
+        _selfNotifier.SendSystemMessage(player, CandidatesLine("퀘스트", match));
+        return;
+    }
+    const QuestDef* def = match.result == NameMatchResult::FOUND ? table.Find(match.id) : nullptr;
+    if (def == nullptr)
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::UNKNOWN_NAME)].Inc();
+        _selfNotifier.SendSystemMessage(player, std::string(match.byNumber ? "없는 퀘스트 번호입니다: " : "없는 퀘스트 이름입니다: ") + query);
+        return;
+    }
+
+    if (action == "처음")
+    {
+        const bool reset = _questHandler.GmReset(player, def->questId);
+        SLOG_INFO("[GM] /quest {} reset (character={}) -> {}", def->questId, player->_characterId, reset ? "done" : "already");
+        _selfNotifier.SendSystemMessage(player, (reset ? "처음으로 돌렸습니다: " : "이미 처음 상태입니다: ") + def->name);
+        return;
+    }
+
+    const QuestGmFill r = _questHandler.GmFill(player, def->questId);
+    SLOG_INFO("[GM] /quest {} fill (character={}) -> {}", def->questId, player->_characterId, static_cast<int>(r));
+    switch (r)
+    {
+    case QuestGmFill::FILLED:
+        _selfNotifier.SendSystemMessage(player, "채웠습니다 — NPC 에게 완료할 수 있습니다: " + def->name);
+        return;
+    case QuestGmFill::NOT_ACTIVE:
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::QUEST_REJECTED)].Inc();
+        _selfNotifier.SendSystemMessage(player, "진행 중이 아닙니다 — NPC 에게 받은 뒤 채울 것: " + def->name);
+        return;
+    case QuestGmFill::NO_GOAL:
+        _selfNotifier.SendSystemMessage(player, "채울 목표가 없습니다 — 끝내는 NPC 에게 가면 끝: " + def->name);
+        return;
+    case QuestGmFill::ALREADY_FULL:
+        _selfNotifier.SendSystemMessage(player, "이미 다 채웠습니다: " + def->name);
+        return;
+    case QuestGmFill::BAG_FULL:
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::QUEST_REJECTED)].Inc();
+        _selfNotifier.SendSystemMessage(player, "가방에 자리가 없어 모으기 물건을 못 넣었습니다: " + def->name);
+        return;
+    }
+}
+#endif // USE_QUEST
 
 #if USE_INVENTORY
 // /item <이름|번호> [개수] — 개수를 안 적으면 1. 가방에 바로 넣는다(드랍이 생기기 전까지 가방을 채우던 길).

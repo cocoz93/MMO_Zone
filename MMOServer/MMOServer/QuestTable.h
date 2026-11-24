@@ -47,7 +47,7 @@ struct QuestDef
     static constexpr int32_t MAX_GOALS = 3;   // 위 [목표 셋]
 
     int32_t     questId         = 0;
-    std::string name;                     // 제목 — 웹이 그린다. 서버는 로그에만 쓴다
+    std::string name;                     // 제목 — 웹이 그린다. 서버는 로그와 운영자 /quest 이름 찾기에만 쓴다
     int32_t     giverNpcId      = 0;      // 주는 NPC(NPC 표)
     int32_t     turnInNpcId     = 0;      // 끝내는 NPC(NPC 표) — 같아도 된다
     int32_t     minLevel        = 1;

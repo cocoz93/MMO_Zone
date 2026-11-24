@@ -88,6 +88,34 @@ void CQuestHandler::FlushQuests(CPlayer* player)
     });
 }
 
+QuestGmFill CQuestHandler::GmFill(CPlayer* player, int32_t questId)
+{
+    const QuestGmFill r = _questSystem.GmFill(player, questId);
+    const bool rows = player->_quests.HasChanges();
+    _itemHandler.FlushInventory(player);   // 모으기 물건 — 칸 패킷 + 틱 끝 저장 요청(BAG). 안 넣었으면 아무것도 안 간다
+    FlushQuests(player);
+#if USE_DB_WORKER
+    // 받기 · 완료 · 포기와 같은 까닭(Finish) — 사람이 누른 일이라 서버가 죽어도 되돌아가면 안 된다
+    if (rows && _characterStore.IsRunning())
+        _characterStore.RequestSave(player, SaveReason::QUEST);
+#else
+    (void)rows;
+#endif
+    return r;
+}
+
+bool CQuestHandler::GmReset(CPlayer* player, int32_t questId)
+{
+    if (!_questSystem.GmReset(player, questId))
+        return false;
+    FlushQuests(player);
+#if USE_DB_WORKER
+    if (_characterStore.IsRunning())
+        _characterStore.RequestSave(player, SaveReason::QUEST);
+#endif
+    return true;
+}
+
 void CQuestHandler::Finish(CPlayer* player, int32_t questId, QuestReject reject)
 {
     if (reject != QuestReject::COUNT)

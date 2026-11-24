@@ -156,4 +156,51 @@ bool CQuestSystem::OnKill(CPlayer* player, int32_t monsterId)
     return raised;
 }
 
+QuestGmFill CQuestSystem::GmFill(CPlayer* player, int32_t questId)
+{
+    const QuestDef* def = _tables.Quests().Find(questId);
+    assert(def != nullptr && "번호는 부르는 쪽이 퀘스트 표에서 찾았다");
+    const QuestProgress* mine = player->_quests.Find(questId);
+    if (def == nullptr || mine == nullptr || mine->state != QuestState::ACTIVE)
+        return QuestGmFill::NOT_ACTIVE;
+
+    bool anyGoal = false, filled = false, bagFull = false;
+    for (int g = 0; g < def->goalCount; ++g)
+    {
+        const QuestGoal& goal = def->goals[g];
+        if (goal.kind == QuestGoalKind::KILL)
+        {
+            anyGoal = true;
+            // 목표 수 ≤ 65535 는 표 읽기가 봤다(QuestTable::MAX_GOAL_COUNT — 와이어 progress u16)
+            filled |= player->_quests.SetProgress(questId, g, static_cast<uint16_t>(goal.count));
+        }
+        else if (goal.kind == QuestGoalKind::COLLECT)
+        {
+            anyGoal = true;
+            const int32_t missing = goal.count - CountInBag(player->_inventory, goal.id);
+            if (missing <= 0)
+                continue;
+            const ItemDef* item = _tables.Item().Find(goal.id);
+            assert(item != nullptr && "표 읽기가 막는다(QuestTable.cpp — 모으기 물건 번호)");
+            if (item != nullptr && player->_inventory.TryAdd(*item, missing) == InvAddResult::OK)
+            {
+                _gameMonitor._inventory._itemsAdded.Add(missing);
+                filled = true;
+            }
+            else
+                bagFull = true;
+        }
+    }
+    if (bagFull)
+        return QuestGmFill::BAG_FULL;
+    if (!anyGoal)
+        return QuestGmFill::NO_GOAL;
+    return filled ? QuestGmFill::FILLED : QuestGmFill::ALREADY_FULL;
+}
+
+bool CQuestSystem::GmReset(CPlayer* player, int32_t questId)
+{
+    return player->_quests.Reset(questId);
+}
+
 #endif // USE_QUEST

@@ -14,7 +14,7 @@
 //
 // [무엇] 퀘스트 번호 → 상태 · 목표마다 센 수 · 반복 퀘스트를 끝낸 횟수. 한 번이라도 손댄 퀘스트만 줄이 있다(포기한 줄도 NONE 으로 남는다 —
 //        DB 줄을 안 지우는 것과 같은 꼴 · 퀘스트 플랜 2-2).
-// [바꾸는 쪽] CQuestSystem 하나(받기 · 세기 · 완료 · 포기)와 불러오기(Load). 규칙은 모른다 — 「받아도 되나」는 QuestRules 가 본다.
+// [바꾸는 쪽] CQuestSystem 하나(받기 · 세기 · 완료 · 포기 · 운영자 채움 · 처음)와 불러오기(Load). 규칙은 모른다 — 「받아도 되나」는 QuestRules 가 본다.
 // [바뀐 줄] 스스로 적어 둔다 — 화면용(S2C_QUEST_STATE 를 보낼 줄)과 저장용(DB 에 실을 줄) 두 벌. 가방의 바뀐 칸과 같은 꼴(Inventory.h).
 //        화면용은 CQuestHandler 가 보내며 지우고, 저장용은 캐릭터 저장소가 묶음에 실으며 가져간다(실패하면 MarkUnsaved 로 되돌린다).
 // [진행 중 목록] 받은 순서의 번호 목록을 따로 든다(상한 QUEST_MAX_ACTIVE) — 처치마다 세기가 이것만 훑는다.
@@ -48,6 +48,11 @@ public:
     void Finish(int32_t questId, bool repeat);
     // 포기 — NONE · 센 수 0(버린다). 끝낸 횟수는 그대로
     void Abandon(int32_t questId);
+    // 운영자 채움(/quest … 채움 — GM 명령 조각 9) — 목표 goal 의 센 수를 value 로. 진행 중인 줄만 · 이미 그 값이면 false(표시 안 켬)
+    bool SetProgress(int32_t questId, int goal, uint16_t value);
+    // 운영자 처음(/quest … 처음) — 받은 적 없는 줄로(NONE · 센 수 0 · 끝낸 횟수 0 · 진행 중이면 진행 목록에서 뺌).
+    //   줄은 지우지 않고 NONE 으로 남긴다(포기와 같은 꼴 — DB 줄을 안 지운다). 줄이 없거나 이미 그 상태면 false(표시 안 켬)
+    bool Reset(int32_t questId);
 
     // ── 불러오기 ── 표시를 안 켠다(DB 와 같은 값). 같은 번호가 이미 있으면 false(안 넣음 — 부르는 쪽이 센다)
     bool Load(const QuestProgress& row);
