@@ -315,7 +315,7 @@ void CGameInstance::ProcessNetworkEvents()
             case 0:  reason = L"Not found";            break;
             case 1:  reason = L"All channels full";    break;
             case 2:  reason = L"Already in this channel"; break;
-            case 3:  reason = L"Admin only (other map)"; break;   // 다른 맵 지정은 운영자만 — /test 뒤에 다시
+            case 3:  reason = L"Admin only (other map)"; break;   // 다른 맵 지정은 운영자만 — /gm 뒤에 다시
             case 4:  reason = L"Too far from portal";  break;     // 포털 사용(웹)과 같은 실패 패킷 — 콘솔은 포털 키가 없다
             case 5:  reason = L"No such portal";       break;
             default: reason = L"Unknown";              break;
@@ -916,12 +916,13 @@ void CGameInstance::HandleChatCommand(const std::wstring& command)
 
     // ── 운영자 켜기 ── 서버가 AllowDevAdmin 일 때만 받는다(고정 열쇠는 없앴다)
 
-    if (command == L"/test")
+    //   11-25 /test 를 /gm 하나로 합쳤다 — 처음 = 운영자 + 강한 몸(GM 모드) · 다시 = 강한 몸만 끄고 켜기(운영자는 접속 동안 남음)
+    if (command == L"/gm")
     {
-        _network.SendChat(L"/test");
-        AddChatMessage(L"[System] Requesting admin mode...");
+        _network.SendChat(L"/gm");
+        AddChatMessage(L"[System] Requesting GM mode (first: admin + GM, again: GM toggle)...");
         return;
     }
 
-    AddChatMessage(L"[System] Unknown command. Available: /map, /ch, /test");
+    AddChatMessage(L"[System] Unknown command. Available: /map, /ch, /gm");
 }

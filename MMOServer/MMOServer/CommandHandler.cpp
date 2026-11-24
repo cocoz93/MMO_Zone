@@ -327,7 +327,7 @@ const CCommandHandler::Command CCommandHandler::COMMANDS[] =
     { "/item",    &CCommandHandler::RunItemCommand,    "/item <이름|번호> [개수 1~9999]",                                      ChatCommand::ITEM    },
 #endif
 #if USE_COMBAT
-    { "/gm",      &CCommandHandler::RunGmCommand,      "/gm (켜고 끈다 — 인자 없음)",                                           ChatCommand::GM      },
+    { "/gm",      &CCommandHandler::RunGmCommand,      "/gm (처음 = 운영자 + 강한 몸 · 다시 = 강한 몸 켜고 끄기 — 인자 없음)",      ChatCommand::GM      },
     { "/die",     &CCommandHandler::RunDieCommand,     "/die (그 자리에서 쓰러진다 — 인자 없음)",                               ChatCommand::DIE     },
 #endif
 #if USE_EXP
@@ -571,14 +571,18 @@ void CCommandHandler::Handle(CPlayer* player, const ChatChar* msg, uint16_t len)
     SplitCommandWords(msg, len, words);
     const std::string cmd = words.empty() ? std::string("/") : words[0];   // 첫 글자가 '/' 라 비지 않는다
 
-    // /test — 운영자 켜기(사용자 결정 11-04). 표 밖인 까닭: 표의 명령은 전부 아래 운영자 검사를 지나는데, 이것은 그 검사를 통과하게 만드는 쪽이다.
-    //   꺼져 있으면(AllowDevAdmin=0) 표에 없는 이름이라 아래에서 「모르는 명령」으로 거절된다. 로그인 서버가 붙으면 계정 권한으로 옮긴다.
-    if (_allowDevAdmin && cmd == "/test" && words.size() == 1)
+    // /gm 의 운영자 켜기 — 운영자가 아닌 사람의 첫 /gm 이 운영자를 켠다(사용자 결정 11-04 의 /test 를 11-25 「/gm 이랑 /test 통합해줘」로 /gm 하나에 합침).
+    //   표 밖인 까닭: 표의 명령은 전부 아래 운영자 검사를 지나는데, 이것은 그 검사를 통과하게 만드는 쪽이다.
+    //   켠 뒤에는 아래 표의 /gm 줄로 이어 GM 모드(강한 몸)도 켠다 — 첫 /gm = 운영자 + 강한 몸. 다시 치면 강한 몸만 끄고 운영자는 접속 동안 남는다(같은 줄의 토글).
+    //   꺼져 있으면(AllowDevAdmin=0) 이 길을 안 타고 표의 /gm 줄이 「운영자만 쓸 수 있는 명령」으로 거절한다(전투를 끈 빌드는 표에 줄이 없어 「모르는 명령」). 로그인 서버가 붙으면 계정 권한으로 옮긴다.
+    if (_allowDevAdmin && cmd == "/gm" && words.size() == 1 && !player->_isAdmin)
     {
         player->_isAdmin = true;
         _selfNotifier.SendAdminOn(player);
-        SLOG_INFO("[CMD] /test -> admin on (actor={}, character={})", player->_actorId, player->_characterId);
-        return;
+        SLOG_INFO("[CMD] /gm -> admin on (actor={}, character={})", player->_actorId, player->_characterId);
+#if !USE_COMBAT
+        return;   // 강한 몸(GM 모드)은 전투 토글 안이다 — 전투를 끈 빌드의 /gm 은 운영자만 켠다(표에 /gm 줄이 없다)
+#endif
     }
 
     // 명령 표(COMMANDS — 이 파일 위)에서 찾는다.
@@ -660,10 +664,10 @@ void CCommandHandler::RunGmCommand(CPlayer* player, const std::vector<std::strin
         return;
     }
 
-    player->_gmMode = !player->_gmMode;
     // 속도도 아래 스탯 세우기가 세운다(GM 이면 GM_SPEED · 아니면 바탕 속도 — 속도 버프는 그 위에)
-    // 켤 때만 가득 채운다. 바뀐 체력·공격력·마력은 여기서 표시가 남아 틱 끝 스탯 알림(CStatSync)이 보낸다 — 끌 때 안 바뀐 마력은 안 간다
-    _statSystem.RecalcStats(player, player->_gmMode);
+    // 켤 때만 가득 채운다 · 끌 때는 켜기 전 체력 · 마력을 넘지 않게(11-25 — CStatSystem::SetGmMode). 바뀐 체력·공격력·마력은 여기서 표시가 남아
+    //   틱 끝 스탯 알림(CStatSync)이 보낸다 — 끌 때 안 바뀐 마력은 안 간다
+    _statSystem.SetGmMode(player, !player->_gmMode);
     counters._gmToggled[player->_gmMode ? 1 : 0].Inc();
 
     // 속도 — 위 스탯 세우기가 값을 세웠지만 틱 끝 스탯 알림(CStatSync)은 속도를 안 싣는다 — 여기서 바로 주변에

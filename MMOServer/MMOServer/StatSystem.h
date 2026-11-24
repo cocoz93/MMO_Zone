@@ -71,6 +71,13 @@ public:
     //   세운 뒤 전후를 견줘 바뀐 몫을 알린다(IStatEvents) — 부르는 쪽은 보내기를 신경 쓰지 않는다.
     void RecalcStats(CCharacter* character, bool refill);
 
+    // 운영자 GM 모드 켜고 끄기(/gm — CCommandHandler::RunGmCommand). 켜기 = 지금 체력 · 마력을 적어 두고 GM 값으로 세워 가득 채움.
+    //   끄기 = 레벨 표로 다시 세우고 체력 · 마력을 「켜기 전 값」을 넘지 않게 깎는다 — 끄기가 공짜 회복이 되지 않게(11-25 /test 를 /gm 에 합치며 —
+    //   첫 /gm 이 운영자 + 강한 몸이라 「/gm 두 번」이 예전 /test 한 번과 같은 몸을 남겨야 한다. 전엔 끄면 레벨 표 최대치로 가득이었다).
+    //   GM 동안 더 줄었으면 그 값 그대로 · GM 동안 가득 채울 일(레벨업 · 직업 고르기 — RecalcStats refill)이 왔으면 끌 때도 가득. 알림은 RecalcStats 와 같이 한 번의 전후 비교로(체력 · 마력 깎기까지 한 묶음).
+    //   쓰러진 채로는 부르지 않는다 — 부르는 쪽이 거절한다(가득 채우기가 부활 절차를 건너뛴다).
+    void SetGmMode(CPlayer* player, bool on);
+
     // 입장 — DB 에서 불러온 체력·마력을 넣는다. ★ RecalcStats 뒤에 부를 것 — 최대치(레벨 표·장비)가 서 있어야 넘은 몫을 깎는다.
     //   체력 0 이하·마력 음수 = 가득. 음수는 「저장된 적 없음」(DB_HP_MP_UNSAVED)이고, 죽은 채 저장된 체력 0 은
     //   부르는 쪽(CEntryHandler::OnCharacterLoaded)이 부활 규칙대로 이미 바꿔 넘긴다. 마력 0 은 그대로다(다 쓰고 나간 값).

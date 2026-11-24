@@ -94,7 +94,7 @@ public:
     //   토글 밖 — 부르는 곳이 채팅 명령 답(USE_INVENTORY)과 방 보상(USE_PARTY && USE_MONSTER) 둘이다(SelfNotifier.cpp MakeError 주석).
     void SendSystemMessage(CPlayer* player, const std::string& utf8);
 
-    // 운영자가 켜졌다(S2C_ADMIN_LOGIN_OK) — /test 의 답. 콘솔·웹이 이미 받는 패킷이다.
+    // 운영자가 켜졌다(S2C_ADMIN_LOGIN_OK) — 운영자 아닌 사람의 첫 /gm 의 답. 콘솔·웹이 이미 받는 패킷이다.
     void SendAdminOn(CPlayer* player);
 
 #if USE_SKILL

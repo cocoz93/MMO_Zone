@@ -37,7 +37,7 @@ namespace
     }
 }
 
-// 받은 패킷 등록 — 게임 서버 등록의 채팅 줄 그대로 — 운영자 로그인 줄은 고정 열쇠와 함께 없앴다(11-04 · /test 는 CCommandHandler)(게임 서버 나누기 0-④ 의 등록에서 이 클래스 몫 둘 · 13 단계).
+// 받은 패킷 등록 — 게임 서버 등록의 채팅 줄 그대로 — 운영자 로그인 줄은 고정 열쇠와 함께 없앴다(11-04 · 운영자 켜기는 CCommandHandler — 11-25 부터 /gm)(게임 서버 나누기 0-④ 의 등록에서 이 클래스 몫 둘 · 13 단계).
 bool CChatHandler::RegisterRoutes(CPacketRoutes& routes)
 {
     bool ok = true;

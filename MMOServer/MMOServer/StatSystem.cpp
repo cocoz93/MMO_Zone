@@ -96,9 +96,49 @@ void CStatSystem::RecalcStats(CCharacter* character, bool refill)
 {
     const StatValues before = ReadStats(*character);
     BuildStats(character, refill);
+    // GM 동안 가득 채울 일(레벨업 · 직업 고르기)이 왔으면 끌 때도 가득이다 — 켜기 전 값(SetGmMode)에 묶으면 GM 이 아니었어도 받았을 채움을 잃는다
+    //   (11-25 g1_gm 실측: 켠 채 레벨 10 → 11 이 끈 뒤 1520/1600 으로 남았다). 「가득」은 최대치 이상 아무 값 — 끌 때 깎기가 안 걸린다
+    if (refill)
+    {
+        if (CPlayer* player = As<CPlayer>(character); player != nullptr && player->_gmMode)
+        {
+            player->_gmHpBefore = INT32_MAX;
+            player->_gmMpBefore = INT32_MAX;
+        }
+    }
     const uint8_t changed = DiffStats(before, ReadStats(*character));
     if (changed != 0)
         _events.OnStatsChanged(character, changed);
+}
+
+// GM 모드 — 켤 때 적고 끌 때 그 값을 넘지 않게(헤더). 전후 비교는 RecalcStats 와 같은 한 번.
+void CStatSystem::SetGmMode(CPlayer* player, bool on)
+{
+    assert(!player->_health.IsDead() && "쓰러진 채 GM 을 바꿈 — 부르는 쪽이 거절한다");
+    const StatValues before = ReadStats(*player);
+    if (on)
+    {
+        player->_gmHpBefore = player->_health.Hp();
+#if USE_SKILL
+        player->_gmMpBefore = player->_attack.Mp();
+#endif
+    }
+    player->_gmMode = on;
+    BuildStats(player, on);   // 켜기 = 가득 채움 · 끄기 = 레벨 표 최대치를 넘은 몫만 깎음(RecalcStats 를 안 거쳐 위 「가득」 표시가 안 선다)
+    if (!on)
+    {
+        // 켜기 전 값보다 많으면 그 값으로 — RestoreHp · RestoreMp 의 규칙(0 이하 · 최대 초과 = 가득)에 안 걸린다:
+        //   켜기 전 체력은 산 채라 1 이상이고, 여기 오는 것은 지금 값(최대 이하)보다 작을 때뿐이다. 마력 0 은 그대로 0
+        if (player->_health.Hp() > player->_gmHpBefore)
+            player->_health.RestoreHp(player->_gmHpBefore);
+#if USE_SKILL
+        if (player->_attack.Mp() > player->_gmMpBefore)
+            player->_attack.RestoreMp(player->_gmMpBefore);
+#endif
+    }
+    const uint8_t changed = DiffStats(before, ReadStats(*player));
+    if (changed != 0)
+        _events.OnStatsChanged(player, changed);
 }
 
 // ==========================================================================

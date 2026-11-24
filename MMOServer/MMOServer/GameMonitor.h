@@ -264,7 +264,7 @@ inline const char* ChatCommandRejectName(ChatCommandReject r)
 }
 
 // 채팅 명령 — 쓴 수를 명령마다 센다(CCommandHandler 명령 표의 줄마다 한 칸). 토글 밖 — 줄이 빠진 빌드의 칸은 0 으로 남는다.
-//   /test 는 없다 — 표 밖의 운영자 켜기라서(CommandHandler.cpp Handle).
+//   운영자 켜기(운영자 아닌 사람의 첫 /gm)는 따로 안 센다 — 표 밖이라서(CommandHandler.cpp Handle). 이어 켜지는 GM 모드는 GM 칸에 센다.
 enum class ChatCommand : uint8_t
 {
     ITEM,

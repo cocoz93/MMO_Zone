@@ -644,7 +644,7 @@ function questChanged(){
 function portalChanged(){ const r=portalInReach(); document.documentElement.setAttribute('data-portal', JSON.stringify({ map:ZONE.mapId, ch:ZONE.channel,
   kind:(MAPS.get(ZONE.mapId)||{}).kind||null, maps:MAPS.size, portals:PORTALS.length, here:PORTALS.filter(p=>p.mapId===ZONE.mapId).length,
   inReach:r?r.id:null, sent:portalState.sent, lastFail:portalState.lastFail })); }
-// ?admin=아무값 — 입장 뒤 /test 를 한 번 보낸다(드랍이 생기기 전까지 가방을 채우는 /item 명령용). 서버가 AllowDevAdmin 일 때만 켜진다.
+// ?admin=아무값 — 입장 뒤 /gm 을 한 번 보낸다(처음 /gm = 운영자 + 강한 몸 · 11-25 /test 를 합침 — 강한 몸을 끄려면 /gm 을 한 번 더). 서버가 AllowDevAdmin 일 때만 켜진다.
 const ADMIN_KEY = q.get('admin') || '';
 let adminSent = false;
 // 헤드리스 검증용 — 가방 요약을 속성 하나로 내놓는다(data-err·data-ready 와 같은 자리). 바뀔 때만 쓴다.
@@ -979,9 +979,9 @@ function onPacket(p){
       moveToZone(p.wsAddr, p.enterCode); break;
     case P.MSG.S2C_CREATE_MY_PLAYER:
       self={id:p.playerId,x:p.x,y:p.y,dir:p.direction,moveState:0,disp:p.displayChar,color:p.colorIndex,speed:p.speed,rx:p.x,ry:p.y,...COMBAT_INIT(),hp:p.hp,maxHp:p.maxHp};
-      // 운영자 켜기(/test)는 내 캐릭터가 생긴 "뒤"에 — 서버는 플레이어가 없는 세션의 패킷을 버린다.
+      // 운영자 켜기(/gm)는 내 캐릭터가 생긴 "뒤"에 — 서버는 플레이어가 없는 세션의 패킷을 버린다.
       //   존을 넘을 때도 이 패킷이 다시 오지만 한 접속에 한 번만 보낸다(운영자 표시는 서버 플레이어에 남는다).
-      if(ADMIN_KEY && !adminSent && ws && ws.readyState===1){ ws.send(P.enc.chat('/test')); adminSent=true; }
+      if(ADMIN_KEY && !adminSent && ws && ws.readyState===1){ ws.send(P.enc.chat('/gm')); adminSent=true; }
       askChannels();   // 서버는 플레이어가 없는 세션의 패킷을 버리므로 여기서 묻는다
       break;
     // spawnReason 3(SPAWN) = 월드에 새로 생김 — 뱀이 깔릴 때. 부활 섬광을 같이 그린다

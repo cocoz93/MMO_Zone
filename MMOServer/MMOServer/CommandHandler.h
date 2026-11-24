@@ -14,7 +14,7 @@
 //  - /help(이 빌드의 명령 표를 쓰는 법으로 한 줄씩 — 토글 없음) · /goto(맵 이름 · 번호로 옮기기 — 토글 없음 · 몬스터 이름이면 그 출현 구역 가운데로 — USE_MONSTER · 옮기기는 CEntryHandler::GmGotoMap)
 //
 // [경계]
-//  '/' 가로채기(방송 안 함)는 CChatHandler::RecvChat 이 하고 여기로 넘긴다. 운영자 표시(_isAdmin)를 세우는 곳은 /test 한 곳이다 — 나머지 명령은
+//  '/' 가로채기(방송 안 함)는 CChatHandler::RecvChat 이 하고 여기로 넘긴다. 운영자 표시(_isAdmin)를 세우는 곳은 운영자 아닌 사람의 첫 /gm 한 곳이다(11-25 까지 /test) — 나머지 명령은
 //  읽기만 한다. 가방 넣기 판정은 가방(CInventory::TryAdd), 바뀐 칸 내보내기는 CItemHandler, 스탯 다시 세우기는 스탯 규칙,
 //  쓰러뜨리기는 공격 흐름(CCombatSystem::Kill — 죽음 처리를 맞아 죽을 때와 같은 길로), 알림 한 줄·내 스탯은 CSelfNotifier, 주변에 보내기는 CSightBroadcaster.
 //
@@ -114,7 +114,7 @@ public:
     //   msg 는 NUL 로 끝맺은 채팅 글자(len = 글자 수 — CChatHandler 가 받은 크기로 역산한 값).
     void Handle(CPlayer* player, const ChatChar* msg, uint16_t len);
 
-    // 채팅 /test 로 운영자를 켤 수 있나 — ServerConfig [Zone] AllowDevAdmin. 끄면 /test 는 「모르는 명령」이다.
+    // 채팅 /gm 으로 운영자를 켤 수 있나 — ServerConfig [Zone] AllowDevAdmin. 끄면 운영자 아닌 사람의 /gm 은 「운영자만 쓸 수 있는 명령」이다(전투를 끈 빌드는 「모르는 명령」).
     void SetAllowDevAdmin(bool allow) { _allowDevAdmin = allow; }
 
 private:

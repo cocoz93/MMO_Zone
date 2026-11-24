@@ -64,6 +64,10 @@ public:
     static constexpr int32_t GM_ATTACK    = 3000;      // 구렁이(체력 30000 · 방어 0)를 열 대 — 체력 반에서 거는 격노를 볼 틈이 남는다
                                                        //   (10-15 기준. 10-18 부터 구렁이 300 · 뱀왕 1000 이라 둘 다 한 대 — 값을 낮출지는 정하지 않았다)
     bool    _gmMode        = false;
+    // 켜기 직전 체력 · 마력 — 끌 때 이 값을 넘지 않게 깎는다(공짜 회복 없음 · CStatSystem::SetGmMode — 11-25 /test 를 /gm 에 합치며).
+    //   켤 때만 적는다. 저장하지 않는다(GM 모드와 같이 접속마다 꺼진 채 시작)
+    int32_t _gmHpBefore    = 0;
+    int32_t _gmMpBefore    = 0;
     int32_t _baseSpeed     = 0;   // 버프·GM 없는 바탕 속도 — 입장 때 정해진다. 지금 속도 _speed 는 스탯 세우기가 이 값으로 세운다(CStatSystem::BuildStats)
 
     // USE_DB_WORKER: 캐릭터 식별자 (1단계는 스폰 시 서버가 임시 부여, 2단계는 접속 핸드셰이크로 수신)

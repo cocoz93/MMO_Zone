@@ -107,11 +107,11 @@ struct ServerConfig
 
     MapOps      mapDefault = DEFAULT_MAP_OPS;   // [MapDefault] — [MapN] 이 없는 맵의 운영 값
 
-    // [Zone] 입장 규칙 — 개발용 설정 둘의 코드 기본은 「닫힘」이다. INI 가 없으면 입장 번호 없는 접속도 /test 도 안 받는다.
+    // [Zone] 입장 규칙 — 개발용 설정 둘의 코드 기본은 「닫힘」이다. INI 가 없으면 입장 번호 없는 접속도 /gm 운영자 켜기도 안 받는다.
     //   유효 시간 2분은 사용자 결정(11-04) — mmo_enter_code_total{result="expired"} 가 쌓이면 5분으로 올린다.
     int         enterCodeTtlSec = CEnterGate::TTL_SEC_DEFAULT;
     bool        allowDevEnter   = false;   // 입장 번호 없이 들어오는 길(부하 더미 · 콘솔 · 시험 대본)
-    bool        allowDevAdmin   = false;   // 채팅 /test 로 운영자 켜기 — 로그인 서버가 붙으면 계정 권한으로 옮긴다
+    bool        allowDevAdmin   = false;   // 채팅 /gm 으로 운영자 켜기 — 로그인 서버가 붙으면 계정 권한으로 옮긴다
     bool        useServerLink   = false;   // 캐릭터 서버에 접속할까 — 코드 기본은 끔. 부하 측정은 0 으로 돈다(측정 조건이 안 바뀌게)
     int         zoneServerId    = 1;       // 캐릭터 서버에 등록하는 번호
     int         channelBlock    = 100;     // 존 서버 한 대가 쓰는 보이는 채널 번호 수 — 필드 맵 채널 수 상한(최대 접속 ÷ 정원 = 60)에 여유를 둔 값(플랜 2절 13번). 모든 존 서버가 같아야 한다
