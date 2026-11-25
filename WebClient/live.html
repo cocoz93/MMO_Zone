@@ -185,7 +185,7 @@ const SHOT_MAX = 0.4;                        // 날아가는 시간 상한(초) 
 const SHOT_LIFT = 1.0;                       // 수리검 높이(칸) — 발밑이 아니라 가슴께로 날아간다
 const CAST_LIFE = 0.3;                       // 범위 스킬(target=shape) 칸 깔기 — 맞는 칸을 잠깐 붉게 · 자신(target=self) 시전은 발밑 푸른 고리 · 주변(target=around)은 반경 원
 const CAST_ANIM_LIFE = 0.7;                  // 주문 동작 그림(MON_META.cast — 뱀왕 7열)을 한 번 도는 시간 — 몬스터가 스킬을 쓸 때(되살리기·격노)
-const SPAWN_LIFE = 0.6;                      // 부활 섬광
+const SPAWN_LIFE = 0.6;                      // 나타나기 — 새로 깔린 몬스터 · 되살아난 사람이 이 시간 동안 옅음 → 진함(바람 플레이 메모 조각 4 · 11-25. 그 전엔 퍼지는 동그라미 「부활 섬광」)
 const FADE_LIFE = 0.5;                       // 죽은 채로 지워진 상대가 흐려지며 사라지는 시간(초)
 const DIE_FADE_LIFE = 0.4;                   // 쓰러지는 그림(ANIM.hurt)을 다 돈 뒤 시체 흐림(0.32)까지 옅어지는 시간 — 쓰러지는 동안은 진하게 보인다
 // 몬스터 동작(10-30) — 몬스터는 죽자마자 서버가 지우므로(DEATH 바로 뒤 DELETE) 시체를 남기지 않고 끝까지 옅어져 사라진다
@@ -987,7 +987,7 @@ function onPacket(p){
       if(ADMIN_KEY && !adminSent && ws && ws.readyState===1){ ws.send(P.enc.chat('/gm')); adminSent=true; }
       askChannels();   // 서버는 플레이어가 없는 세션의 패킷을 버리므로 여기서 묻는다
       break;
-    // spawnReason 3(SPAWN) = 월드에 새로 생김 — 뱀이 깔릴 때. 부활 섬광을 같이 그린다
+    // spawnReason 3(SPAWN) = 월드에 새로 생김 — 뱀이 깔릴 때. 옅음 → 진함으로 나타난다(spawnT · drawChar). 그 밖의 까닭(시야에 들어옴 등)은 바로 진하게
     case P.MSG.S2C_CREATE_OTHER_PLAYER: bump('ENTER'); fading.delete(p.playerId);   // 흐려지던 같은 번호가 다시 보이면 흐림을 버린다
       others.set(p.playerId,{x:p.x,y:p.y,dir:p.direction,moveState:p.moveState,speed:p.speed||30,disp:p.displayChar,defId:p.defId,color:p.colorIndex,rx:p.x,ry:p.y,chat:null,chatT:0,...COMBAT_INIT(),hp:p.hp,maxHp:p.maxHp,spawnT:p.spawnReason===3?SPAWN_LIFE:0});
       if(p.displayChar===P.DISPLAY_NPC) questChanged(); break;   // NPC 가 시야에 들어왔다 — 검증용 속성의 머리 표시(marks)도 따라 고친다
@@ -1816,6 +1816,9 @@ function drawChar(o,isMe,t,fade=1){
   const sc=(mon && mon.scale) || 1;   // 보스는 그림만 키운다 — 발 위치(py)는 그대로, 판정은 서버의 점
   const H0=sizeTiles*ZOOM*sc, dw=H0, dh=H0;   // 몬스터도 같은 크기 — 시트 여백이 이미 뱀을 사람의 0.69배로 만든다
   const monA=(mon && alpha!==undefined) ? alpha : 1;   // 죽는 몬스터는 그림자·이름표·막대도 몸과 같이 옅어진다(사람 시체는 이름표를 남긴다)
+  // 나타나기(바람 플레이 메모 조각 4) — spawnT 가 도는 동안 몸 · 그림자 · 이름표 · 막대가 다 같이 옅음 → 진함(fade 에 곱해 넷이 한 값을 쓴다)
+  //   옛 퍼지는 동그라미(부활 섬광)는 뺐다 — 「나타났다」를 몸 자체로 보인다(메이플식). 0 에서 시작 = 첫 장은 안 보인다
+  if(o.spawnT>0) fade*=1-o.spawnT/SPAWN_LIFE;
   shadow(px,py,0.75*ZOOM*sc,fade*monA);
   ctx.imageSmoothingEnabled=false;
 
@@ -1838,8 +1841,6 @@ function drawChar(o,isMe,t,fade=1){
   else ctx.drawImage(sheet, frame*frameSize, 0, frameSize,frameSize, dx, dy, dw,dh);
   if(trail && !trail.behind) drawTrail();
   ctx.restore();
-
-  if(o.spawnT>0) drawSpawnRing(o,px,py);
 
   // nametag = server's authoritative display char (몬스터는 글리프가 없는 제어문자라 종류 이름을 찍는다)
   //   높이는 "머리 끝 위 같은 간격" — 사람 머리 끝은 칸 안 y=12, 몬스터는 방향(행)마다 top 이 달라
@@ -2112,14 +2113,6 @@ function pruneFx(){
   const now=performance.now(); let n=0;
   for(const e of fxPlaying) if(now<e.endAt) fxPlaying[n++]=e;
   if(n!==fxPlaying.length){ fxPlaying.length=n; fxChanged(); }
-}
-function drawSpawnRing(o,px,py){
-  const k=1-o.spawnT/SPAWN_LIFE;                   // 0 → 1 로 퍼진다
-  ctx.save();
-  ctx.globalAlpha=(1-k)*0.85;
-  ctx.strokeStyle='#dff6e4'; ctx.lineWidth=2.5;
-  ctx.beginPath(); ctx.arc(px, py-1.0*ZOOM, 0.5*ZOOM + k*2.2*ZOOM, 0, 7); ctx.stroke();
-  ctx.restore();
 }
 // 현재 폰트 기준 픽셀 폭에 맞게 말줄임(…) — 한글 폭 때문에 글자수 잘림은 부정확
 function fitText(s, maxW){ s=s||''; if(ctx.measureText(s).width<=maxW) return s;
