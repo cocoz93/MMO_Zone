@@ -1774,11 +1774,19 @@ function townProps(m){
   for(const [kind,x,y,v] of m.trees) if(Math.abs(x-cam.x)<=hw && Math.abs(y-cam.y)<=hh) out.push({x,y,kind,v});
   return out;
 }
-function drawTownObject(pr,see){
+function drawTownObject(pr,see,seeTop){
   const s=TOWN_SPRITE[pr.name]; if(!s) return;
   const k=s.ppu ? ZOOM/s.ppu : window.TOWN.tile/32*ZOOM;   // 원본 1px → 화면 px · 새 그림(11-18 코덱스 시트)은 ppu 점 = 1칸, 옛 LPC 그림은 32점 = TOWN.tile 칸
+  const X=sx(pr.x)-s.w*k/2, Y=sy(pr.y)-(s.foot+1)*k;   // 발밑 줄을 y 에 · 그 아래는 그림자
+  if(seeTop && !see){
+    // 윗부분만 옅게(seeTop · 아래 hiddenBehind) — 발밑 줄에서 SEE_TOP_KEEP 칸 위까지(밑동 · 그림자)는 그대로, 그 위(잎 · 줄기 위쪽)는 SEE_ALPHA
+    const cut=Math.max(0, Math.min(s.h, Math.round(s.foot+1-SEE_TOP_KEEP*(s.ppu || 32/window.TOWN.tile))));
+    if(cut<s.h) ctx.drawImage(s.im, 0,cut, s.w,s.h-cut, X,Y+cut*k, s.w*k,(s.h-cut)*k);
+    if(cut>0){ ctx.save(); ctx.globalAlpha=SEE_ALPHA; ctx.drawImage(s.im, 0,0, s.w,cut, X,Y, s.w*k,cut*k); ctx.restore(); }
+    return;
+  }
   if(see){ ctx.save(); ctx.globalAlpha=SEE_ALPHA; }
-  ctx.drawImage(s.im, sx(pr.x)-s.w*k/2, sy(pr.y)-(s.foot+1)*k, s.w*k, s.h*k);   // 발밑 줄을 y 에 · 그 아래는 그림자
+  ctx.drawImage(s.im, X, Y, s.w*k, s.h*k);
   if(see) ctx.restore();
 }
 // 나를 가리는 마을 물건은 반투명으로(11-18 검수 — 집 뒤·정자나무 잎 뒤에 서면 캐릭터가 통째로 묻혔다). 다른 캐릭터는 안 보고 내 캐릭터만 본다
@@ -1793,13 +1801,38 @@ function spriteAlpha(s){
   catch(e){ s.alpha=null; }
   return s.alpha;
 }
-function coversMe(pr){
-  const s=TOWN_SPRITE[pr.name]; if(!s || s.flat || !self) return false;
+function coversMe(pr){ return !!self && coversBody(pr, self.rx, self.ry, SEE_BODY); }
+function coversBody(pr, bx, by, pts){
+  const s=TOWN_SPRITE[pr.name]; if(!s || s.flat) return false;
   const ppc=s.ppu || 32/window.TOWN.tile;   // 그림 점 / 월드 1칸 — drawTownObject 의 k 를 ZOOM 으로 나눈 것의 역수
-  for(const [dx,dy] of SEE_BODY){
-    const px=Math.floor(s.w/2+(self.rx+dx-pr.x)*ppc), py=Math.floor(s.foot+1+(self.ry+dy-pr.y)*ppc);
+  for(const [dx,dy] of pts){
+    const px=Math.floor(s.w/2+(bx+dx-pr.x)*ppc), py=Math.floor(s.foot+1+(by+dy-pr.y)*ppc);
     if(px<0 || py<0 || px>=s.w || py>=s.h) continue;
     const a=spriteAlpha(s); if(!a || a[py*s.w+px]>128) return true;
+  }
+  return false;
+}
+// 사냥터 나무 뒤에 선 몬스터 · 사람(바람 플레이 메모 판정 11-26 물음 7 — 「나뭇잎 밑에 선 몬스터는 이름만 보임」 · 권장 「밑에 누가 있으면 그 나무 윗부분만 옅게」)
+//   몸 네 점(발 위 · 허리 · 가슴 · 머리 — 키의 0.15 · 0.45 · 0.6 · 0.85) 중 하나라도 그 그림의 불투명 점 위면 그 물건만 윗부분을 옅게(drawTownObject seeTop).
+//   키 = 몬스터는 hunt_mon.js bh × scale(그린 키) · 사람은 내 몸 점과 같은 2.44. 내 몸을 가리면 그 전처럼 통째로 옅게(coversMe — 마을과 같음).
+//   마을은 안 함 — 다른 사람이 집 뒤로 지날 때마다 집이 깜빡이면 어지럽다(마을에 몬스터 없음). 밑동(SEE_TOP_KEEP 칸)을 남기는 까닭 = 나무 하나가 통째로 유령처럼 비치지 않게
+const SEE_TOP_KEEP = 0.8;
+function bodyPoints(o){
+  const m=monMeta(o), h=m && m.bh ? m.bh*(m.scale||1) : 2.44, w=m && m.hw ? Math.min(0.4, m.hw*(m.scale||1)*0.6) : 0.35;
+  return [[0,-0.15*h],[0,-0.45*h],[-w,-0.6*h],[w,-0.6*h],[0,-0.85*h]];
+}
+function hiddenBehind(view){
+  if(window.TOWN && window.TOWN.maps[ZONE.mapId]) return null;   // 마을 그림이 있는 맵(마을)은 안 함
+  if(!huntMap()) return null;
+  const list=[];
+  for(const it of view) if(it.kind==='char' && !it.isMe && !(it.o.dead && it.fade<=0)) list.push({ x:it.o.rx, y:it.o.ry, pts:bodyPoints(it.o) });
+  return list.length ? list : null;
+}
+function coversSomeone(pr, y, list){
+  for(const b of list){
+    if(b.y>=y) continue;                      // 물건보다 앞(나중에 그려짐) = 안 가림
+    if(Math.abs(b.x-pr.x)>6 || y-b.y>8) continue;   // 나무 그림(가장 큰 것 폭 · 키 6~8칸) 밖은 점을 안 읽는다
+    if(coversBody(pr, b.x, b.y, b.pts)) return true;
   }
   return false;
 }
@@ -1842,8 +1875,8 @@ function propsInView(){
   }
   return out;
 }
-function drawProp(pr,see){
-  if(pr.kind==='town') return drawTownObject(pr,see);
+function drawProp(pr,see,seeTop){
+  if(pr.kind==='town') return drawTownObject(pr,see,seeTop);
   const X=sx(pr.x), Y=sy(pr.y);
   if(pr.kind==='pine') ctx.drawImage(IMG.treetop, pr.v?96:0,96,96,128, X-2.6*ZOOM, Y-3.4*ZOOM, 2.6*ZOOM*2, 3.4*ZOOM*2);
   else if(pr.kind==='bush') ctx.drawImage(IMG.treetop, pr.v?96:0,0,96,96, X-1.8*ZOOM, Y-2.2*ZOOM, 1.8*ZOOM*2, 2.2*ZOOM*2);
@@ -4023,7 +4056,13 @@ function render(t){
   view.sort((a,b)=>a.y-b.y);
   OVERHEAD.length=0;   // 앞 장면이 도중에 멈췄어도 남은 것을 안 그린다
   // 내 뒤에 정렬된(= 나보다 나중에 그려 나를 덮을 수 있는) 마을 물건만 가리는지 본다 — coversMe
-  for(const it of view){ if(it.kind==='prop') drawProp(it.pr, !!self && it.pr.kind==='town' && it.y>self.ry && coversMe(it.pr)); else drawChar(it.o,it.isMe,t,it.fade); }
+  //   사냥터는 뒤에 선 몬스터 · 사람을 가리는 물건도 윗부분만 옅게(hiddenBehind · 판정 11-26 물음 7)
+  const behind=hiddenBehind(view);
+  for(const it of view){
+    if(it.kind!=='prop'){ drawChar(it.o,it.isMe,t,it.fade); continue; }
+    const town=it.pr.kind==='town', me=!!self && town && it.y>self.ry && coversMe(it.pr);
+    drawProp(it.pr, me, !me && !!behind && town && coversSomeone(it.pr, it.y, behind));
+  }
   drawOverheads();             // 머리 위 표시 — 몸 · 나무 · 집 위(판정 #2). 수리검 · 앞 이펙트 · 대상 네모 · 포털 이름 · 말풍선은 그 전처럼 이 위
   drawShots();                 // 날아가는 수리검 — 캐릭터 위(던진 사람·대상 몸에 안 가리게)
   drawFxLayer('over',near);    // 이펙트 앞 층 — 번쩍임·불꽃처럼 몹을 덮는 것
