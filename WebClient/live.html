@@ -3868,11 +3868,30 @@ function portalsInView(){
   const hw=VW/2/ZOOM+4, hh=VH/2/ZOOM+4;
   return PORTALS.filter(pt=>pt.mapId===ZONE.mapId && Math.abs(pt.x-cam.x)<=hw && Math.abs(pt.y-cam.y)<=hh);
 }
+// 출구 판 빛 테(바람 플레이 메모 판정 11-26 — 물음 13 「뱀굴 2층 출구 판이 바닥과 같은 색이라 묻힘」 · 물음 10 「마을 출구 판 넷이 같은 모양 → 판마다 테 색」)
+//   판 그림 밑에 가는 곳 색의 옅은 빛 + 가는 테 하나. 색 = 가는 맵의 사냥터(hunt.js zone) · 마을 · 파티 방. 같은 사냥터 층끼리는 같은 색(층은 이름표가 알려 준다)
+//   판 그림은 R×2.4 · R×1.2(아래 drawImage) — 빛은 그 바깥 R×1.6 까지 번지고 테는 판 가장자리 바로 밖. 판 그림을 새로 받으면 이 두 값만 다시 맞춘다
+const PORTAL_TINT = { town:'255,214,120', field:'164,236,110', snake:'255,170,80', forest:'96,228,196', cave:'120,182,255', ruins:'200,146,255', instance:'255,118,108' };
+function portalTint(pt){
+  const h=window.HUNT && window.HUNT.maps[pt.targetMapId], kind=(MAPS.get(pt.targetMapId)||{}).kind;
+  return PORTAL_TINT[kind==='town' || kind==='instance' ? kind : h ? h.zone : ''] || PORTAL_TINT.town;
+}
+function drawPortalGlow(X, Y, R, tint, on, t){
+  const a=on ? 0.62 : 0.34+0.12*(0.5+0.5*Math.sin(t*2.4));
+  ctx.save(); ctx.translate(X, Y); ctx.scale(1, 0.5);
+  const g=ctx.createRadialGradient(0, 0, R*0.9, 0, 0, R*1.6);
+  g.addColorStop(0, 'rgba('+tint+','+a+')'); g.addColorStop(0.45, 'rgba('+tint+','+(a*0.7)+')'); g.addColorStop(1, 'rgba('+tint+',0)');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0, 0, R*1.6, 0, Math.PI*2); ctx.fill();
+  ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.ellipse(X, Y, R*1.27, R*0.64, 0, 0, Math.PI*2);
+  ctx.strokeStyle='rgba('+tint+','+(on ? 0.95 : 0.75)+')'; ctx.lineWidth=on ? 2.5 : 1.6; ctx.stroke(); ctx.restore();
+}
 function drawPortals(t){
   const reach=portalInReach();
   for(const pt of portalsInView()){
     const X=sx(pt.x), Y=sy(pt.y), R=pt.radius*ZOOM, on=(reach===pt);
     if(TOWN_PORTAL){
+      drawPortalGlow(X, Y, R, portalTint(pt), on, t);
       const T=window.TOWN.portal, f=on ? 1+Math.floor(t*8)%(T.frames-1) : 0;   // 켜짐 = 1~4번 장을 초당 8장
       ctx.save(); ctx.imageSmoothingEnabled=true;                               // 3D 렌더 그림을 줄여 그린다 — 픽셀 그림이 아니라 부드럽게
       ctx.drawImage(TOWN_PORTAL, 0, f*T.fh, T.fw, T.fh, X-R*1.2, Y-R*0.62, R*2.4, R*1.2);
