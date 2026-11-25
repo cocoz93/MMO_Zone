@@ -34,6 +34,7 @@ const TEST_SPOTS = {
 // 사냥터마다 물건 — [이름, 무게]. border = 가장자리(tree = 나무 줄 · wall = 가로/세로 벽 줄) · spacing = 장애물 후보 간격(칸) ·
 //   thresh = 장애물을 두는 노이즈 문턱(높을수록 드묾) · landmarks = 층마다 하나씩(길 옆) · blobs = 덧 무늬 얼룩 수(층 1·2·3)
 //   cluster = 장애물 하나 옆에 더 붙이는 수(0~n, 무리 지어 보이게) · walls = 안쪽 벽 토막 수(벽 사냥터만 — 가로 2~4 장 또는 세로 2~3 장, 막히면 거기서 끊김 = 무너진 벽)
+//   wallHung = 벽에 붙는 그림 [이름, 무게, 그림 윗변이 벽 발 줄보다 몇 칸 위] — 가로 벽 hangEvery 장마다 하나 꼴로 그 벽 밑 · 면에만(바닥 목록에 넣지 말 것)
 //   11-23 첫 사진: 숲 밖(들판·뱀굴·동굴·폐허)은 120칸 맵에 작은 돌만 듬성듬성해 빈 땅으로 보였다 → 간격·문턱을 낮추고 무리·안쪽 벽을 더함
 const ZONES = {
   field: {
@@ -53,8 +54,10 @@ const ZONES = {
   },
   snake: {
     border: { kind: 'wall', h: 's_wall_h', v: 's_wall_v' },
-    obstacles: [['s_pillar', 2], ['s_rock_wet', 3], ['s_rocks_small', 2], ['s_roots', 2], ['s_rubble_moss', 2]],
-    decor: [['s_eggs', 1], ['s_bones', 2], ['s_skin', 1], ['s_puddle', 2], ['s_mushrooms_glow', 2], ['s_torch', 1]],
+    obstacles: [['s_pillar', 2], ['s_rock_wet', 3], ['s_rocks_small', 2], ['s_rubble_moss', 2]],
+    decor: [['s_eggs', 1], ['s_bones', 2], ['s_skin', 1], ['s_puddle', 2], ['s_mushrooms_glow', 2]],
+    // 뿌리(위가 일자로 끊긴 매달린 뿌리) · 벽 돌 횃불은 바닥에 두면 잘려 보인다(11-25 사용자 「뱀굴 나무뿌리 윗변」) — 뿌리 = 벽 아래 끝에서 늘어짐 · 횃불 = 벽 면 아래쪽
+    wallHung: [['s_roots', 2, 0.2], ['s_torch', 1, 0.95]], hangEvery: 3,
     landmarks: ['s_hole', 'h_chest_open'],
     spacing: 3.6, thresh: 0.44, decorEvery: 34, blobs: [6, 8, 8], cluster: 2, walls: 10,
   },
@@ -90,6 +93,7 @@ function noise(seed) {
   return (x, y) => { const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
     const a = h(i, j), b = h(i + 1, j), c = h(i, j + 1), d = h(i + 1, j + 1); return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy; };
 }
+const WALL = /_wall_/;   // 벽 그림 이름(s_wall_h · c_wall_v …) — 벽에 붙는 그림(wallHung)이 간격 검사에서 건너뛰는 상대
 const pick = (r, list) => { let t = r() * list.reduce((s, [, w]) => s + w, 0); for (const [n, w] of list) { t -= w; if (t < 0) return n; } return list[list.length - 1][0]; };
 
 // ---- 막는 칸 — tools/town/blocks.js 와 같은 규칙(span = 발밑 줄 가로 구간 · depth = 발밑에서 위로 막는 칸, 없으면 그림 높이 − ROOF_SHOW) ----
@@ -186,8 +190,8 @@ function makeLayout(ctx) {
     for (const [x0, y0, x1, y1] of rects) for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) if (keep[cy * N + cx]) return false;
     if (!rects.length && onPortal(x, y)) return false;
     const rad = o.w / o.ppu / 2 * (TREE.test(name) ? 0.5 : 0.85);
-    for (const p of placed) { const lim = (rad + p.rad) * (opt.loose ? 0.45 : 0.75); if (Math.abs(p.x - x) < lim && Math.abs(p.y - y) < Math.max(1.2, lim * 0.6)) return false; }
-    placed.push({ x, y, rad }); objects.push([name, x, y]);
+    for (const p of placed) { if (opt.hang && p.wall) continue; const lim = (rad + p.rad) * (opt.loose ? 0.45 : 0.75); if (Math.abs(p.x - x) < lim && Math.abs(p.y - y) < Math.max(1.2, lim * 0.6)) return false; }
+    placed.push({ x, y, rad, wall: WALL.test(name) }); objects.push([name, x, y]);
     for (const [x0, y0, x1, y1] of rects) for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) blocked[cy * N + cx] = 1;
     return true;
   }
@@ -229,6 +233,18 @@ function makeLayout(ctx) {
   // 안 막는 잔물건 — 어디든(빈터·길 포함), 포털 고리 위만 피함
   const nDecor = Math.round(N * N / Z.decorEvery);
   for (let i = 0; i < nDecor; i++) put(pick(r, Z.decor), 1 + r() * (N - 2), 1.5 + r() * (N - 2.5), { loose: true });
+  // 벽에 붙는 그림(바람 플레이 메모 조각 6 · 11-25) — 가로 벽(가장자리 위 줄 · 안쪽 가로 토막)마다 hangEvery 분의 1 꼴. 아래 가장자리 줄은 밑이 맵 밖이라 뺌
+  //   그림 윗변 = 벽 발 줄 − top 칸 → 발 = 벽 발 줄 − top + foot/ppu(벽보다 뒤에 그려져 벽 아래 끝 · 면에 겹친다). 가로는 벽 한 장 폭 안에서 흔듦
+  //   씨앗을 따로(rh) — 이 줄이 앞의 장애물 · 잔물건 · 뒤의 바닥 무늬 흐름을 안 바꾸게 · 벽과의 간격 검사만 건너뜀(opt.hang — 붙어야 하니까)
+  if (Z.wallHung) {
+    const rh = rng(mapId * 6007 + 41), WH = OBJ[Z.border.h], half = (WH.span[1] - WH.span[0]) / 2;
+    for (const [wn, wx, wy] of objects.filter(o => o[0] === Z.border.h && o[2] < N - 1)) {
+      if (rh() * Z.hangEvery >= 1) continue;
+      const name = pick(rh, Z.wallHung), o = OBJ[name], top = Z.wallHung.find(e => e[0] === name)[2];
+      const room = Math.max(0, half - o.w / o.ppu / 2);
+      put(name, wx + (rh() * 2 - 1) * room * 0.8, wy - top + o.foot / o.ppu, { loose: true, hang: true });
+    }
+  }
   objects.sort((a, b) => a[2] - b[2] || a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
 
   // ⑸ 바닥 가리개 — 값 = 128 + (반경 − 거리) × 32. 길 · 샛길 · 얼룩(빈터 가운데 몇 개 + 아무 데나)
