@@ -84,7 +84,7 @@ function buildLevel() {
 //   레벨 L 몬스터 — 지금 뱀(1레벨: 체력 30 · 공격 5 · 경험치 10)을 1레벨 끝점으로 삼아 위로 늘린다:
 //     체력 = round(때릴 횟수 × 같은 레벨 직업 1 공격) · 때릴 횟수 = 3 → 5 (1 → 99 직선) · 1레벨 = 3 × 10 = 30
 //     공격 = round(한 번 무는 몫 × 같은 레벨 직업 1 체력) + 같은 레벨 직업 1 방어(피해 = 공격 - 방어라 방어만큼 얹음) · 무는 몫 = 0.625% → 2% · 1레벨 = 800 × 0.625% = 5
-//     방어 0 · 속도 5 · 경험치 E(L)
+//     방어 0 · 경험치 E(L) · 속도 = 생김새별(아래 MOVE · 조각 9)
 //   필드 보스(숲 · 동굴 · 폐허 끝 층, 레벨 = 레벨대 끝) = 같은 레벨 몬스터에 구렁이 비율(체력 ×10 · 무는 몫 ×2 · 경험치 ×100 = 구렁이 300·10·1000 ÷ 뱀 30·5·10) · 몸 반지름 2.0(구렁이)
 //     보스 칸은 0 — 방 보스가 아니다(방 클리어 규칙을 안 탐). 스폰 줄 · 기술은 조각 7
 //   시야: 들판 · 뱀굴(1~35레벨) 0 = 먼저 안 덤빔(맞으면 반격) · 숲부터 빈 칸 = 기본 6(사용자 11-22 「ㅇㅋ」) · 보스는 빈 칸
@@ -116,6 +116,17 @@ const HUNT_ZONES = [   // 레벨 순서 — 플랜 「레벨대 = 들판 1~15 ·
   { key: 'ruins',  lv: [75, 99], maps: [14, 15, 16], sight: '3', money: true,
     floors: [[['m02a', '허수아비 귀신']], [['m02b', '짚 인형 귀신'], ['m11b', '해골 무사']], [['m02c', '십자 허수아비'], ['m11c', '빈 갑옷']]], boss: ['m13c', '망령 장군'], minion: ['m11a', '망령 병사'] },
 ];
+// 이동 속도(칸/초 · 바람 플레이 메모 조각 9 · 11-25) — 그림 갈래별 짐작(실측 아님 · 플랜 「9·10의 값」 표). 그 전엔 모두 5라 뱀이 멧돼지만큼 빨랐다
+//   일반 몬스터는 6 이하 — 플레이어(MMOServerConfig.ini PlayerSpeed=7)가 걸어서 떼어 낼 수 있게(뱀 1 주석의 옛 규칙). 보스 4~5
+//   열쇠 = 그림 이름의 종(m03c) → 없으면 갈래(m03). 색 바꿈(m01a_red)은 원래 종을 따른다. 허수아비 귀신(m02)은 플랜 표에 없어 내가 정함 —
+//   장대 하나로 깡충 다니는 그림이라 망령 무사와 같은 4. 손 줄 1~4(뱀 · 구렁이 · 뱀왕 · 가짜 뱀왕)는 이 대본 밖이라 그대로(시험이 그 수치를 전제)
+const MOVE = { m01: 6, m02: 4, m03: 4, m03c: 5, m04: 3, m07: 6, m14: 4, m08: 5, m08c: 6, m09: 3, m09c: 2, m11: 4, m11c: 3, m12: 5,
+               m14b: 4, m10b: 5, m13c: 4 };   // 줄 둘째 = 필드 보스 셋(덩굴 반달곰 · 도깨비 대장 · 망령 장군)
+function moveOf(sp) {
+  const base = sp.replace(/_.*$/, ''), v = MOVE[base] ?? MOVE[base.slice(0, 3)];
+  if (v === undefined) throw new Error(`그림 ${sp} 의 이동 속도가 MOVE 에 없다`);
+  return v;
+}
 const floorLevel = (z, f) => Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * (f + 0.5) / 3);
 // 층 권장 레벨(맵 표 recLevelMin~recLevelMax, 조각 13 길 안내) = 층 레벨 M 이 가운데인 그 칸 자체 — 레벨대를 셋으로 나눈 경계를 반올림해 다음 층은 경계부터.
 //   마지막 층은 레벨대 끝까지라 다음 사냥터 1층과 끝 레벨 하나가 겹친다(레벨대 표가 15 · 35 · 55 · 75 를 두 곳에 쓴다) — 그 레벨이 「이제 ○○ 1층」 알림 자리다.
@@ -137,13 +148,13 @@ function huntMonsters() {
       if (!list.length || list.length > 2) throw new Error(`${z.key} ${f + 1}층 종 수 ${list.length} — 맵 하나에 1~2종`);
       list.forEach(([sp, name], k) => {
         const L = list.length === 1 ? M : M - 1 + 2 * k;
-        out.push({ id: GEN_FROM + 1 + 10 * zi + 2 * f + k, name, level: L, sprite: sp, sight: z.sight, boss: false, z, f, k, map: z.maps[f], ...monsterStats(L, false) });
+        out.push({ id: GEN_FROM + 1 + 10 * zi + 2 * f + k, name, level: L, sprite: sp, speed: moveOf(sp), sight: z.sight, boss: false, z, f, k, map: z.maps[f], ...monsterStats(L, false) });
       });
     }
     // 보스 부하(x8) — 보스가 되살리는 몫(SkillTable 43 · 44). 맵에 흔한 종을 되살리면 맵 곳곳의 그 종이 다 살아나 「부하」가 안 된다 — 뱀왕의 가짜 뱀왕(4)처럼 보스 곁에만 사는 종
     //   수치 = 보스 레벨의 일반 몬스터 · 그림 = 그 맵 두 종과 다른 같은 사냥터 그림(동굴 3층 = m08c·m09c 라 m08a · 폐허 3층 = m02c·m11c 라 m11a)
-    if (z.minion) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 8, name: z.minion[1], level: L, sprite: z.minion[0], sight: '', boss: false, minion: true, z, f: 2, map: z.maps[2], ...monsterStats(L, false) }); }
-    if (z.boss) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 9, name: z.boss[1], level: L, sprite: z.boss[0], sight: '', boss: true, z, f: 2, map: z.maps[2], ...monsterStats(L, true) }); }
+    if (z.minion) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 8, name: z.minion[1], level: L, sprite: z.minion[0], speed: moveOf(z.minion[0]), sight: '', boss: false, minion: true, z, f: 2, map: z.maps[2], ...monsterStats(L, false) }); }
+    if (z.boss) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 9, name: z.boss[1], level: L, sprite: z.boss[0], speed: moveOf(z.boss[0]), sight: '', boss: true, z, f: 2, map: z.maps[2], ...monsterStats(L, true) }); }
   });
   return out;
 }
@@ -151,7 +162,7 @@ function huntMonsters() {
 const BOSS_REGEN = 1800, MINION_COUNT = 3;
 const isGroup = m => m.boss || m.minion;
 const monsterRow = m => {
-  const c = [m.id, m.name, m.hp, m.attack, 0, 5, m.exp, m.sprite, m.boss ? '2.0' : '', '', m.sight, m.boss ? 1 : ''];   // 열두째 fieldBoss(조각 8) — 보상이 때린 사람 각자
+  const c = [m.id, m.name, m.hp, m.attack, 0, m.speed, m.exp, m.sprite, m.boss ? '2.0' : '', '', m.sight, m.boss ? 1 : ''];   // 열두째 fieldBoss(조각 8) — 보상이 때린 사람 각자
   while (c.length > 8 && c[c.length - 1] === '') c.pop();   // 빈 꼬리 칸은 안 씀(시야 빈 칸 = 8칸 줄)
   return c.join(',');
 };
@@ -186,6 +197,7 @@ function buildMonster() {
     '  Field bosses 129 · 139 · 149 (fieldBoss cell 1 - everyone who hit it is rewarded, piece 8 · boss cell 0 - not room bosses) · minions 138 · 148 (normal monsters of the boss level, brought back by the boss - SkillTable.csv 43 · 44).',
     '  Their spawn rows: SpawnRegion.csv (piece 7) · when they cast what: MonsterSkill.csv.',
     '  Level L: maxHp = (3 -> 5 hits) x the attack of a level-L job-1 player · attack = (0.625% -> 2%) of its hp + its defense · exp = E(L) of LevelTable.csv.',
+    '  speed by look (2026-11-25, guesses): boars and foxes 6 · snakes 4 (viper 5) · big snakes 3 · bears 4 · goblins 5 (little 6) · stone 3 (giant 2) · undead 4 (empty armor 3) · scarecrows 4 · field bosses 4-5. Normal monsters stay <= 6 (players walk 7).',
     '  The snake (1) is the level-1 end point (30 · 5 · 10). Field boss = the guryungi ratio to the snake: x10 hp, x2 bite, x100 exp, bodyRadius 2.0.',
     '  sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), 3 from the forest on (2026-11-24 - at 6, four to six closed in at once).',
     '  Field bosses and minions: blank (= 6).',
@@ -257,7 +269,7 @@ else if (mode === 'level' || mode === 'check') {
   // 층마다 — 두 종 수치 · 그 층에서 1분(한 마리 KILL_SEC 초) 잡으면 경험치 · 그 레벨 한 칸에 몇 분(조각 6-c 가 실서버 봇으로 대조)
   for (const m of mons) {
     const need = req[m.level + 1] - req[m.level], perMin = Math.round(60 / KILL_SEC) * m.exp;
-    console.log(`  ${m.id} 맵 ${m.map} ${m.z.key} ${m.f + 1}층 Lv${m.level} ${m.name}(${m.sprite}) 체력 ${m.hp} 공격 ${m.attack}(물면 ${m.bite}) 경험치 ${m.exp} 시야 ${m.sight === '' ? '6' : m.sight}` +
+    console.log(`  ${m.id} 맵 ${m.map} ${m.z.key} ${m.f + 1}층 Lv${m.level} ${m.name}(${m.sprite}) 속도 ${m.speed} 체력 ${m.hp} 공격 ${m.attack}(물면 ${m.bite}) 경험치 ${m.exp} 시야 ${m.sight === '' ? '6' : m.sight}` +
       (m.boss ? ' — 보스' : m.minion ? ' — 보스 부하' : ` · 1분 ${perMin} / 한 칸 ${need} → ${(need / perMin).toFixed(1)}분`));
   }
   let same = true;
