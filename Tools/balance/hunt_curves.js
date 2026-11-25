@@ -112,7 +112,7 @@ const HUNT_ZONES = [   // 레벨 순서 — 플랜 「레벨대 = 들판 1~15 ·
   { key: 'forest', lv: [35, 55], maps: [8, 9, 10],   sight: '3', money: true,
     floors: [[['m07a', '붉은 여우 요괴']], [['m07b', '흰 여우 요괴'], ['m14a', '반달곰']], [['m07c', '늙은 여우 요괴'], ['m14c', '늙은 반달곰']]], boss: ['m14b', '덩굴 반달곰'] },
   { key: 'cave',   lv: [55, 75], maps: [11, 12, 13], sight: '3', money: true,
-    floors: [[['m08a', '도깨비']], [['m08b', '푸른 도깨비'], ['m09b', '석상 무사']], [['m08c', '꼬마 도깨비'], ['m09c', '돌 거인']]], boss: ['m10b', '도깨비 대장'], minion: ['m08a', '도깨비 졸개'] },
+    floors: [[['m08a', '도깨비']], [['m08b', '짚옷 도깨비'], ['m09b', '석상 무사']], [['m08c', '꼬마 도깨비'], ['m09c', '돌 거인']]], boss: ['m10b', '도깨비 대장'], minion: ['m08a', '도깨비 졸개'] },
   { key: 'ruins',  lv: [75, 99], maps: [14, 15, 16], sight: '3', money: true,
     floors: [[['m02a', '허수아비 귀신']], [['m02b', '짚 인형 귀신'], ['m11b', '해골 무사']], [['m02c', '십자 허수아비'], ['m11c', '빈 갑옷']]], boss: ['m13c', '망령 장군'], minion: ['m11a', '망령 병사'] },
 ];
@@ -150,16 +150,16 @@ function withAttackSec(m) {
 //      그림 가장자리 밖에 선 사람이 못 친다 — 그런 다섯(황구렁이 2.01 · 늙은 구렁이 1.9 · 돌 거인 1.42 · 반달곰 1.24 · 늙은 반달곰 1.19).
 //      그다음 넓은 늙은 여우 요괴가 1.04 · 꼬마 도깨비 0.95 라 그 아래는 점 그대로(사거리 · 1분 사냥 곡선을 안 흔든다)
 //   ⑵ 크기 고침(사진 감사 #9 · #10 · #11) = 반지름으로 배수를 바꿈 — 돌 거인 키 2.92 → 3.4(석상 무사 2.94 보다 크게 · 「거대」 줄 3.5 아래 — 이름이 이미 거인) ·
-//      꼬마 도깨비 2.44 → 1.83(도깨비 2.44 의 3/4) · 흙빛 뱀 1.17 → 1.76(뱀 1.69 보다 작지 않게 — 독사 1.31 은 작은 독뱀이라 그대로)
+//      꼬마 도깨비 2.44 → 1.83(도깨비 2.44 의 3/4). 흙빛 뱀 1.17 → 1.76 도 했다가 되돌림(11-26 사용자 물음 3 — 배수 1.507 이 그림을 무르게 해 「뱀 중 가장 작음」 그대로)
 //   ⑶ 「거대」 = 일반 몬스터 중 그린 키 3.5칸 넘는 것(플랜 조각 11) — 늙은 구렁이 3.89 · 늙은 반달곰 3.56. 보스 · 부하는 안 붙임(결정 5 — 보스는 이름 · 막대가 따로)
-//      이름 앞에 붙인다(플랜 문구) — 「거대 늙은 구렁이」. 늙은을 빼는 안(「거대 구렁이」)은 전후 비교 페이지에서 물음
+//      이름 앞에 붙이고 「늙은」은 뺀다 — 「거대 구렁이」 · 「거대 반달곰」(11-26 사용자 물음 4. 처음 판은 플랜 문구대로 「거대 늙은 구렁이」였다)
 const BODY = {
   m04b: { r: 2.01 }, m04c: { r: 1.9, giant: true }, m14a: { r: 1.24 }, m14c: { r: 1.19, giant: true },   // 반폭 2.014 · 1.903 · 1.236 · 1.194
   m09c: { r: 1.65 },   // 반폭 1.417 × (3.4 ÷ 2.917) — 그린 키 3.40
   m08c: { r: 0.71 },   // 반폭 0.944 × 0.75 — 그린 키 1.84
-  m03b: { r: 0.9 },    // 반폭 0.597 × 1.5 — 그린 키 1.76
 };
 const GIANT = '거대 ';
+const giantName = name => GIANT + name.replace(/^늙은 /, '');   // 물음 4 — 「거대」가 「늙은」(같은 갈래 안 단계)을 대신한다
 const floorLevel = (z, f) => Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * (f + 0.5) / 3);
 // 층 권장 레벨(맵 표 recLevelMin~recLevelMax, 조각 13 길 안내) = 층 레벨 M 이 가운데인 그 칸 자체 — 레벨대를 셋으로 나눈 경계를 반올림해 다음 층은 경계부터.
 //   마지막 층은 레벨대 끝까지라 다음 사냥터 1층과 끝 레벨 하나가 겹친다(레벨대 표가 15 · 35 · 55 · 75 를 두 곳에 쓴다) — 그 레벨이 「이제 ○○ 1층」 알림 자리다.
@@ -181,7 +181,7 @@ function huntMonsters() {
       if (!list.length || list.length > 2) throw new Error(`${z.key} ${f + 1}층 종 수 ${list.length} — 맵 하나에 1~2종`);
       list.forEach(([sp, name], k) => {
         const L = list.length === 1 ? M : M - 1 + 2 * k;
-        out.push({ id: GEN_FROM + 1 + 10 * zi + 2 * f + k, name: (BODY[sp] && BODY[sp].giant ? GIANT : '') + name, level: L, sprite: sp, speed: moveOf(sp), sight: z.sight, boss: false, z, f, k, map: z.maps[f], ...monsterStats(L, false) });
+        out.push({ id: GEN_FROM + 1 + 10 * zi + 2 * f + k, name: BODY[sp] && BODY[sp].giant ? giantName(name) : name, level: L, sprite: sp, speed: moveOf(sp), sight: z.sight, boss: false, z, f, k, map: z.maps[f], ...monsterStats(L, false) });
       });
     }
     // 보스 부하(x8) — 보스가 되살리는 몫(SkillTable 43 · 44). 맵에 흔한 종을 되살리면 맵 곳곳의 그 종이 다 살아나 「부하」가 안 된다 — 뱀왕의 가짜 뱀왕(4)처럼 보스 곁에만 사는 종
@@ -234,7 +234,7 @@ function buildMonster() {
     '  attackSec by look (2026-11-25, guesses): snakes 0.4 · foxes 0.5 · boars and goblins 0.6 · scarecrows and undead 0.7 · big snakes 0.8 · bears 0.9 · empty armor 1.0 · stone 1.2 · field bosses 0.8-1.0.',
     '    Damage per second is kept: bite = the 0.48 s bite x (ticks / 12), ticks = round(attackSec x 25). Blank (rows 1-4) = 0.48 s like players.',
     '  bodyRadius by look (2026-11-25): half the picture width when it is 1.2+ cells (yellow and old guryungi, bears, stone giant) · it also sets the drawing scale,',
-    '    so stone giant 1.65 (taller than the stone warrior) · little goblin 0.71 (3/4 of a goblin) · earth snake 0.9 (not smaller than the snake). Name prefix 거대 = drawn taller than 3.5 cells.',
+    '    so stone giant 1.65 (taller than the stone warrior) · little goblin 0.71 (3/4 of a goblin). Name prefix 거대 = drawn taller than 3.5 cells (it replaces 늙은).',
     '  The snake (1) is the level-1 end point (30 · 5 · 10). Field boss = the guryungi ratio to the snake: x10 hp, x2 bite, x100 exp, bodyRadius 2.0.',
     '  sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), 3 from the forest on (2026-11-24 - at 6, four to six closed in at once).',
     '  Field bosses and minions: blank (= 6).',

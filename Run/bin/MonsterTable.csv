@@ -43,7 +43,7 @@
 #   [hunt_curves]   attackSec by look (2026-11-25, guesses): snakes 0.4 · foxes 0.5 · boars and goblins 0.6 · scarecrows and undead 0.7 · big snakes 0.8 · bears 0.9 · empty armor 1.0 · stone 1.2 · field bosses 0.8-1.0.
 #   [hunt_curves]     Damage per second is kept: bite = the 0.48 s bite x (ticks / 12), ticks = round(attackSec x 25). Blank (rows 1-4) = 0.48 s like players.
 #   [hunt_curves]   bodyRadius by look (2026-11-25): half the picture width when it is 1.2+ cells (yellow and old guryungi, bears, stone giant) · it also sets the drawing scale,
-#   [hunt_curves]     so stone giant 1.65 (taller than the stone warrior) · little goblin 0.71 (3/4 of a goblin) · earth snake 0.9 (not smaller than the snake). Name prefix 거대 = drawn taller than 3.5 cells.
+#   [hunt_curves]     so stone giant 1.65 (taller than the stone warrior) · little goblin 0.71 (3/4 of a goblin). Name prefix 거대 = drawn taller than 3.5 cells (it replaces 늙은).
 #   [hunt_curves]   The snake (1) is the level-1 end point (30 · 5 · 10). Field boss = the guryungi ratio to the snake: x10 hp, x2 bite, x100 exp, bodyRadius 2.0.
 #   [hunt_curves]   sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), 3 from the forest on (2026-11-24 - at 6, four to six closed in at once).
 #   [hunt_curves]   Field bosses and minions: blank (= 6).
@@ -58,18 +58,18 @@ monsterId,name,maxHp,attack,defense,speed,exp,sprite,bodyRadius,boss,sightRange,
 105,검은 멧돼지,68,18,0,6,21,m01a_black,,,0,,0.6
 106,늙은 산돼지,75,21,0,6,24,m01c,,,0,,0.6
 111,뱀,90,19,0,4,32,m03a,,,0,,0.4
-113,흙빛 뱀,114,25,0,4,47,m03b,0.9,,0,,0.4
+113,흙빛 뱀,114,25,0,4,47,m03b,,,0,,0.4
 114,황구렁이,123,50,0,3,54,m04b,2.01,,0,,0.8
 115,독사,144,34,0,5,76,m03c,,,0,,0.4
-116,거대 늙은 구렁이,153,66,0,3,87,m04c,1.9,,0,,0.8
+116,거대 구렁이,153,66,0,3,87,m04c,1.9,,0,,0.8
 121,붉은 여우 요괴,176,54,0,6,122,m07a,,,3,,0.5
 123,흰 여우 요괴,206,64,0,6,183,m07b,,,3,,0.5
 124,반달곰,216,114,0,4,210,m14a,1.24,,3,,0.9
 125,늙은 여우 요괴,241,79,0,6,295,m07c,,,3,,0.5
-126,거대 늙은 반달곰,252,138,0,4,337,m14c,1.19,,3,,0.9
+126,거대 반달곰,252,138,0,4,337,m14c,1.19,,3,,0.9
 129,덩굴 반달곰,2630,307,0,4,38600,m14b,2.0,,,1,1
 131,도깨비,279,106,0,5,473,m08a,,,3,,0.6
-133,푸른 도깨비,313,122,0,5,710,m08b,,,3,,0.6
+133,짚옷 도깨비,313,122,0,5,710,m08b,,,3,,0.6
 134,석상 무사,324,243,0,3,813,m09b,,,3,,1.2
 135,꼬마 도깨비,354,143,0,6,1140,m08c,0.71,,3,,0.6
 136,돌 거인,366,282,0,2,1305,m09c,1.65,,3,,1.2

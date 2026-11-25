@@ -118,7 +118,7 @@ bool CSkillTable::Load(const std::string& path, const CLevelTable& levels, const
             return false;
         }
         // 아홉째 area 칸은 shape 대상(칸 목록)·around 대상(반경)만, 열째 user 칸은 몬스터 스킬만 쓴다. 끝의 빈 칸은 SplitCsv 가 안 담으므로
-        //   front·self 사람 줄은 여덟, 어검술·광역기 줄은 아홉, 몬스터 스킬 줄은 열 칸으로 온다(여덟만 요구하고 나머지는 비면 빈 것으로 본다)
+        //   front·self 사람 줄은 여덟, 어검술·대지 울림 줄은 아홉, 몬스터 스킬 줄은 열 칸으로 온다(여덟만 요구하고 나머지는 비면 빈 것으로 본다)
         const std::string areaText     = (cell.size() > 8) ? cell[8] : std::string();
         const std::string userText     = (cell.size() > 9) ? cell[9] : std::string();
         const std::string jobText      = (cell.size() > 10) ? cell[10] : std::string();   // 열한째 — 빈 칸 = 모든 직업(공용 기술)
