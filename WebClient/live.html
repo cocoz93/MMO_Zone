@@ -988,7 +988,7 @@ function onPacket(p){
     case P.MSG.S2C_ZONE_CHANGE_OK:
       if(self){ self.x=self.rx=p.x; self.y=self.ry=p.y; self.dir=p.direction; self.moveState=0; }   // rx·ry 도 — 미끄러져 가지 않고 바로(카메라는 다음 프레임이 따라온다)
       // 누른 채 넘어가도 서버와 안 어긋나게 — 서버는 새 존에 멈춰 세운 채 넣는다(CZone::EnterZoneAt). 채팅창 열 때와 같은 정리
-      moving=false; keys.clear(); portalChanged(); askChannels(); closeMail(); break;   // 우편 창도 닫는다 — 새 맵에서 되는지는 서버가 다시 본다
+      moving=false; keys.clear(); walkDrop('zone'); portalChanged(); askChannels(); closeMail(); break;   // 우편 창도 닫는다 — 새 맵에서 되는지는 서버가 다시 본다
     case P.MSG.S2C_ZONE_CHANGE_FAIL:
       portalState.lastFail=p.reasonName;
       sysMsg(ZONE_FAIL_TEXT[p.reasonName] || ('이동하지 못했습니다 ('+p.reasonName+')')); portalChanged(); break;
@@ -1308,6 +1308,102 @@ function sendMove(){
     ws.send(P.enc.moveStart(d, self.x, self.y)); }
   else if(moving){ moving=false; self.moveState=0; ws.send(P.enc.moveStop(lastDir, self.x, self.y)); }
 }
+// ---- 마우스로 찍어 이동(바람 플레이 메모 조각 13) ----
+//   빈 땅을 누르면 막힌 칸 표(BLOCKS — 서버 CWalkGrid 와 같은 칸)로 네 방향 길을 찾고, 화살표를 누른 것처럼 걷기 시작 · 멈춤을 보낸다.
+//   서버는 안 고쳤다 — 걷는 동안 서버가 받는 것은 화살표로 걸을 때와 같은 C2S_MOVE_START · STOP 뿐이다(검증 그대로).
+//   ★ 꺾는 자리에서는 「멈춤 → 새 방향 출발」 두 장을 보낸다. 서버는 걷는 중의 방향 바꾸기에서 클라 좌표를 안 받고 제 자리에서 꺾는다
+//     (MoveHandler.cpp RecvMoveStart) — 틱(40ms) · 지연만큼 칸 가운데를 지나쳐 꺾으면 옆 칸 줄을 타고 벽에 걸린다.
+//     멈춘 뒤의 출발은 서버가 클라 좌표를 받는다(8칸 · 벽 통과 · 이동 예산 검사는 그대로) — 서버도 칸 가운데에서 꺾는다
+//   그만두는 때 = 방향키(손으로 잡음) · 채팅 열기 · 맵 · 접속이 바뀜 · 쓰러짐 · WALK_STUCK_SEC 동안 못 나아감(서버가 세웠거나 표가 다르다)
+//   NPC 를 멀리서 누르면 그 NPC 쪽으로 걷다가 손이 닿는 순간 서서 메뉴를 연다(누르면 「더 가까이 가세요」만 뜨던 자리)
+const walk = { path:null, i:0, map:-1, who:null, dest:null, npc:0, stuckT:0, lx:0, ly:0, markT:0, end:'', n:0 };
+const WALK_STUCK_SEC = 0.6, WALK_MARK_LIFE = 0.4;
+// NPC 앞에 설 때 반경보다 이만큼 안쪽 — 서버는 멈춤 좌표를 안 받고 제 자리에 세운다(틱 40ms · 지연만큼 어긋남 ≈ 7칸/초에서 0.3칸).
+//   반경 끝(2칸)에 서면 서버 쪽에선 2.15칸이 되어 손이 안 닿았다(p13_walk D1 첫 판)
+const WALK_REACH_MARGIN = 0.5;
+const WALK_NB = [[1,0],[-1,0],[0,1],[0,-1]];
+// 걸을 수 있는 칸 — 칸 가운데가 맵 끝 클램프(mapWidth-1) 안 · 막힌 칸이 아님. 서버도 점 하나로 본다(몸 폭 없음)
+function walkFree(x,y){ return x>=0 && y>=0 && x<=ZONE.mapWidth-2 && y<=ZONE.mapHeight-2 && !blockedAt(ZONE.mapId, x+0.5, y+0.5); }
+// 네 방향 너비 우선 — 맵 하나(120×120)를 다 돌아도 1.5만 칸. 누른 칸에 못 가면(집 안 · 막힌 곳) 닿는 칸 중 누른 자리에 가장 가까운 칸으로.
+//   돌려주는 것 = 출발 칸을 뺀 칸 줄(빈 줄이면 지금 칸이 가장 가깝다)
+function walkPath(fx,fy,tx,ty){
+  const W=ZONE.mapWidth, x0=Math.floor(fx), y0=Math.floor(fy), gx=Math.floor(tx), gy=Math.floor(ty);
+  if(!(x0>=0 && y0>=0 && x0<W && y0<ZONE.mapHeight)) return [];
+  const prev=new Int32Array(W*ZONE.mapHeight).fill(-1), q=[y0*W+x0]; prev[q[0]]=q[0];
+  let best=q[0], bestD=Math.hypot(x0+0.5-tx, y0+0.5-ty);
+  for(let h=0; h<q.length; h++){ const c=q[h], x=c%W, y=(c-x)/W;
+    if(x===gx && y===gy){ best=c; break; }
+    const d=Math.hypot(x+0.5-tx, y+0.5-ty); if(d<bestD){ best=c; bestD=d; }
+    for(const [dx,dy] of WALK_NB){ const nx=x+dx, ny=y+dy; if(walkFree(nx,ny) && prev[ny*W+nx]<0){ prev[ny*W+nx]=c; q.push(ny*W+nx); } } }
+  const cells=[]; for(let c=best; c!==prev[c]; c=prev[c]) cells.push({x:c%W, y:Math.floor(c/W)});
+  return cells.reverse();
+}
+// 칸 줄 → 꺾는 자리 줄 {x,y = 칸 가운데, d = 그 토막의 방향}. 곧은 토막은 끝 칸 하나로 줄인다
+function walkCorners(x0,y0,cells){
+  const out=[]; let px=x0, py=y0;
+  for(const c of cells){ const d = c.x>px ? P.DIR.RIGHT : c.x<px ? P.DIR.LEFT : c.y>py ? P.DIR.DOWN : P.DIR.UP, last=out[out.length-1];
+    if(last && last.d===d){ last.x=c.x+0.5; last.y=c.y+0.5; } else out.push({x:c.x+0.5, y:c.y+0.5, d});
+    px=c.x; py=c.y; }
+  return out;
+}
+function walkChanged(){ document.documentElement.setAttribute('data-walk', JSON.stringify({ on:!!walk.path, end:walk.end, n:walk.n, dest:walk.dest, npc:walk.npc })); }
+// 길만 버린다(패킷 없음) — 방향키가 이어받거나 · 맵이 바뀌어 서버가 이미 세웠을 때
+function walkDrop(why){ if(!walk.path) return; walk.path=null; walk.end=why||'drop'; walk.markT=WALK_MARK_LIFE; walkChanged(); }
+// 길을 버리고 선다 — 화살표에서 손을 뗀 것과 같은 C2S_MOVE_STOP
+function walkStop(why){
+  walkDrop(why);
+  if(moving && self && ws && ws.readyState===1){ moving=false; self.moveState=0; ws.send(P.enc.moveStop(lastDir, self.x, self.y)); }
+}
+function walkGo(d){
+  if(moving && lastDir===d) return;
+  if(moving) ws.send(P.enc.moveStop(lastDir, self.x, self.y));   // 꺾는 자리 — 위 ★
+  lastDir=d; moving=true; self.dir=d; self.moveState=1;
+  ws.send(P.enc.moveStart(d, self.x, self.y));
+}
+// 게임 화면의 (x,y) 를 눌렀다 — 걷기 시작. npc = 그 NPC 에게 가는 길이면 번호
+function walkTo(x,y,npc){
+  if(!self || self.dead || !ws || ws.readyState!==1 || keys.size) return false;   // 방향키를 누르고 있으면 손이 먼저다
+  const tx=(x-VX-VW/2)/ZOOM+cam.x, ty=(y-VY-VH/2)/ZOOM+cam.y;
+  const cells=walkPath(self.x, self.y, tx, ty);
+  if(!cells.length){ walkStop('here'); return false; }
+  walk.path=walkCorners(Math.floor(self.x), Math.floor(self.y), cells); walk.i=0; walk.map=ZONE.mapId; walk.who=self; walk.npc=npc||0;
+  const last=walk.path[walk.path.length-1]; walk.dest={x:last.x, y:last.y}; walk.end=''; walk.n++; walk.stuckT=0; walk.lx=self.x; walk.ly=self.y;
+  walkGo(walk.path[0].d); walkChanged(); return true;
+}
+// 빈 땅 누르기 — HUD 판(상태 · 채팅 · 레이더 · 키 안내 · 기술 막대 · 퀘스트 알림) 위는 땅이 아니다. 판은 지난 프레임에 그린 panel() 자리(PANELS)
+function walkClick(x,y){ if(PANELS.some(r=>inRect(x,y,r))) return; walkTo(x,y,0); }
+// 매 프레임(step 이 내 캐릭터를 옮긴 뒤) — 꺾는 자리를 지났으면 칸 가운데로 맞추고 다음 토막 · 끝이면 선다
+function walkTick(dt){
+  if(walk.markT>0) walk.markT=Math.max(0, walk.markT-dt);
+  if(!walk.path) return;
+  if(!self || self!==walk.who || walk.map!==ZONE.mapId || !ws || ws.readyState!==1){ walkDrop('lost'); return; }
+  if(keys.size){ walkDrop('key'); return; }
+  if(self.dead){ walkStop('dead'); return; }
+  if(walk.npc){ const o=others.get(walk.npc), n=npcOf(o);
+    if(!n){ walkStop('npc-gone'); return; }
+    if(inReach(self.x, self.y, o.x, o.y, Math.max(0.5, n.radius-WALK_REACH_MARGIN))){ const id=walk.npc; walkStop('npc'); openShop(id); return; } }
+  const w=walk.path[walk.i], d=w.d;
+  const past = d===P.DIR.RIGHT ? self.x>=w.x : d===P.DIR.LEFT ? self.x<=w.x : d===P.DIR.DOWN ? self.y>=w.y : self.y<=w.y;
+  if(past){
+    if(d===P.DIR.RIGHT || d===P.DIR.LEFT) self.x=w.x; else self.y=w.y;   // 지나친 한 프레임만큼 되돌려 칸 가운데에 세운다
+    walk.i++; walk.stuckT=0; walk.lx=self.x; walk.ly=self.y;
+    if(walk.i>=walk.path.length){   // 길 끝 — NPC 에게 가던 길이면(그 칸이 막혀 안쪽까지 못 갔으면) 반경 안인지 한 번 더
+      const id=walk.npc, o=id && others.get(id), n=npcOf(o), near=!!n && inReach(self.x, self.y, o.x, o.y, n.radius);
+      walkStop(near ? 'npc' : 'arrived'); if(near) openShop(id); else if(n) sysMsg(n.name+'에게 더 가까이 가세요'); return; }
+    walkGo(walk.path[walk.i].d); walkChanged(); return;
+  }
+  if(Math.abs(self.x-walk.lx)+Math.abs(self.y-walk.ly) < 0.01){ walk.stuckT+=dt; if(walk.stuckT>=WALK_STUCK_SEC) walkStop('stuck'); }
+  else { walk.stuckT=0; walk.lx=self.x; walk.ly=self.y; }
+}
+// 가는 곳 표시 — 걷는 동안 땅에 작은 고리, 서면 WALK_MARK_LIFE 동안 옅어진다(땅에 깔린다 — 캐릭터 아래)
+function drawWalkMark(){
+  if(!walk.dest || walk.map!==ZONE.mapId || (!walk.path && walk.markT<=0)) return;
+  const a = walk.path ? 1 : walk.markT/WALK_MARK_LIFE, X=sx(walk.dest.x), Y=sy(walk.dest.y), r=ZOOM*0.34;
+  ctx.save(); ctx.globalAlpha=0.85*a; ctx.lineWidth=2;
+  ctx.strokeStyle='rgba(10,8,4,.7)'; ctx.beginPath(); ctx.ellipse(X, Y+1, r, r*0.5, 0, 0, Math.PI*2); ctx.stroke();
+  ctx.strokeStyle='#f3d27a'; ctx.beginPath(); ctx.ellipse(X, Y, r, r*0.5, 0, 0, Math.PI*2); ctx.stroke();
+  ctx.restore();
+}
 // 스페이스 = 공격. 쿨타임(서버 0.48초)은 서버가 막으므로 클라는 누른 만큼 보낸다 —
 //   막힌 건 mmo_attacks_rejected_total{reason="cooldown"} 으로 세진다.
 //   눌러 두면 브라우저가 키 반복을 보내므로 e.repeat 로 자동 연타만 거른다.
@@ -1404,9 +1500,10 @@ function interact(){
   if(np && np.d<=dp) openShop(np.id); else if(pt) usePortal();
 }
 // NPC 를 눌렀다 — 손이 닿으면 메뉴, 아니면 한 줄 안내(멀리서 연 메뉴로 산 것이 서버에서 NOT_IN_REACH 로 튕기는 것보다 먼저 알린다)
-function clickNpc(id){
+//   멀면 그 NPC 쪽으로 걷는다(조각 13 — 손이 닿으면 walkTick 이 서서 연다). 길이 없거나 걸을 수 없으면(쓰러짐 · 방향키) 옛 안내 한 줄
+function clickNpc(id, x, y){
   const o=others.get(id), n=npcOf(o); if(!n || !self) return;
-  if(inReach(self.x,self.y,o.x,o.y,n.radius)) openShop(id); else sysMsg(n.name+'에게 더 가까이 가세요');
+  if(inReach(self.x,self.y,o.x,o.y,n.radius)) openShop(id); else if(x===undefined || !walkTo(sx(o.x), sy(o.y), id)) sysMsg(n.name+'에게 더 가까이 가세요');
 }
 // 사고팔기 — 보내기만 한다. 되는지(반경·돈·가방·개수)는 서버가 가르고 안 되면 사유가 [System] 으로 온다(클라가 미리 거르지 않는다 — 판정을 두 곳에 두면 어긋난다)
 function shopBuy(itemId, count){
@@ -1450,7 +1547,7 @@ if(!SNAP){
     if(k==='escape' && mail.open && mail.confirm){ mail.confirm=false; mailChanged(); return; }   // 보내기 확인창이 떠 있으면 그것만 닫는다(쓰던 글은 남는다)
     if(k==='escape' && (bag.open || stw.open || party.open || party.menu || shop.mode || mail.open || quest.open)){   // 창을 다 닫는다(받은 요청 창은 답해야 닫힌다 — N 이 거절)
       bag.open=false; bag.hover=null; stw.open=false; stw.hover=false; party.open=false; party.menu=null; party.hover=null; closeShop(); closeMail(); closeQuestWin(); bagChanged(); partyChanged(); return; }
-    if(['arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ if(!keys.has(k)){keys.add(k); sendMove();} e.preventDefault(); }});
+    if(['arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ if(!keys.has(k)){ walkDrop('key'); keys.add(k); sendMove();} e.preventDefault(); }});   // 방향키 = 찍어 이동을 손으로 잡는다(조각 13)
   addEventListener('keyup',e=>{ if(typing())return; const k=e.key.toLowerCase(); if(keys.delete(k)) sendMove(); });
   // Enter=채팅 열기, 채팅창 내 Enter=전송/Esc=취소
   addEventListener('keydown',e=>{ if(e.key==='Enter' && !typing()){ chatbox.focus(); e.preventDefault(); } });
@@ -1458,7 +1555,7 @@ if(!SNAP){
     if(e.key==='Enter'){ const t=chatbox.value.trim(); if(t)sendChat(t); chatbox.value=''; chatbox.blur(); }
     else if(e.key==='Escape'){ chatbox.value=''; chatbox.blur(); } });
   // 글 칸에 초점이 가면 걷기를 멈춘다 — 누른 방향키의 keyup 이 typing() 에서 빠져 계속 걷는다
-  const stopForTyping=()=>{ if(moving && ws && ws.readyState===1){ moving=false; if(self)self.moveState=0; ws.send(P.enc.moveStop(lastDir, self?self.x:0, self?self.y:0)); } keys.clear(); };
+  const stopForTyping=()=>{ walkDrop('typing'); if(moving && ws && ws.readyState===1){ moving=false; if(self)self.moveState=0; ws.send(P.enc.moveStop(lastDir, self?self.x:0, self?self.y:0)); } keys.clear(); };
   chatbox.addEventListener('focus',stopForTyping);
   // 우편 보내기 칸 — 게임 키로 새지 않게 막고(Enter 는 본문에서 줄바꿈 · 한 줄 칸에서는 아무 일 없음), Esc 는 초점만 뺀다. 돈 칸은 숫자만 남긴다
   MAIL_INPUTS.forEach(el=>{ el.addEventListener('focus',stopForTyping);
@@ -1518,10 +1615,10 @@ if(!SNAP){
     if(stw.open && statusHit(x,y)) return;
     if(x<VX || x>VX+VW || y<VY || y>VY+VH){ if(party.menu){ party.menu=null; partyChanged(); } return; }
     const nid=npcAt(x,y);
-    if(nid){ if(party.menu){ party.menu=null; partyChanged(); } clickNpc(nid); return; }
+    if(nid){ if(party.menu){ party.menu=null; partyChanged(); } clickNpc(nid, x, y); return; }
     const id=charAt(x,y);
     party.menu = id ? { id, x, y } : null; partyChanged();
-    if(!id){ const mid=monsterAt(x,y); if(mid){ targetId=mid; targetChanged(); } } });   // 몬스터 한 번 클릭 = 네모 옮기기 · 빈 땅 클릭은 네모를 안 건드린다
+    if(!id){ const mid=monsterAt(x,y); if(mid){ targetId=mid; targetChanged(); } else walkClick(x,y); } });   // 몬스터 한 번 클릭 = 네모 옮기기 · 빈 땅 클릭은 네모를 안 건드리고 그 자리로 걷는다(조각 13)
   cv.addEventListener('mousedown',e=>{ if(e.button!==0 || !bag.open) return;
     const h=bagHit(ex(e),ey(e)); if(h && h.tab!==undefined){ bag.tab=h.tab; bag.hover=null; bagChanged(); } });
   // 두 번 누르기 = 가방 칸이면 쓰기·끼우기, 상태창 무기 칸이면 벗기. 되는지(물약·체력·대기시간·죽음·빈 칸)는 서버가 가르고,
@@ -2245,9 +2342,12 @@ function h2Ring(x,y,w,h,col){   // 1칸 테 — 네 모서리 점은 비운다(�
   ctx.fillStyle=col; ctx.fillRect(x+1,y,w-2,1); ctx.fillRect(x+1,y+h-1,w-2,1); ctx.fillRect(x,y+1,1,h-2); ctx.fillRect(x+w-1,y+1,1,h-2);
 }
 // 창 판 — opt.solid = 덧창(거의 불투명) · opt.accent = 'blue'(거래) · opt.orn = 모서리 무늬(기본: 폭 96 · 높이 56 이상인 창만 — 작은 칸 · 설명 상자에 넷이 붙으면 무늬가 판을 덮는다)
+// 이번 프레임에 그린 HUD 판 자리 — 땅 누르기(walkClick)가 판 위를 거른다. render 첫 줄에서 비운다(누르기는 프레임 사이에 와서 늘 지난 프레임 전부를 본다)
+const PANELS=[];
 function panel(x,y,w,h,opt){
   const o=opt||{}, blue=o.accent==='blue';
   x=Math.round(x); y=Math.round(y); w=Math.round(w); h=Math.round(h);
+  PANELS.push({x,y,w,h});
   ctx.fillStyle=o.solid ? H2.fillSolid : H2.fill; ctx.fillRect(x+1,y+1,w-2,h-2);
   h2Ring(x,y,w,h,H2.edge); h2Ring(x+1,y+1,w-2,h-2,blue?H2.blue:H2.gold); h2Ring(x+2,y+2,w-4,h-4,blue?H2.blueShade:H2.goldShade); h2Ring(x+3,y+3,w-6,h-6,'rgba(5,7,12,.6)');
   ctx.lineWidth=1;   // 옛 panel 이 1 로 두고 끝났다 — 뒤에서 선 굵기를 안 정하고 긋는 곳이 그 값을 믿는다
@@ -3739,6 +3839,7 @@ function advance(o,dt,k){
 }
 function step(dt,t){
   if(self){ advance(self,dt,Math.min(1,dt*20));   // 내 캐릭터는 더 즉각적으로
+    walkTick(dt);                                  // 찍어 이동 — 옮긴 자리로 꺾는 자리를 지났는지 본다(조각 13)
     const hw=VW/2/ZOOM, hh=VH/2/ZOOM;               // 카메라를 맵 경계 안으로 클램프
     cam.x = ZONE.mapWidth  > hw*2 ? Math.max(hw, Math.min(ZONE.mapWidth -hw, self.rx)) : ZONE.mapWidth/2;
     cam.y = ZONE.mapHeight > hh*2 ? Math.max(hh, Math.min(ZONE.mapHeight-hh, self.ry)) : ZONE.mapHeight/2;
@@ -3874,7 +3975,7 @@ function decayCombat(o,dt){
   o.trailSeen=shown;
 }
 function render(t){
-  ctx.clearRect(0,0,W,H);
+  ctx.clearRect(0,0,W,H); PANELS.length=0;
   // 여백(게임 화면 바깥)은 어두운 바탕으로 깔고, 월드는 게임 화면 안으로만 그린다(clip).
   const margin = VW<W || VH<H;
   if(margin){ ctx.fillStyle='#0f1913'; ctx.fillRect(0,0,W,H); }
@@ -3883,6 +3984,7 @@ function render(t){
   drawSectorGrid(t);
   drawPortals(t);      // 포털 고리 — 땅에 깔린다(땅의 아이템 아래)
   drawGroundItems();   // 땅의 아이템 — 나무·캐릭터보다 먼저(발밑에 깔린다)
+  drawWalkMark();      // 찍어 이동의 가는 곳(조각 13) — 땅에 깔린다
   // depth-sorted props + players
   //   유효범위(60)가 화면(30)보다 넓어서 받은 캐릭터의 대부분은 화면 밖에 있다 — 화면 밖 5칸까지만 그린다
   //   (5칸 = 스프라이트 키 3칸 + 그 위의 이름표·HP 막대·화살표가 걸칠 수 있는 폭).
