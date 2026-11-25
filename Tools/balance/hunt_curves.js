@@ -76,8 +76,11 @@ function buildLevel() {
 }
 
 // ── 몬스터(조각 6, 2026-11-23) ──
-//   사냥터 다섯 곳 × 층 셋, 층마다 두 종. 그림 이름 = PixelLab 종 이름(m01a …) — 웹 MON_META 키. 아직 웹에 없는 이름은 사람 모양으로 그려진다(웹 그림은 뒤 조각)
-//   층 레벨 M = round(a + (b - a) × (층 + 0.5) / 3) — 레벨대 [a, b] 를 셋으로 나눈 칸의 가운데. 두 종 = M - 1 · M + 1
+//   사냥터 다섯 곳 × 층 셋. 그림 이름 = PixelLab 종 이름(m01a …) 또는 색 바꿈 열쇠(m01a_red — build_mon_sheets.py RECOLOR) — 웹 MON_META 키
+//   층 레벨 M = round(a + (b - a) × (층 + 0.5) / 3) — 레벨대 [a, b] 를 셋으로 나눈 칸의 가운데. 한 종이면 M · 두 종 = M - 1 · M + 1
+//   층마다 종 수(바람 플레이 메모 조각 8 · 11-25) — 1층 한 종 · 2 · 3층 두 종. 사용자 메모 「맵에 꼭 두 종일 필요 없다 · 1~2마리」 · 「아래쪽보다 위쪽에 촘촘하게」(정할 것 1 =
+//     높은 레벨일수록 단계를 잘게) — 맵 하나에 두 종까지라 사냥터 사이(레벨대 폭 14 · 20 · 24)는 못 촘촘하게 하고 사냥터 안에서 위층일수록 단계가 잦게 했다.
+//     들판 = 3 → 7 · 9 → 12 · 14(간격 4 · 2 · 3 · 2). 옛 「층마다 두 종(M ± 1)」은 6단계 고른 간격
 //   레벨 L 몬스터 — 지금 뱀(1레벨: 체력 30 · 공격 5 · 경험치 10)을 1레벨 끝점으로 삼아 위로 늘린다:
 //     체력 = round(때릴 횟수 × 같은 레벨 직업 1 공격) · 때릴 횟수 = 3 → 5 (1 → 99 직선) · 1레벨 = 3 × 10 = 30
 //     공격 = round(한 번 무는 몫 × 같은 레벨 직업 1 체력) + 같은 레벨 직업 1 방어(피해 = 공격 - 방어라 방어만큼 얹음) · 무는 몫 = 0.625% → 2% · 1레벨 = 800 × 0.625% = 5
@@ -91,21 +94,27 @@ function buildLevel() {
 //     뱀굴 = 뱀 가죽 60% 1~2 · 돈 없음(「뱀은 돈을 안 떨군다」 — npc-shop-plan 따라 나온 것 1) / 그 밖 = 돈 70% · E(L) ~ 2E(L)
 //     보스 = 큰 물약 100% 2~3 · 돈 100% 10E(L)(구렁이 100 = 10 × 뱀 경험치 10)
 //   번호 = 101 + 10 × 사냥터 순서 + 2 × 층 + 종(들판 101~106 · 뱀굴 111~116 · 숲 121~126 · 동굴 131~136 · 폐허 141~146) · 보스 = 그 사냥터의 x9(129 · 139 · 149)
+//     1층이 한 종이 된 뒤(조각 8) x2(102 · 112 · 122 · 132 · 142)는 빈 번호 — 2 · 3층 번호가 안 밀리게 남겨 둔다. 퀘스트 1(멧돼지 101 처치)은 그대로
 //     1~4(뱀 · 구렁이 · 뱀왕 · 가짜 뱀왕)는 그대로 — 시험이 이 번호와 수치를 전제로 짜였다. 100 밑 줄은 이 대본이 손대지 않는다
-//   스폰 표: 맵 1 · 2 · 4~16 의 몬스터 칸만 그 층 두 종으로 줄마다 번갈아 쓴다(수 · 사각형 · 리젠은 그대로 — 사각형은 WebClient/tools/hunt/build.js 몫) · 구렁이 줄(몬스터 2)은 그대로
+//   스폰 표: 맵 1 · 2 · 4~16 의 몬스터 칸만 그 층 종(한 종이면 그 하나)으로 줄마다 번갈아 쓴다(수 · 사각형 · 리젠은 그대로 — 사각형은 WebClient/tools/hunt/build.js 몫) · 구렁이 줄(몬스터 2)은 그대로
 const GEN_FROM = 100;
 const HUNT_ZONES = [   // 레벨 순서 — 플랜 「레벨대 = 들판 1~15 · 뱀굴 15~35 · 숲 35~55 · 동굴 55~75 · 폐허 75~99」 · 맵 = WebClient/tools/hunt/layout.js FLOORS
+  // floors = 층마다 [그림, 이름] 1~2개(조각 8 · 11-25). 옛 kinds(층마다 두 갈래 × 이름 셋)에서 바뀐 것:
+  //   들판 = 멧돼지 갈래만(사용자 「들판에는 돼지만 · 레벨을 조금씩」) — 멧돼지 → 붉은(색 바꿈) → 갈기 → 검은(색 바꿈) → 늙은 산돼지. 색 + 원래 이름 규칙(조각 7)
+  //   허수아비 셋 = 폐허로(사용자 「허수아비 귀신이 저렙 던전에 나오는 건 어색」 · 정할 것 2) — 귀신 갈래 · 망령 장군 · 망령 병사(보스 무리)와 한 무리
+  //   1층이 한 종이라 빠진 것: 구렁이(m04a · 키 4.9칸 — 뱀굴엔 구렁이 2 손 줄이 그대로) · 반달곰 기본 이름(숲 2층 A 그림을 「큰」 없이 「반달곰」으로) · 돌 장승(m09a)
+  //   폐허에서 빠진 것: 원귀 셋(m12a · b · c) · 망령 무사(m11a — 망령 병사 그림으로는 남음). 맵 하나에 두 종까지라 허수아비 셋이 들어오면 갈래 하나가 빠진다
   { key: 'field',  lv: [1, 15],  maps: [5, 6, 7],    sight: '0', money: true, dagger: true,
-    kinds: [['m01', ['멧돼지', '갈기 멧돼지', '늙은 산돼지']], ['m02', ['허수아비 귀신', '짚 인형 귀신', '십자 허수아비']]] },
+    floors: [[['m01a', '멧돼지']], [['m01a_red', '붉은 멧돼지'], ['m01b', '갈기 멧돼지']], [['m01a_black', '검은 멧돼지'], ['m01c', '늙은 산돼지']]] },
   { key: 'snake',  lv: [15, 35], maps: [1, 2, 4],    sight: '0', money: false, hide: true,
-    kinds: [['m03', ['뱀', '흙빛 뱀', '독사']], ['m04', ['구렁이', '황구렁이', '늙은 구렁이']]] },
-  // 반달곰 B 그림은 숲 보스 몫 → 숲 2층 반달곰은 A 그림 그대로 이름만 「큰 반달곰」(플랜 「m14 A 기본 · C 깊은 층」)
+    floors: [[['m03a', '뱀']], [['m03b', '흙빛 뱀'], ['m04b', '황구렁이']], [['m03c', '독사'], ['m04c', '늙은 구렁이']]] },
+  // 반달곰 B 그림은 숲 보스 몫 → 숲 2층 반달곰은 A 그림(플랜 「m14 A 기본 · C 깊은 층」)
   { key: 'forest', lv: [35, 55], maps: [8, 9, 10],   sight: '3', money: true,
-    kinds: [['m07', ['붉은 여우 요괴', '흰 여우 요괴', '늙은 여우 요괴']], ['m14', ['반달곰', '큰 반달곰', '늙은 반달곰'], 'aac']], boss: ['m14b', '덩굴 반달곰'] },
+    floors: [[['m07a', '붉은 여우 요괴']], [['m07b', '흰 여우 요괴'], ['m14a', '반달곰']], [['m07c', '늙은 여우 요괴'], ['m14c', '늙은 반달곰']]], boss: ['m14b', '덩굴 반달곰'] },
   { key: 'cave',   lv: [55, 75], maps: [11, 12, 13], sight: '3', money: true,
-    kinds: [['m08', ['도깨비', '푸른 도깨비', '꼬마 도깨비']], ['m09', ['돌 장승', '석상 무사', '돌 거인']]], boss: ['m10b', '도깨비 대장'], minion: ['m08a', '도깨비 졸개'] },
+    floors: [[['m08a', '도깨비']], [['m08b', '푸른 도깨비'], ['m09b', '석상 무사']], [['m08c', '꼬마 도깨비'], ['m09c', '돌 거인']]], boss: ['m10b', '도깨비 대장'], minion: ['m08a', '도깨비 졸개'] },
   { key: 'ruins',  lv: [75, 99], maps: [14, 15, 16], sight: '3', money: true,
-    kinds: [['m11', ['망령 무사', '해골 무사', '빈 갑옷']], ['m12', ['원귀', '쪽빛 원귀', '부적 원귀']]], boss: ['m13c', '망령 장군'], minion: ['m11a', '망령 병사'] },
+    floors: [[['m02a', '허수아비 귀신']], [['m02b', '짚 인형 귀신'], ['m11b', '해골 무사']], [['m02c', '십자 허수아비'], ['m11c', '빈 갑옷']]], boss: ['m13c', '망령 장군'], minion: ['m11a', '망령 병사'] },
 ];
 const floorLevel = (z, f) => Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * (f + 0.5) / 3);
 // 층 권장 레벨(맵 표 recLevelMin~recLevelMax, 조각 13 길 안내) = 층 레벨 M 이 가운데인 그 칸 자체 — 레벨대를 셋으로 나눈 경계를 반올림해 다음 층은 경계부터.
@@ -124,13 +133,15 @@ function huntMonsters() {
   HUNT_ZONES.forEach((z, zi) => {
     for (let f = 0; f < 3; ++f) {
       const M = floorLevel(z, f);
-      z.kinds.forEach(([sp, names, letters = 'abc'], k) => {
-        const L = M - 1 + 2 * k;
-        out.push({ id: GEN_FROM + 1 + 10 * zi + 2 * f + k, name: names[f], level: L, sprite: sp + letters[f], sight: z.sight, boss: false, z, f, k, map: z.maps[f], ...monsterStats(L, false) });
+      const list = z.floors[f];
+      if (!list.length || list.length > 2) throw new Error(`${z.key} ${f + 1}층 종 수 ${list.length} — 맵 하나에 1~2종`);
+      list.forEach(([sp, name], k) => {
+        const L = list.length === 1 ? M : M - 1 + 2 * k;
+        out.push({ id: GEN_FROM + 1 + 10 * zi + 2 * f + k, name, level: L, sprite: sp, sight: z.sight, boss: false, z, f, k, map: z.maps[f], ...monsterStats(L, false) });
       });
     }
     // 보스 부하(x8) — 보스가 되살리는 몫(SkillTable 43 · 44). 맵에 흔한 종을 되살리면 맵 곳곳의 그 종이 다 살아나 「부하」가 안 된다 — 뱀왕의 가짜 뱀왕(4)처럼 보스 곁에만 사는 종
-    //   수치 = 보스 레벨의 일반 몬스터 · 그림 = 그 맵 두 종과 다른 같은 사냥터 그림(동굴 3층 = m08c·m09c 라 m08a · 폐허 3층 = m11c·m12c 라 m11a)
+    //   수치 = 보스 레벨의 일반 몬스터 · 그림 = 그 맵 두 종과 다른 같은 사냥터 그림(동굴 3층 = m08c·m09c 라 m08a · 폐허 3층 = m02c·m11c 라 m11a)
     if (z.minion) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 8, name: z.minion[1], level: L, sprite: z.minion[0], sight: '', boss: false, minion: true, z, f: 2, map: z.maps[2], ...monsterStats(L, false) }); }
     if (z.boss) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 9, name: z.boss[1], level: L, sprite: z.boss[0], sight: '', boss: true, z, f: 2, map: z.maps[2], ...monsterStats(L, true) }); }
   });
@@ -169,7 +180,9 @@ function buildMonster() {
   const mt = readTable('MonsterTable.csv');
   files['MonsterTable.csv'] = joinTable(mt, [
     'Rows 100+ (2026-11-23, hunting grounds piece 6) are generated by Tools/balance/hunt_curves.js monster - edit the script, not these rows.',
-    '  Five grounds x three floors x two kinds: 101-106 field (Lv 1-15) · 111-116 snake cave (15-35) · 121-126 forest (35-55) · 131-136 cave (55-75) · 141-146 ruins (75-99).',
+    '  Five grounds x three floors: 101-106 field (Lv 1-15) · 111-116 snake cave (15-35) · 121-126 forest (35-55) · 131-136 cave (55-75) · 141-146 ruins (75-99).',
+    '  Floor 1 has one kind (level M), floors 2-3 two kinds (M-1, M+1) - finer steps toward the top of each ground (2026-11-25). x2 ids (102 · 112 · 122 · 132 · 142) are unused.',
+    '  Field = the boar line only (red and black boars are recolors, piece 7) · the three scarecrow ghosts live in the ruins (2026-11-25).',
     '  Field bosses 129 · 139 · 149 (fieldBoss cell 1 - everyone who hit it is rewarded, piece 8 · boss cell 0 - not room bosses) · minions 138 · 148 (normal monsters of the boss level, brought back by the boss - SkillTable.csv 43 · 44).',
     '  Their spawn rows: SpawnRegion.csv (piece 7) · when they cast what: MonsterSkill.csv.',
     '  Level L: maxHp = (3 -> 5 hits) x the attack of a level-L job-1 player · attack = (0.625% -> 2%) of its hp + its defense · exp = E(L) of LevelTable.csv.',
@@ -193,7 +206,7 @@ function buildMonster() {
     const c = l.split(','), map = +c[0], mon = +c[5];
     if (!byMap[map] || !(mon === 1 || mon >= GEN_FROM)) return l;   // 사냥터 맵이 아니거나 구렁이(2) 같은 손 줄
     const i = seen[map] = (seen[map] || 0) + 1;
-    c[5] = byMap[map][(i - 1) % 2];
+    c[5] = byMap[map][(i - 1) % byMap[map].length];   // 한 종 층은 그 하나(조각 8)
     return c.join(',');
   });
   const mapSize = new Map(readTable('MapTable.csv').rows.filter(l => /^\d/.test(l)).map(l => l.split(',')).map(c => [+c[0], +c[1]]));
@@ -206,7 +219,7 @@ function buildMonster() {
     srRows.splice(at, 0, [m.map, ...bossRect(N), m.id, m.boss ? 1 : MINION_COUNT, BOSS_REGEN].join(','));
   }
   files['SpawnRegion.csv'] = joinTable(sr, [
-    '2026-11-23 piece 6: the monsterId cell of maps 1, 2, 4-16 is written by Tools/balance/hunt_curves.js monster - the two kinds of that floor, row by row in turn.',
+    '2026-11-23 piece 6: the monsterId cell of maps 1, 2, 4-16 is written by Tools/balance/hunt_curves.js monster - the kinds of that floor (one or two), row by row in turn.',
     '  Counts, rectangles and regen are left as they are (rectangles: WebClient/tools/hunt/build.js). The Guryungi row (monster 2) stays.',
     '2026-11-23 piece 7: field boss rows (129 · 139 · 149, one each) and minion rows (138 · 148, three each - brought back by their boss\'s revive) right after',
     '  the rows of maps 10 · 13 · 16 - the 3x3 cells at the south end of the path (WebClient/tools/hunt/layout.js bossRect), regen 1800 (as the Guryungi above).',

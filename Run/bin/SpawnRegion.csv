@@ -24,15 +24,15 @@
 #   2026-11-22 maps 4-16 (piece 5): placeholder rows - the snake in the four corner regions of the new layout (border 6, cross 12),
 #     count = region area / 110 (map 1 density). Piece 6 replaces the monsters, counts and levels per floor.
 #   Maps 4..16 (hunting grounds): the rectangles are the clearings of WebClient/tools/hunt/layout.js - build.js rewrites x0,y0,x1,y1 only (monster, count, regen kept row by row).
-#   [hunt_curves] 2026-11-23 piece 6: the monsterId cell of maps 1, 2, 4-16 is written by Tools/balance/hunt_curves.js monster - the two kinds of that floor, row by row in turn.
+#   [hunt_curves] 2026-11-23 piece 6: the monsterId cell of maps 1, 2, 4-16 is written by Tools/balance/hunt_curves.js monster - the kinds of that floor (one or two), row by row in turn.
 #   [hunt_curves]   Counts, rectangles and regen are left as they are (rectangles: WebClient/tools/hunt/build.js). The Guryungi row (monster 2) stays.
 #   [hunt_curves] 2026-11-23 piece 7: field boss rows (129 · 139 · 149, one each) and minion rows (138 · 148, three each - brought back by their boss's revive) right after
 #   [hunt_curves]   the rows of maps 10 · 13 · 16 - the 3x3 cells at the south end of the path (WebClient/tools/hunt/layout.js bossRect), regen 1800 (as the Guryungi above).
 mapId,x0,y0,x1,y1,monsterId,count,regenSec
 1,5,5,55,55,111,23,3
-1,65,5,115,55,112,23,3
+1,65,5,115,55,111,23,3
 1,5,65,55,115,111,22,3
-1,65,65,115,115,112,22,3
+1,65,65,115,115,111,22,3
 2,5,5,35,35,113,8,3
 2,45,5,75,35,114,8,3
 2,5,45,35,75,113,7,3
@@ -47,11 +47,11 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 4,10,77,43,97,115,13,3
 4,54,77,87,97,116,13,3
 5,11,19,39,36,101,9,3
-5,50,19,78,36,102,9,3
+5,50,19,78,36,101,9,3
 5,21,43,49,60,101,9,3
-5,60,43,88,60,102,9,3
+5,60,43,88,60,101,9,3
 5,7,66,35,83,101,8,3
-5,46,66,74,83,102,8,3
+5,46,66,74,83,101,8,3
 6,8,20,39,39,103,11,3
 6,50,20,81,39,104,11,3
 6,25,47,56,66,103,11,3
@@ -65,11 +65,11 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 7,11,79,44,99,105,13,3
 7,55,79,88,99,106,13,3
 8,12,19,40,36,121,9,3
-8,51,19,79,36,122,9,3
+8,51,19,79,36,121,9,3
 8,25,42,53,59,121,9,3
-8,64,42,92,59,122,9,3
+8,64,42,92,59,121,9,3
 8,7,67,35,84,121,8,3
-8,46,67,74,84,122,8,3
+8,46,67,74,84,121,8,3
 9,10,22,41,41,123,11,3
 9,52,22,83,41,124,11,3
 9,28,45,59,64,123,11,3
@@ -84,11 +84,11 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 10,57,79,90,99,126,13,3
 10,59,107,62,110,129,1,1800
 11,12,18,40,35,131,9,3
-11,51,18,79,35,132,9,3
+11,51,18,79,35,131,9,3
 11,23,44,51,61,131,9,3
-11,62,44,90,61,132,9,3
+11,62,44,90,61,131,9,3
 11,12,66,40,83,131,8,3
-11,51,66,79,83,132,8,3
+11,51,66,79,83,131,8,3
 12,10,21,41,40,133,11,3
 12,52,21,83,40,134,11,3
 12,24,45,55,64,133,11,3
@@ -104,11 +104,11 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 13,59,107,62,110,139,1,1800
 13,59,107,62,110,138,3,1800
 14,7,16,35,33,141,9,3
-14,46,16,74,33,142,9,3
+14,46,16,74,33,141,9,3
 14,24,42,52,59,141,9,3
-14,63,42,91,59,142,9,3
+14,63,42,91,59,141,9,3
 14,10,68,38,85,141,8,3
-14,49,68,77,85,142,8,3
+14,49,68,77,85,141,8,3
 15,12,18,43,37,143,11,3
 15,54,18,85,37,144,11,3
 15,25,45,56,64,143,11,3
