@@ -93,13 +93,21 @@ const q = new URLSearchParams(location.search);
 const SNAP = q.has('snap');                 // headless verify: render one frame from snapshot.json
 // 창 배율 — 창 · 글자 · 누르는 자리를 한 값으로 키운다(바람 플레이 메모 조각 12 · 11-25 · 정할 것 4 = 1.5). 바꿀 곳은 이 줄 하나 · ?ui=1.25 처럼 주소로도.
 //   월드는 VIEW_ROWS 칸을 화면에 맞춰 그리므로 크기가 그대로다(resize). 스냅(?snap — 헤드리스 시험 · 사진)은 1 — 옛 시험이 배율 1 의 좌표로 쓰였다
-const UI_SCALE_DEFAULT = 1.5;
-const UI_SCALE = q.has('ui') ? Math.min(3, Math.max(0.5, Number(q.get('ui')) || 1)) : (SNAP ? 1 : UI_SCALE_DEFAULT);
+//   창 폭에 따라 자동(바람 플레이 메모 판정 11-26 물음 1) — 폭 1920 = 1.5 · 1280 = 1.0. 논리 폭(창 폭 ÷ 배율)이 1280 밑으로 안 내려가게 0.25 단위로 내림 · 1 아래 · 1.5 위로는 안 감.
+//     1280 창에 1.5 면 논리 폭 853 이라 가방 · 상태창 · 물약 설명이 겹쳐 누를 자리를 가렸다(시험에서 거래 · 우편이 실제로 걸림). 0.25 단위 = 1.067 같은 배율로 글자가 더 무르지 않게
+//     창 크기를 바꾸면 다시 잰다(resize). 주소 ?ui= 로 준 값 · 스냅은 고정
+const UI_SCALE_DEFAULT = 1.5, UI_BASE_W = 1280;
+const UI_FIXED = q.has('ui') ? Math.min(3, Math.max(0.5, Number(q.get('ui')) || 1)) : (SNAP ? 1 : 0);
+let UI_SCALE = UI_FIXED || UI_SCALE_DEFAULT;
+function uiScaleFor(cw){ return UI_FIXED || Math.max(1, Math.min(UI_SCALE_DEFAULT, Math.floor(cw/UI_BASE_W*4)/4)); }
 // 마우스 자리 → 캔버스 논리 px(그리기와 같은 좌표). 캔버스 마우스 처리는 전부 이 둘을 거친다(e.offsetX 를 바로 읽지 말 것)
 const ex = e => e.offsetX / UI_SCALE, ey = e => e.offsetY / UI_SCALE;
 // 캔버스 위 DOM 칸 — 위치 · 크기를 캔버스 논리 px 로 적으므로 같은 배율로 키운다(CSS zoom 은 left · top · width · 글자를 함께 곱한다)
-for(const el of [connEl, chatbox, document.getElementById('toLobby'), ...MAIL_INPUTS]) if(el) el.style.zoom = UI_SCALE;
-document.documentElement.setAttribute('data-ui', String(UI_SCALE));   // 헤드리스 시험이 읽는다 — 창 자리(논리 px) × 이 값 = 누를 화면 px
+function applyUiScale(){
+  for(const el of [connEl, chatbox, document.getElementById('toLobby'), ...MAIL_INPUTS]) if(el) el.style.zoom = UI_SCALE;
+  document.documentElement.setAttribute('data-ui', String(UI_SCALE));   // 헤드리스 시험이 읽는다 — 창 자리(논리 px) × 이 값 = 누를 화면 px
+}
+applyUiScale();
 // 캐릭터 창(character.html)이 탭 저장소로 넘긴 입장 번호 · 존 서버 주소 — 읽자마자 지운다.
 //   번호는 한 번만 쓰이므로 새로고침하면 다시 쓸 수 없다 — 그때는 아래 boot 가 캐릭터 창으로 돌려보낸다(그 창에서 다시 고른다).
 //   ?account= 를 주면 개발용 입장이다 — 탭에 남은 번호를 안 본다.
@@ -160,6 +168,7 @@ function resize(){
   const r=cv.getBoundingClientRect();
   // 창 배율(UI_SCALE) — 논리 크기는 나누고 변환은 곱한다. 캔버스 바탕(cv.width)은 실제 화면 px 그대로라 또렷하다
   const cw=Math.round(r.width)||innerWidth, ch=Math.round(r.height)||innerHeight;
+  { const k=uiScaleFor(cw); if(k!==UI_SCALE){ UI_SCALE=k; applyUiScale(); } }   // 창 폭에 따른 배율(판정 11-26 물음 1)
   W=cw/UI_SCALE; H=ch/UI_SCALE;
   cv.width=Math.round(cw*DPR); cv.height=Math.round(ch*DPR); ctx.setTransform(DPR*UI_SCALE,0,0,DPR*UI_SCALE,0,0);
   if (VIEW_WIDE || VIEW_ROWS < 8) { VX=0; VY=0; VW=W; VH=H; }                       // 창 전체
