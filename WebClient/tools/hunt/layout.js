@@ -94,6 +94,9 @@ function noise(seed) {
     const a = h(i, j), b = h(i + 1, j), c = h(i, j + 1), d = h(i + 1, j + 1); return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy; };
 }
 const WALL = /_wall_/;   // 벽 그림 이름(s_wall_h · c_wall_v …) — 벽에 붙는 그림(wallHung)이 간격 검사에서 건너뛰는 상대
+// 그림 상자(칸) — 발(x, y)에서 그림이 덮는 네모. 막는 칸(blockRects)과 달리 눈에 보이는 넓이 — 겹쳐 보임 · 가림 검사(아래 put ⑵ ⑶ ⑷)
+const imgBox = (name, x, y) => { const o = OBJ[name], top = y - o.foot / o.ppu; return { x0: x - o.w / o.ppu / 2, x1: x + o.w / o.ppu / 2, y0: top, y1: top + o.h / o.ppu }; };
+const boxArea = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
 const pick = (r, list) => { let t = r() * list.reduce((s, [, w]) => s + w, 0); for (const [n, w] of list) { t -= w; if (t < 0) return n; } return list[list.length - 1][0]; };
 
 // ---- 막는 칸 — tools/town/blocks.js 와 같은 규칙(span = 발밑 줄 가로 구간 · depth = 발밑에서 위로 막는 칸, 없으면 그림 높이 − ROOF_SHOW) ----
@@ -191,7 +194,20 @@ function makeLayout(ctx) {
     if (!rects.length && onPortal(x, y)) return false;
     const rad = o.w / o.ppu / 2 * (TREE.test(name) ? 0.5 : 0.85);
     for (const p of placed) { if (opt.hang && p.wall) continue; const lim = (rad + p.rad) * (opt.loose ? 0.45 : 0.75); if (Math.abs(p.x - x) < lim && Math.abs(p.y - y) < Math.max(1.2, lim * 0.6)) return false; }
-    placed.push({ x, y, rad, wall: WALL.test(name) }); objects.push([name, x, y]);
+    // 겹쳐 보임(바람 플레이 메모 조각 6 ② · 11-25 사진 감사) — 위 발 간격은 그림 키를 안 봐서 벽 그림 뒤에 숨은 물건 · 벽끼리 엇갈림을 못 걸렀다
+    //   ⑵ 물건의 발이 벽 그림 안 · 벽 발 줄보다 뒤(위) = 벽 속에 박혀 보임(#17 수레 · 석등) · 윗 테두리 벽 뒤 = 벽 위에 얹혀 맵 끝에서 잘림(#16)
+    //      새 벽이면 거꾸로 — 먼저 놓인 물건(표지)을 새 벽 그림이 삼키면 안 둠. 벽에 붙는 그림(opt.hang)은 붙어야 하니 건너뜀
+    //   ⑶ 안쪽 벽(opt.inner)의 그림이 다른 벽 그림과 0.5칸² 넘게 겹침 = 뚫고 지나감(#17). 같은 토막(opt.run)끼리는 뺀다 —
+    //      한 토막 안 이웃 장은 원래 겹친다 — 가로는 그림 폭(5칸)이 장 간격(막는 폭 − 0.1)보다 넓어 0.8칸² 쯤 · 세로는 장을 depth 간격으로 쌓아 더 크게(폐허 세로 벽 5.7칸 높이 · 간격 3)
+    const box = imgBox(name, x, y), isWall = WALL.test(name), behind = (bx, by, w, wy) => bx > w.x0 && bx < w.x1 && by > w.y0 && by < wy + 0.1;
+    if (!opt.hang) for (const p of placed) {
+      if (isWall && p.wall) { if (opt.inner && p.run !== opt.run && boxArea(box, p.box) > 0.5) return false; continue; }
+      if (p.wall && behind(x, y, p.box, p.y)) return false;
+      if (isWall && !p.hang && behind(p.x, p.y, box, y)) return false;
+    }
+    //   ⑷ 출구 판 가림(#14) — 그림이 포털 판 · 그 밑 이름표 자리(가로 ±1.2 · 위 1.0 · 아래 1.6칸)에 닿으면 안 둠. 땅에 깔린 판은 모든 물건보다 먼저 그려져 덮이면 안 보인다
+    if (ctx.portals.some(q => boxArea(box, { x0: q.x - 1.2, x1: q.x + 1.2, y0: q.y - 1.0, y1: q.y + 1.6 }) > 0)) return false;
+    placed.push({ x, y, rad, wall: isWall, hang: !!opt.hang, run: opt.run, box }); objects.push([name, x, y]);
     for (const [x0, y0, x1, y1] of rects) for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) blocked[cy * N + cx] = 1;
     return true;
   }
@@ -220,7 +236,7 @@ function makeLayout(ctx) {
     const x = 8 + r() * (N - 16), y = 8 + r() * (N - 16); if (nz(x / 11, y / 11) < Z.thresh) continue;
     const H = OBJ[Z.border.h], V = OBJ[Z.border.v], horiz = r() < 0.6, n = horiz ? 2 + Math.floor(r() * 3) : 2 + Math.floor(r() * 2);
     let got = 0;
-    for (let i = 0; i < n; i++) { if (!put(horiz ? Z.border.h : Z.border.v, horiz ? x + i * (H.span[1] - H.span[0] - 0.1) : x, horiz ? y : y + i * (V.depth || 3), { loose: true })) break; got++; }
+    for (let i = 0; i < n; i++) { if (!put(horiz ? Z.border.h : Z.border.v, horiz ? x + i * (H.span[1] - H.span[0] - 0.1) : x, horiz ? y : y + i * (V.depth || 3), { loose: true, inner: true, run: tries + 1 })) break; got++; }
     if (got) k++;
   }
   // 장애물 — 흔든 격자 · 노이즈가 문턱 위인 곳만(무리 짓게) · 하나 두면 옆에 cluster 개까지 더(반경 1.5~3칸)
