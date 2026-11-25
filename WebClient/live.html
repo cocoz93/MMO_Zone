@@ -91,6 +91,15 @@ function loadFonts(){
 }
 const q = new URLSearchParams(location.search);
 const SNAP = q.has('snap');                 // headless verify: render one frame from snapshot.json
+// 창 배율 — 창 · 글자 · 누르는 자리를 한 값으로 키운다(바람 플레이 메모 조각 12 · 11-25 · 정할 것 4 = 1.5). 바꿀 곳은 이 줄 하나 · ?ui=1.25 처럼 주소로도.
+//   월드는 VIEW_ROWS 칸을 화면에 맞춰 그리므로 크기가 그대로다(resize). 스냅(?snap — 헤드리스 시험 · 사진)은 1 — 옛 시험이 배율 1 의 좌표로 쓰였다
+const UI_SCALE_DEFAULT = 1.5;
+const UI_SCALE = q.has('ui') ? Math.min(3, Math.max(0.5, Number(q.get('ui')) || 1)) : (SNAP ? 1 : UI_SCALE_DEFAULT);
+// 마우스 자리 → 캔버스 논리 px(그리기와 같은 좌표). 캔버스 마우스 처리는 전부 이 둘을 거친다(e.offsetX 를 바로 읽지 말 것)
+const ex = e => e.offsetX / UI_SCALE, ey = e => e.offsetY / UI_SCALE;
+// 캔버스 위 DOM 칸 — 위치 · 크기를 캔버스 논리 px 로 적으므로 같은 배율로 키운다(CSS zoom 은 left · top · width · 글자를 함께 곱한다)
+for(const el of [connEl, chatbox, document.getElementById('toLobby'), ...MAIL_INPUTS]) if(el) el.style.zoom = UI_SCALE;
+document.documentElement.setAttribute('data-ui', String(UI_SCALE));   // 헤드리스 시험이 읽는다 — 창 자리(논리 px) × 이 값 = 누를 화면 px
 // 캐릭터 창(character.html)이 탭 저장소로 넘긴 입장 번호 · 존 서버 주소 — 읽자마자 지운다.
 //   번호는 한 번만 쓰이므로 새로고침하면 다시 쓸 수 없다 — 그때는 아래 boot 가 캐릭터 창으로 돌려보낸다(그 창에서 다시 고른다).
 //   ?account= 를 주면 개발용 입장이다 — 탭에 남은 번호를 안 본다.
@@ -149,8 +158,10 @@ let SHOW_SERVER = q.has('server');
 function resize(){
   DPR=Math.min(2,devicePixelRatio||1);
   const r=cv.getBoundingClientRect();
-  W=Math.round(r.width)||innerWidth; H=Math.round(r.height)||innerHeight;
-  cv.width=Math.round(W*DPR); cv.height=Math.round(H*DPR); ctx.setTransform(DPR,0,0,DPR,0,0);
+  // 창 배율(UI_SCALE) — 논리 크기는 나누고 변환은 곱한다. 캔버스 바탕(cv.width)은 실제 화면 px 그대로라 또렷하다
+  const cw=Math.round(r.width)||innerWidth, ch=Math.round(r.height)||innerHeight;
+  W=cw/UI_SCALE; H=ch/UI_SCALE;
+  cv.width=Math.round(cw*DPR); cv.height=Math.round(ch*DPR); ctx.setTransform(DPR*UI_SCALE,0,0,DPR*UI_SCALE,0,0);
   if (VIEW_WIDE || VIEW_ROWS < 8) { VX=0; VY=0; VW=W; VH=H; }                       // 창 전체
   else { VW=VH=Math.min(W,H); VX=Math.round((W-VW)/2); VY=Math.round((H-VH)/2); }   // 가운데 정사각형
   if (VIEW_ROWS >= 8) ZOOM = VH / VIEW_ROWS;      // 8칸 미만은 받지 않는다(너무 확대돼 조작이 안 된다)
@@ -1455,34 +1466,34 @@ if(!SNAP){
   mailMoneyEl.addEventListener('input',()=>{ const v=mailMoneyEl.value.replace(/[^0-9]/g,''); if(v!==mailMoneyEl.value) mailMoneyEl.value=v; });
   // 가방 창 마우스 — 창 안에서만 쓴다. 창 밖(게임 화면) 클릭은 가방이 안 다룬다 — 캐릭터를 누르면 아래 파티 메뉴가 뜬다(10-17 전엔 월드 클릭 동작이 없었다).
   //   좌표는 CSS px 그대로다(캔버스가 DPR 로 변환을 걸어 그리기도 CSS px 로 한다).
-  cv.addEventListener('mousemove',e=>{ chan.hover=channelHit(e.offsetX,e.offsetY); });
+  cv.addEventListener('mousemove',e=>{ chan.hover=channelHit(ex(e),ey(e)); });
   // 채널이 화면에 다 안 들어갈 때만 굴린다
-  cv.addEventListener('wheel',e=>{ if(!chan.open) return; const L=channelLayout(); if(!inRect(e.offsetX,e.offsetY,L)) return; e.preventDefault();
+  cv.addEventListener('wheel',e=>{ if(!chan.open) return; const L=channelLayout(); if(!inRect(ex(e),ey(e),L)) return; e.preventDefault();
     chan.top=Math.max(0, Math.min(chan.rows.length-L.rows.length, chan.top+(e.deltaY>0?1:-1))); }, { passive:false });
   // 우편 목록 — 여섯 줄보다 많을 때 굴린다(100통까지 온다)
-  cv.addEventListener('wheel',e=>{ const L=mailLayout(); if(!L || L.confirm || !inRect(e.offsetX,e.offsetY,L.listBox)) return; e.preventDefault();
+  cv.addEventListener('wheel',e=>{ const L=mailLayout(); if(!L || L.confirm || !inRect(ex(e),ey(e),L.listBox)) return; e.preventDefault();
     mail.top=Math.max(0, Math.min(mail.lists[mail.tab].length-MAIL_ROWS, mail.top+(e.deltaY>0?1:-1))); mailChanged(); }, { passive:false });
-  cv.addEventListener('mousemove',e=>{ const h=bag.open ? bagHit(e.offsetX,e.offsetY) : null;
-    const s=stw.open ? statusHit(e.offsetX,e.offsetY) : null;
+  cv.addEventListener('mousemove',e=>{ const h=bag.open ? bagHit(ex(e),ey(e)) : null;
+    const s=stw.open ? statusHit(ex(e),ey(e)) : null;
     bag.hover = h && h.slot!==undefined ? h.slot : null; stw.hover = s==='weapon';
-    const pu=partyUiHit(e.offsetX,e.offsetY);   // 파티 단추 위면 그 단추를 밝힌다
+    const pu=partyUiHit(ex(e),ey(e));   // 파티 단추 위면 그 단추를 밝힌다
     party.hover = pu && pu.btn ? pu : null;
-    const su=shopUiHit(e.offsetX,e.offsetY);    // 상점 창 단추도 같은 꼴
+    const su=shopUiHit(ex(e),ey(e));    // 상점 창 단추도 같은 꼴
     shop.hover = su && su.btn ? su : null;
-    const tu=tradeUiHit(e.offsetX,e.offsetY);   // 거래 창 단추도
+    const tu=tradeUiHit(ex(e),ey(e));   // 거래 창 단추도
     trade.hover = tu && tu.btn ? tu : null;
-    const mu=mailUiHit(e.offsetX,e.offsetY);    // 우편 창 단추 · 줄 · 탭도
+    const mu=mailUiHit(ex(e),ey(e));    // 우편 창 단추 · 줄 · 탭도
     mail.hover = mu && mu.btn ? mu : null;
-    const qu=questUiHit(e.offsetX,e.offsetY);   // 퀘스트 창 단추도
+    const qu=questUiHit(ex(e),ey(e));   // 퀘스트 창 단추도
     quest.hover = qu && qu.btn ? qu : null;
-    foldHover = foldHit(e.offsetX,e.offsetY);   // 접기 단추도
-    jobHover = jobPicking() ? jobHit(e.offsetX,e.offsetY) : null;   // 직업 고르는 창 단추도
+    foldHover = foldHit(ex(e),ey(e));   // 접기 단추도
+    jobHover = jobPicking() ? jobHit(ex(e),ey(e)) : null;   // 직업 고르는 창 단추도
     cv.style.cursor = (h || s || pu || su || tu || mu || qu || jobHover) ? 'default' : ''; });
   cv.addEventListener('mouseleave',()=>{ bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
   // 누르기 — 위에 그려진 것부터: 받은 파티 요청 창 > 상점 창 > 캐릭터 메뉴·파티 창 > 가방(팔기 모드면 그 칸을 판다)·상태창 > 게임 화면.
   //   게임 화면을 누르면 그 자리의 NPC(말 걸기) 또는 사람 캐릭터(나·몬스터 빼고 — 파티 메뉴)를 고른다 — 10-17 전엔 창 밖 클릭이 아무 일도 안 했다(위 가방 주석).
   cv.addEventListener('mousedown',e=>{ if(e.button!==0) return;
-    const x=e.offsetX, y=e.offsetY;
+    const x=ex(e), y=ey(e);
     if(jobPicking() && inRect(x,y,jobLayout())){ const j=jobHit(x,y); if(j && ws && ws.readyState===1) ws.send(P.enc.chooseJob(j)); return; }   // 직업을 고르는 창 — 맨 위
     const pu=partyUiHit(x,y);
     if(pu && pu.where==='ask'){ partyClick(pu); return; }   // 답을 기다리는 창이 맨 위
@@ -1512,19 +1523,19 @@ if(!SNAP){
     party.menu = id ? { id, x, y } : null; partyChanged();
     if(!id){ const mid=monsterAt(x,y); if(mid){ targetId=mid; targetChanged(); } } });   // 몬스터 한 번 클릭 = 네모 옮기기 · 빈 땅 클릭은 네모를 안 건드린다
   cv.addEventListener('mousedown',e=>{ if(e.button!==0 || !bag.open) return;
-    const h=bagHit(e.offsetX,e.offsetY); if(h && h.tab!==undefined){ bag.tab=h.tab; bag.hover=null; bagChanged(); } });
+    const h=bagHit(ex(e),ey(e)); if(h && h.tab!==undefined){ bag.tab=h.tab; bag.hover=null; bagChanged(); } });
   // 두 번 누르기 = 가방 칸이면 쓰기·끼우기, 상태창 무기 칸이면 벗기. 되는지(물약·체력·대기시간·죽음·빈 칸)는 서버가 가르고,
   //   안 되면 사유가 [System] 으로 온다. 클라가 미리 거르지 않는 이유 — 판정을 두 곳에 두면 어긋난다(서버가 권위).
   //   ★ 무엇을 보낼지는 칸 번호의 구간으로만 가른다(장비 탭 칸 → C2S_EQUIP, 그 밖 → C2S_USE_ITEM) — 아이템 표를 안 본다.
   cv.addEventListener('dblclick',e=>{ if(!ws || ws.readyState!==1) return;
     // 몬스터 두 번 클릭 = 그 대상에게 시전(한 번째 클릭이 네모를 옮겨 놨다). 창 위면 창이 먼저다(아래 가방·상태창)
-    if(!overWindow(e.offsetX,e.offsetY)){ const mid=monsterAt(e.offsetX,e.offsetY);
+    if(!overWindow(ex(e),ey(e))){ const mid=monsterAt(ex(e),ey(e));
       if(mid){ targetId=mid; targetChanged(); const sid=dblClickSkill(); if(sid) sendSkill(sid); return; } }
-    if(stw.open && statusHit(e.offsetX,e.offsetY)==='weapon'){
+    if(stw.open && statusHit(ex(e),ey(e))==='weapon'){
       if(bag.slots.has(P.EQUIP_SLOT.WEAPON)) ws.send(P.enc.unequip(P.EQUIP_SLOT.WEAPON));
       return; }
     if(!bag.open || shop.mode==='sell' || trade.win || (mail.open && mail.mode==='send')) return;   // 팔기 모드·거래창·우편 보내기에선 칸 누르기가 팔기·올리기·첨부다 — 두 번 누르기로 물약을 써 버리지 않게
-    const h=bagHit(e.offsetX,e.offsetY); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
+    const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
     ws.send(isEquipTabSlot(h.slot) ? P.enc.equip(h.slot) : P.enc.useItem(h.slot)); });
 }
 function sendChat(text){
@@ -2341,13 +2352,18 @@ function drawHUD(){
   // 누를 자리 — 채널이 있는 맵에서만. 파티 방은 번호에 뜻이 없다
   { const mw=ctx.measureText(mapTxt).width, was=chan.label; chan.label=(mk==='town'||mk==='dungeon') ? { x:Math.round(222-mw-4), y:24, w:Math.round(mw+8), h:16 } : null; if(JSON.stringify(was)!==JSON.stringify(chan.label)) channelChanged(); }
   // 막대 한 줄 — 이름 · 막대 · 숫자. ratio 가 null 이면 빈 막대
+  //   막대 길이 = 숫자 세 줄 중 가장 넓은 것 앞 6px 까지(많아야 104) — 숫자가 길면(강한 몸 998830/1000000) 막대 끝과 겹쳤다(바람 플레이 메모 #18). 세 줄이 같은 길이라 끝이 나란하다
+  const hasHp = !!self && self.maxHp>0, hasMp = !!self && self.maxMp>0;
+  const expTxt = me.level===null ? '—' : me.next<=0 ? 'MAX' : ((me.exp-me.base)+'/'+(me.next-me.base));
+  ctx.font=uiFont(10,400,true);
+  const numW = Math.max(...[hasHp ? self.hp+'/'+self.maxHp : '—', hasMp ? self.mp+'/'+self.maxMp : '—', expTxt].map(s=>ctx.measureText(s).width));
+  const barW = Math.max(40, Math.min(104, Math.floor(222-numW-6-1-58)));   // 6px 띄움 + 막대 테 1px(h2Bar 가 x-1 ~ x+w+1 에 테를 긋는다)
   const bannerBar=(y,label,col,ratio,txt,trail=null,shade=null)=>{   // trail = 잔상 비율(체력만 — 머리 위 막대와 같은 hpTrail) · shade = 채움 아래 2칸 그늘
     ctx.fillStyle=col; ctx.font=uiFont(10,600); ctx.fillText(label, 26, y+7);
-    h2Bar(58, y, 104, 8, ratio, col, shade, trail);
+    h2Bar(58, y, barW, 8, ratio, col, shade, trail);
     ctx.textAlign='right'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(10,400,true); ctx.fillText(txt, 222, y+8); ctx.textAlign='left';
   };
   // 체력·마력 — 서버가 보낸 그대로(S2C_ACTOR_STATS · S2C_ACTOR_MP — 클라는 스스로 깎지 않는다)
-  const hasHp = !!self && self.maxHp>0, hasMp = !!self && self.maxMp>0;
   bannerBar(50, '체력', H2.hp, hasHp ? self.hp/self.maxHp : null, hasHp ? self.hp+'/'+self.maxHp : '—', hasHp && self.hpTrail!=null ? self.hpTrail/self.maxHp : null, '#c02828');
   bannerBar(68, '마력', H2.mp, hasMp ? self.mp/self.maxMp : null, hasMp ? self.mp+'/'+self.maxMp : '—', null, '#0878c8');
   // 경험치 — 누적 기준이라 "이 레벨에서 번 것 / 이 레벨이 요구하는 것"으로 환산해 그린다.
@@ -2538,7 +2554,10 @@ const BOSS_BAR_W=440, BOSS_BAR_H=14;
 function bossBarRect(){
   const lim=14+220+10+BUFF_ICON+8; let w=Math.min(BOSS_BAR_W, VW-80), x=Math.round(VX+VW/2-w/2);
   if(x<lim){ x=lim; w=Math.min(w, VX+VW-40-x); }
-  return { x, y:VY+26, w, h:BOSS_BAR_H };
+  // 오른쪽 위에 열린 창(가방 · 상태창) 앞 10px 까지 — 창 배율 1.5 면 1920 화면이 논리 폭 1280 이라 막대 끝이 상태창 테에 닿았다(바람 플레이 메모 조각 12)
+  const y=VY+26, right=[bag.open && bagLayout(), stw.open && statusLayout()].filter(L=>L && L.py<y+BOSS_BAR_H+18 && L.py+L.ph>y-18).reduce((m,L)=>Math.min(m, L.px-10), Infinity);
+  if(x+w>right){ x=Math.max(lim, right-w); w=Math.max(0, Math.min(w, right-x)); }
+  return { x, y, w, h:BOSS_BAR_H };
 }
 function isBossLike(o){
   if(!o || o.disp!==P.DISPLAY_MONSTER) return false;
@@ -2718,7 +2737,7 @@ function drawItemIcon(x,y,box,id){
 }
 function drawBag(){
   const L=bagLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph;
-  panel(px,py,pw,ph);
+  panel(px,py,pw,ph,{solid:true});   // 게임 위에 뜨는 창 — 밑의 이름표가 비치지 않게(바람 플레이 메모 #4)
   h2Title('가방', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,bag.fold,'bag');
   ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('I 키로 닫기', fx-8, py+21); ctx.textAlign='left';
@@ -2827,7 +2846,7 @@ function statusHit(x,y){
 }
 function drawStatus(){
   const L=statusLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph, c=L.cell;
-  panel(px,py,pw,ph);
+  panel(px,py,pw,ph,{solid:true});   // 게임 위에 뜨는 창 — 밑의 이름표가 비치지 않게(바람 플레이 메모 #4)
   h2Title('상태', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,stw.fold,'stw');
   ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('C 키로 닫기', fx-8, py+21); ctx.textAlign='left';
@@ -3017,7 +3036,7 @@ function drawQuestWin(){
   panel(x,y,w,h,{solid:true});
   h2Title('퀘스트', x+14, y+24, 14);
   ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11);
-  ctx.fillText('진행 '+L.rows.length+'/'+P.QUEST_MAX_ACTIVE+'  ·  Q 로 닫기', x+w-14, y+24); ctx.textAlign='left';
+  ctx.fillText('받은 퀘스트 '+L.rows.length+'개 (최대 '+P.QUEST_MAX_ACTIVE+')  ·  Q 로 닫기', x+w-14, y+24); ctx.textAlign='left';   // 「진행 0/10」 은 진행률로 읽혔다(바람 플레이 메모 #28)
   if(!L.rows.length){
     ctx.fillStyle='#eceae2'; ctx.font=uiFont(12); ctx.fillText('진행 중인 퀘스트가 없습니다', x+14, y+QW_TOP+18);
     ctx.fillStyle=H2.dim; ctx.font=uiFont(11); ctx.fillText(fitText('머리 위에 ! 가 뜬 NPC 에게 말을 거세요', w-28), x+14, y+QW_TOP+36);
@@ -3233,7 +3252,7 @@ const isHover=(where,btn,id)=>!!party.hover && party.hover.where===where && part
 function drawPartyPanel(){
   const L=partyLayout(); if(!L) return;
   const {px,py,pw,ph,nameW}=L;
-  panel(px,py,pw,ph);
+  panel(px,py,pw,ph,{solid:true});   // 게임 위에 뜨는 창 — 밑의 이름표가 비치지 않게(바람 플레이 메모 #4)
   const n = party.info ? party.info.members.length : 0;
   h2Title(party.info ? '파티  '+n+' / '+P.PARTY_MAX_MEMBERS : '파티', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,party.fold,'party');
@@ -3791,12 +3810,19 @@ function drawPortalLabels(){
     const rec=(MAPS.get(pt.targetMapId)||{}).rec, lv=rec ? '  Lv'+rec[0]+'~'+rec[1] : '';
     ctx.save(); ctx.textAlign='left'; ctx.font=uiFont(12,600);
     const nw=ctx.measureText(pt.name).width, x0=X-(nw+(lv ? ctx.measureText(lv).width : 0))/2;   // 이름 + 레벨을 한 줄로 가운데
+    // 바탕 판 — 도착하면 내 머리(체력 막대 · 이름표)가 이 줄에 온다(도착 = 출구 판 3칸 아래). 판이 없으면 막대가 글자를 가로질러 못 읽었다(바람 플레이 메모 #2)
+    //   판이 내 몸(charBox)에 걸치면 옅게 — 도착하자마자 얼굴에 판이 붙어 보였다. 나를 가리는 마을 물건을 옅게 하는 것(coversMe)과 같은 뜻. 「F 키로 이동」 은 그대로 진하게
+    const lw=nw+(lv ? ctx.measureText(lv).width : 0), plate={ x:x0-6, y:y1-12, w:lw+12, h:16 };
+    const onMe = !!self && (b=>b.x<plate.x+plate.w && plate.x<b.x+b.w && b.y<plate.y+plate.h && plate.y<b.y+b.h)(charBox(self));
+    ctx.globalAlpha = onMe ? 0.3 : 1;
+    ctx.fillStyle='rgba(16,13,30,.78)'; rr(plate.x, plate.y, plate.w, plate.h, 4); ctx.fill();
     ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillText(pt.name+lv, x0+1, y1+1);
     ctx.fillStyle='#e6dcff'; ctx.fillText(pt.name, x0, y1);
     if(lv){ ctx.fillStyle=recColor(rec); ctx.fillText(lv, x0+nw, y1); }
     ctx.textAlign='center';
     if(on){
-      ctx.font=uiFont(12,700);
+      ctx.font=uiFont(12,700); ctx.globalAlpha=1;
+      { const hw2=ctx.measureText('F 키로 이동').width/2+6; ctx.fillStyle='rgba(16,13,30,.78)'; rr(X-hw2, y1+4, hw2*2, 16, 4); ctx.fill(); }
       ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillText('F 키로 이동', X+1, y1+17);
       ctx.fillStyle='#fff4b0'; ctx.fillText('F 키로 이동', X, y1+16);
     }
