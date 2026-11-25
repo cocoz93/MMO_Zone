@@ -243,7 +243,11 @@ void CSkillSystem::ApplyEffect(CZone* zone, CCharacter* caster, const SkillDef& 
     case SkillEffect::DAMAGE_ATK:
         // 공격값 = 시전자 공격력(최종값) × power% (내림) — 체력이 식에 안 들어간다(몬스터·보스가 체력이 줄어도 같은 힘으로 친다).
         //   공격력 최종값은 RecalcStats 가 세운 칸이라 효과(이중공격)가 걸려 있으면 그 값이다. 방어력은 ApplyHit 가 뺀다
-        HitTargets(zone, caster, def, static_cast<int32_t>(static_cast<int64_t>(caster->Attack()->_attackPower) * def.power / 100), frame);
+        //   × 12 ÷ 평타 간격(틱): 평타가 느린 몬스터는 표 공격력이 「한 입 × 간격 ÷ 12」로 커져 있다(표 attackSec — 초당 평타 피해를 맞춘 값).
+        //   기술은 쿨타임이 따로라 그 공격력을 그대로 곱하면 간격만큼 세진다(도깨비 대장 20틱 → 둘레 치기 1.67배) — 기본 간격 한 입으로 되돌려 곱한다.
+        //   사람 · 간격 칸이 빈 몬스터는 12 ÷ 12 라 값이 그대로다
+        HitTargets(zone, caster, def, static_cast<int32_t>(static_cast<int64_t>(caster->Attack()->_attackPower) * def.power * static_cast<int64_t>(Combat::ATTACK_COOLDOWN_FRAMES)
+                                                           / (100 * static_cast<int64_t>(Combat::CooldownOf(*caster->Attack())))), frame);
         break;
 
     case SkillEffect::BUFF:
