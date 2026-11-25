@@ -43,6 +43,7 @@ class CZone;
 class IZoneEvents;         // Zone.h — 참조로만 든다
 class CCharacter;
 class CMonster;            // 전방 선언이면 된다 — unique_ptr 을 지우는 생성자·소멸자 몸체는 .cpp 에 둔다(Zone.h 와 같은 규칙)
+struct MonsterDef;         // MonsterTable.h — 깔기 몸통(SpawnAt)이 참조로 받는다
 class CGameMonitor;
 class CGameDataFiles;      // 기획 데이터 — 참조로 쥔다(표를 읽는 .cpp 만 GameDataFiles.h 를 넣는다)
 #if USE_COMBAT
@@ -138,6 +139,19 @@ public:
     //   ★ 방 맵은 부르는 쪽(CCommandHandler)이 거절한다 — 방은 「한 번만 깔기 · 보스 처치 = 클리어」 규칙이 따로다(클리어 표시도 방에만 선다).
     int32_t RequestRegenAll();
 
+    // 운영자 소환(/summon — 바람 플레이 메모 조각 2 · 11-25) — (cx, cy) 둘레에 그 몬스터 count 마리를 「다음 Tick 에 깔기」로 쌓기만 한다.
+    //   깔기를 다음 Tick 으로 미루는 까닭은 RequestRegenAll 과 같다(알림 · 지표는 Tick 이 받는 MonsterContext 에 있다). 판단 순회 앞에 깐다.
+    //   소환된 몬스터는 구역 · 점이 없다(CMonster::_summoned) — 죽으면 그대로 끝이고 다시 안 나온다. 표의 능력치 · 기술 그대로다.
+    //   false = 안 받음 — 클리어된 방(보스가 죽어 이 존은 더 안 깐다). 방 보스를 방 밖에 부르는 것은 부르는 쪽(CCommandHandler)이 거절한다.
+    //   [불변식] 1 ≤ count ≤ MAX_SUMMON_PER_REQUEST · monsterId 는 몬스터 표에 있다(부르는 쪽이 이름 찾기로 골랐다)
+    bool RequestSummon(int32_t monsterId, float cx, float cy, int32_t count);
+
+    // 한 번에 부를 수 있는 수 — 사냥터 구역 하나의 마릿수(스폰 표 count 가 많아야 십여 마리)를 넘겨 한 번에 한 무더기를 볼 수 있게 20.
+    //   더 크게 두지 않는 까닭 — 한 틱에 까는 수가 그대로 그 틱의 CREATE 방송 수라 한 줄 실수(/summon 뱀 2000)가 틱을 튀게 하지 않게
+    static constexpr int32_t MAX_SUMMON_PER_REQUEST = 20;
+    // 소환 자리 — 부른 자리 둘레 이 칸 안(가로 · 세로 ±). 둘러싸 보이되 화면(웹 가로 반쪽 ≈ 10칸) 밖으로 안 나가게 3칸
+    static constexpr float   SUMMON_RADIUS = 3.0f;
+
     // 목록을 밖에 내주는 함수는 두지 않는다 — 몬스터를 도는 자리(판단·정리)가 전부 이 클래스 안이다.
 
 private:
@@ -146,6 +160,16 @@ private:
 
     // 그 구역의 그 점에 몬스터 하나를 깐다 — 위치·방향·섹터 등록은 CZone::EnterZoneAt 이 전부 해 준다(실패가 없다).
     void Spawn(const MonsterContext& ctx, int32_t regionIndex, int32_t point, uint64_t frame);
+
+    // 몬스터 하나를 (x, y) 에 깔기 — 구역 리젠(Spawn)과 소환(SpawnSummons)이 같이 쓰는 몸통: 만들기 · 구역 · 점 · 기술 · 존 들이기 · 목록 · 첫 판단 흩기 · 깐 수 · 등장 알림.
+    //   regionIndex · point 가 -1 이면 소환이다(CMonster::_summoned) — 비울 점이 없다. 점을 차 있음으로 적는 것은 Spawn 몫이다(소환엔 점이 없다).
+    void SpawnAt(const MonsterContext& ctx, const MonsterDef& def, float x, float y, int32_t regionIndex, int32_t point, uint64_t frame);
+
+    // 쌓인 소환(RequestSummon)을 다 깐다 — Tick 이 리젠 뒤 · 판단 앞에 부른다.
+    void SpawnSummons(const MonsterContext& ctx, uint64_t frame);
+
+    // 소환 자리 — (cx, cy) 둘레 SUMMON_RADIUS 안 무작위 · 걸을 수 있는 칸(CZone::IsWalkable). 여덟 번 뽑아 다 막혔으면 (cx, cy) 그대로(부른 사람이 선 자리).
+    void PickSummonPos(float cx, float cy, float& outX, float& outY) const;
 
     // 몬스터 하나의 판단 — 대상 찾기·상태 적용·알림은 여기가, "무엇을 할까"는 MonsterAI 가.
     void Think(const MonsterContext& ctx, CMonster* monster, uint64_t frame);
@@ -202,6 +226,16 @@ private:
     bool     _thinking = false;   // 판단 순회 중인가 — 그동안 Despawn 이 불리면 단언이 잡는다
     bool     _cleared  = false;   // 방이 클리어됐나(RequestClear) — 세운 뒤 첫 Tick 이 남은 몬스터를 지우고, 그 뒤로 리젠·판단을 안 한다
     bool     _regenAllDue = false;   // 운영자 다시 채우기 요청(RequestRegenAll) — 다음 RegenDue 가 모든 구역의 빈 점을 채우고 내린다
+
+    // 운영자 소환 요청(RequestSummon) — 다음 Tick 의 SpawnSummons 가 다 깔고 비운다. 클리어되면 버린다(VanishAll)
+    struct SummonOrder
+    {
+        int32_t monsterId = 0;
+        float   cx        = 0.0f;   // 부른 자리(부른 사람이 선 자리)
+        float   cy        = 0.0f;
+        int32_t count     = 0;
+    };
+    std::vector<SummonOrder> _summons;
 };
 
 #endif // USE_MONSTER

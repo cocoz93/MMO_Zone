@@ -470,11 +470,14 @@ private:
                      "Monster AI state changes (one state swallowing others shows up as a stall here)",
                      _gameMonitor._monster._stateTransitions);
         WriteCounter(ss, "mmo_monster_spawned_total",
-                     "Monsters spawned (first fill, refills and revives; spawned - deaths = alive, except monsters freed with a cleaned-up channel or a cleared room)",
+                     "Monsters spawned (first fill, refills, revives and GM summons; spawned - deaths = alive, except monsters freed with a cleaned-up channel or a cleared room)",
                      _gameMonitor._monster._spawnedTotal);
         WriteCounter(ss, "mmo_monster_revived_total",
                      "Monsters spawned by a revive skill (also counted in mmo_monster_spawned_total)",
                      _gameMonitor._monster._revivedTotal);
+        WriteCounter(ss, "mmo_monster_summoned_total",
+                     "Monsters spawned by the GM /summon command (also counted in mmo_monster_spawned_total; they have no spawn point and never respawn)",
+                     _gameMonitor._monster._summonedTotal);
         WriteCounter(ss, "mmo_monster_retaliate_started_total",
                      "Monsters that started holding the player who hit them (none -> someone; they chase that player when nobody is in sight)",
                      _gameMonitor._monster._retaliateStarted);

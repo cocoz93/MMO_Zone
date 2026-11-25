@@ -75,6 +75,9 @@ public:
 
     int32_t Count() const { return _count; }
 
+    // 번호를 도는 끝(그 번호는 없다) — 1 부터 여기 앞까지 Find 로 돈다. 이름 찾기(/summon — CCommandHandler)가 쓴다(아이템 표 IdEnd 와 같은 꼴)
+    int32_t IdEnd() const { return static_cast<int32_t>(_rows.size()); }
+
 private:
     std::vector<MonsterDef> _rows;   // 색인 = 몬스터 번호. 구멍은 monsterId 0
     int32_t _count = 0;              // 실제로 정의된 몬스터 수

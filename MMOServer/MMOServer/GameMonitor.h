@@ -241,12 +241,13 @@ enum class ChatCommandReject : uint8_t
     GOTO_REJECTED,     // /goto 가 못 옮겼다 — 방 맵 · 이미 그 맵 · 들어갈 채널 없음 · 도착 자리가 막힌 칸(까닭은 답 글자 · CEntryHandler::GmGotoResult)
     REGEN_REJECTED,    // /regen 을 안 받았다 — 방 맵(방은 한 번만 깔기 · 보스 처치 = 클리어 규칙이 따로 · 11-24)
     QUEST_REJECTED,    // /quest 채움을 못 했다 — 진행 중이 아님 · 모으기 물건이 가방에 안 들어감(까닭은 답 글자 · QuestGmFill)
+    SUMMON_REJECTED,   // /summon 을 안 받았다 — 방 보스를 방 밖에서 · 클리어된 방(까닭은 답 글자 · 11-25 바람 플레이 메모 조각 2)
     COUNT
 };
 
 inline const char* ChatCommandRejectName(ChatCommandReject r)
 {
-    static_assert(static_cast<int>(ChatCommandReject::COUNT) == 9, "사유를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommandReject::COUNT) == 10, "사유를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case ChatCommandReject::NOT_ADMIN:       return "not_admin";
@@ -258,6 +259,7 @@ inline const char* ChatCommandRejectName(ChatCommandReject r)
     case ChatCommandReject::GOTO_REJECTED:   return "goto_rejected";
     case ChatCommandReject::REGEN_REJECTED:  return "regen_rejected";
     case ChatCommandReject::QUEST_REJECTED:  return "quest_rejected";
+    case ChatCommandReject::SUMMON_REJECTED: return "summon_rejected";
     case ChatCommandReject::COUNT:           break;
     }
     return "?";
@@ -278,12 +280,13 @@ enum class ChatCommand : uint8_t
     REGEN,
     QUEST,
     JOB,
+    SUMMON,
     COUNT
 };
 
 inline const char* ChatCommandName(ChatCommand c)
 {
-    static_assert(static_cast<int>(ChatCommand::COUNT) == 11, "명령을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ChatCommand::COUNT) == 12, "명령을 늘렸으면 이름도 붙일 것");
     switch (c)
     {
     case ChatCommand::ITEM:    return "item";
@@ -297,6 +300,7 @@ inline const char* ChatCommandName(ChatCommand c)
     case ChatCommand::REGEN:   return "regen";
     case ChatCommand::QUEST:   return "quest";
     case ChatCommand::JOB:     return "job";
+    case ChatCommand::SUMMON:  return "summon";
     case ChatCommand::COUNT:   break;
     }
     return "?";
@@ -777,12 +781,13 @@ public:
         Counter _stateTransitions;  // AI 상태 전이 총수 — 한 상태가 나머지를 삼키면 여기가 먼저 멈춘다
         Counter _thinkCalls;        // 판단을 실제로 돌린 횟수 (0 이면 AI 가 아예 안 도는 것)
 
-        Counter _spawnedTotal;          // 깐 몬스터 수 — 처음 깔기와 주기 리젠·되살리기 공통.
+        Counter _spawnedTotal;          // 깐 몬스터 수 — 처음 깔기와 주기 리젠·되살리기·운영자 소환(11-25) 공통.
                                         //   깐 수 − 죽은 수(_deathsTotal) = 지금 몬스터 수(빈 채널 정리로 같이 사라진 것과
                                         //   방 클리어로 사라진 것 — mmo_room_minions_cleared_total — 만 예외).
                                         //   지운 수는 따로 안 센다 — 죽는 순간 지우므로 죽은 수와 늘 같다
                                         //   (사람 근처를 피해 다시 뽑던 카운터 둘은 그 검사와 함께 없앴다 — 10-09)
         Counter _revivedTotal;          // 되살리기 스킬(SkillEffect::REVIVE)로 깐 수 — _spawnedTotal 에도 든다. 세는 곳은 몬스터 관리자의 리젠(RegenDue)
+        Counter _summonedTotal;         // 운영자 소환(/summon)으로 깐 수 — _spawnedTotal 에도 든다. 세는 곳은 몬스터 관리자의 소환 깔기(SpawnSummons · 11-25)
 
         // 맞으면 반격(사냥터 조각 6, 11-23) — CMonster::_lastAttackerId 를 드는 수와 놓는 수.
         //   든 수 = 때린 사람이 없던 몬스터가 플레이어에게 맞고 산 수(맞힌 뒤 처리 CCombatSystem::ApplyHit). 든 동안 다른 사람이 때려도 안 바뀐다

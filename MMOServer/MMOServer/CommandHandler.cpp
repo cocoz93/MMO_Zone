@@ -23,7 +23,7 @@
 #if USE_MONSTER
 #include "MonsterTable.h"     // /goto 몬스터 — 몬스터 이름
 #include "SpawnRegionTable.h" // /goto 몬스터 — 출현 구역
-#include "MonsterManager.h"   // /regen — 존의 몬스터 관리자에 다시 채우기 요청
+#include "MonsterManager.h"   // /regen — 존의 몬스터 관리자에 다시 채우기 요청 · /summon — 부르기 요청
 #endif
 #if USE_COMBAT
 #include "StatSystem.h"       // /gm 의 스탯 다시 세우기
@@ -39,8 +39,8 @@
 #if USE_INVENTORY
 #include "ItemHandler.h"
 #endif
-#if USE_INVENTORY || USE_EXP
-#include <Data/GameDataCsv.h> // 채팅 명령 인자를 숫자로 읽는다(표 파서와 같은 규칙 — /item 개수 · /level)
+#if USE_INVENTORY || USE_EXP || USE_MONSTER
+#include <Data/GameDataCsv.h> // 채팅 명령 인자를 숫자로 읽는다(표 파서와 같은 규칙 — /item 개수 · /level · /summon 수)
 #endif
 #if USE_EXP && USE_DB_WORKER
 #include "CharacterStore.h"   // /level 로 올렸을 때 틱 끝 저장 요청
@@ -343,6 +343,7 @@ const CCommandHandler::Command CCommandHandler::COMMANDS[] =
 #if USE_MONSTER
     { "/goto",    &CCommandHandler::RunGotoCommand,    "/goto <맵 이름|맵 번호|몬스터 이름> (같은 이름 몬스터는 뒤에 맵 이름)",       ChatCommand::GOTO    },
     { "/regen",   &CCommandHandler::RunRegenCommand,   "/regen (지금 맵의 출현 구역을 다 채운다 — 필드 보스 포함 · 인자 없음)",      ChatCommand::REGEN   },
+    { "/summon",  &CCommandHandler::RunSummonCommand,  "/summon <이름|번호> [수 1~20] (내 둘레에 · 필드 보스 포함 · 방 보스는 파티 방에서만)", ChatCommand::SUMMON  },
 #else
     { "/goto",    &CCommandHandler::RunGotoCommand,    "/goto <맵 이름|맵 번호>",                                              ChatCommand::GOTO    },
 #endif
@@ -792,6 +793,81 @@ void CCommandHandler::RunRegenCommand(CPlayer* player, const std::vector<std::st
     _selfNotifier.SendSystemMessage(player, vacant > 0
         ? "빈 자리 " + std::to_string(vacant) + "곳에 몬스터를 다시 깝니다 (맵 " + std::to_string(mapId) + ")"
         : "빈 자리가 없습니다 (맵 " + std::to_string(mapId) + ")");
+}
+
+// /summon <이름|번호> [수] — 내 둘레에 몬스터 부르기(바람 플레이 메모 조각 2 · 11-25 사용자 「gm 키고 원하는 몬스터 소환 보스포함」).
+//   이름 · 수 나누기는 /item 과 같다 — 마지막 낱말이 정수이고 앞에 낱말이 둘 이상이면 그것이 수, 아니면 다 이름이고 수는 1.
+//   깔기는 몬스터 관리자(CMonsterManager::RequestSummon — 쌓기만 · 다음 틱에 깜). 소환된 것은 출현 구역이 없어 죽으면 다시 안 나온다.
+//   방 보스(몬스터 표 boss — 뱀왕)는 파티 방에서만 — 방 밖에서 잡히면 방 클리어 규칙(CCombatHandler::OnDeath 의 방 분기)이 안 타고
+//   막타 한 명 보상으로 끝나, 「방 보스 = 방을 끝내는 몬스터」라는 표의 뜻이 흐려진다. 필드 보스(fieldBoss)는 어디서나 된다(때린 사람 각자 보상 — 맵과 무관).
+//   같은 이름 몬스터(뱀 1 · 111)는 후보 줄에 번호를 붙인다 — 번호로 다시 치게(/summon 111).
+void CCommandHandler::RunSummonCommand(CPlayer* player, const std::vector<std::string>& words)
+{
+    if (words.size() < 2)
+    {
+        ReplyUsage(player, "/summon");
+        return;
+    }
+    int64_t count   = 1;
+    size_t  nameEnd = words.size();
+    int64_t last    = 0;
+    if (words.size() >= 3 && GameDataCsv::ParseInt(words.back(), last))
+    {
+        count   = last;
+        nameEnd = words.size() - 1;
+    }
+    if (count < 1 || count > CMonsterManager::MAX_SUMMON_PER_REQUEST)
+    {
+        ReplyUsage(player, "/summon");
+        return;
+    }
+    const std::string query = JoinWords(words, 1, nameEnd);
+
+    const CMonsterTable& table = _gameDataFiles.Monsters();
+    NameMatch match = FindByName(query, [&](auto&& visit)
+    {
+        for (int32_t id = 1; id < table.IdEnd(); ++id)
+            if (const MonsterDef* d = table.Find(id))
+                visit(id, d->name);
+    });
+    if (match.result == NameMatchResult::AMBIGUOUS)
+    {
+        for (size_t i = 0; i < match.candidates.size(); ++i)
+            match.candidates[i] += "(번호 " + std::to_string(match.candidateIds[i]) + ")";
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::AMBIGUOUS_NAME)].Inc();
+        _selfNotifier.SendSystemMessage(player, CandidatesLine("몬스터", match));
+        return;
+    }
+    const MonsterDef* def = match.result == NameMatchResult::FOUND ? table.Find(match.id) : nullptr;
+    if (def == nullptr)
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::UNKNOWN_NAME)].Inc();
+        _selfNotifier.SendSystemMessage(player, std::string(match.byNumber ? "없는 몬스터 번호입니다: " : "없는 몬스터 이름입니다: ") + query);
+        return;
+    }
+
+    // CChatHandler::RecvChat 은 존을 찾은 뒤에만 명령을 넘긴다 — 없을 수 없지만 /regen 과 같이 본다
+    CZone* zone = _mapManager.GetZone(player->_zoneId);
+    if (zone == nullptr)
+        return;
+    const int32_t mapId = ToInt(zone->GetMapId());
+    const bool    room  = _mapManager.IsRoomMap(zone->GetMapId());
+    if (def->boss && !room)
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::SUMMON_REJECTED)].Inc();
+        // 이름을 앞에 떼어 둔다 — 「뱀왕은」처럼 붙이면 받침 없는 이름에서 「은 · 는」이 틀린다
+        _selfNotifier.SendSystemMessage(player, def->name + " — 방 보스는 파티 방에서만 부를 수 있습니다 (맵 " + std::to_string(mapId) + ")");
+        return;
+    }
+    if (!zone->GetMonsterManager().RequestSummon(def->monsterId, player->_x, player->_y, static_cast<int32_t>(count)))
+    {
+        _gameMonitor._chat._commandRejected[static_cast<int>(ChatCommandReject::SUMMON_REJECTED)].Inc();
+        _selfNotifier.SendSystemMessage(player, "끝난 방에서는 부를 수 없습니다 (맵 " + std::to_string(mapId) + ")");
+        return;
+    }
+    SLOG_INFO("[GM] /summon (character={}, player={}) zone {} map {} -> {} x{} (monster {}) at ({:.1f}, {:.1f})",
+              player->_characterId, player->_actorId, zone->GetZoneId(), mapId, def->name, count, def->monsterId, player->_x, player->_y);
+    _selfNotifier.SendSystemMessage(player, def->name + " " + std::to_string(count) + "마리를 부릅니다 (맵 " + std::to_string(mapId) + ")");
 }
 #endif // USE_MONSTER
 

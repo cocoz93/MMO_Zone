@@ -98,6 +98,9 @@ public:
     // 내가 맡은 점 — 그 구역의 점 목록(SpawnRegion::spots)의 색인. 죽으면 몬스터 관리자가 이 점을 비우고
     //   (CMonsterManager::Despawn) 그 구역 다음 리젠 때 찬다. -1 = 아직 안 깔림
     int32_t _spawnPoint  = -1;
+
+    // 운영자 소환(/summon — 11-25)으로 깔렸나. 소환된 몬스터는 구역 · 점이 없다(위 둘이 -1 그대로) — 죽으면 비울 점이 없고 다시 안 나온다
+    bool _summoned = false;
 };
 
 #endif // USE_MONSTER

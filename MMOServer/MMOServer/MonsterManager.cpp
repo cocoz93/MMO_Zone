@@ -65,6 +65,7 @@ void CMonsterManager::Tick(const MonsterContext& ctx, uint64_t frame)
     }
 
     RegenDue(ctx, frame);
+    SpawnSummons(ctx, frame);   // 운영자 소환(RequestSummon) — 리젠과 같이 판단 앞(막 깐 몬스터도 같은 틱에 판단 차례가 올 수 있게)
 
     // 쉬는 존(사람 0 — CZone::IsIdle)은 판단을 건너뛴다. 존 틱(걷기)도 같은 판정으로 쉰다(CChannelTable::TickAll).
     //   리젠은 위에서 돈다 — 다음 리젠이 틱 번호라 쉬는 동안에도 제 시각에 깔리고, 기동 때 처음 깔기(로그 한 줄)도 그대로다.
@@ -84,10 +85,11 @@ void CMonsterManager::Despawn(CMonster* monster)
     assert(!_thinking && "판단 순회 중에 몬스터를 지우면 순회가 깨진다 — 헤더 Despawn ★");
     assert(monster->_listIndex == -1 && "존에서 먼저 뺄 것 — CPlayerPlacement::RemoveFromZone");
 
-    // [불변식] 구역·점 색인은 깔 때(Spawn) 같은 목록에서 준 것이다
-    assert(monster->_spawnRegion >= 0 && monster->_spawnRegion < static_cast<int32_t>(_regions.size()));
-    RegionState& st = _regions[static_cast<size_t>(monster->_spawnRegion)];
-    assert(monster->_spawnPoint >= 0 && monster->_spawnPoint < static_cast<int32_t>(st.taken.size()));
+    // [불변식] 구역·점 색인은 깔 때(Spawn) 같은 목록에서 준 것이다 — 소환된 몬스터(_summoned)만 둘 다 -1 이다(비울 점이 없다)
+    assert(monster->_summoned
+        ? (monster->_spawnRegion == -1 && monster->_spawnPoint == -1)
+        : (monster->_spawnRegion >= 0 && monster->_spawnRegion < static_cast<int32_t>(_regions.size()) &&
+           monster->_spawnPoint >= 0 && monster->_spawnPoint < static_cast<int32_t>(_regions[static_cast<size_t>(monster->_spawnRegion)].taken.size())));
 
     auto it = std::find_if(_monsters.begin(), _monsters.end(),
                            [monster](const std::unique_ptr<CMonster>& m) { return m.get() == monster; });
@@ -95,8 +97,9 @@ void CMonsterManager::Despawn(CMonster* monster)
     if (it == _monsters.end())
         return;   // 내 몬스터가 아니다 — 점을 비우면 남의 점에 하나 더 깐다
 
-    // 점만 비운다 — 그 구역 다음 리젠 때 다른 빈 점과 함께 찬다(죽은 때를 따로 재지 않는다)
-    st.taken[static_cast<size_t>(monster->_spawnPoint)] = 0;
+    // 점만 비운다 — 그 구역 다음 리젠 때 다른 빈 점과 함께 찬다(죽은 때를 따로 재지 않는다). 소환된 몬스터는 점이 없어 그대로 끝(다시 안 나온다)
+    if (!monster->_summoned)
+        _regions[static_cast<size_t>(monster->_spawnRegion)].taken[static_cast<size_t>(monster->_spawnPoint)] = 0;
 
     // 목록에서 빼면 unique_ptr 가 객체를 해제한다 — 순서는 상관없어 맨 뒤와 바꿔 뺀다
     std::swap(*it, _monsters.back());
@@ -321,25 +324,33 @@ void CMonsterManager::Spawn(const MonsterContext& ctx, int32_t regionIndex, int3
     const MonsterDef* def = _gameData.Monsters().Find(regions[static_cast<size_t>(regionIndex)].monsterId);
     assert(def != nullptr);
 
-    auto owned = std::make_unique<CMonster>(*def);  // 능력치는 생성자가 표의 행에서 복사한다
+    // 자리는 그 점의 범위 안 무작위
+    float x = 0.0f;
+    float y = 0.0f;
+    PickSpawnPos(regionIndex, point, x, y);
+    _regions[static_cast<size_t>(regionIndex)].taken[static_cast<size_t>(point)] = 1;
+    SpawnAt(ctx, *def, x, y, regionIndex, point, frame);
+}
+
+// 깔기 몸통 — 구역 리젠(Spawn)과 소환(SpawnSummons) 공통(11-25 소환을 넣으며 Spawn 에서 뗐다 — 줄은 그대로 옮김)
+void CMonsterManager::SpawnAt(const MonsterContext& ctx, const MonsterDef& def, float x, float y, int32_t regionIndex, int32_t point, uint64_t frame)
+{
+    auto owned = std::make_unique<CMonster>(def);   // 능력치는 생성자가 표의 행에서 복사한다
     CMonster* monster = owned.get();               // 빌려 쓰는 포인터 — 소유는 아래에서 목록으로 넘어간다
     monster->_actorId = ctx.events.AllocActorId(); // 단일 증가 카운터라 플레이어와 충돌하지 않는다 — 다시 깔 때마다 새 번호
     monster->_spawnRegion = regionIndex;           // 죽으면 이 구역의
     monster->_spawnPoint  = point;                 //   이 점을 비운다(Despawn)
+    monster->_summoned    = (regionIndex < 0);     // 소환 — 구역 · 점이 없다(비울 점이 없고 다시 안 나온다)
 #if USE_SKILL
     // 기술 목록 — 자기 규칙의 기술(몬스터 스킬 표 · 같은 몬스터의 같은 기술 줄은 표 읽기가 막는다). 목록에 없으면 CSkillSystem 이 NOT_FOR_CASTER 로 막는다.
     //   규칙 수 ≤ MAX_RULES_PER_MONSTER(8) ≤ MAX_SKILL_BOOK — MonsterSkillTable.cpp 의 단언
-    for (const MonsterSkillRule& rule : _gameData.MonsterSkills().RulesOf(def->monsterId))
+    for (const MonsterSkillRule& rule : _gameData.MonsterSkills().RulesOf(def.monsterId))
         monster->_attack.AddSkill(rule.skillId);
 #endif
 
-    // 자리는 그 점의 범위 안 무작위. 방향·정지 상태·섹터 등록·주민 목록 추가는 EnterZoneAt 이 전부 한다.
-    float x = 0.0f;
-    float y = 0.0f;
-    PickSpawnPos(regionIndex, point, x, y);
+    // 방향·정지 상태·섹터 등록·주민 목록 추가는 EnterZoneAt 이 전부 한다.
     _zone.EnterZoneAt(monster, x, y);   // 실패가 없다 — CZone::EnterZone 주석
     _monsters.push_back(std::move(owned));
-    _regions[static_cast<size_t>(regionIndex)].taken[static_cast<size_t>(point)] = 1;
 
     monster->_spawnX = monster->_x;   // 귀환을 넣을 때 쓴다
     monster->_spawnY = monster->_y;
@@ -415,6 +426,60 @@ int32_t CMonsterManager::RequestRegenAll()
     return vacant;
 }
 
+// 운영자 소환 — 쌓기만(까닭은 헤더). 깔기는 다음 Tick 의 SpawnSummons.
+bool CMonsterManager::RequestSummon(int32_t monsterId, float cx, float cy, int32_t count)
+{
+    assert(count >= 1 && count <= MAX_SUMMON_PER_REQUEST && "부르는 쪽(/summon)이 범위를 거른다");
+    assert(_gameData.Monsters().Find(monsterId) != nullptr && "부르는 쪽이 몬스터 표에서 골랐다");
+    if (_cleared)
+        return false;   // 보스가 죽은 방 — 이 존은 더 안 깐다(RequestRevive 와 같음)
+    _summons.push_back({ monsterId, cx, cy, count });
+    return true;
+}
+
+// 쌓인 소환을 다 깐다 — 하나마다 부른 자리 둘레 무작위(PickSummonPos). 깐 수는 _spawnedTotal(SpawnAt) · 소환 수는 _summonedTotal.
+void CMonsterManager::SpawnSummons(const MonsterContext& ctx, uint64_t frame)
+{
+    if (_summons.empty())
+        return;
+    for (const SummonOrder& order : _summons)
+    {
+        const MonsterDef* def = _gameData.Monsters().Find(order.monsterId);
+        assert(def != nullptr && "RequestSummon 이 봤다 — 표는 기동 뒤 안 바뀐다");
+        for (int32_t i = 0; i < order.count; ++i)
+        {
+            float x = 0.0f;
+            float y = 0.0f;
+            PickSummonPos(order.cx, order.cy, x, y);
+            SpawnAt(ctx, *def, x, y, -1, -1, frame);
+            ctx.monitor._monster._summonedTotal.Inc();
+        }
+    }
+    _summons.clear();
+}
+
+// 소환 자리 — 둘레 무작위 · 걸을 수 있는 칸만(까닭은 헤더). 맵 끝에서 바깥이 뽑히면 IsWalkable(맵 안)이 거른다.
+void CMonsterManager::PickSummonPos(float cx, float cy, float& outX, float& outY) const
+{
+    // 게임 스레드 전용 — PickSpawnPos 와 같은 꼴
+    thread_local std::mt19937 rng{ std::random_device{}() };
+    std::uniform_real_distribution<float> d(-SUMMON_RADIUS, SUMMON_RADIUS);
+    constexpr int TRIES = 8;   // 막힌 칸이 많은 동굴 길목에서도 대개 몇 번 안에 걸리고, 다 막혀도 부른 자리로 떨어진다
+    for (int t = 0; t < TRIES; ++t)
+    {
+        const float x = cx + d(rng);
+        const float y = cy + d(rng);
+        if (_zone.IsWalkable(x, y))
+        {
+            outX = x;
+            outY = y;
+            return;
+        }
+    }
+    outX = cx;
+    outY = cy;
+}
+
 // 클리어 — 남은 몬스터를 하나씩 알리고(받는 쪽이 존에서 뺀다 — 주변 DELETE) 목록을 비운다. 점도 비운다(차 있음은 Spawn 이 세우고 지우는 쪽이 내린다).
 void CMonsterManager::VanishAll(const MonsterContext& ctx)
 {
@@ -432,6 +497,7 @@ void CMonsterManager::VanishAll(const MonsterContext& ctx)
         std::fill(st.taken.begin(), st.taken.end(), static_cast<uint8_t>(0));
         st.reviveDue = false;
     }
+    _summons.clear();   // 클리어 전에 쌓인 소환도 버린다 — 클리어된 방은 더 안 깐다(Tick 이 클리어면 SpawnSummons 까지 안 간다)
 }
 
 #if USE_SKILL

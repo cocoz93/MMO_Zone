@@ -154,6 +154,7 @@ private:
 #endif
 #if USE_MONSTER
     void RunRegenCommand(CPlayer* player, const std::vector<std::string>& words);  // /regen — 지금 존의 출현 구역을 다 채우기(CMonsterManager::RequestRegenAll)
+    void RunSummonCommand(CPlayer* player, const std::vector<std::string>& words); // /summon <이름|번호> [수] — 내 둘레에 몬스터 부르기(CMonsterManager::RequestSummon)
 #endif
 #if USE_QUEST
     void RunQuestCommand(CPlayer* player, const std::vector<std::string>& words);  // /quest <이름|번호> <채움|처음> — 퀘스트 채움 · 처음(CQuestHandler::GmFill · GmReset)
