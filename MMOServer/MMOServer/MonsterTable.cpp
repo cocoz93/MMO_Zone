@@ -7,6 +7,8 @@
 #include "Combat.h"          // MAX_BODY_RADIUS — 몸 반지름 상한 (USE_COMBAT 밖 상수)
 #include <Data/GameDataCsv.h>
 
+#include <cmath>             // std::lround — attackSec(초) → 틱
+
 using GameDataCsv::DataLine;
 using GameDataCsv::ReadDataLines;
 using GameDataCsv::SplitCsv;
@@ -36,7 +38,7 @@ bool CMonsterTable::Load(const std::string& path)
         SplitCsv(dl.text, cell);
         if (cell.size() < 8)
         {
-            SLOG_ERROR("[MonsterTable] {}줄: 칸이 {}개입니다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite 여덟(+ bodyRadius, boss, sightRange, fieldBoss)이 필요합니다",
+            SLOG_ERROR("[MonsterTable] {}줄: 칸이 {}개입니다 — monsterId,name,maxHp,attack,defense,speed,exp,sprite 여덟(+ bodyRadius, boss, sightRange, fieldBoss, attackSec)이 필요합니다",
                        dl.fileLine, cell.size());
             return false;
         }
@@ -49,13 +51,16 @@ bool CMonsterTable::Load(const std::string& path)
         const std::string sightText  = (cell.size() > 10) ? cell[10] : std::string();
         //   열두째 fieldBoss 칸도 같다(없거나 비면 0 — 11-23 사냥터 조각 8). 필드 보스 줄은 사이 칸(boss·sightRange)을 비워 둘 수 있다
         const std::string fieldBossText = (cell.size() > 11) ? cell[11] : std::string();
+        //   열셋째 attackSec 칸도 같다(없거나 비면 기본 간격 — 11-25 바람 플레이 메모 조각 10). 간격을 적는 줄은 사이 칸을 비워 둘 수 있다
+        const std::string attackSecText = (cell.size() > 12) ? cell[12] : std::string();
         // 여덟째 sprite 칸(웹 그림 이름)은 서버가 안 읽는다 — 헤더 [겉모습]
         int64_t monsterId = 0, maxHp = 0, attack = 0, defense = 0, speed = 0, exp = 0, boss = 0, fieldBoss = 0;
-        double  bodyRadius = 0.0, sightRange = static_cast<double>(MonsterDef::SIGHT_DEFAULT);
+        double  bodyRadius = 0.0, sightRange = static_cast<double>(MonsterDef::SIGHT_DEFAULT), attackSec = 0.0;
         if (!ParseInt(cell[0], monsterId) || !ParseInt(cell[2], maxHp) || !ParseInt(cell[3], attack) ||
             !ParseInt(cell[4], defense) || !ParseInt(cell[5], speed) || !ParseInt(cell[6], exp) ||
             (!radiusText.empty() && !ParseFloat(radiusText, bodyRadius)) || (!bossText.empty() && !ParseInt(bossText, boss)) ||
-            (!sightText.empty() && !ParseFloat(sightText, sightRange)) || (!fieldBossText.empty() && !ParseInt(fieldBossText, fieldBoss)))
+            (!sightText.empty() && !ParseFloat(sightText, sightRange)) || (!fieldBossText.empty() && !ParseInt(fieldBossText, fieldBoss)) ||
+            (!attackSecText.empty() && !ParseFloat(attackSecText, attackSec)))
         {
             SLOG_ERROR("[MonsterTable] {}줄: 숫자여야 하는 칸이 숫자가 아닙니다 — \"{}\"", dl.fileLine, dl.text);
             return false;
@@ -138,6 +143,19 @@ bool CMonsterTable::Load(const std::string& path)
             return false;
         }
 
+        // ⑾ 평타 간격 — 적었으면 MIN ~ MAX 초(헤더 — 오타 울타리). 틱으로 반올림해 둔다(0.5초 = 12.5 → 13틱 · 0.6초 = 15틱)
+        int32_t attackFrames = 0;
+        if (!attackSecText.empty())
+        {
+            if (!(attackSec >= MIN_ATTACK_SEC) || attackSec > MAX_ATTACK_SEC)
+            {
+                SLOG_ERROR("[MonsterTable] {}줄: attackSec {} 는 {}~{} 초이거나 비워야 합니다 (몬스터 {})",
+                           dl.fileLine, attackSecText, MIN_ATTACK_SEC, MAX_ATTACK_SEC, monsterId);
+                return false;
+            }
+            attackFrames = static_cast<int32_t>(std::lround(attackSec * FRAME_PER_SEC));
+        }
+
         if (static_cast<int64_t>(_rows.size()) <= monsterId)
             _rows.resize(static_cast<size_t>(monsterId) + 1);
 
@@ -153,6 +171,7 @@ bool CMonsterTable::Load(const std::string& path)
         d.boss      = (boss == 1);
         d.sightRange = static_cast<float>(sightRange);
         d.fieldBoss = (fieldBoss == 1);
+        d.attackFrames = attackFrames;
         d.fileLine  = dl.fileLine;
         ++_count;
     }

@@ -16,7 +16,7 @@ AttackReject CanAttack(const CHealthComponent& attackerHealth, const CAttackComp
     //   프레임 번호는 1부터 증가하므로(CGameServer가 틱 머리에서 ++) 실제 값으로 0이 될 일은 없다.
     //   이 검사를 빼면 첫 공격이 0과 비교돼 쿨타임에 걸린다.
     if (attackerAttack._lastAttackFrame != 0 &&
-        frame - attackerAttack._lastAttackFrame < ATTACK_COOLDOWN_FRAMES)
+        frame - attackerAttack._lastAttackFrame < CooldownOf(attackerAttack))
         return AttackReject::COOLDOWN;
 
     return AttackReject::NONE;

@@ -319,15 +319,16 @@ Decision Think(const CMonster& monster, const CCharacter* target, uint64_t frame
         //   판단 주기(10틱)가 쿨타임(12틱)보다 짧다고 공격이 안 밀리는 게 아니다 —
         //   그냥 때리면 0틱 성공 → 10틱 거부 → 20틱 성공이라 실효 주기가 20틱(0.8초)이 된다.
         //   쿨타임이 차는 시점으로 다음 판단을 당겨 잡으면 12틱마다 정확히 문다.
+        //   간격은 몬스터마다 다르다(표 attackSec — 조각 10). CanAttack 과 같은 함수(Combat::CooldownOf)로 읽어 둘이 어긋나지 않게 한다
         if (Combat::CanAttack(monster._health, monster._attack, frame) == Combat::AttackReject::NONE)
         {
             d.attack         = true;
-            d.nextThinkFrame = frame + Combat::ATTACK_COOLDOWN_FRAMES;
+            d.nextThinkFrame = frame + Combat::CooldownOf(monster._attack);
         }
         else
         {
             // 아직 쿨타임 — 찰 때까지 기다렸다가 다시 본다 (거부당할 시도를 아예 안 한다)
-            d.nextThinkFrame = monster._attack._lastAttackFrame + Combat::ATTACK_COOLDOWN_FRAMES;
+            d.nextThinkFrame = monster._attack._lastAttackFrame + Combat::CooldownOf(monster._attack);
         }
 #else
         // 전투를 끄면 물지 않는다 — 곁에 서서 기본 주기로 다시 본다(대상이 걸어 나가면 위 InReach 로 다시 쫓는다)

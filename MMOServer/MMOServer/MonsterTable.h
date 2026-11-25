@@ -42,6 +42,8 @@ struct MonsterDef
     bool        fieldBoss = false;   // 필드 보스(사냥터 조각 8, 11-23) — 보상이 막타 한 명이 아니라 한 번이라도 때린 사람 각자다
                                      //   (경험치 전액 — CRewardHandler::RewardFieldBoss · 땅 드랍을 먼저 주울 묶음 — DropLoot · 때린 사람 = CMonster::_hitters).
                                      //   표의 열두째 칸(없거나 비면 0). 방 보스(boss)와 같이 켤 수 없다 — 방 보스의 보상은 방 안 사람 각자라 길이 둘이 된다
+    int32_t     attackFrames = 0;   // 평타 간격(틱) — 표의 열셋째 칸 attackSec(초)을 틱으로 반올림한 값(바람 플레이 메모 조각 10, 11-25).
+                                    //   0 = 칸이 비었다 → 사람과 같은 기본 간격(Combat::ATTACK_COOLDOWN_FRAMES · 0.48초). 생김새마다 무는 빠르기를 달리 하려고 뒀다
     int32_t     fileLine  = 0;   // 대조(CheckSpeed · CheckSight)에서 틀렸을 때 가리킬 줄
 
     static constexpr float SIGHT_DEFAULT = -1.0f;   // 칸이 비었다 — AI 기본 시야를 쓴다(MonsterAI::SightOf). 표는 AI 를 모른다(헤더 [속도 상한])
@@ -52,6 +54,10 @@ class CMonsterTable
 public:
     static constexpr int32_t MAX_MONSTER_ID = 10000;     // 오타 하나(100000)가 배열을 통째로 키우지 않게
     static constexpr int32_t MAX_VALUE      = 1000000;   // 능력치·경험치 상한 — 피해·경험치 계산이 int32 를 넘지 않게
+    // 평타 간격 attackSec 의 범위(초). 틱(40ms)으로 5 ~ 75. 오타를 거르는 울타리다 — 0.48 을 48 로 적으면 48초에 한 번 무는 몬스터가 조용히 생기고,
+    //   0.04 로 적으면 매 틱 문다. 짐작한 값(0.4 ~ 1.2)과 보스(0.8 ~ 1.0)가 넉넉히 안에 든다
+    static constexpr double  MIN_ATTACK_SEC = 0.2;
+    static constexpr double  MAX_ATTACK_SEC = 3.0;
 
     // 파일을 읽어 표를 세운다. 실패하면 false 이고 까닭을 로그로 남긴다 — main 이 서버를 안 띄운다.
     bool Load(const std::string& path);

@@ -190,6 +190,7 @@ const FADE_LIFE = 0.5;                       // 죽은 채로 지워진 상대�
 const DIE_FADE_LIFE = 0.4;                   // 쓰러지는 그림(ANIM.hurt)을 다 돈 뒤 시체 흐림(0.32)까지 옅어지는 시간 — 쓰러지는 동안은 진하게 보인다
 // 몬스터 동작(10-30) — 몬스터는 죽자마자 서버가 지우므로(DEATH 바로 뒤 DELETE) 시체를 남기지 않고 끝까지 옅어져 사라진다
 const MON_ATK_LIFE = 0.36;                   // 일반 공격 그림 — 뱀은 무는 장(MON_META.attack), 뱀왕은 주문 동작(cast)을 줄여서. 서버 공격 간격 0.48초보다 짧아야 공격마다 끊겨 보인다
+const MON_ATK_BASE_SEC = 0.48;               // 표 attackSec 칸이 빈 몬스터의 간격(서버 Combat::ATTACK_COOLDOWN_FRAMES 12틱) — 간격이 다른 몬스터는 그림 길이를 이 비율로 늘이고 줄인다(monAtkLife · 조각 10)
 const MON_DIE_MS = 125;                      // 죽는 그림(MON_META.die — 뱀왕 쓰러짐 · 뱀 부스러짐) 장당 시간 — 사람 쓰러짐(anim.json hurt)과 같은 값. 다 돈 뒤 dieHoldMs 를 두고 DIE_FADE_LIFE 동안 0 까지 옅어진다
 const LEVELUP_LIFE = 1.6;                    // 레벨업 문구 표시 시간(초)
 // 조각 13 연출 — 피해 숫자 쌓기 · 체력 막대 잔상 · 길 안내 줄
@@ -875,6 +876,9 @@ function rowOf(dir){ return dir===1?0 : dir===3?1 : dir===4?3 : 2; }  // UP/LEFT
 const MONIMG = {};                                   // kind -> Image (MON 전역에서 적재)
 const MON_SPRITE = new Map();                        // monsterId -> 그림 이름(MON_META 열쇠) — loadWorldTables 가 채운다. 표를 못 받으면 비어 몬스터를 사람 모양으로 그린다
 const MON_BOSS = new Set();                          // 보스 막대를 띄울 몬스터 번호 — 몬스터 표 boss(열째) · fieldBoss(열두째) 칸이 1. 이름표가 같은 몬스터도 보스로 친다(isBossLike — 가짜 뱀왕)
+const MON_ATK_SEC = new Map();                       // monsterId -> 평타 간격(초) — 몬스터 표 열셋째 칸 attackSec(바람 플레이 메모 조각 10 · 11-25). 빈 칸은 안 담음(= MON_ATK_BASE_SEC)
+// 몬스터 공격 그림 길이 — 간격의 3/4(MON_ATK_LIFE ÷ MON_ATK_BASE_SEC). 0.4초 뱀은 0.3초에 · 1.2초 돌 거인은 0.9초에 한 번 다 돈다(다음 공격 전에 끝나 끊겨 보임)
+const monAtkLife = o => MON_ATK_LIFE * (MON_ATK_SEC.get(o.defId) ?? MON_ATK_BASE_SEC) / MON_ATK_BASE_SEC;
 const MON_NAME = new Map();                          // monsterId -> 표 이름(둘째 칸) — 이름표. 사냥터 그림은 여러 몬스터가 한 장을 같이 써서(반달곰 · 큰 반달곰) 그림 이름으로는 못 가른다
 const MONSHEET = new Map();                          // 'kind:행' -> 구운 캔버스(cols*칸 x 칸 — 칸 = 메타 cell · 옛 LPC 64) — 상한 불필요(종류×4장)
 function monMeta(o){
@@ -891,9 +895,10 @@ function monFrame(mon,o,t){
     return mon.cast[Math.min(mon.cast.length-1, Math.max(0,i))];
   }
   if(o.atkT>0){
-    if(mon.atk){ const i=Math.floor((1-o.atkT/MON_ATK_LIFE)*mon.atk.length); return mon.atk[Math.min(mon.atk.length-1, Math.max(0,i))]; }   // 사냥터 그림 — 공격 여러 장
+    const life=o.atkLife||MON_ATK_LIFE;   // 그 공격을 시작할 때 잡은 길이(monAtkLife)
+    if(mon.atk){ const i=Math.floor((1-o.atkT/life)*mon.atk.length); return mon.atk[Math.min(mon.atk.length-1, Math.max(0,i))]; }   // 사냥터 그림 — 공격 여러 장
     if(mon.attack!==undefined) return mon.attack;
-    if(mon.cast){ const i=Math.floor((1-o.atkT/MON_ATK_LIFE)*mon.cast.length); return mon.cast[Math.min(mon.cast.length-1, Math.max(0,i))]; }
+    if(mon.cast){ const i=Math.floor((1-o.atkT/life)*mon.cast.length); return mon.cast[Math.min(mon.cast.length-1, Math.max(0,i))]; }
   }
   if(o.moveState===1) return mon.walk[Math.floor(t*8+(o.id||0))%mon.walk.length];
   return (mon.idle!==undefined) ? mon.idle : mon.walk[0];
@@ -1052,7 +1057,7 @@ function onPacket(p){
     case P.MSG.S2C_ATTACK: {
       const a=actorOf(p.attackerId);
       // castSkill 을 지운다 — 뒤따르는 DAMAGE 는 일반 공격 결과다(서버가 ATTACK 을 먼저 보낸다: OnSwing → FindFrontTarget → ApplyHit)
-      if(a){ a.dir=p.direction; a.swingT=SWING_LIFE; a.atkT=monMeta(a) ? MON_ATK_LIFE : slashLen(a); a.castSkill=0; }   // 헛스윙도 온다 — 휘두르는 호 · 베는(몬스터는 무는·주문) 동작을 그린다
+      if(a){ a.dir=p.direction; a.swingT=SWING_LIFE; a.atkT=a.atkLife=monMeta(a) ? monAtkLife(a) : slashLen(a); a.castSkill=0; }   // 헛스윙도 온다 — 휘두르는 호 · 베는(몬스터는 무는·주문) 동작을 그린다
       // 원거리 평타(살수) — 휘두르는 호 대신 던진 사람에서 대상으로 수리검. 뒤따르는 DAMAGE·DEATH 는 닿을 때까지 미룬다(holdForShot)
       if(a && p.targetId){ a.swingT=0; throwShot(a, p.attackerId, p.targetId); }
       //   대상 없이 온 원거리 직업의 휘두름 = 헛던지기 — 호 대신 바라보는 쪽으로 사거리만큼 날아가 사라지는 쿠나이. 몬스터는 사거리 칸이 없어(늘 근접) 안 온다
@@ -4150,6 +4155,7 @@ function parseMonsterTable(text){
   for(const c of csvRows(text)){
     if(c.length>=8 && c[7]){ MON_SPRITE.set(Number(c[0]), c[7]); if(c[1]) MON_NAME.set(Number(c[0]), c[1]); }
     if(c[9]==='1' || c[11]==='1') MON_BOSS.add(Number(c[0]));
+    if(c[12]){ const sec=Number(c[12]); if(sec>0) MON_ATK_SEC.set(Number(c[0]), sec); }   // 열셋째 attackSec(조각 10) — 범위는 서버가 기동 때 봤다
   }
 }
 function csvRows(text){

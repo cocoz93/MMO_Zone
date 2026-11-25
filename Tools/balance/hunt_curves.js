@@ -127,6 +127,24 @@ function moveOf(sp) {
   if (v === undefined) throw new Error(`그림 ${sp} 의 이동 속도가 MOVE 에 없다`);
   return v;
 }
+// 평타 간격(초 · 바람 플레이 메모 조각 10 · 11-25) — 플랜 「9·10의 값」 표의 짐작(실측 아님). 그 전엔 사람과 같은 0.48초(12틱) 하나였다
+//   열쇠 규칙은 MOVE 와 같다(종 → 갈래 · 색 바꿈은 원래 종). 허수아비 귀신(m02)은 표에 없어 내가 정함 — 장대로 내려치는 그림이라 망령 · 해골과 같은 0.7
+//   필드 보스 0.8~1.0 은 그 갈래보다 한 칸 느리게: 덩굴 반달곰 1.0(곰 0.9) · 도깨비 대장 0.8(도깨비 0.6) · 망령 장군 0.9(망령 0.7)
+//   초당 피해는 안 바꾼다 — 한 입 = 옛 한 입 × (간격 틱 ÷ 12)(attackOf). 뱀은 잘게 자주 · 돌 거인은 크게 드물게. 손 줄 1~4 는 칸을 비워 기본 간격 그대로
+const ATK_SEC = { m01: 0.6, m02: 0.7, m03: 0.4, m04: 0.8, m07: 0.5, m14: 0.9, m08: 0.6, m09: 1.2, m11: 0.7, m11c: 1.0, m12: 0.6,
+                  m14b: 1.0, m10b: 0.8, m13c: 0.9 };
+const BASE_ATTACK_FRAMES = 12;   // 서버 Combat::ATTACK_COOLDOWN_FRAMES — 칸이 빈 몬스터 · 사람의 간격
+function attackSecOf(sp) {
+  const base = sp.replace(/_.*$/, ''), v = ATK_SEC[base] ?? ATK_SEC[base.slice(0, 3)];
+  if (v === undefined) throw new Error(`그림 ${sp} 의 평타 간격이 ATK_SEC 에 없다`);
+  return v;
+}
+// 표 값(초) → 서버가 쓰는 틱(MonsterTable.cpp ⑾ 과 같은 반올림 — 0.5초 = 13틱) → 한 입을 그 틱 비율로
+const attackFramesOf = sec => Math.round(sec * 25);
+function withAttackSec(m) {
+  const sec = attackSecOf(m.sprite), bite = Math.round(m.bite * attackFramesOf(sec) / BASE_ATTACK_FRAMES);
+  return { ...m, attackSec: sec, attack: m.attack - m.bite + bite, bite };
+}
 const floorLevel = (z, f) => Math.round(z.lv[0] + (z.lv[1] - z.lv[0]) * (f + 0.5) / 3);
 // 층 권장 레벨(맵 표 recLevelMin~recLevelMax, 조각 13 길 안내) = 층 레벨 M 이 가운데인 그 칸 자체 — 레벨대를 셋으로 나눈 경계를 반올림해 다음 층은 경계부터.
 //   마지막 층은 레벨대 끝까지라 다음 사냥터 1층과 끝 레벨 하나가 겹친다(레벨대 표가 15 · 35 · 55 · 75 를 두 곳에 쓴다) — 그 레벨이 「이제 ○○ 1층」 알림 자리다.
@@ -156,13 +174,13 @@ function huntMonsters() {
     if (z.minion) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 8, name: z.minion[1], level: L, sprite: z.minion[0], speed: moveOf(z.minion[0]), sight: '', boss: false, minion: true, z, f: 2, map: z.maps[2], ...monsterStats(L, false) }); }
     if (z.boss) { const L = z.lv[1]; out.push({ id: GEN_FROM + 10 * zi + 9, name: z.boss[1], level: L, sprite: z.boss[0], speed: moveOf(z.boss[0]), sight: '', boss: true, z, f: 2, map: z.maps[2], ...monsterStats(L, true) }); }
   });
-  return out;
+  return out.map(withAttackSec);
 }
 // 보스 무리 스폰(조각 7) — 맨 끝 층 길 끝 3×3(layout.js bossRect) · 보스 1 · 부하 3(뱀왕 방 가짜 뱀왕 셋과 같은 수) · 리젠 1800초(SpawnRegion.csv 머리 주석의 「regenSec 1800」 쓰임 — 플랜 조각 7)
 const BOSS_REGEN = 1800, MINION_COUNT = 3;
 const isGroup = m => m.boss || m.minion;
 const monsterRow = m => {
-  const c = [m.id, m.name, m.hp, m.attack, 0, m.speed, m.exp, m.sprite, m.boss ? '2.0' : '', '', m.sight, m.boss ? 1 : ''];   // 열두째 fieldBoss(조각 8) — 보상이 때린 사람 각자
+  const c = [m.id, m.name, m.hp, m.attack, 0, m.speed, m.exp, m.sprite, m.boss ? '2.0' : '', '', m.sight, m.boss ? 1 : '', m.attackSec];   // 열두째 fieldBoss(조각 8) — 보상이 때린 사람 각자 · 열셋째 attackSec(조각 10)
   while (c.length > 8 && c[c.length - 1] === '') c.pop();   // 빈 꼬리 칸은 안 씀(시야 빈 칸 = 8칸 줄)
   return c.join(',');
 };
@@ -198,6 +216,8 @@ function buildMonster() {
     '  Their spawn rows: SpawnRegion.csv (piece 7) · when they cast what: MonsterSkill.csv.',
     '  Level L: maxHp = (3 -> 5 hits) x the attack of a level-L job-1 player · attack = (0.625% -> 2%) of its hp + its defense · exp = E(L) of LevelTable.csv.',
     '  speed by look (2026-11-25, guesses): boars and foxes 6 · snakes 4 (viper 5) · big snakes 3 · bears 4 · goblins 5 (little 6) · stone 3 (giant 2) · undead 4 (empty armor 3) · scarecrows 4 · field bosses 4-5. Normal monsters stay <= 6 (players walk 7).',
+    '  attackSec by look (2026-11-25, guesses): snakes 0.4 · foxes 0.5 · boars and goblins 0.6 · scarecrows and undead 0.7 · big snakes 0.8 · bears 0.9 · empty armor 1.0 · stone 1.2 · field bosses 0.8-1.0.',
+    '    Damage per second is kept: bite = the 0.48 s bite x (ticks / 12), ticks = round(attackSec x 25). Blank (rows 1-4) = 0.48 s like players.',
     '  The snake (1) is the level-1 end point (30 · 5 · 10). Field boss = the guryungi ratio to the snake: x10 hp, x2 bite, x100 exp, bodyRadius 2.0.',
     '  sightRange 0 in the field and the snake cave (Lv 1-35: they never start a fight, they strike back), 3 from the forest on (2026-11-24 - at 6, four to six closed in at once).',
     '  Field bosses and minions: blank (= 6).',
@@ -269,7 +289,7 @@ else if (mode === 'level' || mode === 'check') {
   // 층마다 — 두 종 수치 · 그 층에서 1분(한 마리 KILL_SEC 초) 잡으면 경험치 · 그 레벨 한 칸에 몇 분(조각 6-c 가 실서버 봇으로 대조)
   for (const m of mons) {
     const need = req[m.level + 1] - req[m.level], perMin = Math.round(60 / KILL_SEC) * m.exp;
-    console.log(`  ${m.id} 맵 ${m.map} ${m.z.key} ${m.f + 1}층 Lv${m.level} ${m.name}(${m.sprite}) 속도 ${m.speed} 체력 ${m.hp} 공격 ${m.attack}(물면 ${m.bite}) 경험치 ${m.exp} 시야 ${m.sight === '' ? '6' : m.sight}` +
+    console.log(`  ${m.id} 맵 ${m.map} ${m.z.key} ${m.f + 1}층 Lv${m.level} ${m.name}(${m.sprite}) 속도 ${m.speed} 간격 ${m.attackSec} 체력 ${m.hp} 공격 ${m.attack}(물면 ${m.bite}) 경험치 ${m.exp} 시야 ${m.sight === '' ? '6' : m.sight}` +
       (m.boss ? ' — 보스' : m.minion ? ' — 보스 부하' : ` · 1분 ${perMin} / 한 칸 ${need} → ${(need / perMin).toFixed(1)}분`));
   }
   let same = true;

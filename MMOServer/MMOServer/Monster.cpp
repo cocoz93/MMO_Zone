@@ -27,6 +27,7 @@ CMonster::CMonster(const MonsterDef& def)
     _health.FillToMax();
     _attack._attackPower = def.attack;
     _health.SetDefense(def.defense);
+    _attack._attackCooldownFrames = static_cast<uint64_t>(def.attackFrames);   // 0 = 칸이 빔 → 사람과 같은 기본 간격(Combat::CooldownOf)
     _bodyRadius  = def.bodyRadius;
 
     // 속도는 CActor 가 0 으로 두고 파생이 정한다(CPlayer 와 같은 규칙)

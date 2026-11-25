@@ -48,6 +48,14 @@ namespace Combat
     constexpr uint64_t ATTACK_COOLDOWN_FRAMES = 12;   // 12 × 40ms ≈ 480ms (틱 수로 정한 값이라 유도하지 않는다)
     constexpr uint64_t RESPAWN_DELAY_FRAMES   = 3 * FRAME_PER_SEC;   // 3초
 
+    // 이 공격자의 평타 간격(틱) — 컴포넌트에 적힌 값(몬스터 표 attackSec · CMonster 생성자)이 있으면 그것, 0 이면 위 기본값(사람 전원 · 칸이 빈 몬스터).
+    //   쿨타임을 묻는 자리(CanAttack)와 몬스터가 다음에 생각할 때를 잡는 자리(MonsterAI — 찰 때로 당겨 잡기)가 이 한 함수를 같이 쓴다 —
+    //   한쪽만 표 값을 보면 몬스터가 「거부당할 시도」를 하거나 간격이 둘 중 긴 쪽으로 밀린다(MonsterAI.cpp 의 0·10·20틱 주석과 같은 까닭)
+    inline uint64_t CooldownOf(const CAttackComponent& attack)
+    {
+        return attack._attackCooldownFrames != 0 ? attack._attackCooldownFrames : ATTACK_COOLDOWN_FRAMES;
+    }
+
     // 공격이 안 먹힌 사유 — 경우가 다섯이다. 하나로 뭉치면 제일 흔한 하나가 나머지를 삼켜
     //   "헛스윙이 많은 건지 쿨타임에 막힌 건지"를 못 읽는다.
     enum class AttackReject : uint8_t
