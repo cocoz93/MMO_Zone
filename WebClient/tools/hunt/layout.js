@@ -35,6 +35,8 @@ const TEST_SPOTS = {
 //   thresh = 장애물을 두는 노이즈 문턱(높을수록 드묾) · landmarks = 층마다 하나씩(길 옆) · blobs = 덧 무늬 얼룩 수(층 1·2·3)
 //   cluster = 장애물 하나 옆에 더 붙이는 수(0~n, 무리 지어 보이게) · walls = 안쪽 벽 토막 수(벽 사냥터만 — 가로 2~4 장 또는 세로 2~3 장, 막히면 거기서 끊김 = 무너진 벽)
 //   wallHung = 벽에 붙는 그림 [이름, 무게, 그림 윗변이 벽 발 줄보다 몇 칸 위] — 가로 벽 hangEvery 장마다 하나 꼴로 그 벽 밑 · 면에만(바닥 목록에 넣지 말 것)
+//   hide = 놓기는 하되 그리지도 막지도 않는 그림(바람 플레이 메모 판정 11-26) — 목록에서 지우면 뽑기 순서가 밀려 그 사냥터 맵 셋이 통째로 다시 놓인다.
+//          자리만 차지한 채(placed) 뒤 물건이 그대로 놓이니 맵에서 그 그림만 빠진다(빈 땅으로 남음)
 //   11-23 첫 사진: 숲 밖(들판·뱀굴·동굴·폐허)은 120칸 맵에 작은 돌만 듬성듬성해 빈 땅으로 보였다 → 간격·문턱을 낮추고 무리·안쪽 벽을 더함
 const ZONES = {
   field: {
@@ -50,6 +52,7 @@ const ZONES = {
                 ['w_bush_big', 2], ['w_log_moss', 1], ['w_stump', 1], ['w_rock_moss', 1], ['w_rock_vine', 1]],
     decor: [['w_fern', 4], ['w_grass_tall', 4], ['w_bush_pair', 2], ['w_mushrooms', 2]],
     landmarks: ['w_tent', 'w_campfire_out', 'w_watchtower', 'w_altar', 'w_fox_den', 'w_barrels', 'w_rope_trap'],
+    hide: ['w_rope_trap'],   // 밧줄 덫 — 나무 사이 고리가 목 매는 올가미로 읽힘(11-26 사용자 물음 11)
     spacing: 3.4, thresh: 0.42, decorEvery: 30, blobs: [5, 6, 8], cluster: 0,
   },
   snake: {
@@ -58,6 +61,7 @@ const ZONES = {
     decor: [['s_eggs', 1], ['s_bones', 2], ['s_skin', 1], ['s_puddle', 2], ['s_mushrooms_glow', 2]],
     // 뿌리(위가 일자로 끊긴 매달린 뿌리) · 벽 돌 횃불은 바닥에 두면 잘려 보인다(11-25 사용자 「뱀굴 나무뿌리 윗변」) — 뿌리 = 벽 아래 끝에서 늘어짐 · 횃불 = 벽 면 아래쪽
     wallHung: [['s_roots', 2, 0.2], ['s_torch', 1, 0.95]], hangEvery: 3,
+    hide: ['s_roots'],       // 매달린 뿌리 — 벽 밑에 붙여도 어색(11-26 사용자 「뿌리 자체를 없애줘」)
     landmarks: ['s_hole', 'h_chest_open'],
     spacing: 3.6, thresh: 0.44, decorEvery: 34, blobs: [6, 8, 8], cluster: 2, walls: 10,
   },
@@ -207,7 +211,9 @@ function makeLayout(ctx) {
     }
     //   ⑷ 출구 판 가림(#14) — 그림이 포털 판 · 그 밑 이름표 자리(가로 ±1.2 · 위 1.0 · 아래 1.6칸)에 닿으면 안 둠. 땅에 깔린 판은 모든 물건보다 먼저 그려져 덮이면 안 보인다
     if (ctx.portals.some(q => boxArea(box, { x0: q.x - 1.2, x1: q.x + 1.2, y0: q.y - 1.0, y1: q.y + 1.6 }) > 0)) return false;
-    placed.push({ x, y, rad, wall: isWall, hang: !!opt.hang, run: opt.run, box }); objects.push([name, x, y]);
+    placed.push({ x, y, rad, wall: isWall, hang: !!opt.hang, run: opt.run, box });
+    if (Z.hide && Z.hide.includes(name)) return true;   // 자리만 — 그리지도 막지도 않음(위 hide)
+    objects.push([name, x, y]);
     for (const [x0, y0, x1, y1] of rects) for (let cy = y0; cy <= y1; cy++) for (let cx = x0; cx <= x1; cx++) blocked[cy * N + cx] = 1;
     return true;
   }

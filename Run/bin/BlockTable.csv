@@ -224,9 +224,6 @@ mapId,x0,y0,x1,y1,note
 1,112,1,116,1,s_wall_h
 1,116,1,119,1,s_wall_h
 1,116,3,117,3,s_pillar
-1,91,3,91,3,s_roots
-1,95,3,95,3,s_roots
-1,114,3,114,3,s_roots
 1,63,3,64,3,s_pillar
 1,54,3,55,3,s_rocks_small
 1,44,3,45,3,s_rocks_small
@@ -393,7 +390,6 @@ mapId,x0,y0,x1,y1,note
 2,75,1,79,1,s_wall_h
 2,65,1,66,1,s_rocks_small
 2,68,3,69,3,s_rock_wet
-2,31,3,31,3,s_roots
 2,7,3,7,3,s_rocks_small
 2,12,3,13,3,s_rubble_moss
 2,28,3,29,3,s_rock_wet
@@ -518,12 +514,6 @@ mapId,x0,y0,x1,y1,note
 4,33,2,34,2,s_rock_wet
 4,31,3,31,3,s_rocks_small
 4,52,3,53,3,s_rocks_small
-4,7,3,7,3,s_roots
-4,11,3,11,3,s_roots
-4,49,3,50,3,s_roots
-4,77,3,78,3,s_roots
-4,81,3,81,3,s_roots
-4,85,3,86,3,s_roots
 4,95,3,96,3,s_rock_wet
 4,42,3,43,3,s_rubble_moss
 4,94,4,94,4,s_rocks_small
@@ -620,10 +610,8 @@ mapId,x0,y0,x1,y1,note
 4,90,13,91,13,s_rock_wet
 4,15,14,16,14,s_rock_wet
 4,88,14,89,14,s_rocks_small
-4,114,14,114,14,s_roots
 4,95,14,95,14,s_rubble_moss
 4,12,14,13,14,s_rock_wet
-4,43,14,43,14,s_roots
 4,30,14,31,14,s_rocks_small
 4,110,14,111,14,s_pillar
 4,82,14,83,14,s_rock_wet
@@ -857,7 +845,6 @@ mapId,x0,y0,x1,y1,note
 4,22,56,26,56,s_wall_h
 4,110,56,111,56,s_rubble_moss
 4,6,56,7,56,s_rock_wet
-4,19,57,19,57,s_roots
 4,112,57,112,57,s_rocks_small
 4,110,58,110,58,s_pillar
 4,1,58,2,58,s_pillar
@@ -1019,7 +1006,6 @@ mapId,x0,y0,x1,y1,note
 4,1,106,2,106,s_pillar
 4,82,107,83,107,s_pillar
 4,45,107,46,107,s_pillar
-4,83,107,84,107,s_roots
 4,50,107,51,107,s_rubble_moss
 4,42,107,43,107,s_rubble_moss
 4,38,107,39,107,s_pillar
@@ -2915,7 +2901,6 @@ mapId,x0,y0,x1,y1,note
 9,82,18,84,18,w_tree_vine
 9,99,18,102,18,w_tree_vine
 9,17,18,21,18,w_pine_pair
-9,37,19,41,19,w_rope_trap
 9,53,19,57,20,w_tent
 9,27,19,31,20,w_pine_pair
 9,10,20,13,20,w_pine
@@ -3433,7 +3418,6 @@ mapId,x0,y0,x1,y1,note
 10,96,45,98,45,w_log_moss
 10,0,44,4,45,w_grove
 10,117,45,119,45,w_pine
-10,47,45,51,45,w_rope_trap
 10,22,44,28,45,w_grove
 10,28,45,31,45,w_bush_big
 10,34,46,36,46,w_bush_big
