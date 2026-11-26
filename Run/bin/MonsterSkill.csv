@@ -19,10 +19,13 @@
 #   Field bosses (2026-11-23, hunting grounds piece 7) - same order as the Snake King: revive first, then Rage at hp 50% or below, then the around hit:
 #     129 Vine Bear: Rage (50%) · Forepaw Slam 41 within 3 / 139 Goblin Chief: Revive lackeys 43 · Rage (50%) · Sweep 42 within 4 /
 #     149 Ghost General: Revive soldiers 44 · Sweep 42 within 4. maxDist of an around row = its radius (the largest that still hits).
+#     119 Imugi (snake cave boss, 2026-11-27): Rage (50%) · Sweep 42 within 4 - a serpent swinging its body, no minions.
 monsterId,skillId,maxDist,hpBelowPct
 2,5,6,50
 3,6,6,100
 3,5,6,50
+119,5,6,50
+119,42,4,100
 129,5,6,50
 129,41,3,100
 139,43,6,100

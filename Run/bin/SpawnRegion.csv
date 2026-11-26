@@ -28,6 +28,7 @@
 #   [hunt_curves]   Counts, rectangles and regen are left as they are (rectangles: WebClient/tools/hunt/build.js). The Guryungi row (monster 2) stays.
 #   [hunt_curves] 2026-11-23 piece 7: field boss rows (129 · 139 · 149, one each) and minion rows (138 · 148, three each - brought back by their boss's revive) right after
 #   [hunt_curves]   the rows of maps 10 · 13 · 16 - the 3x3 cells at the south end of the path (WebClient/tools/hunt/layout.js bossRect), regen 1800 (as the Guryungi above).
+#   [hunt_curves] 2026-11-27: the snake cave boss 119 (Imugi, no minions) the same way after the rows of map 4.
 mapId,x0,y0,x1,y1,monsterId,count,regenSec
 1,5,5,55,55,111,23,3
 1,65,5,115,55,111,23,3
@@ -46,6 +47,7 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 4,74,52,107,72,116,13,3
 4,10,77,43,97,115,13,3
 4,54,77,87,97,116,13,3
+4,59,107,62,110,119,1,1800
 5,11,19,39,36,101,9,3
 5,50,19,78,36,101,9,3
 5,21,43,49,60,101,9,3

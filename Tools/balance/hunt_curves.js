@@ -85,7 +85,7 @@ function buildLevel() {
 //     체력 = round(때릴 횟수 × 같은 레벨 직업 1 공격) · 때릴 횟수 = 3 → 5 (1 → 99 직선) · 1레벨 = 3 × 10 = 30
 //     공격 = round(한 번 무는 몫 × 같은 레벨 직업 1 체력) + 같은 레벨 직업 1 방어(피해 = 공격 - 방어라 방어만큼 얹음) · 무는 몫 = 0.625% → 2% · 1레벨 = 800 × 0.625% = 5
 //     방어 0 · 경험치 E(L) · 속도 = 생김새별(아래 MOVE · 조각 9)
-//   필드 보스(숲 · 동굴 · 폐허 끝 층, 레벨 = 레벨대 끝) = 같은 레벨 몬스터에 구렁이 비율(체력 ×10 · 무는 몫 ×2 · 경험치 ×100 = 구렁이 300·10·1000 ÷ 뱀 30·5·10) · 몸 반지름 2.0(구렁이)
+//   필드 보스(뱀굴 · 숲 · 동굴 · 폐허 끝 층, 레벨 = 레벨대 끝 — 뱀굴 이무기는 11-27 사용자 「좋아 그러자」) = 같은 레벨 몬스터에 구렁이 비율(체력 ×10 · 무는 몫 ×2 · 경험치 ×100 = 구렁이 300·10·1000 ÷ 뱀 30·5·10) · 몸 반지름 2.0(구렁이)
 //     보스 칸은 0 — 방 보스가 아니다(방 클리어 규칙을 안 탐). 스폰 줄 · 기술은 조각 7
 //   시야: 들판 · 뱀굴(1~35레벨) 0 = 먼저 안 덤빔(맞으면 반격) · 숲부터 빈 칸 = 기본 6(사용자 11-22 「ㅇㅋ」) · 보스는 빈 칸
 //     → 숲 · 동굴 · 폐허 3(11-24 판정 #13). 6 이면 2초 안에 4~6마리가 붙어 제 레벨 맨몸 봇이 6.1~10.9초 만에 쓰러짐(띠 안 0/9) ·
@@ -93,7 +93,7 @@ function buildLevel() {
 //   드랍(돈 · 지금 있는 아이템만 — 플랜 조각 6): 작은 물약 25% · 마력 물약 25% · 큰 물약 5%(20레벨 밑) / 20% · 들판만 낡은 단검 2%(지금 뱀 줄과 같은 몫)
 //     뱀굴 = 뱀 가죽 60% 1~2 · 돈 없음(「뱀은 돈을 안 떨군다」 — npc-shop-plan 따라 나온 것 1) / 그 밖 = 돈 70% · E(L) ~ 2E(L)
 //     보스 = 큰 물약 100% 2~3 · 돈 100% 10E(L)(구렁이 100 = 10 × 뱀 경험치 10)
-//   번호 = 101 + 10 × 사냥터 순서 + 2 × 층 + 종(들판 101~106 · 뱀굴 111~116 · 숲 121~126 · 동굴 131~136 · 폐허 141~146) · 보스 = 그 사냥터의 x9(129 · 139 · 149)
+//   번호 = 101 + 10 × 사냥터 순서 + 2 × 층 + 종(들판 101~106 · 뱀굴 111~116 · 숲 121~126 · 동굴 131~136 · 폐허 141~146) · 보스 = 그 사냥터의 x9(119 · 129 · 139 · 149)
 //     1층이 한 종이 된 뒤(조각 8) x2(102 · 112 · 122 · 132 · 142)는 빈 번호 — 2 · 3층 번호가 안 밀리게 남겨 둔다. 퀘스트 1(멧돼지 101 처치)은 그대로
 //     1~4(뱀 · 구렁이 · 뱀왕 · 가짜 뱀왕)는 그대로 — 시험이 이 번호와 수치를 전제로 짜였다. 100 밑 줄은 이 대본이 손대지 않는다
 //   스폰 표: 맵 1 · 2 · 4~16 의 몬스터 칸만 그 층 종(한 종이면 그 하나)으로 줄마다 번갈아 쓴다(수 · 사각형 · 리젠은 그대로 — 사각형은 WebClient/tools/hunt/build.js 몫) · 구렁이 줄(몬스터 2)은 그대로
@@ -102,12 +102,12 @@ const HUNT_ZONES = [   // 레벨 순서 — 플랜 「레벨대 = 들판 1~15 ·
   // floors = 층마다 [그림, 이름] 1~2개(조각 8 · 11-25). 옛 kinds(층마다 두 갈래 × 이름 셋)에서 바뀐 것:
   //   들판 = 멧돼지 갈래만(사용자 「들판에는 돼지만 · 레벨을 조금씩」) — 멧돼지 → 붉은(색 바꿈) → 갈기 → 검은(색 바꿈) → 늙은 산돼지. 색 + 원래 이름 규칙(조각 7)
   //   허수아비 셋 = 폐허로(사용자 「허수아비 귀신이 저렙 던전에 나오는 건 어색」 · 정할 것 2) — 귀신 갈래 · 망령 장군 · 망령 병사(보스 무리)와 한 무리
-  //   1층이 한 종이라 빠진 것: 구렁이(m04a · 키 4.9칸 — 뱀굴엔 구렁이 2 손 줄이 그대로) · 반달곰 기본 이름(숲 2층 A 그림을 「큰」 없이 「반달곰」으로) · 돌 장승(m09a)
+  //   1층이 한 종이라 빠진 것: 구렁이(m04a · 키 4.9칸 — 11-27 뱀굴 보스 「이무기」로 돌아옴 · 구렁이 2 손 줄은 그대로) · 반달곰 기본 이름(숲 2층 A 그림을 「큰」 없이 「반달곰」으로) · 돌 장승(m09a)
   //   폐허에서 빠진 것: 원귀 셋(m12a · b · c) · 망령 무사(m11a — 망령 병사 그림으로는 남음). 맵 하나에 두 종까지라 허수아비 셋이 들어오면 갈래 하나가 빠진다
   { key: 'field',  lv: [1, 15],  maps: [5, 6, 7],    sight: '0', money: true, dagger: true,
     floors: [[['m01a', '멧돼지']], [['m01a_red', '붉은 멧돼지'], ['m01b', '갈기 멧돼지']], [['m01a_black', '검은 멧돼지'], ['m01c', '늙은 산돼지']]] },
   { key: 'snake',  lv: [15, 35], maps: [1, 2, 4],    sight: '0', money: false, hide: true,
-    floors: [[['m03a', '뱀']], [['m03b', '흙빛 뱀'], ['m04b', '황구렁이']], [['m03c', '독사'], ['m04c', '늙은 구렁이']]] },
+    floors: [[['m03a', '뱀']], [['m03b', '흙빛 뱀'], ['m04b', '황구렁이']], [['m03c', '독사'], ['m04c', '늙은 구렁이']]], boss: ['m04a', '이무기'] },
   // 반달곰 B 그림은 숲 보스 몫 → 숲 2층 반달곰은 A 그림(플랜 「m14 A 기본 · C 깊은 층」)
   { key: 'forest', lv: [35, 55], maps: [8, 9, 10],   sight: '3', money: true,
     floors: [[['m07a', '붉은 여우 요괴']], [['m07b', '흰 여우 요괴'], ['m14a', '반달곰']], [['m07c', '늙은 여우 요괴'], ['m14c', '늙은 반달곰']]], boss: ['m14b', '덩굴 반달곰'] },
@@ -117,11 +117,11 @@ const HUNT_ZONES = [   // 레벨 순서 — 플랜 「레벨대 = 들판 1~15 ·
     floors: [[['m02a', '허수아비 귀신']], [['m02b', '짚 인형 귀신'], ['m11b', '해골 무사']], [['m02c', '십자 허수아비'], ['m11c', '빈 갑옷']]], boss: ['m13c', '망령 장군'], minion: ['m11a', '망령 병사'] },
 ];
 // 이동 속도(칸/초 · 바람 플레이 메모 조각 9 · 11-25) — 그림 갈래별 짐작(실측 아님 · 플랜 「9·10의 값」 표). 그 전엔 모두 5라 뱀이 멧돼지만큼 빨랐다
-//   일반 몬스터는 6 이하 — 플레이어(MMOServerConfig.ini PlayerSpeed=7)가 걸어서 떼어 낼 수 있게(뱀 1 주석의 옛 규칙). 보스 4~5
+//   일반 몬스터는 6 이하 — 플레이어(MMOServerConfig.ini PlayerSpeed=7)가 걸어서 떼어 낼 수 있게(뱀 1 주석의 옛 규칙). 보스 3~5(제 갈래와 같음)
 //   열쇠 = 그림 이름의 종(m03c) → 없으면 갈래(m03). 색 바꿈(m01a_red)은 원래 종을 따른다. 허수아비 귀신(m02)은 플랜 표에 없어 내가 정함 —
 //   장대 하나로 깡충 다니는 그림이라 망령 무사와 같은 4. 손 줄 1~4(뱀 · 구렁이 · 뱀왕 · 가짜 뱀왕)는 이 대본 밖이라 그대로(시험이 그 수치를 전제)
 const MOVE = { m01: 6, m02: 4, m03: 4, m03c: 5, m04: 3, m07: 6, m14: 4, m08: 5, m08c: 6, m09: 3, m09c: 2, m11: 4, m11c: 3, m12: 5,
-               m14b: 4, m10b: 5, m13c: 4 };   // 줄 둘째 = 필드 보스 셋(덩굴 반달곰 · 도깨비 대장 · 망령 장군)
+               m04a: 3, m14b: 4, m10b: 5, m13c: 4 };   // 줄 둘째 = 필드 보스 넷(이무기 · 덩굴 반달곰 · 도깨비 대장 · 망령 장군)
 function moveOf(sp) {
   const base = sp.replace(/_.*$/, ''), v = MOVE[base] ?? MOVE[base.slice(0, 3)];
   if (v === undefined) throw new Error(`그림 ${sp} 의 이동 속도가 MOVE 에 없다`);
@@ -129,10 +129,10 @@ function moveOf(sp) {
 }
 // 평타 간격(초 · 바람 플레이 메모 조각 10 · 11-25) — 플랜 「9·10의 값」 표의 짐작(실측 아님). 그 전엔 사람과 같은 0.48초(12틱) 하나였다
 //   열쇠 규칙은 MOVE 와 같다(종 → 갈래 · 색 바꿈은 원래 종). 허수아비 귀신(m02)은 표에 없어 내가 정함 — 장대로 내려치는 그림이라 망령 · 해골과 같은 0.7
-//   필드 보스 0.8~1.0 은 그 갈래보다 한 칸 느리게: 덩굴 반달곰 1.0(곰 0.9) · 도깨비 대장 0.8(도깨비 0.6) · 망령 장군 0.9(망령 0.7)
+//   필드 보스 0.8~1.0 은 그 갈래보다 한 칸 느리게: 이무기 0.9(구렁이 0.8) · 덩굴 반달곰 1.0(곰 0.9) · 도깨비 대장 0.8(도깨비 0.6) · 망령 장군 0.9(망령 0.7)
 //   초당 피해는 안 바꾼다 — 한 입 = 옛 한 입 × (간격 틱 ÷ 12)(attackOf). 뱀은 잘게 자주 · 돌 거인은 크게 드물게. 손 줄 1~4 는 칸을 비워 기본 간격 그대로
 const ATK_SEC = { m01: 0.6, m02: 0.7, m03: 0.4, m04: 0.8, m07: 0.5, m14: 0.9, m08: 0.6, m09: 1.2, m11: 0.7, m11c: 1.0, m12: 0.6,
-                  m14b: 1.0, m10b: 0.8, m13c: 0.9 };
+                  m04a: 0.9, m14b: 1.0, m10b: 0.8, m13c: 0.9 };
 const BASE_ATTACK_FRAMES = 12;   // 서버 Combat::ATTACK_COOLDOWN_FRAMES — 칸이 빈 몬스터 · 사람의 간격
 function attackSecOf(sp) {
   const base = sp.replace(/_.*$/, ''), v = ATK_SEC[base] ?? ATK_SEC[base.slice(0, 3)];
@@ -227,7 +227,7 @@ function buildMonster() {
     '  Five grounds x three floors: 101-106 field (Lv 1-15) · 111-116 snake cave (15-35) · 121-126 forest (35-55) · 131-136 cave (55-75) · 141-146 ruins (75-99).',
     '  Floor 1 has one kind (level M), floors 2-3 two kinds (M-1, M+1) - finer steps toward the top of each ground (2026-11-25). x2 ids (102 · 112 · 122 · 132 · 142) are unused.',
     '  Field = the boar line only (red and black boars are recolors, piece 7) · the three scarecrow ghosts live in the ruins (2026-11-25).',
-    '  Field bosses 129 · 139 · 149 (fieldBoss cell 1 - everyone who hit it is rewarded, piece 8 · boss cell 0 - not room bosses) · minions 138 · 148 (normal monsters of the boss level, brought back by the boss - SkillTable.csv 43 · 44).',
+    '  Field bosses 119 · 129 · 139 · 149 (fieldBoss cell 1 - everyone who hit it is rewarded, piece 8 · boss cell 0 - not room bosses) · minions 138 · 148 (normal monsters of the boss level, brought back by the boss - SkillTable.csv 43 · 44).',
     '  Their spawn rows: SpawnRegion.csv (piece 7) · when they cast what: MonsterSkill.csv.',
     '  Level L: maxHp = (3 -> 5 hits) x the attack of a level-L job-1 player · attack = (0.625% -> 2%) of its hp + its defense · exp = E(L) of LevelTable.csv.',
     '  speed by look (2026-11-25, guesses): boars and foxes 6 · snakes 4 (viper 5) · big snakes 3 · bears 4 · goblins 5 (little 6) · stone 3 (giant 2) · undead 4 (empty armor 3) · scarecrows 4 · field bosses 4-5. Normal monsters stay <= 6 (players walk 7).',
@@ -272,6 +272,7 @@ function buildMonster() {
     '  Counts, rectangles and regen are left as they are (rectangles: WebClient/tools/hunt/build.js). The Guryungi row (monster 2) stays.',
     '2026-11-23 piece 7: field boss rows (129 · 139 · 149, one each) and minion rows (138 · 148, three each - brought back by their boss\'s revive) right after',
     '  the rows of maps 10 · 13 · 16 - the 3x3 cells at the south end of the path (WebClient/tools/hunt/layout.js bossRect), regen 1800 (as the Guryungi above).',
+    '2026-11-27: the snake cave boss 119 (Imugi, no minions) the same way after the rows of map 4.',
   ], srRows);
   // 맵 표 — 사냥터 층 줄의 권장 레벨 칸만(열째·열한째). 그 앞 칸(시작 구역 · lockoutSec)과 다른 맵 줄은 그대로 — 빈 lockoutSec 칸을 채워 자리를 맞춘다
   const mapt = readTable('MapTable.csv'), rec = new Map();
