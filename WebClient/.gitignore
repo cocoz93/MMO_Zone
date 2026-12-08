@@ -1,3 +1,5 @@
 node_modules/
 .relay.pid
 .serve.pid
+!/assets/charcoal-pass/ground.png
+!/tools/town/src/ground/charcoal_terrain.png

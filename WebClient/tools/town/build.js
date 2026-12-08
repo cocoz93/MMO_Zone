@@ -227,7 +227,10 @@ for (const [k, v] of Object.entries(OBJ)) {
 // ---- 배치 검사 · 쓰기 ----
 for (const [name] of LAYOUT.objects) if (!res.sprites[name]) fail(`town0.js 의 그림 이름이 없다: ${name}`);
 const strip = s => s.replace(/^data:image\/png;base64,/, '');
-const usedNames = new Set(LAYOUT.objects.map(([name]) => name));   // 배치에 쓴 그림만 싣는다(안 쓰는 옛 LPC 집·소품으로 town.js 가 무거워지지 않게)
+const hill = require('./town17');
+const sharedHillObjects = hill.props.filter(([name]) => !hill.sprites[name]);
+for (const [name] of sharedHillObjects) if (!res.sprites[name]) fail('숯고개 공용 그림 누락: '+name);
+const usedNames = new Set([...LAYOUT.objects, ...sharedHillObjects].map(([name]) => name));   // 배치에 쓴 그림만 싣는다(안 쓰는 옛 LPC 집·소품으로 town.js 가 무거워지지 않게)
 const sprites = Object.fromEntries(Object.entries(res.sprites).filter(([k]) => usedNames.has(k))
   .map(([k, v]) => [k, { png: strip(v.png), w: v.w, h: v.h, foot: v.foot, ...(v.ppu ? { ppu: v.ppu } : {}), ...(v.flat ? { flat: 1 } : {}) }]));
 const [pw, ph] = pngSize('teleporter-circle_4.png');
@@ -252,3 +255,4 @@ console.log(`그림 ${Object.keys(sprites).length}개(${Object.keys(sprites).joi
 console.log(`assets/town.js ${kb('town.js')}KB · assets/town_credits.txt ${kb('town_credits.txt')}KB`);
 // 막힌 칸 — 같은 배치(town0.js)에서 서버 표(Run/bin/BlockTable.csv)의 마을 줄을 다시 쓴다. 집을 옮기면 같이 따라간다
 execFileSync(process.execPath, [path.join(__dirname, 'blocks.js')], { stdio: 'inherit' });
+execFileSync(process.execPath, [path.join(__dirname, 'build-charcoal-pass.js')], { stdio: 'inherit' });

@@ -1,0 +1,645 @@
+{
+  "18": {
+    "map": 18,
+    "name": "물때나루",
+    "reference": "ferry-high-tide-map.png",
+    "ground": "WebClient/assets/villages/18/ground.webp",
+    "sheet": "docs/art/maps/village-concepts/production/18/sheet.webp",
+    "floorOriginal": {
+      "file": "exec-c9724ef5-8f26-4d31-a731-ff3c407c1ec2.png",
+      "sha256": "79a58f68abe574ca94ee95941dfa921ffc13afc21d51ec5daa3440c0494e3274"
+    },
+    "sheetOriginal": {
+      "file": "exec-00d9f246-086b-4280-97b5-15bcede82c20.png",
+      "sha256": "48bd9eb4b4fc0b62faf6d3a797aeb01b325b9739e35a677b47dbbd858d67c3d4"
+    },
+    "floor32": {
+      "generator": "ImageGen",
+      "pixelPerTile": 32,
+      "worldTiles": 84,
+      "output": "WebClient/assets/villages/18/ground.webp",
+      "sha256": "fcce005438e93ec53c674cfa03f0b0eadf7ba8b722075c72de31af26c2bbf1b9",
+      "styleReference": "23/fish-shop-32/fish-shop-32px.png",
+      "inputGround": {
+        "file": "ground.webp",
+        "sha256": "47b26e87d74fed1b371fc85e97d72b389da48d46228855f855cff0273f8d1aab"
+      },
+      "tileSize": 32,
+      "tileOrigins": [
+        0,
+        26,
+        52
+      ],
+      "prompt": "Production playable ground texture for an East Asian 2D top-down pixel MMORPG. Image 1 is the exact edit target, a single cropped region of a larger already playable map. Redraw its full composition 1:1 at native high pixel density on a 1024x1024 square; every path edge, footprint, roof ridge, waterline, stair, cliff boundary, bridge and crossing, including half objects cut by edges stays in EXACT location and size. Camera fixed, no zoom or reframing. Image 2 is style only: adopt its crisp quiet clustered earth, broad structured pixel masses, warm upper-left daylight, legible dark contact shadows, rhythmic material accents and moderate contrast. NEVER copy its architecture into this region. Native 32px per world tile in a 32x32 tile crop. Sharp deliberate small pixel clusters, no blurring, no dithering noise, no 3D render. Keep busy detail at perimeter and broad surfaces calm. The map has a local distinctive identity: Korean tidal ferry, blue-green river, willow and wooden landing. Hold sandy banks, boat and crossings in position. Preserve this exact crop and its boundary continuation. No NPCs, no UI, no added structures or loose objects blocking travel.",
+      "tiles": [
+        {
+          "file": "exec-2bad76a7-829c-43b9-9156-979a81285bd8.png",
+          "sha256": "758b552886c235750aea05c533ea3d5cea54ad2c78c74a2bce2e33595cc7aa56"
+        },
+        {
+          "file": "exec-326df542-5646-4b32-8773-9b7fc716775f.png",
+          "sha256": "8ddb74224134572fd5f955cc99ee76d375db3b36f113b4dcae8fb95c70fdbe00"
+        },
+        {
+          "file": "exec-8b96cd34-b5d9-4e6b-816d-3c88a6f60488.png",
+          "sha256": "135575e3135c238588107cd378b01f7dc487488473074c8bca0856f12b6c2481"
+        },
+        {
+          "file": "exec-37eaf480-92ce-45f2-96f4-594f791afb83.png",
+          "sha256": "840d1bdc418ca9a39acd065484f3e9f3b304832beb9f8b60fb3b0c949833afb8"
+        },
+        {
+          "file": "exec-1c67cd3c-d39f-4ceb-a8bc-0548640a27c9.png",
+          "sha256": "dd863f1b87e5b7d1746a2cfb4c81d623f6b244e8cfb826db8f208605156b1af4"
+        },
+        {
+          "file": "exec-db28f63a-467a-4c4c-87c6-3c748947cfee.png",
+          "sha256": "468a5a1416ac2af38d90bc424c7d5b320f3862a3ee25fb57f88bacd1d6bbb1f1"
+        },
+        {
+          "file": "exec-4dd49d8d-3245-4bc8-b83f-3089b4131392.png",
+          "sha256": "69dd03c3d64b12057b1b7a331560f7a7307e060d1d788de6aece1b682b471b2a"
+        },
+        {
+          "file": "exec-1e1b6dba-90bc-491d-918a-54008ead3ca1.png",
+          "sha256": "4f40685a9a50d1a5f12125a8622736292de9105dce4c05927a5304bc15402732"
+        },
+        {
+          "file": "exec-61936f02-fa59-448e-8007-7f34a6ae1d30.png",
+          "sha256": "f99ad61ba9b201052101feba460eee2c905cad85a482c04e545ccc2ef1b1c3e1"
+        }
+      ]
+    },
+    "residents32": {
+      "generator": "ImageGen",
+      "source": {
+        "file": "exec-69d10fee-ce4d-45e2-abd4-4b5510b4694d.png",
+        "sha256": "18fc3917552e2929bc3bbf9ae657808f7a022ff08d077f1e5ccf0b7980f95819"
+      },
+      "prompt": "Production transparent sprite sheet for the provided 2D top-down East Asian pixel MMORPG. Style reference is screenshot: match silhouette, face proportions, pixel cluster density and dark outline of purple hooded PLAYER, use the red butcher for restrained plain clothing. NOT the low-contrast small-faced fisher on the right. Paint a single horizontal line-up with exactly 5 equally spaced full body villagers, each at center of an evenly sized cell, feet on ONE common baseline. Each looks south/front with just a hint of three quarter view, three heads tall, readable large head and hands, chunky dark aubergine contour one native pixel at final 50-pixel figure height, clean three-tone materials. Strong value separation between face, collar and torso; an eye and nose highlight legible at 1x. Vary age, build, job, expression. No weapons except ordinary tools, no text, no labels or decoration, no floor shadows, transparent alpha with fully separate silhouettes, no extra people, no scenery. KEEP EACH CHARACTER AND THEIR HELD TOOL inside their own cell, boots visible and margins on all sides. Wide landscape strip. All subjects left to right: ferry boatman with short paddle; female tidekeeper with marked sounding stick; older fish seller woman with single silver fish; net mender with loop of cord; basket carrier with woven pack.",
+      "framePx": [
+        64,
+        64
+      ],
+      "footPx": 58
+    }
+  },
+  "19": {
+    "map": 19,
+    "name": "안개재 역참",
+    "reference": "relay-fog-map.png",
+    "ground": "WebClient/assets/villages/19/ground.webp",
+    "sheet": "docs/art/maps/village-concepts/production/19/sheet.webp",
+    "floorOriginal": {
+      "file": "exec-17e22575-69c9-492a-8545-537594d462aa.png",
+      "sha256": "3b8bd4cea4f04657317318ca56c9b8e72105e8eb45e9f89f8b9753f165a6a599"
+    },
+    "sheetOriginal": {
+      "file": "exec-b09e4f78-31e9-4c02-bb31-247174d3999d.png",
+      "sha256": "dfe46fc43e619f79db23c87b0b24fe6ab6d6684c59fe13c85aac65e5a31eff25"
+    },
+    "floor32": {
+      "generator": "ImageGen",
+      "pixelPerTile": 32,
+      "worldTiles": 84,
+      "output": "WebClient/assets/villages/19/ground.webp",
+      "sha256": "acb8683ab920fe277d9d4a0216201c6b2beaffadd189f01b5c42f9773556c493",
+      "styleReference": "23/fish-shop-32/fish-shop-32px.png",
+      "inputGround": {
+        "file": "ground.webp",
+        "sha256": "cc2f810f257c4f8539e47725f74e8eb50380547e8613ee5384a63e9d9f7293ec"
+      },
+      "tileSize": 32,
+      "tileOrigins": [
+        0,
+        26,
+        52
+      ],
+      "prompt": "Production playable ground texture for an East Asian 2D top-down pixel MMORPG. Image 1 is the exact edit target, a single cropped region of a larger already playable map. Redraw its full composition 1:1 at native high pixel density on a 1024x1024 square; every path edge, footprint, roof ridge, waterline, stair, cliff boundary, bridge and crossing, including half objects cut by edges stays in EXACT location and size. Camera fixed, no zoom or reframing. Image 2 is style only: adopt its crisp quiet clustered earth, broad structured pixel masses, warm upper-left daylight, legible dark contact shadows, rhythmic material accents and moderate contrast. NEVER copy its architecture into this region. Native 32px per world tile in a 32x32 tile crop. Sharp deliberate small pixel clusters, no blurring, no dithering noise, no 3D render. Keep busy detail at perimeter and broad surfaces calm. The map has a local distinctive identity: Korean mountain relay, fog in pine ravines, stone walls and signal beacon, packed-earth switchbacks and stables. Preserve this exact crop and its boundary continuation. No NPCs, no UI, no added structures or loose objects blocking travel.",
+      "tiles": [
+        {
+          "file": "exec-bffe7d69-f625-4b33-880a-2f25ef3a28ac.png",
+          "sha256": "8701d1ecbf8f9e9a436009606f0744f605816c4eb1b69c5b2232800a71cb00f1"
+        },
+        {
+          "file": "exec-4d1489e9-5ff6-4a75-bf3d-809ba9bb2734.png",
+          "sha256": "8209be7e1c04be5b0d2c2a297a9c03c59389ce23cda8f170ed65cef7884ad67c"
+        },
+        {
+          "file": "exec-80e07ccc-91b2-41ac-9cb6-39c8a2808415.png",
+          "sha256": "1b51cd58dc847a37cb02f0288e9dc1d199b78062f369baee85d612a8e46689ff"
+        },
+        {
+          "file": "exec-e42e3aa7-6a9a-464b-8470-4dac44052a94.png",
+          "sha256": "cf4e50fa616151c04871e20293407a706d6d77604f7c58340c6231fde2f3e77c"
+        },
+        {
+          "file": "exec-49295ae3-28b9-44a9-94f3-ec49f9a232c7.png",
+          "sha256": "6b2af9c6f865de9ac8aec674f4c7129d6af159f0a6dcd90b927d12b0de741579"
+        },
+        {
+          "file": "exec-e88713d6-2eac-448d-94f0-e4261c4d87c9.png",
+          "sha256": "26dc00a7cd0ad66f20aa3c5c492abd94fd927dc6c09ab13f8340ff14ba07ba63"
+        },
+        {
+          "file": "exec-c6c44560-2e5e-4290-bd9e-d9db9e19a343.png",
+          "sha256": "8c652b55ccf761f3b5a8d261c0cef5e37efb69aecb157ba918a9510416de4c09"
+        },
+        {
+          "file": "exec-64689728-ad5e-4f1c-811b-561760993858.png",
+          "sha256": "26e492ea6496a24026aad23e3be4f8f64215ece4be947f96ba79c23c42f9337e"
+        },
+        {
+          "file": "exec-7ad3ed57-2d2e-41e9-b1a3-7ea72525e889.png",
+          "sha256": "a2ba1d7a6c804b09237b64d1aa61e10dbab9a3fc18c901c08e795bb60f202c1f"
+        }
+      ]
+    },
+    "residents32": {
+      "generator": "ImageGen",
+      "source": {
+        "file": "exec-259d59de-55ba-4a8a-ad24-f865005dc8d4.png",
+        "sha256": "2de19bf4e31d1c4429d2f9a6b88cb5e99d24c876c8891f9cd6d1b146c4207638"
+      },
+      "prompt": "Production transparent sprite sheet for the provided 2D top-down East Asian pixel MMORPG. Style reference is screenshot: match silhouette, face proportions, pixel cluster density and dark outline of purple hooded PLAYER, use the red butcher for restrained plain clothing. NOT the low-contrast small-faced fisher on the right. Paint a single horizontal line-up with exactly 5 equally spaced full body villagers, each at center of an evenly sized cell, feet on ONE common baseline. Each looks south/front with just a hint of three quarter view, three heads tall, readable large head and hands, chunky dark aubergine contour one native pixel at final 50-pixel figure height, clean three-tone materials. Strong value separation between face, collar and torso; an eye and nose highlight legible at 1x. Vary age, build, job, expression. No weapons except ordinary tools, no text, no labels or decoration, no floor shadows, transparent alpha with fully separate silhouettes, no extra people, no scenery. KEEP EACH CHARACTER AND THEIR HELD TOOL inside their own cell, boots visible and margins on all sides. Wide landscape strip. All subjects left to right: mounted relay courier holding sealed dispatch; female stable keeper with hay; horse handler carrying a halter; male beacon guard with firebrand, unlit; older innkeeper woman with soup ladle.",
+      "framePx": [
+        64,
+        64
+      ],
+      "footPx": 58
+    }
+  },
+  "20": {
+    "map": 20,
+    "name": "대숲굽이",
+    "reference": "next-regions/bamboo-cut.webp",
+    "ground": "WebClient/assets/villages/20/ground.webp",
+    "sheet": "docs/art/maps/village-concepts/production/20/sheet.webp",
+    "floorOriginal": {
+      "file": "exec-ce4aefb1-2208-4241-9dc2-752e1bbbec8b.png",
+      "sha256": "804c0d21b54ab7654559392bf56d728d2f3fc5642c4520b123e4388a75260b31"
+    },
+    "sheetOriginal": {
+      "file": "exec-e6b14500-343f-44b6-8577-eb15dfa0f00e.png",
+      "sha256": "04a66cb9659d082a14adadc9f66d03b6e0cab0d4affa9da332d51783a44d43a2"
+    },
+    "floor32": {
+      "generator": "ImageGen",
+      "pixelPerTile": 32,
+      "worldTiles": 84,
+      "output": "WebClient/assets/villages/20/ground.webp",
+      "sha256": "57665332211a7005e5d4c97f05081b2cafcf978b866452a12b9d4dc09f617ad1",
+      "styleReference": "23/fish-shop-32/fish-shop-32px.png",
+      "inputGround": {
+        "file": "ground.webp",
+        "sha256": "c9b255f41b214a775a6401bbe80e193256969df2027ff05bb76958a898771c2e"
+      },
+      "tileSize": 32,
+      "tileOrigins": [
+        0,
+        26,
+        52
+      ],
+      "prompt": "Production playable ground texture for an East Asian 2D top-down pixel MMORPG. Image 1 is the exact edit target, a single cropped region of a larger already playable map. Redraw its full composition 1:1 at native high pixel density on a 1024x1024 square; every path edge, footprint, roof ridge, waterline, stair, cliff boundary, bridge and crossing, including half objects cut by edges stays in EXACT location and size. Camera fixed, no zoom or reframing. Image 2 is style only: adopt its crisp quiet clustered earth, broad structured pixel masses, warm upper-left daylight, legible dark contact shadows, rhythmic material accents and moderate contrast. NEVER copy its architecture into this region. Native 32px per world tile in a 32x32 tile crop. Sharp deliberate small pixel clusters, no blurring, no dithering noise, no 3D render. Keep busy detail at perimeter and broad surfaces calm. The map has a local distinctive identity: Korean bamboo bend, tall clustered jade bamboo, straw-gold walking loop and woven workshops. Simplify leaf noise into canopies. Preserve this exact crop and its boundary continuation. No NPCs, no UI, no added structures or loose objects blocking travel.",
+      "tiles": [
+        {
+          "file": "exec-60b32a4e-23d4-4be8-9457-1b893d621dd3.png",
+          "sha256": "9acb3196afe018e6c4202a9a99811825ace4dc881d9ed7952b24c408eacfda05"
+        },
+        {
+          "file": "exec-1d41e478-bdac-4a98-bffd-3b736b488af8.png",
+          "sha256": "611545e9fe8f9b35b014986f2026e4cf08f2c2f24ed30e720f4a5fc10b85ab5a"
+        },
+        {
+          "file": "exec-81b1903b-4a22-4c83-b25e-eea5e7a8fea3.png",
+          "sha256": "c02301ebf97eb7d7bbea85bbdc2ab38abea96d691fb20c142ad0722342424da4"
+        },
+        {
+          "file": "exec-94dd9bb8-c527-4fcb-8d9c-6ff9db645d51.png",
+          "sha256": "e38f510881c6fd4e32912839154d3c0568b1b9cb04cc0ef9dc3e46822a504317"
+        },
+        {
+          "file": "exec-68ccc9d1-aabf-485e-aa76-749e9d5ba68c.png",
+          "sha256": "201ae30b8f8fc6b142f14808741835d1e692b47ec5e2fb6d0ba9f91900ace2c0"
+        },
+        {
+          "file": "exec-6f2ff347-4b67-4acb-a745-d0ebd9c61472.png",
+          "sha256": "7bdf909f0c0883e2708ed90fb7e48afa915eeca6f0aa9fac4361453c87a51bde"
+        },
+        {
+          "file": "exec-252e8862-a243-4c4e-8b94-faa1194cdd42.png",
+          "sha256": "0c578688677246a0b38dd3bd25887c748c478e25a77698ba33ddf2f74af87652"
+        },
+        {
+          "file": "exec-21a80802-8298-4cb6-ab12-7cc0f7362496.png",
+          "sha256": "b374c1384ef0087cfbad70bd7b6d51c358f89d794afbac7274971936e6329059"
+        },
+        {
+          "file": "exec-847403c6-e6b2-49b6-b309-2f9250c1d6ff.png",
+          "sha256": "e8645b915bbf4584ac47569c0a520be2319e1c9826e1d1d40856199037f84ac5"
+        }
+      ]
+    },
+    "residents32": {
+      "generator": "ImageGen",
+      "source": {
+        "file": "exec-88926062-227a-4fc3-9d63-dc20f58a7f1a.png",
+        "sha256": "39acad00331b256f5c41e71b65e2d49bdc34d419208603827ef0b01205dc4847"
+      },
+      "prompt": "Production transparent sprite sheet for the provided 2D top-down East Asian pixel MMORPG. Style reference is screenshot: match silhouette, face proportions, pixel cluster density and dark outline of purple hooded PLAYER, use the red butcher for restrained plain clothing. NOT the low-contrast small-faced fisher on the right. Paint a single horizontal line-up with exactly 4 equally spaced full body villagers, each at center of an evenly sized cell, feet on ONE common baseline. Each looks south/front with just a hint of three quarter view, three heads tall, readable large head and hands, chunky dark aubergine contour one native pixel at final 50-pixel figure height, clean three-tone materials. Strong value separation between face, collar and torso; an eye and nose highlight legible at 1x. Vary age, build, job, expression. No weapons except ordinary tools, no text, no labels or decoration, no floor shadows, transparent alpha with fully separate silhouettes, no extra people, no scenery. KEEP EACH CHARACTER AND THEIR HELD TOOL inside their own cell, boots visible and margins on all sides. Wide landscape strip. All subjects left to right: bamboo weaver woman with half-made basket; male bamboo cutter with short saw; young adult basket carrier woman with nesting basket; female mountain guide with travel staff.",
+      "framePx": [
+        64,
+        64
+      ],
+      "footPx": 58
+    }
+  },
+  "21": {
+    "map": 21,
+    "name": "소라궁",
+    "reference": "realm-routes/full-town/nacre-current.webp",
+    "ground": "WebClient/assets/villages/21/ground.webp",
+    "sheet": "docs/art/maps/village-concepts/production/21/sheet.webp",
+    "floorOriginal": {
+      "file": "exec-92354cd4-a846-4402-ac91-64dfe2423161.png",
+      "sha256": "2316f19a2d1cbd6b20f415dddc76f8be8c0331c52d755f0535ec8525ca418ab4"
+    },
+    "sheetOriginal": {
+      "file": "exec-51fe75cd-4288-4716-8833-d965b3b4c312.png",
+      "sha256": "755d5c3872a9fe2b98343c738b340b0bd8ae24efcdd5a0f888198f3850f9c1f2"
+    },
+    "floor32": {
+      "generator": "ImageGen",
+      "pixelPerTile": 32,
+      "worldTiles": 84,
+      "output": "WebClient/assets/villages/21/ground.webp",
+      "sha256": "8d917e1413fc8fc6450599daa09cf6e6cc1e9274656faf8afab7f9c9937655eb",
+      "styleReference": "23/fish-shop-32/fish-shop-32px.png",
+      "inputGround": {
+        "file": "ground.webp",
+        "sha256": "81ae863026229cc8eb2db7c19f42ae4cfec0b1388c060eb52c745a6196d827f1"
+      },
+      "tileSize": 32,
+      "tileOrigins": [
+        0,
+        26,
+        52
+      ],
+      "prompt": "Production playable ground texture for an East Asian 2D top-down pixel MMORPG. Image 1 is the exact edit target, a single cropped region of a larger already playable map. Redraw its full composition 1:1 at native high pixel density on a 1024x1024 square; every path edge, footprint, roof ridge, waterline, stair, cliff boundary, bridge and crossing, including half objects cut by edges stays in EXACT location and size. Camera fixed, no zoom or reframing. Image 2 is style only: adopt its crisp quiet clustered earth, broad structured pixel masses, warm upper-left daylight, legible dark contact shadows, rhythmic material accents and moderate contrast. NEVER copy its architecture into this region. Native 32px per world tile in a 32x32 tile crop. Sharp deliberate small pixel clusters, no blurring, no dithering noise, no 3D render. Keep busy detail at perimeter and broad surfaces calm. The map has a local distinctive identity: Undersea court enclosed by nacre shell halls, turquoise sea, violet coral, rose-tinted pearl paths. Group tones and quiet the brightness of the ground. Preserve this exact crop and its boundary continuation. No NPCs, no UI, no added structures or loose objects blocking travel.",
+      "tiles": [
+        {
+          "file": "exec-a234912f-9a84-498c-92c9-3a25156e9d43.png",
+          "sha256": "394d657a59bd91eee8c934cb04dcf998f5c1fe26bf7e7b78e3218e4c86194bdb"
+        },
+        {
+          "file": "exec-3b5c2062-6ec1-4d02-afdc-e02475d95d4c.png",
+          "sha256": "6ee24137cf9b72ca634dcaf0ac7eca84def38ee81fd607cb7da8ce95db01212c"
+        },
+        {
+          "file": "exec-a3145bf8-cb7d-4327-8548-584e3ea9705f.png",
+          "sha256": "f27d135aac43b77747b6a18b796ba7aa3b0927c3b7b546c0c6b90de393c77540"
+        },
+        {
+          "file": "exec-3e5b5101-3cf0-4df6-ae03-86033a466f65.png",
+          "sha256": "72a8883799177c74f98ba96bebaa85e130219629a1cc7d5ab6bab8d3614c3d52"
+        },
+        {
+          "file": "exec-16b3dc36-df50-4b38-8309-845f81d6fd83.png",
+          "sha256": "03cd82c61e1d65fe046436ed6804d3ff9505bf33c5844c381accfce1f8960369"
+        },
+        {
+          "file": "exec-aff1f006-6f21-455d-823c-c18ffe18cb98.png",
+          "sha256": "3d331ff43ad9b2db430021780b03ad67250be0831cc732ac32f8a9e5eb8e450c"
+        },
+        {
+          "file": "exec-17a2d8da-3414-438b-90ad-5acf7295047e.png",
+          "sha256": "e9be4b7ead1d66f132109415aa11239c142e138193cd1544f573f9a43305faa0"
+        },
+        {
+          "file": "exec-9bac63f8-1ddd-42f4-b448-2c46073136e5.png",
+          "sha256": "192089ccc24abc817a228d4cc7f1b408d89a9061e5b47e3d762db1ae6db309ab"
+        },
+        {
+          "file": "exec-ae8e2a2b-df2e-463d-87dd-24f1b9ed926d.png",
+          "sha256": "65d39bfba9861841e6b049d0d3ea95a0b3fae1ccd7109e5e374723996588ac34"
+        }
+      ]
+    },
+    "residents32": {
+      "generator": "ImageGen",
+      "source": {
+        "file": "exec-5d37631f-b25c-44ff-acd0-8a4ebd63d1fe.png",
+        "sha256": "8d0c633febfcd8988193e603d67ff64e1cf9cbae4854fae1e1d879c506b0491c"
+      },
+      "prompt": "Production transparent sprite sheet for the provided 2D top-down East Asian pixel MMORPG. Style reference is screenshot: match silhouette, face proportions, pixel cluster density and dark outline of purple hooded PLAYER, use the red butcher for restrained plain clothing. NOT the low-contrast small-faced fisher on the right. Paint a single horizontal line-up with exactly 5 equally spaced full body villagers, each at center of an evenly sized cell, feet on ONE common baseline. Each looks south/front with just a hint of three quarter view, three heads tall, readable large head and hands, chunky dark aubergine contour one native pixel at final 50-pixel figure height, clean three-tone materials. Strong value separation between face, collar and torso; an eye and nose highlight legible at 1x. Vary age, build, job, expression. No weapons except ordinary tools, no text, no labels or decoration, no floor shadows, transparent alpha with fully separate silhouettes, no extra people, no scenery. KEEP EACH CHARACTER AND THEIR HELD TOOL inside their own cell, boots visible and margins on all sides. Wide landscape strip. All subjects left to right: turtle-shell postal courier with visible shell satchel; kelp seller with leaf bundle; coral gardener with small pruner; mother-of-pearl artisan with shell; shell-palace doorkeeper with pale ceremonial tablet.",
+      "framePx": [
+        64,
+        64
+      ],
+      "footPx": 58
+    }
+  },
+  "22": {
+    "map": 22,
+    "name": "둥근 토루",
+    "reference": "realm-routes/full-town/shared-gallery.webp",
+    "ground": "WebClient/assets/villages/22/ground.webp",
+    "sheet": "docs/art/maps/village-concepts/production/22/sheet.webp",
+    "floorOriginal": {
+      "file": "exec-5aad1ef9-3b41-40b4-8bbe-7aa1e3444c76.png",
+      "sha256": "72e92055b3b3135a861c66a727759c17afc83844bb086643ae6320524ae07cb2"
+    },
+    "sheetOriginal": {
+      "file": "exec-693f501b-e567-4f2a-a757-575140e990f4.png",
+      "sha256": "fc4e38861b076aaae05f38c9872d1b2082ac5865ecfc142c8ad32be7970efd9a"
+    },
+    "floor32": {
+      "generator": "ImageGen",
+      "pixelPerTile": 32,
+      "worldTiles": 84,
+      "output": "WebClient/assets/villages/22/ground.webp",
+      "sha256": "90b276cd76ffe149634d1bd7df8c4c527bd4cbff88698e1edb9dff83b71eb19e",
+      "styleReference": "23/fish-shop-32/fish-shop-32px.png",
+      "inputGround": {
+        "file": "ground.webp",
+        "sha256": "b5324143844312902dfcd2598ae1724a197bcd10e9f3f36b85d27ae95e7e6d60"
+      },
+      "tileSize": 32,
+      "tileOrigins": [
+        0,
+        26,
+        52
+      ],
+      "prompt": "Production playable ground texture for an East Asian 2D top-down pixel MMORPG. Image 1 is the exact edit target, a single cropped region of a larger already playable map. Redraw its full composition 1:1 at native high pixel density on a 1024x1024 square; every path edge, footprint, roof ridge, waterline, stair, cliff boundary, bridge and crossing, including half objects cut by edges stays in EXACT location and size. Camera fixed, no zoom or reframing. Image 2 is style only: adopt its crisp quiet clustered earth, broad structured pixel masses, warm upper-left daylight, legible dark contact shadows, rhythmic material accents and moderate contrast. NEVER copy its architecture into this region. Native 32px per world tile in a 32x32 tile crop. Sharp deliberate small pixel clusters, no blurring, no dithering noise, no 3D render. Keep busy detail at perimeter and broad surfaces calm. The map has a local distinctive identity: Southern Chinese tulou clan village. Circular stacked rammed-earth architecture, brick and dark timber galleries, wide ochre inner court and well. Preserve this exact crop and its boundary continuation. No NPCs, no UI, no added structures or loose objects blocking travel.",
+      "tiles": [
+        {
+          "file": "exec-2c522dd2-55ca-49b2-a874-ca22dba43c08.png",
+          "sha256": "4301e3ee122ed2b8ff1b3ccdde2c5467a39177d76e3a2c7ba35d6fe16bc4d5f6"
+        },
+        {
+          "file": "exec-e97acf24-dafc-4b3b-ac20-f5360924af6f.png",
+          "sha256": "313726838e977440c82fa6b4e3aa4d1c358ea84eb30ced57124e7c4dd41dba41"
+        },
+        {
+          "file": "exec-16e71dbc-0246-497d-958b-f76c1ebf1f1e.png",
+          "sha256": "d3fe7074da29ec51cccaaba8c6ed8ccac7809025e3202d492263ecefc292cf16"
+        },
+        {
+          "file": "exec-31ca4fc0-3894-47dc-96a8-dd35ae87bee3.png",
+          "sha256": "f67ace7be5b01b72a649c5f3ba2153b716eb7e33abfe0cbaddefa0b7f05fbd31"
+        },
+        {
+          "file": "exec-88ebb120-230b-4f69-a94e-62844c6d2e50.png",
+          "sha256": "fa4a47dca32775d461ab5f58de52a47a4792a362ddac8c4c05225e50d1e6f76f"
+        },
+        {
+          "file": "exec-2fb74067-bd0c-4ead-8b30-4cea8bd60cc1.png",
+          "sha256": "b0e34cbd31276e7df020193ebb0d7235a408b280dfc839d8eebce3f5e5fd4ec8"
+        },
+        {
+          "file": "exec-534fae02-0814-4f97-9a33-d97aa8cc9e09.png",
+          "sha256": "6ed600d31efafaad16b972ba656dbd9fb8e548b6953c682be818d192ef72d1fe"
+        },
+        {
+          "file": "exec-fbd28cf5-3078-4c31-9e55-2d812e7bb409.png",
+          "sha256": "40abf609d3ad7907975942f7f4fc5e0709cbbf9511aa591615d5bbc4afde8561"
+        },
+        {
+          "file": "exec-8d080c13-fe6a-43eb-8d2d-5ba4560c54f3.png",
+          "sha256": "afb5d94c5604731f5601bd14c946c3086a30aad5b75b16fa46f5d9f9f4ed794e"
+        }
+      ]
+    },
+    "residents32": {
+      "generator": "ImageGen",
+      "source": {
+        "file": "exec-29b47d2b-8cb6-4e89-87e3-e4a94836b2fe.png",
+        "sha256": "862f425fb50e602818605a9daffa02d464ba768e43d61d77c7f360fef017d6f5"
+      },
+      "prompt": "Production transparent sprite sheet for the provided 2D top-down East Asian pixel MMORPG. Style reference is screenshot: match silhouette, face proportions, pixel cluster density and dark outline of purple hooded PLAYER, use the red butcher for restrained plain clothing. NOT the low-contrast small-faced fisher on the right. Paint a single horizontal line-up with exactly 5 equally spaced full body villagers, each at center of an evenly sized cell, feet on ONE common baseline. Each looks south/front with just a hint of three quarter view, three heads tall, readable large head and hands, chunky dark aubergine contour one native pixel at final 50-pixel figure height, clean three-tone materials. Strong value separation between face, collar and torso; an eye and nose highlight legible at 1x. Vary age, build, job, expression. No weapons except ordinary tools, no text, no labels or decoration, no floor shadows, transparent alpha with fully separate silhouettes, no extra people, no scenery. KEEP EACH CHARACTER AND THEIR HELD TOOL inside their own cell, boots visible and margins on all sides. Wide landscape strip. All subjects left to right: woman wellkeeper with small bucket; male grain merchant with tied sack; seamstress mending indigo cloth; aproned communal cook with rice scoop; middle-aged tulou gatekeeper with key.",
+      "framePx": [
+        64,
+        64
+      ],
+      "footPx": 58
+    }
+  },
+  "23": {
+    "map": 23,
+    "name": "뱃집 골목",
+    "reference": "realm-routes/full-town/boat-threshold.webp",
+    "ground": "WebClient/assets/villages/23/ground.webp",
+    "sheet": "docs/art/maps/village-concepts/production/23/sheet.webp",
+    "floorOriginal": {
+      "file": "exec-61465691-a0fb-4ab2-9690-6d090d925916.png",
+      "sha256": "f495939c00d73e944cd7c2df9a58cbed0703a16aed9536a5865f799302572754"
+    },
+    "sheetOriginal": {
+      "file": "exec-ffbc317a-6806-49f9-b4a6-98eea34c3d4d.png",
+      "sha256": "817d851f164a554eee8beb3c84dab217a7eee40a8394bbea6a4cfd8013b96ac4"
+    },
+    "floor32": {
+      "tool": "ImageGen",
+      "size": [
+        2688,
+        2688
+      ],
+      "pixelsPerTile": 32,
+      "sha256": "171e3646dc3d80ad4d2b0df15d98d82604b92e97c3c7e43e0da5f05884a0d583",
+      "styleReference": "23/fish-shop-32/fish-shop-32px.png",
+      "layoutReference": "exec-61465691-a0fb-4ab2-9690-6d090d925916.png",
+      "tileExtent": 32,
+      "tileOrigins": [
+        0,
+        26,
+        52
+      ],
+      "rowMajorTiles": [
+        "exec-7d4e5af2-3679-4cb2-beee-d9a35ce12ec2.png",
+        "exec-76e16a59-0e51-4789-a71d-19e1594294a2.png",
+        "exec-5956be96-56dc-4e17-882f-e96f680ec1c9.png",
+        "exec-5abc5a3e-3eb5-470d-be3a-1d5677c36439.png",
+        "exec-023ec072-f6ec-4846-be5d-bf0942170e8a.png",
+        "exec-4bee53e5-cbda-453c-8d23-99d7a0bc2018.png",
+        "exec-082f396c-0006-431f-942d-0e9e42198484.png",
+        "exec-7fca4064-46e3-4572-b043-60e36fdff5c7.png",
+        "exec-44998a80-7448-47ce-9b02-4b9ade2e9415.png"
+      ],
+      "westQuay": "exec-e8858405-614e-45cb-970c-bc1cc5541dc6.png",
+      "artDirection": {
+        "edit": "Edit input 1 as an exact registered background map tile. Input 2 is the approved art direction reference ONLY. Return only the SINGLE SQUARE EDIT of input 1, full bleed, 1024x1024, game-ready at a native 32px/world tile. Input 1's 32 by 32 world tile bounds must be maintained exactly. Every building, pier, wall, boat, stair, doorway, walking lane, major tree and shore edge maintains identical proportional coordinates, footprint, camera and orientation. Preserve the cropped fragments at every border exactly. No zoom, recomposition, or change in scale; adjacent map pieces have to join. Transform its crunchy microdetail into crisp, genuinely newly-drawn readable pixel-art shapes like reference 2's in-game storefront: clearly separated indigo/slate roof bands, minimal tiny highlights, varied wooden post edges, warm ochre/tan quietly clustered earth, pale plaster panels, amber shoji shutters, compressed shadow ranges, leafy clusters grouped into clear crowns. The road of reference 2 is the exact warm tan color model. Water is deep blue with a few coherent ripple streaks not speckle; wood boardwalks are warm subdued straight planks and clearly distinct from water and soil. Draw for an old-school 2D Japanese fishing village RPG in the game's top-down oblique orthographic perspective, hand-paced pixel clusters, tightly controlled shading/clear material edges, matching the pixel pitch and value hierarchy of the style sample. Retain input 1's identity. Do not copy the style sample's buildings or content into this tile. No decorative new objects, figures, characters, typography, framing, layout changes, isometric diamond angles, dither/noise, blurs, dramatic lighting, or glowing sparkles. Existing runtime supplies actors and game props separately.",
+        "tiles": [
+          "Northwest harbour: stilt-houses, crooked boardwalk and moored rowboats; keep the little red awning.",
+          "Northern market entry and central boathouse arch; wooden pier emerges directly out of the open gable. Preserve the central lane and the entry to the boathouse exactly.",
+          "Northeast hillside street: stone steps, tree line on the right edge, small vermilion maple and the lane which goes around the houses.",
+          "Western quays and sea: keep every bend of the long pier, thin handrail, poles and net racks, exact edge of the shoreline. Calm rich marine blue with quiet tonal clusters and a few broken foam marks, no repeating bright water speckles.",
+          "Central quay: pay great attention to the precise widths and positions of the staggered piers, the roofs, arched boat entrance and long open tan lane to the south.",
+          "Eastern inland lane: keep the entry to each small lane, fish stalls, blue roof houses and forest on right, warm gentle glazing.",
+          "Southwest net drying yard: retain the location and size of each suspended net rack and basket group. Delineate net silhouettes with a few spaced highlights; leave the gaps between racks open. Preserve rocky shoreline and navy water.",
+          "Southern craftsmen's yard: net racks and warm timber buildings beside the boatwright, coastal rocks and ocean across the base. Retain all footprints, cutoffs and open corridors.",
+          "Southeast shipwright's yard: two ribbed wooden hulls on cradles, work tables, lumber stacks, warehouses, forest lane and shoreline. Retain the exact outlines of both boats, all doors and empty walk routes."
+        ],
+        "westQuay": "Edit this exact square background from the fishing town. Only repaint the flat schematic tan rectangular pier in the middle, connecting the north wooden footpath to the south wooden quay. Rebuild this 3.9-world-tile-wide north-south wooden plank pier as actual matching detailed hand-pixeled timber, following the registered top and bottom endpoints and EXACT outer footprint shown, straight down the screen occupied by the placeholder. Natural variation in warm orange brown gangway boards and joints like the existing neighboring quays, slender side rails and a few posts with light tops, sunlight falling upper-left. Keep the entry and exit open at both ends for a character and integrate seamlessly with the paths. Soft contact in the water beneath. All OTHER pixels should look as identical to input as possible: exactly same calm navy water, subtle strokes, boats, lamp, posts, paths, roof edge, camera, and scale. Output square full-bleed in the reference's same native top-down 2D RPG pixel style, no characters, interface, labels or additions."
+      }
+    },
+    "residents32": {
+      "generator": "ImageGen",
+      "source": {
+        "file": "exec-f6e66a84-fe6d-40c6-a937-1e0f68434b7b.png",
+        "sha256": "914878f888e8d8ccf7309f4bd9abd6f57862be077592b1f4d17987b04439a06c"
+      },
+      "prompt": "Production transparent sprite sheet for the provided 2D top-down East Asian pixel MMORPG. Style reference is screenshot: match silhouette, face proportions, pixel cluster density and dark outline of purple hooded PLAYER, use the red butcher for restrained plain clothing. NOT the low-contrast small-faced fisher on the right. Paint a single horizontal line-up with exactly 5 equally spaced full body villagers, each at center of an evenly sized cell, feet on ONE common baseline. Each looks south/front with just a hint of three quarter view, three heads tall, readable large head and hands, chunky dark aubergine contour one native pixel at final 50-pixel figure height, clean three-tone materials. Strong value separation between face, collar and torso; an eye and nose highlight legible at 1x. Vary age, build, job, expression. No weapons except ordinary tools, no text, no labels or decoration, no floor shadows, transparent alpha with fully separate silhouettes, no extra people, no scenery. KEEP EACH CHARACTER AND THEIR HELD TOOL inside their own cell, boots visible and margins on all sides. Wide landscape strip. All subjects left to right: Japanese boat carpenter Genji with adze; Japanese mature net mender Chiyo with loop of net; Japanese female fishing-tackle merchant Maki with a green glass float; Japanese female fish auction agent Sumi with navy kerchief and small wooden tally in raised hand; Japanese sailor Ren with a short paddle.",
+      "framePx": [
+        64,
+        64
+      ],
+      "footPx": 58
+    }
+  },
+  "24": {
+    "map": 24,
+    "name": "구름 층마을",
+    "reference": "realm-routes/full-town/sky-variants/terraces.webp",
+    "ground": "WebClient/assets/villages/24/ground.webp",
+    "sheet": "docs/art/maps/village-concepts/production/24/sheet.webp",
+    "floorOriginal": {
+      "file": "exec-e16c3417-dc71-4959-961d-86c3a26c8bb7.png",
+      "sha256": "ee52d303f2974133d9c8bc37437d9f402485b078b8c158186e359e031c755300"
+    },
+    "sheetOriginal": {
+      "file": "exec-003c45ab-d99b-47cc-851a-6792d3a7799c.png",
+      "sha256": "53ab33c97ae4510fe8711a215b960020ed22259fcb3cf301beac4d83c0d08f60"
+    },
+    "floor32": {
+      "generator": "ImageGen",
+      "pixelPerTile": 32,
+      "worldTiles": 84,
+      "output": "WebClient/assets/villages/24/ground.webp",
+      "sha256": "a7e725bc2a91d6ef9d94f373d0e1e1146a767925553e9e2ecb883e397ec6d50c",
+      "styleReference": "23/fish-shop-32/fish-shop-32px.png",
+      "inputGround": {
+        "file": "ground.webp",
+        "sha256": "abd936e5434dfc90c9e3f3a0c329673557f69e4871c7f778279da0c37bb7c37d"
+      },
+      "tileSize": 32,
+      "tileOrigins": [
+        0,
+        26,
+        52
+      ],
+      "prompt": "Production playable ground texture for an East Asian 2D top-down pixel MMORPG. Image 1 is the exact edit target, a single cropped region of a larger already playable map. Redraw its full composition 1:1 at native high pixel density on a 1024x1024 square; every path edge, footprint, roof ridge, waterline, stair, cliff boundary, bridge and crossing, including half objects cut by edges stays in EXACT location and size. Camera fixed, no zoom or reframing. Image 2 is style only: adopt its crisp quiet clustered earth, broad structured pixel masses, warm upper-left daylight, legible dark contact shadows, rhythmic material accents and moderate contrast. NEVER copy its architecture into this region. Native 32px per world tile in a 32x32 tile crop. Sharp deliberate small pixel clusters, no blurring, no dithering noise, no 3D render. Keep busy detail at perimeter and broad surfaces calm. The map has a local distinctive identity: Sky-weavers' terraces, cream strata and broad ivory steps, indigo and saffron textiles, clean cloud edge above blue sky. Preserve this exact crop and its boundary continuation. No NPCs, no UI, no added structures or loose objects blocking travel.",
+      "tiles": [
+        {
+          "file": "exec-b99e6446-2f01-4a5b-8907-a92520a6953d.png",
+          "sha256": "800a2f83e2a7d8af2e9479be49c9854c7789d7c6c921e35e6f42b7bc03b3a2c5"
+        },
+        {
+          "file": "exec-c6fabd54-500f-4a2e-9ce8-6862a9d61d1f.png",
+          "sha256": "27ceb2f05250f8183d1115d3c3507cdbb55d276adc0ddd1a4dbb726cd3aa7a38"
+        },
+        {
+          "file": "exec-b7cda855-d5f4-40a4-bee9-88103ee1f5f9.png",
+          "sha256": "273cdf11e2f4965f9b6483b0dd373586f6b38a605e1286dcc74df120e213690e"
+        },
+        {
+          "file": "exec-a321591d-5a1d-47d9-8c24-5ac5fc398fd5.png",
+          "sha256": "783595a5dd0834001ff6e8008a7501b4dac9e2cb04a3c2e52061c8461a8784b6"
+        },
+        {
+          "file": "exec-146b1064-4cc3-4696-93b3-bb4e1c5e5a95.png",
+          "sha256": "b210778b9d6fa93891f4a423d435336bfd70c92a759c0fbf30f0e4acb3428ad1"
+        },
+        {
+          "file": "exec-9f946713-81bb-440a-a871-adfcb21ecb72.png",
+          "sha256": "603b781d9acb3de617b2b58f04edad93c28818b5f9f085e8b4bbc87068871f6b"
+        },
+        {
+          "file": "exec-7366c0e9-607e-4962-996b-58292b03de81.png",
+          "sha256": "6f209756a714027053359294bdc61091a8fab4a0c0d608090410cc0c045b8d5c"
+        },
+        {
+          "file": "exec-84e64bf3-cf38-49b0-a6a6-bb4ecc400a4c.png",
+          "sha256": "ca2a54fa2e237f04addb977999cd1dafa5d523873e535949f283640d086190a7"
+        },
+        {
+          "file": "exec-fddebc4d-27e0-4f4a-ab59-97a3892e673a.png",
+          "sha256": "3e69c97977a401892956543e1877c97f0c92a62a5348cd43a6712b8669bb84d0",
+          "prompt": "Repaint this exact playable East Asian MMORPG ground crop at native 1024x1024 pixel detail. Follow the first image's silhouettes and contents pixel-for-pixel. Use the second image for pixel density and reserved contrast only. Never add anything from the style image. This southeastern margin of a cloud terrace is MOSTLY uninterrupted deep blue sky. No new island, no new staircase, no cloud terrace or gold railing in the bottom-right corner: leave it pure sky everywhere the input shows sky. Only redraw objects that exist, exactly in place. No new props or structures. No characters. Keep edges identical for joining neighboring square regions."
+        }
+      ]
+    },
+    "residents32": {
+      "generator": "ImageGen",
+      "source": {
+        "file": "exec-258580e8-1b24-435a-b95e-af32084b46ac.png",
+        "sha256": "3d3187d26b07dd7242b164f6adb67b6654834437351d69f654664cb009a1b58b"
+      },
+      "prompt": "Production transparent sprite sheet for the provided 2D top-down East Asian pixel MMORPG. Style reference is screenshot: match silhouette, face proportions, pixel cluster density and dark outline of purple hooded PLAYER, use the red butcher for restrained plain clothing. NOT the low-contrast small-faced fisher on the right. Paint a single horizontal line-up with exactly 5 equally spaced full body villagers, each at center of an evenly sized cell, feet on ONE common baseline. Each looks south/front with just a hint of three quarter view, three heads tall, readable large head and hands, chunky dark aubergine contour one native pixel at final 50-pixel figure height, clean three-tone materials. Strong value separation between face, collar and torso; an eye and nose highlight legible at 1x. Vary age, build, job, expression. No weapons except ordinary tools, no text, no labels or decoration, no floor shadows, transparent alpha with fully separate silhouettes, no extra people, no scenery. KEEP EACH CHARACTER AND THEIR HELD TOOL inside their own cell, boots visible and margins on all sides. Wide landscape strip. All subjects left to right: female cloud spinner with spindle; female indigo dyer with blue skein; male cloth dryer with folded red bolt; older woman master weaver with golden shuttle; young woman silk courier with folded silk.",
+      "framePx": [
+        64,
+        64
+      ],
+      "footPx": 58
+    }
+  },
+  "17": {
+    "map": 17,
+    "name": "숯고개",
+    "floor32": {
+      "generator": "ImageGen",
+      "pixelPerTile": 32,
+      "worldTiles": 60,
+      "output": "WebClient/assets/charcoal-pass/quarry.webp",
+      "sha256": "732a7ed83dd3605e062782fc2758ca139f3c94756714feb3376061e76e02e56a",
+      "styleReference": "23/fish-shop-32/fish-shop-32px.png",
+      "inputGround": {
+        "file": "ground.webp",
+        "sha256": "336a4d9a740880ed16c0a1e81ee9a8c80011a7a69a1ea4750cc9cf6cf1812363"
+      },
+      "tileSize": 32,
+      "tileOrigins": [
+        0,
+        28
+      ],
+      "prompt": "Production playable ground texture for an East Asian 2D top-down pixel MMORPG. Image 1 is the exact edit target, a single cropped region of a larger already playable map. Redraw its full composition 1:1 at native high pixel density on a 1024x1024 square; every path edge, footprint, roof ridge, waterline, stair, cliff boundary, bridge and crossing, including half objects cut by edges stays in EXACT location and size. Camera fixed, no zoom or reframing. Image 2 is style only: adopt its crisp quiet clustered earth, broad structured pixel masses, warm upper-left daylight, legible dark contact shadows, rhythmic material accents and moderate contrast. NEVER copy its architecture into this region. Native 32px per world tile in a 32x32 tile crop. Sharp deliberate small pixel clusters, no blurring, no dithering noise, no 3D render. Keep busy detail at perimeter and broad surfaces calm. The map has a local distinctive identity: Quarry forge cut into violet grey stepped cliffs. Preserve pathways, iron furnaces and amber fires, monolithic stone ledges. Preserve this exact crop and its boundary continuation. No NPCs, no UI, no added structures or loose objects blocking travel.",
+      "tiles": [
+        {
+          "file": "exec-17e25f1d-a52d-4366-b92c-027cb7e952c0.png",
+          "sha256": "1964986a27cf2b1343838ebde9c4a1d14e89e373b6e7b921d9c2f10b05b11c2d"
+        },
+        {
+          "file": "exec-82efde22-0945-4609-9884-9dfdb63427d3.png",
+          "sha256": "c932376db59168d9a0667e51aba1953c5fae34c859f2e20e77e1e5a88e551d32"
+        },
+        {
+          "file": "exec-c806e3ce-71ff-4775-9381-addc26d3483c.png",
+          "sha256": "b79cd41373b9252a77446ffed9c80bc3661e256ee10050b6bc2bc2ad8bc78893",
+          "prompt": "Repaint this exact playable East Asian MMORPG ground crop at native 1024x1024 pixel detail. Follow the first image's silhouettes and contents pixel-for-pixel. Use the second image for pixel density and reserved contrast only. Never add anything from the style image. This is the SOUTH-WEST quarter of the quarry, mostly raw rock. The whole sandy floor here is EMPTY and continuously walkable. The hook-shaped rock island is ONLY broken stone. There is no furnace, no glowing fire, no hut, and no structure on its edges or on the sandy yard. The lower gray cliffs are solid natural rock with NO doorways, fires or caves. Preserve the existing thin timber railings. Compare before delivering; leave every large blank area entirely empty. No new props or structures. No characters. Keep edges identical for joining neighboring square regions."
+        },
+        {
+          "file": "exec-14aefb11-1bc3-4d28-b48e-770cd4171a2c.png",
+          "sha256": "d0e42ae60de1eca518a00347f4442e481a68a5add90707d64dc04c827855b72b",
+          "prompt": "Repaint this exact playable East Asian MMORPG ground crop at native 1024x1024 pixel detail. Follow the first image's silhouettes and contents pixel-for-pixel. Use the second image for pixel density and reserved contrast only. Never add anything from the style image. This southeast crop has a completely EMPTY sandy dirt area at upper left and solid natural grey stratified rock cliffs below. No house, hut, forge, cave, tunnel opening, planked door, orange fire or artificial light ANYWHERE in this crop. Keep the cliff edge and original stairs where they are, and every bare rock face uninterrupted. Same colors and crisply grouped pixels as reference. No new props or structures. No characters. Keep edges identical for joining neighboring square regions."
+        }
+      ]
+    },
+    "residents32": {
+      "generator": "ImageGen",
+      "source": {
+        "file": "exec-7e9904fa-1de3-4193-b3a5-519cd90899ba.png",
+        "sha256": "d352c9308544cca5174d92a08d81f4451c875ef3ee1d1255c78a265c01f7b61f"
+      },
+      "prompt": "Production transparent sprite sheet for the provided 2D top-down East Asian pixel MMORPG. Style reference is screenshot: match silhouette, face proportions, pixel cluster density and dark outline of purple hooded PLAYER, use the red butcher for restrained plain clothing. NOT the low-contrast small-faced fisher on the right. Paint a single horizontal line-up with exactly 6 equally spaced full body villagers, each at center of an evenly sized cell, feet on ONE common baseline. Each looks south/front with just a hint of three quarter view, three heads tall, readable large head and hands, chunky dark aubergine contour one native pixel at final 50-pixel figure height, clean three-tone materials. Strong value separation between face, collar and torso; an eye and nose highlight legible at 1x. Vary age, build, job, expression. No weapons except ordinary tools, no text, no labels or decoration, no floor shadows, transparent alpha with fully separate silhouettes, no extra people, no scenery. KEEP EACH CHARACTER AND THEIR HELD TOOL inside their own cell, boots visible and margins on all sides. Wide landscape strip. All subjects left to right: charcoal carrier with woven pack; forge hammer master; quench craftswoman with tongs; wheelwright with short spoke; quarry innkeeper woman with ladle; tongs master with blacksmith tongs.",
+      "framePx": [
+        64,
+        64
+      ],
+      "footPx": 58,
+      "workFrame": {
+        "file": "exec-52eda5be-2828-48a2-90c9-d6e03770a32d.png",
+        "sha256": "f5e6748c26e7a4fb13e606ecf7c13533d30177441281d6b3292c6ec5b0e8bf59"
+      },
+      "workFramePrompt": "Edit the provided transparent line-up. This is the second work animation frame for six Korean quarry villagers. Preserve six separate sprites in the exact cell order, the exact faces, clothes, style, facing, camera, scale, identical boots and baseline. ONLY ARTICULATE ARMS: second man lowers his hammer from shoulder to near apron in front as if tapping an anvil; third woman extends and lowers her tongs over trough; sixth tongs master rotates her tongs out to her left in front, closing the tool. All six remain at same size and same centers. No effects, no anvils or scenery, transparent alpha, full six figures, no letters or stray marks. Wide horizontal six-column strip."
+    }
+  }
+}

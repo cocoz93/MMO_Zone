@@ -1,0 +1,67 @@
+{
+  "v19_npc1": {
+    "w": 64,
+    "h": 64,
+    "foot": 58,
+    "head": 11,
+    "src": "assets/villages/19/v19_npc1.webp"
+  },
+  "v19_npc2": {
+    "w": 64,
+    "h": 64,
+    "foot": 58,
+    "head": 11,
+    "src": "assets/villages/19/v19_npc2.webp"
+  },
+  "v19_npc3": {
+    "w": 64,
+    "h": 64,
+    "foot": 58,
+    "head": 11,
+    "src": "assets/villages/19/v19_npc3.webp"
+  },
+  "v19_npc4": {
+    "w": 64,
+    "h": 64,
+    "foot": 58,
+    "head": 11,
+    "src": "assets/villages/19/v19_npc4.webp"
+  },
+  "v19_npc5": {
+    "w": 64,
+    "h": 64,
+    "foot": 58,
+    "head": 11,
+    "src": "assets/villages/19/v19_npc5.webp"
+  },
+  "v19_prop1": {
+    "w": 208,
+    "h": 201,
+    "foot": 200,
+    "src": "assets/villages/19/v19_prop1.webp"
+  },
+  "v19_prop2": {
+    "w": 208,
+    "h": 146,
+    "foot": 145,
+    "src": "assets/villages/19/v19_prop2.webp"
+  },
+  "v19_prop3": {
+    "w": 208,
+    "h": 149,
+    "foot": 148,
+    "src": "assets/villages/19/v19_prop3.webp"
+  },
+  "v19_prop4": {
+    "w": 146,
+    "h": 208,
+    "foot": 207,
+    "src": "assets/villages/19/v19_prop4.webp"
+  },
+  "v19_prop5": {
+    "w": 208,
+    "h": 181,
+    "foot": 180,
+    "src": "assets/villages/19/v19_prop5.webp"
+  }
+}
