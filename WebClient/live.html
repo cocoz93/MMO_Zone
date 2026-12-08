@@ -2,9 +2,10 @@
 <meta charset="utf8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>MMO 웹 클라이언트 — 실서버 접속 (LIVE)</title>
+<link rel="stylesheet" href="assets/world-map/map.css">
 <style>
-  html,body{margin:0;background:#12211a;font-family:system-ui,"Malgun Gothic",sans-serif;color:#e7f0e7}
-  .stage{position:relative;width:100vw;height:100vh;overflow:hidden;background:#2f5a3a}
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#12211a;font-family:system-ui,"Malgun Gothic",sans-serif;color:#e7f0e7}
+  .stage{position:relative;width:100%;height:100%;height:100dvh;overflow:hidden;background:#2f5a3a}
   canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:none;cursor:pointer}
   .conn{position:absolute;left:50%;top:14px;transform:translateX(-50%);z-index:5;box-sizing:border-box;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
@@ -16,6 +17,18 @@
     color:#eaf3e0;font:13px system-ui,"Malgun Gothic",sans-serif;padding:0 12px;outline:none;text-overflow:ellipsis}
   .chatbox:focus{border-color:rgba(120,220,150,.6);background:rgba(12,20,14,.96)}
   .chatbox::placeholder{color:rgba(200,220,200,.4)}
+  .skill-book{box-sizing:border-box;width:min(360px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:16px;color:#f1e6ce;background:#211e19;border:2px solid #8e7547;color-scheme:dark;font:13px Galmuri11,system-ui,sans-serif}
+  .skill-book::backdrop{background:rgba(8,10,9,.55)}
+  .skill-book header,.skill-book label{display:flex;align-items:center;gap:8px}
+  .skill-book header{justify-content:space-between}
+  .skill-book h2{margin:0;color:#ffe6ab;font-size:17px}
+  .skill-book p{margin:9px 0 14px;color:#d9cfb9}
+  .skill-book button,.skill-book select{border:1px solid #806c47;background:#302a21;color:inherit;font:inherit;padding:5px}
+  .skill-book button{cursor:pointer}
+  .skill-book :focus-visible{outline:2px solid #f4ce78;outline-offset:1px}
+  #skillChoices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}
+  .skill-book label{color:#f0cf85}
+  .skill-book select{min-width:0;flex:1;color:#fff0d6}
   /* 오른쪽 위 서버 정보 창(폭 232)의 왼쪽 — 레이더 · 메뉴 · 가방 자리를 피한다 */
   .tolobby{position:absolute;right:254px;top:14px;z-index:6;height:28px;padding:0 10px;cursor:pointer;
     background:rgba(10,16,12,.82);border:1px solid rgba(150,200,150,.25);border-radius:8px;color:#eaf3e0;font:12px Galmuri11,system-ui,"Malgun Gothic",sans-serif}
@@ -47,18 +60,69 @@
 <input id="mailTitle" class="mailin" maxlength="20" autocomplete="off" spellcheck="false" placeholder="1자 이상" hidden>
 <textarea id="mailBody" class="mailin" maxlength="200" spellcheck="false" placeholder="비워도 됩니다 · Enter 는 줄바꿈" hidden></textarea>
 <input id="mailMoney" class="mailin" maxlength="9" inputmode="numeric" autocomplete="off" placeholder="0" hidden></div>
+<dialog id="skillBook" class="skill-book" aria-labelledby="skillBookTitle">
+  <header><h2 id="skillBookTitle">스킬 배치</h2><form method="dialog"><button aria-label="스킬 배치 닫기">닫기</button></form></header>
+  <p>숫자키마다 사용할 스킬을 고르세요.</p>
+  <div id="skillChoices"></div>
+</dialog>
+<dialog id="worldMap" class="world-map" aria-labelledby="worldMapTitle">
+  <header>
+    <h2 id="worldMapTitle" aria-live="polite">국내 지도</h2>
+    <span id="mapGuideStatus" role="status">목적지를 눌러 길 안내</span>
+    <button id="mapGuideStop" type="button" hidden>안내 끄기</button>
+    <nav aria-label="지도 범위">
+      <button type="button" data-page="home" aria-controls="mapHome">국내 전체</button>
+      <button type="button" data-page="east" aria-controls="mapEast">초가마을 동쪽</button>
+      <button type="button" data-page="sea" aria-controls="mapOverseas">해외</button>
+    </nav>
+    <form method="dialog"><button aria-label="세계지도 닫기">닫기</button></form>
+  </header>
+  <div class="map-surface">
+  <figure id="mapEast" aria-label="초가마을 동쪽" hidden>
+    <svg class="east-backdrop" viewBox="220 185 760 360" role="img" aria-label="초가마을에서 숯고개까지 이어지는 산길">
+      <image href="assets/world-map/domestic.webp" width="1080" height="720"/>
+    </svg>
+  </figure>
+  <figure id="mapHome" aria-label="국내 지도" hidden>
+    <img src="assets/world-map/domestic.webp" loading="lazy" width="1080" height="720" alt="초가마을을 중심으로 북쪽 역참과 천상계 계단, 서쪽 나루, 동쪽 대장간, 남쪽 대숲이 이어진다.">
+    <button type="button" class="place" data-map="24" style="left:65%;top:16.5%" title="천상계 입구">구름 층마을</button>
+    <button type="button" class="place" data-map="19" style="left:48%;top:27%">안개재 역참</button>
+    <button type="button" class="place" data-map="18" style="left:16%;top:60.9%">물때나루</button>
+    <button type="button" class="place" data-map="0" style="left:40%;top:58.6%">초가마을</button>
+    <button type="button" class="place" data-map="17" style="left:73.8%;top:57.7%">숯고개</button>
+    <button type="button" class="place" data-map="20" style="left:54.8%;top:89%">대숲굽이</button>
+  </figure>
+  <figure id="mapOverseas" aria-label="해외 지도" hidden>
+    <img src="assets/world-map/overseas.webp" loading="lazy" width="1080" height="720" alt="서쪽 대륙에는 둥근 토루, 서남쪽 바닷속에는 소라궁, 남동쪽 섬에는 뱃집 골목이 있다.">
+    <button type="button" class="place" data-map="22" style="left:14%;top:54%">둥근 토루</button>
+    <button type="button" class="place" data-map="23" style="left:73.3%;top:84%">뱃집 골목</button>
+    <button type="button" class="place" data-map="21" style="left:25%;top:88%">소라궁</button>
+    <button type="button" class="place port" data-map="18" style="left:44%;top:36.5%">물때나루</button>
+    <button type="button" class="place port" data-map="20" style="left:30%;top:32%">대숲굽이 방면</button>
+  </figure>
+  </div>
+  <p id="mapConnections" hidden></p>
+  <select id="mapFieldChoice" aria-label="연결 사냥터 목적지"></select>
+  <footer id="mapHunts" aria-label="사냥터 입구"></footer>
+</dialog>
 <script src="proto.js"></script>
 <script src="proto-lobby.js"></script>
 <script src="assets/assetsB.js"></script>
 <script src="assets/lpc/anim.js"></script>
 <script src="assets/warrior88/anim.js"></script>
 <script src="assets/salsu88/anim.js"></script>
+<script src="assets/job-appearance.js"></script>
 <script src="assets/monsters.js"></script>
 <script src="assets/hunt_mon.js"></script>   <!-- 사냥터 몬스터(PixelLab) + 뱀왕·가짜 뱀왕 새 그림 — monsters.js 뒤여야 한다(MON · MON_META 에 덧붙임) -->
 <script src="assets/items.js"></script>
 <script src="assets/town.js"></script>
 <script src="assets/town_ground.js"></script>
+<script src="assets/charcoal-pass/map.js"></script>
+<script src="assets/villages/maps.js"></script>
 <script src="assets/hunt.js"></script>
+<script src="assets/open-fields.js"></script>
+<script src="assets/world-map/labels.js"></script>
+<script src="assets/entrances/maps.js"></script>
 <script>
 (()=>{
 "use strict";
@@ -91,6 +155,8 @@ function loadFonts(){
 }
 const q = new URLSearchParams(location.search);
 const SNAP = q.has('snap');                 // headless verify: render one frame from snapshot.json
+const WARRIOR_STUDY = q.get('study')==='warrior-original';
+let warriorStudy = null;
 // 창 배율 — 창 · 글자 · 누르는 자리를 한 값으로 키운다(바람 플레이 메모 조각 12 · 11-25 · 정할 것 4 = 1.5). 바꿀 곳은 이 줄 하나 · ?ui=1.25 처럼 주소로도.
 //   월드는 VIEW_ROWS 칸을 화면에 맞춰 그리므로 크기가 그대로다(resize). 스냅(?snap — 헤드리스 시험 · 사진)은 1 — 옛 시험이 배율 1 의 좌표로 쓰였다
 //   창 폭에 따라 자동(바람 플레이 메모 판정 11-26 물음 1) — 폭 1920 = 1.5 · 1280 = 1.0. 논리 폭(창 폭 ÷ 배율)이 1280 밑으로 안 내려가게 0.25 단위로 내림 · 1 아래 · 1.5 위로는 안 감.
@@ -112,7 +178,7 @@ applyUiScale();
 //   번호는 한 번만 쓰이므로 새로고침하면 다시 쓸 수 없다 — 그때는 아래 boot 가 캐릭터 창으로 돌려보낸다(그 창에서 다시 고른다).
 //   ?account= 를 주면 개발용 입장이다 — 탭에 남은 번호를 안 본다.
 let ENTRY = (()=>{   // let — 다른 존 서버로 채널을 바꾸면 새 입장 번호로 다시 붙는다(moveToZone)
-  if(SNAP || q.has('account')) return null;
+  if(SNAP || WARRIOR_STUDY || q.has('account')) return null;
   const code=sessionStorage.getItem('mmo.enterCode'), addr=sessionStorage.getItem('mmo.zoneWs');
   sessionStorage.removeItem('mmo.enterCode'); sessionStorage.removeItem('mmo.zoneWs');
   if(!code || !addr) return null;
@@ -157,6 +223,8 @@ const VIEW_SIDE = q.has('side');
 let W=0,H=0,DPR=1;
 let VX=0,VY=0,VW=0,VH=0;                    // 게임 화면(월드가 그려지는 영역) — 캔버스 px. 그 바깥은 여백
 let CHAT_W=400;                             // 채팅 패널·입력창 폭 — 왼쪽 여백이 좁으면 거기에 맞춰 줄인다
+const SKILL_SLOT_COUNT=8;
+let skillDock, chatLift=0;
 // 오른쪽 아래 레이더 한 변 — 상태창이 가방 밑에 들어가나 볼 때도 쓴다. 138px 에선 점이 가운데에 뭉쳐 누가 어느 쪽인지 안 보였다(10-29 전후 캡처)
 const RADAR_S=176;
 const BANNER_H=104;                        // 왼쪽 위 이름표 높이(이름 줄 + 체력·마력·경험치 막대 세 줄) — 연결 표시·파티 창이 이 아래에 놓인다
@@ -177,7 +245,12 @@ function resize(){
   if (VIEW_SIDE && VIEW_ROWS >= 8) { VX=0; VY=0; VH=H; ZOOM=VH/VIEW_ROWS; VW=Math.min(W, Math.round(2*ZONE.sectorSize*ZOOM)); }   // 왼쪽 맞춤 — 오른쪽 띠가 UI 자리
   // 왼쪽 여백에 패널 하나는 들어가는데(250px) 400px 에는 못 미치면 채팅을 여백 폭으로 줄인다.
   //   여백이 그보다 좁으면(세로로 긴 창 등) 예전처럼 게임 화면 위에 400px 로 얹는다.
-  CHAT_W = (VX>=250 && VX<428) ? VX-28 : 400;
+  CHAT_W = Math.min((VX>=250 && VX<428) ? VX-28 : 400, W-28);
+  const gap=4, size=Math.max(1,Math.min(36,Math.floor((VW-12-gap*(SKILL_SLOT_COUNT-1))/SKILL_SLOT_COUNT)));
+  const dockWidth=SKILL_SLOT_COUNT*size+(SKILL_SLOT_COUNT-1)*gap+8;
+  skillDock={x:Math.round(VX+(VW-dockWidth)/2), y:Math.round(VY+VH-size-18), w:dockWidth, h:size+8, size,gap};
+  chatLift=skillDock.x<14+CHAT_W+4 && skillDock.y+skillDock.h>H-52 ? H-skillDock.y-8 : 0;
+  chatbox.style.bottom=(14+chatLift)+'px';
   chatbox.style.width = (CHAT_W-26)+'px';         // 입력창을 패널과 같은 폭으로(좌우 패딩 12×2 + 테두리 1×2 를 뺀다)
   // 연결 표시 — 왼쪽 여백이 있으면 이름표 아래로 옮긴다. 위 가운데에 두면 작아진 게임 화면의 윗부분을 가린다
   //   (확대 150%에서 화면 폭의 40%를 덮었다). 여백이 없으면 예전처럼 위 가운데.
@@ -234,7 +307,8 @@ function fmtMoney(n){ return n===null ? '—' : Number(n).toLocaleString('ko-KR'
 // 가방 (USE_INVENTORY) — 본인 것만 온다. self 밖에 두는 이유는 me 와 같다(존을 넘을 때 self 가 새로 만들어진다).
 //   slots: 칸 번호 -> {id, c}. 서버가 보낸 칸의 "최종값"을 그대로 담는다 — 넣고 빼는 규칙은 클라가 모른다(판정은 서버).
 //   fold = 제목 줄만 남기고 접었다(제목 줄 오른쪽 단추 — 게임 화면을 덜 가리게). 키로 다시 열면 펼친 채로 연다(접힌 채 열리면 연 것 같지 않다)
-const bag = { slots:new Map(), open:false, fold:false, tab:1, hover:null };
+const bag = { slots:new Map(), open:false, fold:false, tab:1, hover:null,
+  pickups:new Map(), lastPickup:null, hintUntil:0 };
 let bagTip = null;   // 이번 프레임에 그릴 가방 칸 설명 — drawBag 이 정하고 창들을 다 그린 뒤 그린다
 const INV_TAB_NAMES = ['장비','소비','기타'];                           // P.INV_TAB_RANGES 순서
 const INV_TAB_FILE  = new Map([['equip',0],['use',1],['etc',2]]);       // 아이템 표의 tab 글자 → 탭 번호
@@ -251,8 +325,46 @@ const BUFFS = new Map();                                                // buffI
 // 표에는 사람이 쓰는 줄(user=player)과 몬스터(보스)가 쓰는 줄(user=monster)이 같이 있다. 몬스터 줄은 **몬스터 시전의 칸·고리 그림**(S2C_SKILL_CAST)을 그리는 데만 쓰고
 //   스킬 막대·숫자 키에는 안 낸다 — 사람이 부르면 서버가 BAD_SKILL 로 거절한다(NOT_FOR_CASTER). user 칸이 없는 옛 줄은 player.
 const isMonsterSkill = id => { const s=SKILLS.get(id); return !!s && s.user==='monster'; };
-// 내 막대 = 사람 줄 중 내 직업 것(job 칸 — 빈 칸 0 = 모든 직업). 직업을 아직 모르면(입장 전) 공용 줄만. 막는 것은 서버다(목록 밖 기술은 BAD_SKILL)
+// 배치 가능한 기술 = 사람 줄 중 내 직업 것(job 칸 — 빈 칸 0 = 모든 직업). 직업을 아직 모르면(입장 전) 공용 줄만. 막는 것은 서버다(목록 밖 기술은 BAD_SKILL)
 const playerSkillIds = () => [...SKILLS.keys()].filter(id=>!isMonsterSkill(id) && (SKILLS.get(id).job===0 || SKILLS.get(id).job===myJob)).sort((a,b)=>a-b);
+const skillBook=document.getElementById('skillBook'), skillChoices=document.getElementById('skillChoices');
+let loadout=null;
+function skillLoadout(){
+  if(loadout && loadout.job===myJob && loadout.count===SKILLS.size) return loadout;
+  const catalog=playerSkillIds(), storageKey='mmo.skillSlots.v1.'+myJob;
+  let stored;
+  try { stored=JSON.parse(localStorage.getItem(storageKey)); } catch {}
+  const source=Array.isArray(stored) ? stored : catalog, seen=new Set();
+  const slots=Array.from({length:SKILL_SLOT_COUNT},(_,i)=>{
+    const id=source[i];
+    if(!catalog.includes(id) || seen.has(id)) return 0;
+    seen.add(id); return id;
+  });
+  loadout={job:myJob, count:SKILLS.size, storageKey, catalog, slots};
+  return loadout;
+}
+function openSkillBook(index=0){
+  if(skillBook.open) return;
+  const {catalog,slots,storageKey}=skillLoadout();
+  if(!catalog.length) return;
+  keys.clear(); walkStop('skill-book'); skillTipId=null;
+  skillChoices.replaceChildren();
+  slots.forEach((id,i)=>{
+    const label=document.createElement('label'), select=document.createElement('select');
+    label.append(String(i+1),select); select.setAttribute('aria-label',(i+1)+'번 스킬');
+    select.add(new Option('비우기','0'));
+    for(const choice of catalog) select.add(new Option(SKILLS.get(choice).name,String(choice)));
+    select.value=String(id);
+    select.addEventListener('change',()=>{
+      const chosen=Number(select.value), previous=chosen ? slots.indexOf(chosen) : -1;
+      if(previous>=0){ slots[previous]=slots[i]; skillChoices.children[previous].querySelector('select').value=String(slots[i]); }
+      slots[i]=chosen; select.value=String(chosen);
+      try { localStorage.setItem(storageKey,JSON.stringify(slots)); } catch {}
+    });
+    skillChoices.append(label);
+  });
+  skillBook.showModal(); skillChoices.children[index].querySelector('select').focus();
+}
 // 내 스킬 쿨타임 — 자기 SKILL_CAST 를 받은 순간부터 표의 cooldownMs 를 센다. skillId -> 끝나는 시각(ms)
 //   입장·존 이동 때는 서버가 아직 돌고 있는 쿨타임을 S2C_SKILL_COOLDOWN_REMAIN 으로 준다(다시 접속하면 DB 에서 되살린 값) — 그걸로 덮는다.
 const skillReadyAt = new Map();
@@ -343,6 +455,9 @@ const NPCS = new Map();                                                 // npcId
 const SHOPS = new Map();                                                // shopId -> [{itemId, sells, buys}]
 // NPC 생김새 — NPC 표 look 칸 → 사람 겹 그림 조합(assets/lpc/ 의 이미 쓰는 겹 — 새로 그리지 않는다 · 플랜 「표」). 모르는 이름이면 번호로 고른 조합(사람과 같은 규칙)
 const NPC_LOOK = {
+  charcoal_porter: ['b_bronze','hd_bronze','l_brown','t_forest','h_messy1'],
+  quencher:        ['bf_olive','hd_f_olive','lf_rose','tf_rose','hf_braid'],
+  wheelwright:     ['b_amber','hd_amber','l_navy','t_teal','h_parted'],
   butcher:   ['b_bronze','hd_bronze','l_leather','t_red','h_plain'],        // 푸줏간 주인 — 붉은 웃옷 · 가죽 바지
   innkeeper: ['bf_amber','hd_f_amber','lf_rose','tf_rose','hf_braid'],      // 주막 주모 — 땋은 머리
   smith:     ['b_brown','hd_brown','l_charcoal','t_slate','h_spiked'],      // 대장장이 — 잿빛 웃옷
@@ -672,6 +787,15 @@ const ADMIN_KEY = q.get('admin') || '';
 let adminSent = false;
 // 헤드리스 검증용 — 가방 요약을 속성 하나로 내놓는다(data-err·data-ready 와 같은 자리). 바뀔 때만 쓴다.
 //   ★ 무기 칸(900)도 bag.slots 에 같이 담긴다(서버가 같은 칸 목록으로 보낸다) — 여기 계산에서는 가방 칸과 가른다(worn).
+function rememberPickup(itemId,count){
+  const tab=ITEMS.get(itemId)?.tab;
+  if(!Number.isInteger(tab) || !INV_TAB_NAMES[tab]) return;
+  const prev=bag.lastPickup, unread=bag.pickups.has(tab), seen=bag.open && !bag.fold && bag.tab===tab;
+  if(!seen) bag.pickups.set(tab,(bag.pickups.get(tab)||0)+count);
+  const same=prev?.id===itemId && (unread || performance.now()<bag.hintUntil);
+  bag.lastPickup={id:itemId,tab,count:(same ? prev.count : 0)+count};
+  bag.hintUntil=bag.open && !bag.fold ? performance.now()+3500 : 0;
+}
 function bagChanged(){
   let n=0, total=0, worn=0;   // 개수 합 — 물약을 쓰면 칸 수는 그대로이고 이것만 준다
   bag.slots.forEach((e,slot)=>{ if(slot>=P.EQUIP_SLOT.WEAPON) worn++; else { n++; total+=e.c; } });
@@ -831,10 +955,10 @@ const LAYER = Object.fromEntries(LPC_ANIMS.map(a=>[a,{}]));                 // �
 // 무기 그림 — 동작 -> 겉모습 이름(ItemTable.csv look 칸 · 장면 표 weapons) -> {front, behind}. behind = 몸 뒤에 깔리는 몫(위를 볼 때 칼이 몸에 가린다)
 const WEAPON_IMG = Object.fromEntries(LPC_ANIMS.map(a=>[a,{}]));
 // 88px 그림 벌 — 직업 번호(JobTable.csv · 나 = S2C_MY_JOB · 남 = S2C_ACTOR_LOOK 의 jobId)마다 하나. 1 검사 = warrior88 · 2 살수 = salsu88 ·
-//   그 밖(3 주술사 · 4 도사 · 0 아직 안 고름 · 직업을 안 고르는 부하 더미 · NPC · 몬스터) = 옛 LPC 조합(도사 그림 미룸 — baram-hunt-plan.md 「그대로 둠」 표)
+//   주술사는 전사, 도사는 도적 외형을 공유한다. 직업 미선택 캐릭터는 기존 외형 조합을 쓴다.
 //   두 벌은 꼴이 같아(assets/*/anim.js — 칸·발·걷기·베기·쓰러짐) 그리는 길(rigPose)이 하나다. 그림이 하나라도 안 실린 벌은 옛 그림으로(반쪽 그림 금지)
 //   ?lpc = 모두 옛 그림(비교용) · ?salsu = 내 캐릭터만 직업과 상관없이 살수(옛 시험 스위치 그대로)
-const RIGS = { 1: window.WARRIOR88, 2: window.SALSU88 };
+const RIGS = {...window.JOB_RIGS};   // 연습장은 자체 직업 시트로 이 사본을 교체한다.
 const RIG_IMG = new Map();   // 그림 벌 → { images 이름 → Image } — loadAssets 가 채운다
 function rigReady(R){ const im=R && RIG_IMG.get(R); return !!(im && Object.keys(R.images).every(k=>im[k])); }
 function jobOf(o){ return o===self ? (myJob||0) : ((o.look && o.look.jobId) || 0); }
@@ -989,7 +1113,8 @@ function onPacket(p){
     //   존 이동은 ZONE_CHANGE_OK 가 자리만 옮기고, 접속은 CREATE_MY 가 새로 만든다.
     case P.MSG.S2C_ZONE_INFO:
       clearZoneWorld();
-      ZONE={mapId:p.mapId,channel:p.channelIndex,mapWidth:p.mapWidth,mapHeight:p.mapHeight,sectorSize:p.sectorSize}; portalChanged();
+      ZONE={mapId:p.mapId,channel:p.channelIndex,mapWidth:p.mapWidth,mapHeight:p.mapHeight,sectorSize:p.sectorSize}; loadTownFloor(ZONE.mapId); portalChanged();
+      updateGuide(); refreshOpenWorldMap();
       if(p.mapId!==mapTitle.mapId){ mapTitle.mapId=p.mapId; mapTitle.t=MAP_TITLE_LIFE; }   // 맵이 바뀌었을 때만 이름 판이 빛남(조각 3 · 판정 11-26) — 같은 맵 채널 이동은 그대로
       if(VIEW_SIDE) resize();   // 게임 화면 폭이 섹터 크기를 따른다 — 맵마다 섹터가 다를 수 있다
       break;
@@ -1009,7 +1134,11 @@ function onPacket(p){
       self={id:p.playerId,x:p.x,y:p.y,dir:p.direction,moveState:0,disp:p.displayChar,color:p.colorIndex,speed:p.speed,rx:p.x,ry:p.y,...COMBAT_INIT(),hp:p.hp,maxHp:p.maxHp};
       // 운영자 켜기(/gm)는 내 캐릭터가 생긴 "뒤"에 — 서버는 플레이어가 없는 세션의 패킷을 버린다.
       //   존을 넘을 때도 이 패킷이 다시 오지만 한 접속에 한 번만 보낸다(운영자 표시는 서버 플레이어에 남는다).
-      if(ADMIN_KEY && !adminSent && ws && ws.readyState===1){ ws.send(P.enc.chat('/gm')); adminSent=true; }
+      if(ADMIN_KEY && !adminSent && ws && ws.readyState===1){
+        ws.send(P.enc.chat('/gm')); adminSent=true;
+        const target=q.get('goto');
+        if(!ENTRY && q.get('account')==='0' && /^\d{1,5}$/.test(target)) ws.send(P.enc.chat('/goto '+target));
+      }
       askChannels();   // 서버는 플레이어가 없는 세션의 패킷을 버리므로 여기서 묻는다
       break;
     // spawnReason 3(SPAWN) = 월드에 새로 생김 — 뱀이 깔릴 때. 옅음 → 진함으로 나타난다(spawnT · drawChar). 그 밖의 까닭(시야에 들어옴 등)은 바로 진하게
@@ -1062,6 +1191,7 @@ function onPacket(p){
       break; }
     case P.MSG.S2C_MY_JOB:
       // 입장 때 한 장 · 고르기 답 한 장. 막대가 이 값으로 다시 그려진다(playerSkillIds)
+      if(myJob!==p.jobId && skillBook.open) skillBook.close();
       myJob=p.jobId; jobHover=null; jobChanged(); skillChanged();
       break;
     case P.MSG.S2C_SKILL_COOLDOWN_REMAIN: {
@@ -1174,7 +1304,13 @@ function onPacket(p){
       if(p.itemId===0) bag.slots.delete(p.slot); else bag.slots.set(p.slot,{id:p.itemId,c:p.count});
       bagChanged(); questBagNote(p.itemId, qb); break; }
     // 서버 알림 — 지금은 채팅 명령의 답뿐이다(이름은 ERROR 지만 거절 사유 안내가 대부분)
-    case P.MSG.S2C_ERROR: sysMsg(p.message||''); break;
+    case P.MSG.S2C_ERROR: {
+      const text=p.message||'';
+      // RunGmCommand가 본인에게만 보내는 모드 전환 결과. 일반 채팅이나 /gm 입력 시점에는 바꾸지 않는다.
+      if(text.startsWith('GM 켬 — 속도 ')) setMapGmMode(true);
+      else if(text.startsWith('GM 끔 — 속도 ')) setMapGmMode(false);
+      sysMsg(text); break;
+    }
     case P.MSG.S2C_ADMIN_LOGIN_OK:   sysMsg('운영자로 로그인했습니다'); break;
     // 쓰기 거절 — 성공은 따로 안 온다(칸 갱신과 S2C_ACTOR_STATS — 마력 물약이면 S2C_ACTOR_MP — 가 곧 결과다)
     case P.MSG.S2C_USE_ITEM_FAIL: sysMsg(USE_FAIL_TEXT[p.reasonName] || ('쓰지 못했습니다 ('+p.reasonName+')')); break;
@@ -1207,7 +1343,10 @@ function onPacket(p){
     case P.MSG.S2C_GROUND_ITEM_DELETE: {
       // 내가 주웠으면 한 줄 — 무엇을 몇 개인지는 내 땅 목록이 안다(서버는 성공 알림을 따로 안 보낸다, 칸 패킷이 곧 결과)
       const g=ground.get(p.groundId);
-      if(g && p.reasonName==='PICKED' && self && p.pickerId===self.id) sysMsg(itemName(g.itemId)+(g.count>1?' ×'+g.count:'')+' 주움');
+      if(g && p.reasonName==='PICKED' && self && p.pickerId===self.id){
+        sysMsg(itemName(g.itemId)+(g.count>1?' ×'+g.count:'')+' 주움');
+        rememberPickup(g.itemId,g.count);
+      }
       ground.delete(p.groundId); groundChanged(); break; }
     case P.MSG.S2C_PICKUP_FAIL:
       if(p.reasonName==='TAB_FULL'){ const it=ITEMS.get(p.itemId); sysMsg((it ? INV_TAB_NAMES[it.tab]+' 가방' : '가방')+'이 가득 찼습니다'); }
@@ -1303,6 +1442,7 @@ function actorOf(id){
 
 // ---- input: drive MY avatar on the real server (arrows) ----
 const keys=new Set(); let lastDir=P.DIR.DOWN, moving=false;
+let cornerTurn=null, cornerHold=0;
 function curDir(){
   if(keys.has('arrowup')) return P.DIR.UP;
   if(keys.has('arrowdown')) return P.DIR.DOWN;
@@ -1311,6 +1451,7 @@ function curDir(){
   return 0;
 }
 function sendMove(){
+  cornerTurn=null; cornerHold=0;
   if(!self || !ws || ws.readyState!==1) return;
   const d=curDir();
   if(d!==0){ lastDir=d; moving=true; self.dir=d; self.moveState=1;   // 로컬 즉시 예측(반응성)
@@ -1333,6 +1474,43 @@ const WALK_REACH_MARGIN = 0.5;
 const WALK_NB = [[1,0],[-1,0],[0,1],[0,-1]];
 // 걸을 수 있는 칸 — 칸 가운데가 맵 끝 클램프(mapWidth-1) 안 · 막힌 칸이 아님. 서버도 점 하나로 본다(몸 폭 없음)
 function walkFree(x,y){ return x>=0 && y>=0 && x<=ZONE.mapWidth-2 && y<=ZONE.mapHeight-2 && !blockedAt(ZONE.mapId, x+0.5, y+0.5); }
+// 방향키 한 개를 누른 채 마을 모서리에 닿으면, 한쪽만 열려 있을 때 그 옆 칸을 거쳐 원래 방향으로 복귀한다.
+// 방향 패킷은 네 방향 그대로다. 옆 칸과 그 앞 칸 둘 다 걸을 수 있어야 하므로 대각선 틈으로 벽을 건너지 않는다.
+function cornerExit(x,y,d){
+  const v=dvec(d), cx=Math.floor(x), cy=Math.floor(y);
+  if(walkFree(cx+v.x,cy+v.y)) return null;
+  let exit=null;
+  for(const side of v.y ? [P.DIR.LEFT,P.DIR.RIGHT] : [P.DIR.UP,P.DIR.DOWN]){
+    const s=dvec(side), nx=cx+s.x, ny=cy+s.y;
+    if(!walkFree(nx,ny) || !walkFree(nx+v.x,ny+v.y)) continue;
+    if(exit) return null;
+    exit={side, x:nx+0.5, y:ny+0.5};
+  }
+  return exit;
+}
+function cornerTick(dt,blocked){
+  if(!moving || keys.size!==1 || self.dead || !ws || ws.readyState!==1 || !townMap()?.cornerAssist){
+    cornerTurn=null; cornerHold=0; return;
+  }
+  const forward=curDir();
+  if(cornerTurn){
+    const s=dvec(cornerTurn.side);
+    if(blocked || (self.x-cornerTurn.x)*s.x+(self.y-cornerTurn.y)*s.y>=0){
+      cornerTurn=null; cornerHold=0; walkGo(forward);
+    }
+    return;
+  }
+  // 서버가 벽에 먼저 세우면 상태 묶음에서 moveState가 0이 되어 advance는 더 이상 충돌을 보고하지 않는다.
+  if(!blocked && self.moveState===0){
+    const v=dvec(forward);
+    blocked=blockedAt(ZONE.mapId,self.x+v.x*WALK_GAP*2,self.y+v.y*WALK_GAP*2);
+  }
+  cornerHold=blocked ? cornerHold+dt : 0;
+  if(cornerHold<0.12) return;
+  cornerHold=0;
+  cornerTurn=cornerExit(self.x,self.y,forward);
+  if(cornerTurn) walkGo(cornerTurn.side);
+}
 // 네 방향 너비 우선 — 맵 하나(120×120)를 다 돌아도 1.5만 칸. 누른 칸에 못 가면(집 안 · 막힌 곳) 닿는 칸 중 누른 자리에 가장 가까운 칸으로.
 //   돌려주는 것 = 출발 칸을 뺀 칸 줄(빈 줄이면 지금 칸이 가장 가깝다)
 function walkPath(fx,fy,tx,ty){
@@ -1356,6 +1534,91 @@ function walkCorners(x0,y0,cells){
   return out;
 }
 function walkChanged(){ document.documentElement.setAttribute('data-walk', JSON.stringify({ on:!!walk.path, end:walk.end, n:walk.n, dest:walk.dest, npc:walk.npc })); }
+// 세계지도 길 안내. 서버의 맵 변경 통지를 받을 때 다음 포털을 정하고, 발밑에는 걸을 수 있는 칸만 표시한다.
+let mapGuide=null, refreshOpenWorldMap=()=>{};
+let mapGmMode=false;
+const guideStatus=document.getElementById('mapGuideStatus'), guideStop=document.getElementById('mapGuideStop');
+function guideRoute(from,to){
+  const queue=[from], previous=new Map([[from,null]]);
+  for(let i=0;i<queue.length;i++){
+    if(queue[i]===to){
+      const route=[];
+      for(let id=to;id!==from;){ const pt=previous.get(id); route.push(pt); id=pt.mapId; }
+      return route.reverse();
+    }
+    for(const pt of PORTALS){
+      if(pt.mapId!==queue[i] || previous.has(pt.targetMapId)) continue;
+      previous.set(pt.targetMapId,pt); queue.push(pt.targetMapId);
+    }
+  }
+  return [];
+}
+function setMapGmMode(enabled){
+  if(mapGmMode===enabled) return;
+  mapGmMode=enabled;
+  endGuide(); refreshOpenWorldMap();
+}
+function endGuide(message){
+  mapGuide=null; guideStop.hidden=true;
+  guideStatus.textContent=mapGmMode ? 'GM · 목적지를 누르면 즉시 이동' : '목적지를 눌러 길 안내';
+  if(message) sysMsg(message);
+}
+function beginGuide(target,name){
+  mapGuide={target,name};
+  updateGuide();
+}
+function updateGuide(){
+  if(!mapGuide) return;
+  const g=mapGuide;
+  if(ZONE.mapId===g.target){ endGuide(g.name+' 도착'); return; }
+  const pt=guideRoute(ZONE.mapId,g.target)[0];
+  if(!pt){ endGuide(g.name+'까지 이어지는 포탈이 없습니다.'); return; }
+  Object.assign(g,{portal:pt,cells:[],index:0,cell:-1});
+  guideStop.hidden=false;
+  guideStatus.textContent=g.name+' 안내 중 · 다음 포탈 '+pt.name;
+  sysMsg(guideStatus.textContent);
+}
+function drawMapGuide(){
+  const g=mapGuide;
+  if(!g || !self || self.dead || !g.portal || g.portal.mapId!==ZONE.mapId || portalInReach()===g.portal) return;
+  const cx=Math.floor(self.x), cy=Math.floor(self.y), cell=cy*ZONE.mapWidth+cx;
+  if(g.cell!==cell){
+    g.cell=cell;
+    const next=g.cells[g.index];
+    if(next && next.x===cx && next.y===cy) g.index++;
+    else {
+      g.cells=walkPath(self.x,self.y,g.portal.x,g.portal.y); g.index=0;
+      const end=g.cells.at(-1);
+      if(!end || !inReach(end.x+.5,end.y+.5,g.portal.x,g.portal.y,g.portal.radius)){
+        endGuide(g.portal.name+' 입구까지 걸을 수 있는 길을 찾지 못했습니다.'); return;
+      }
+    }
+  }
+  const ahead=10, spacing=1.5, trail=new Path2D(), arrows=[];
+  let x=self.rx,y=self.ry,travel=0,nextMark=.95;
+  trail.moveTo(sx(x),sy(y));
+  for(let i=g.index;i<g.cells.length && travel<ahead;i++){
+    const nx=g.cells[i].x+.5, ny=g.cells[i].y+.5, dx=nx-x, dy=ny-y, len=Math.hypot(dx,dy);
+    if(len===0) continue;
+    const visible=Math.min(len,ahead-travel);
+    trail.lineTo(sx(x+dx*visible/len),sy(y+dy*visible/len));
+    while(nextMark<=travel+visible){
+      const u=(nextMark-travel)/len;
+      arrows.push([sx(x+dx*u),sy(y+dy*u),Math.atan2(dy/.7,dx)]);
+      nextMark+=spacing;
+    }
+    travel+=len; x=nx; y=ny;
+  }
+  ctx.save(); ctx.lineJoin='round'; ctx.lineCap='round';
+  ctx.lineWidth=ZOOM*.19; ctx.strokeStyle='rgba(79,49,21,.8)'; ctx.stroke(trail);
+  ctx.lineWidth=ZOOM*.10; ctx.strokeStyle='#efbd64'; ctx.stroke(trail);
+  for(const [px,py,angle] of arrows){
+    ctx.save(); ctx.translate(px,py); ctx.scale(ZOOM/30,ZOOM/30*.7); ctx.rotate(angle);
+    ctx.beginPath(); ctx.moveTo(-8,-10); ctx.lineTo(-2,-10); ctx.lineTo(9,0); ctx.lineTo(-2,10); ctx.lineTo(-8,10); ctx.lineTo(2,0); ctx.closePath();
+    ctx.lineWidth=2.6; ctx.strokeStyle='#654421'; ctx.stroke(); ctx.fillStyle='#ffe3a0'; ctx.fill(); ctx.restore();
+  }
+  ctx.restore();
+}
 // 길만 버린다(패킷 없음) — 방향키가 이어받거나 · 맵이 바뀌어 서버가 이미 세웠을 때
 function walkDrop(why){ if(!walk.path) return; walk.path=null; walk.end=why||'drop'; walk.markT=WALK_MARK_LIFE; walkChanged(); }
 // 길을 버리고 선다 — 화살표에서 손을 뗀 것과 같은 C2S_MOVE_STOP
@@ -1455,7 +1718,7 @@ function sendSkill(id){
 }
 // 두 번 클릭이 쓰는 기술 — 마지막으로 쓴 대상 지정 기술(아직 막대에 있으면), 없으면 막대의 첫 대상 지정 기술. 없으면 0(전사·도적은 아무 일 없음)
 function dblClickSkill(){
-  const bar=playerSkillIds();
+  const bar=skillLoadout().slots;
   if(lastTargetSkill && bar.includes(lastTargetSkill)) return lastTargetSkill;
   return bar.find(isTargetSkill) || 0;
 }
@@ -1502,11 +1765,15 @@ function sendPickup(){
 }
 // F = 손이 닿는 대상 중 가장 가까운 것 하나(포털 · NPC — 식은 inReach 한 곳). 포털이면 이동 요청, NPC 면 메뉴를 연다(서버 왕복 없음).
 //   같은 거리면 NPC — 서버가 기동 때 「NPC 와 포털 반경이 겹친다」 경고를 남기는 자리다(NpcTable). 쓰러져 있으면 안 연다(포털과 같은 규칙)
-function interact(){
-  if(!self || self.dead) return;
+function interactTarget(){
+  if(!self || self.dead) return null;
   const pt=portalInReach(), np=npcInReach();
-  const dp = pt ? Math.hypot(self.x-pt.x, self.y-pt.y) : 1e9;
-  if(np && np.d<=dp) openShop(np.id); else if(pt) usePortal();
+  if(np && (!pt || np.d<=Math.hypot(self.x-pt.x,self.y-pt.y))) return { npc:np.id };
+  return pt ? { portal:pt } : null;
+}
+function interact(){
+  const target=interactTarget();
+  if(target?.npc) openShop(target.npc); else if(target?.portal) usePortal();
 }
 // NPC 를 눌렀다 — 손이 닿으면 메뉴, 아니면 한 줄 안내(멀리서 연 메뉴로 산 것이 서버에서 NOT_IN_REACH 로 튕기는 것보다 먼저 알린다)
 //   멀면 그 NPC 쪽으로 걷는다(조각 13 — 손이 닿으면 walkTick 이 서서 연다). 길이 없거나 걸을 수 없으면(쓰러짐 · 방향키) 옛 안내 한 줄
@@ -1514,9 +1781,17 @@ function clickNpc(id, x, y){
   const o=others.get(id), n=npcOf(o); if(!n || !self) return;
   if(inReach(self.x,self.y,o.x,o.y,n.radius)) openShop(id); else if(x===undefined || !walkTo(sx(o.x), sy(o.y), id)) sysMsg(n.name+'에게 더 가까이 가세요');
 }
-// 사고팔기 — 보내기만 한다. 되는지(반경·돈·가방·개수)는 서버가 가르고 안 되면 사유가 [System] 으로 온다(클라가 미리 거르지 않는다 — 판정을 두 곳에 두면 어긋난다)
+// 구매 단추는 현재 받은 잔액을 기준으로 안내한다. 반경·돈·가방·개수의 최종 판정은 서버가 맡는다.
+function shopAffordable(itemId,count){
+  const price=ITEMS.get(itemId)?.price;
+  return price!==undefined && me.money!==null && me.money>=price*count;
+}
 function shopBuy(itemId, count){
   if(!ws || ws.readyState!==1 || !shop.npc) return;
+  if(!shopAffordable(itemId,count)){
+    sysMsg(me.money===null || !ITEMS.has(itemId) ? '상점 정보를 기다리는 중입니다' : '가진 돈이 부족합니다');
+    return;
+  }
   ws.send(P.enc.shopBuy(shop.npc, itemId, count)); shop.sent++; shopChanged();
 }
 // 팔기 모드에서 가방 칸을 눌렀다 — 1개, Shift 를 누른 채면 그 칸 전부
@@ -1524,8 +1799,152 @@ function shopSell(slot, all){
   const e=bag.slots.get(slot); if(!e || !ws || ws.readyState!==1 || !shop.npc) return;
   ws.send(P.enc.shopSell(shop.npc, slot, all ? e.c : 1)); shop.sent++; shopChanged();
 }
-if(!SNAP){
+if(!SNAP && !WARRIOR_STUDY){
+  const worldMap=document.getElementById('worldMap');
+  const pages={east:document.getElementById('mapEast'),home:document.getElementById('mapHome'),sea:document.getElementById('mapOverseas')};
+  const eastTowns=new Map([[0,[428,355,'초가마을']],[17,[772,391,'숯고개']]]);
+  const eastIds=new Set([0,25,34,17,35]);
+  const eastCurves=new Map([
+    ['0-25','M428 355 Q473 391 520 381'],['25-34','M520 381 Q581 359 637 377'],
+    ['17-34','M637 377 Q697 394 772 391'],['25-35','M520 381 Q554 369 551 341 T593 286']
+  ]);
+  const linkKey=(a,b)=>a<b?a+'-'+b:b+'-'+a;
+  const connections=document.getElementById('mapConnections'), fieldChoice=document.getElementById('mapFieldChoice');
+  let page='home', labelFrame=0;
+  function queueLabels(){
+    cancelAnimationFrame(labelFrame);
+    labelFrame=requestAnimationFrame(()=>{ if(worldMap.open) layoutWorldMapLabels(pages[page]); });
+  }
+  const labelResize=new ResizeObserver(queueLabels);
+  for(const region of Object.values(pages)) labelResize.observe(region);
+  document.fonts.ready.then(queueLabels);
+  function markRoute(target){
+    const route=target==null || mapGmMode ? [] : guideRoute(ZONE.mapId,target);
+    const region=pages[page], path=new Set(route.map(pt=>linkKey(pt.mapId,pt.targetMapId)));
+    for(const edge of region.querySelectorAll('[data-edge]')) edge.classList.toggle('chosen',path.has(edge.dataset.edge));
+    for(const button of region.querySelectorAll('button[data-map]')){
+      button.classList.toggle('destination',Number(button.dataset.map)===target);
+    }
+  }
+  function showMapPage(which){
+    page=which;
+    for(const [key,figure] of Object.entries(pages)) figure.hidden=key!==page;
+    for(const tab of worldMap.querySelectorAll('[data-page]')) tab.setAttribute('aria-pressed',String(tab.dataset.page===page));
+    const region=pages[page], east=page==='east', sea=page==='sea';
+    const bounds=east?[220,185,760,360]:[0,0,1080,720];
+    worldMap.classList.toggle('regional',east);
+    document.getElementById('worldMapTitle').textContent=region.getAttribute('aria-label');
+    region.querySelectorAll('[data-generated],.route-lines').forEach(el=>el.remove());
+    const nodes=new Map(), towns=new Set();
+    function pin(id,x,y,name,button,level){
+      if(!button){
+        button=document.createElement('button'); button.type='button'; button.dataset.generated='';
+        button.className='place'; region.append(button);
+      }
+      button.dataset.map=id; button.dataset.name=name;
+      button.style.left=(100*(x-bounds[0])/bounds[2])+'%'; button.style.top=(100*(y-bounds[1])/bounds[3])+'%';
+      const label=document.createElement('span'); label.className='place-label'; label.textContent=name;
+      if(level){
+        const sub=document.createElement('small'); sub.textContent='Lv '+level.join('–'); label.append(sub);
+      }
+      if(id===ZONE.mapId){
+        const current=document.createElement('small'); current.textContent='현재 위치'; current.className='current-text'; label.append(current);
+      }
+      const action=name+(level?' · Lv '+level.join('–'):'')+(id===ZONE.mapId?' · 현재 위치':'')+(mapGmMode?' 즉시 이동':' 길 안내');
+      button.replaceChildren(label); button.setAttribute('aria-label',action); button.title=action;
+      button.classList.toggle('open-field',!!level); button.classList.toggle('cave',id===35);
+      button.classList.toggle('raised',id===25 || id===35);
+      button.classList.toggle('current',id===ZONE.mapId);
+      nodes.set(id,[x,y]); if(!level) towns.add(id);
+    }
+    if(east){
+      for(const [id,[x,y,name]] of eastTowns) pin(id,x,y,name);
+    }else{
+      for(const b of region.querySelectorAll('button.place')){
+        const id=Number(b.dataset.map), pt=!sea && eastTowns.get(id);
+        const x=pt ? pt[0] : Math.round(parseFloat(b.style.left)*10.8);
+        const y=pt ? pt[1] : Math.round(parseFloat(b.style.top)*7.2);
+        pin(id,x,y,b.dataset.name||b.textContent,b);
+      }
+    }
+    for(const [id,map] of MAPS){
+      const f=window.HUNT?.maps[id];
+      if(!f?.worldPin || (east?!eastIds.has(id):f.overseas!==sea)) continue;
+      pin(id,...f.worldPin,f.name,null,map.rec);
+    }
+    fieldChoice.replaceChildren(new Option(mapGmMode?'연결 사냥터로 이동':'연결 사냥터 길 안내',''));
+    for(const b of region.querySelectorAll('button.open-field')){
+      fieldChoice.add(new Option(b.dataset.name+' · Lv '+MAPS.get(Number(b.dataset.map)).rec.join('–'),b.dataset.map));
+    }
+    const field=window.HUNT?.maps[mapGuide?.target]?.worldPin ? mapGuide.target : ZONE.mapId;
+    const exits=window.HUNT?.maps[field]?.worldPin && nodes.has(field)
+      ? [...new Set(PORTALS.filter(pt=>pt.mapId===field).map(pt=>pt.targetMapId))].map(mapTitleText) : [];
+    connections.textContent=exits.length===2 ? exits[0]+' ↔ '+mapTitleText(field)+' ↔ '+exits[1]
+      : exits.length ? mapTitleText(field)+'에서 연결 · '+exits.join(' · ') : '';
+    connections.hidden=!exits.length;
+    const ns='http://www.w3.org/2000/svg', lines=document.createElementNS(ns,'svg'), drawn=new Set();
+    lines.classList.add('route-lines'); lines.setAttribute('viewBox',bounds.join(' ')); lines.setAttribute('aria-hidden','true');
+    for(const pt of PORTALS){
+      const a=nodes.get(pt.mapId), b=nodes.get(pt.targetMapId), key=linkKey(pt.mapId,pt.targetMapId);
+      if(!a || !b || drawn.has(key)) continue;
+      drawn.add(key);
+      const line=document.createElementNS(ns,'path');
+      line.setAttribute('d',(!sea && eastCurves.get(key)) || 'M'+a.join(' ')+' L'+b.join(' '));
+      line.dataset.edge=key; lines.append(line);
+    }
+    region.append(lines);
+    const hunts=document.getElementById('mapHunts'); hunts.replaceChildren();
+    for(const pt of PORTALS){
+      if(!towns.has(pt.mapId) || MAPS.get(pt.targetMapId)?.kind!=='dungeon' || window.HUNT?.maps[pt.targetMapId]?.worldPin) continue;
+      const button=document.createElement('button');
+      button.type='button'; button.dataset.map=pt.targetMapId; button.dataset.name=pt.name;
+      button.textContent=pt.name+(pt.rec?' · Lv '+pt.rec.join('–'):'');
+      button.setAttribute('aria-label',button.textContent+(mapGmMode?' 즉시 이동':' 길 안내')); hunts.append(button);
+    }
+    hunts.hidden=!hunts.childElementCount;
+    markRoute(mapGuide?.target); queueLabels();
+  }
+  fieldChoice.addEventListener('change',()=>{
+    if(fieldChoice.value) pages[page].querySelector('button[data-map="'+fieldChoice.value+'"]')?.click();
+    fieldChoice.selectedIndex=0;
+  });
+  for(const tab of worldMap.querySelectorAll('[data-page]')) tab.addEventListener('click',()=>showMapPage(tab.dataset.page));
+  for(const type of ['pointerover','focusin','pointerout','focusout']){
+    worldMap.addEventListener(type,e=>{
+      if(mapGuide) return;
+      const el=type.endsWith('out') ? e.relatedTarget : e.target;
+      const dest=el?.closest?.('[data-map]'); markRoute(dest ? Number(dest.dataset.map) : undefined); queueLabels();
+    });
+  }
+  refreshOpenWorldMap=()=>{ if(worldMap.open) showMapPage(page); };
+  worldMap.addEventListener('click',e=>{
+    const dest=e.target.closest('button[data-map]');
+    if(!dest) return;
+    if(!self || !stat.connected || ws?.readyState!==WebSocket.OPEN || !PORTALS.length){ guideStatus.textContent='캐릭터와 지도 정보를 기다리는 중'; return; }
+    const target=Number(dest.dataset.map);
+    if(mapGmMode){
+      ws.send(P.enc.chat('/goto '+target));
+    }else{
+      beginGuide(target,dest.dataset.name||dest.textContent);
+    }
+    worldMap.close();
+  });
+  guideStop.addEventListener('click',()=>{ endGuide('길 안내를 껐습니다.'); worldMap.close(); });
   addEventListener('keydown',e=>{ if(typing())return; const k=e.key.toLowerCase();
+    if(e.code==='KeyK' && !worldMap.open && !e.ctrlKey && !e.metaKey && !e.altKey){
+      e.preventDefault();
+      if(!e.repeat){ if(skillBook.open) skillBook.close(); else openSkillBook(); }
+      return;
+    }
+    if(skillBook.open) return;
+    if(e.code==='KeyW' && !e.ctrlKey && !e.metaKey && !e.altKey){
+      e.preventDefault();
+      if(e.repeat) return;
+      if(worldMap.open) worldMap.close();
+      else { keys.clear(); walkStop('world-map'); showMapPage('home'); worldMap.showModal(); }
+      return;
+    }
+    if(worldMap.open) return;   // Esc·Tab·Enter는 지도 창이 처리한다.
     if(k===' '||e.code==='Space'){ if(!e.repeat) sendAttack(); e.preventDefault(); return; }
     // I = 가방 열고 닫기, Esc = 닫기. 채팅 입력 중엔 위 typing() 에서 이미 빠진다
     //   e.key 가 아니라 e.code 로 본다 — 한글 입력 상태에서는 e.key 가 'ㅑ' 가 된다
@@ -1538,7 +1957,15 @@ if(!SNAP){
     if(e.code==='KeyF'){ if(!e.repeat) interact(); e.preventDefault(); return; }
     // 1~8 = 스킬 막대의 N번째 칸. I·C 와 같은 까닭으로 e.code — 누르고 있어도 한 번. 칸이 없는 키는 아무것도 안 보낸다(막대엔 사람 기술만 있다)
     const dg=/^Digit([1-8])$/.exec(e.code);
-    if(dg){ const id=playerSkillIds()[Number(dg[1])-1]; if(!e.repeat && id!==undefined) sendSkill(id); e.preventDefault(); return; }
+    if(dg){
+      const id=skillLoadout().slots[Number(dg[1])-1];
+      if(!e.repeat && id){
+        if(e.shiftKey) skillTipId=skillTipId===id ? null : id;
+        else { skillTipId=null; sendSkill(id); }
+      }
+      e.preventDefault(); return;
+    }
+    if(e.code==='Escape') skillTipId=null;
     // Tab = 다음 대상(cycleTarget). 브라우저 초점 이동을 막는다
     if(e.code==='Tab'){ if(!e.repeat) cycleTarget(); e.preventDefault(); return; }
     // ` = 서버 관측 표시(서버 정보 창 · 섹터 격자) 켜고 끄기 (I·C 와 같은 까닭으로 e.code)
@@ -1559,13 +1986,14 @@ if(!SNAP){
     if(['arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ if(!keys.has(k)){ walkDrop('key'); keys.add(k); sendMove();} e.preventDefault(); }});   // 방향키 = 찍어 이동을 손으로 잡는다(조각 13)
   addEventListener('keyup',e=>{ if(typing())return; const k=e.key.toLowerCase(); if(keys.delete(k)) sendMove(); });
   // Enter=채팅 열기, 채팅창 내 Enter=전송/Esc=취소
-  addEventListener('keydown',e=>{ if(e.key==='Enter' && !typing()){ chatbox.focus(); e.preventDefault(); } });
+  addEventListener('keydown',e=>{ if(e.key==='Enter' && !worldMap.open && !skillBook.open && !typing()){ chatbox.focus(); e.preventDefault(); } });
   chatbox.addEventListener('keydown',e=>{ e.stopPropagation();
     if(e.key==='Enter'){ const t=chatbox.value.trim(); if(t)sendChat(t); chatbox.value=''; chatbox.blur(); }
     else if(e.key==='Escape'){ chatbox.value=''; chatbox.blur(); } });
   // 글 칸에 초점이 가면 걷기를 멈춘다 — 누른 방향키의 keyup 이 typing() 에서 빠져 계속 걷는다
   const stopForTyping=()=>{ walkDrop('typing'); if(moving && ws && ws.readyState===1){ moving=false; if(self)self.moveState=0; ws.send(P.enc.moveStop(lastDir, self?self.x:0, self?self.y:0)); } keys.clear(); };
   chatbox.addEventListener('focus',stopForTyping);
+  window.addEventListener('blur',()=>{ if(keys.size) stopForTyping(); });
   // 우편 보내기 칸 — 게임 키로 새지 않게 막고(Enter 는 본문에서 줄바꿈 · 한 줄 칸에서는 아무 일 없음), Esc 는 초점만 뺀다. 돈 칸은 숫자만 남긴다
   MAIL_INPUTS.forEach(el=>{ el.addEventListener('focus',stopForTyping);
     el.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Escape'){ el.blur(); e.preventDefault(); } }); });
@@ -1580,6 +2008,9 @@ if(!SNAP){
   cv.addEventListener('wheel',e=>{ const L=mailLayout(); if(!L || L.confirm || !inRect(ex(e),ey(e),L.listBox)) return; e.preventDefault();
     mail.top=Math.max(0, Math.min(mail.lists[mail.tab].length-MAIL_ROWS, mail.top+(e.deltaY>0?1:-1))); mailChanged(); }, { passive:false });
   cv.addEventListener('mousemove',e=>{ const h=bag.open ? bagHit(ex(e),ey(e)) : null;
+    const x=ex(e), y=ey(e);
+    const cell=skillCellAt(x,y);
+    skillTipId=cell && !overWindow(x,y) ? cell.id || null : null;
     const s=stw.open ? statusHit(ex(e),ey(e)) : null;
     bag.hover = h && h.slot!==undefined ? h.slot : null; stw.hover = s==='weapon';
     const pu=partyUiHit(ex(e),ey(e));   // 파티 단추 위면 그 단추를 밝힌다
@@ -1595,7 +2026,7 @@ if(!SNAP){
     foldHover = foldHit(ex(e),ey(e));   // 접기 단추도
     jobHover = jobPicking() ? jobHit(ex(e),ey(e)) : null;   // 직업 고르는 창 단추도
     cv.style.cursor = (h || s || pu || su || tu || mu || qu || jobHover) ? 'default' : ''; });
-  cv.addEventListener('mouseleave',()=>{ bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
+  cv.addEventListener('mouseleave',()=>{ skillTipId=null; bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
   // 누르기 — 위에 그려진 것부터: 받은 파티 요청 창 > 상점 창 > 캐릭터 메뉴·파티 창 > 가방(팔기 모드면 그 칸을 판다)·상태창 > 게임 화면.
   //   게임 화면을 누르면 그 자리의 NPC(말 걸기) 또는 사람 캐릭터(나·몬스터 빼고 — 파티 메뉴)를 고른다 — 10-17 전엔 창 밖 클릭이 아무 일도 안 했다(위 가방 주석).
   cv.addEventListener('mousedown',e=>{ if(e.button!==0) return;
@@ -1622,6 +2053,12 @@ if(!SNAP){
              else if(mail.open && mail.mode==='send' && !mail.confirm && h.slot!==undefined && bag.slots.has(h.slot)) mailAttachSlot(h.slot, e.shiftKey);   // 우편 보내기 화면이면 첨부
              else if(shop.mode==='sell' && h.slot!==undefined && bag.slots.has(h.slot)) shopSell(h.slot, e.shiftKey); return; } }
     if(stw.open && statusHit(x,y)) return;
+    if(skillLoadout().catalog.length && inRect(x,y,skillDock)){
+      const cell=skillCellAt(x,y);
+      if(cell?.id) sendSkill(cell.id);
+      else if(cell){ e.preventDefault(); openSkillBook(cell.key-1); }
+      return;
+    }
     if(x<VX || x>VX+VW || y<VY || y>VY+VH){ if(party.menu){ party.menu=null; partyChanged(); } return; }
     const nid=npcAt(x,y);
     if(nid){ if(party.menu){ party.menu=null; partyChanged(); } clickNpc(nid, x, y); return; }
@@ -1629,13 +2066,13 @@ if(!SNAP){
     party.menu = id ? { id, x, y } : null; partyChanged();
     if(!id){ const mid=monsterAt(x,y); if(mid){ targetId=mid; targetChanged(); } else walkClick(x,y); } });   // 몬스터 한 번 클릭 = 네모 옮기기 · 빈 땅 클릭은 네모를 안 건드리고 그 자리로 걷는다(조각 13)
   cv.addEventListener('mousedown',e=>{ if(e.button!==0 || !bag.open) return;
-    const h=bagHit(ex(e),ey(e)); if(h && h.tab!==undefined){ bag.tab=h.tab; bag.hover=null; bagChanged(); } });
+    const h=bagHit(ex(e),ey(e)); if(h && h.tab!==undefined){ bag.tab=h.tab; bag.pickups.delete(h.tab); bag.hover=null; bagChanged(); } });
   // 두 번 누르기 = 가방 칸이면 쓰기·끼우기, 상태창 무기 칸이면 벗기. 되는지(물약·체력·대기시간·죽음·빈 칸)는 서버가 가르고,
   //   안 되면 사유가 [System] 으로 온다. 클라가 미리 거르지 않는 이유 — 판정을 두 곳에 두면 어긋난다(서버가 권위).
   //   ★ 무엇을 보낼지는 칸 번호의 구간으로만 가른다(장비 탭 칸 → C2S_EQUIP, 그 밖 → C2S_USE_ITEM) — 아이템 표를 안 본다.
   cv.addEventListener('dblclick',e=>{ if(!ws || ws.readyState!==1) return;
     // 몬스터 두 번 클릭 = 그 대상에게 시전(한 번째 클릭이 네모를 옮겨 놨다). 창 위면 창이 먼저다(아래 가방·상태창)
-    if(!overWindow(ex(e),ey(e))){ const mid=monsterAt(ex(e),ey(e));
+    if(!overWindow(ex(e),ey(e)) && !(skillLoadout().catalog.length && inRect(ex(e),ey(e),skillDock))){ const mid=monsterAt(ex(e),ey(e));
       if(mid){ targetId=mid; targetChanged(); const sid=dblClickSkill(); if(sid) sendSkill(sid); return; } }
     if(stw.open && statusHit(ex(e),ey(e))==='weapon'){
       if(bag.slots.has(P.EQUIP_SLOT.WEAPON)) ws.send(P.enc.unequip(P.EQUIP_SLOT.WEAPON));
@@ -1672,6 +2109,7 @@ function shadow(x,y,r,fade=1){ ctx.save(); ctx.globalAlpha=.26*fade; ctx.fillSty
 //   크기: 원본 32px = 월드 TOWN.tile(1.5)칸 — 캐릭터(64px = 3칸)와 같은 비율
 const TOWN_SPRITE = {};                 // 그림 이름 → {im, w, h, foot(발밑 줄 — 이 줄을 그 자리 y 에 맞춘다), ppu(있으면 월드 1칸 점 수), flat(바닥에 깔림)}
 let TOWN_ATLAS = null, TOWN_PORTAL = null;
+const CHOGA_RESIDENT_SHEETS = new Map(); // 초가마을 주민 원화. 같은 이름의 건물 스프라이트와 따로 둔다.
 const TOWN_GROUND = new Map();          // 맵 번호 → 땅 전체를 한 번 그려 둔 캔버스(처음 그릴 때 만든다)
 // 새 땅 그림(assets/town_ground.js — tools/town/paint.js 가 만든다): 흙·풀 무늬 둘 + 맵마다 가리개(R = 흙/풀 · G = 풀 가장자리 그늘)
 //   이 맵의 가리개가 있으면 옛 LPC 땅 칸 대신 이것으로 칠한다. 크기: 무늬 32점 = 월드 1칸(전사 88점 그림의 1칸 36점과 거의 같은 점 굵기)
@@ -1680,18 +2118,21 @@ function paintReady(id){ const P=TOWN_PAINT_IM; return !!(P.dirt && P.grass && P
 function townMap(){ return (window.TOWN && window.TOWN.maps[ZONE.mapId]) || huntMap(); }
 function loadTown(){
   const T=window.TOWN; if(!T){ console.warn('[town] assets/town.js 가 없다 — 마을을 예전 흙 땅으로 그린다'); return loadHunt(); }
-  const img=(b64,ok)=>new Promise(res=>{ const im=new Image(); im.onload=()=>{ ok(im); res(); }; im.onerror=()=>{ console.warn('[town] 그림 로드 실패'); res(); }; im.src='data:image/png;base64,'+b64; });
+  const img=(src,ok)=>new Promise(res=>{ const im=new Image(); im.onload=()=>{ ok(im); res(); }; im.onerror=()=>{ console.warn('[town] 그림 로드 실패'); res(); }; im.src=src; });
+  const embedded=b64=>'data:image/png;base64,'+b64;
   const P=window.TOWN_PAINT, PI=TOWN_PAINT_IM;
   if(!P) console.warn('[town] assets/town_ground.js 가 없다 — 마을 땅을 옛 LPC 칸으로 그린다');
   return Promise.all([
-    img(T.atlas, im=>{ TOWN_ATLAS=im; }),
-    img(T.portal.png, im=>{ TOWN_PORTAL=im; }),
-    ...Object.entries(T.sprites).map(([n,s])=>img(s.png, im=>{ TOWN_SPRITE[n]={im, w:s.w, h:s.h, foot:s.foot, ppu:s.ppu, flat:!!s.flat}; })),
-    ...(P ? [img(P.tex.dirt, im=>{ PI.dirt=im; }), img(P.tex.grass, im=>{ PI.grass=im; }),
-             ...Object.entries(P.maps).map(([id,mp])=>img(mp.mask, im=>{ PI.mask[id]=im; })),
-             ...Object.entries(P.maps).filter(([,mp])=>mp.edge).map(([id,mp])=>img(mp.edge, im=>{ PI.edge[id]=im; })),
-             ...(P.tex.water ? [img(P.tex.water, im=>{ PI.water=im; })] : []),
-             ...Object.entries(P.maps).filter(([,mp])=>mp.water).map(([id,mp])=>img(mp.water, im=>{ PI.wmask[id]=im; }))] : []),
+    img(embedded(T.atlas), im=>{ TOWN_ATLAS=im; }),
+    img(embedded(T.portal.png), im=>{ TOWN_PORTAL=im; }),
+    ...['butcher','innkeeper','smith','cloth_merchant','herbalist','fishing_child','peddler','potter','gatekeeper']
+      .map(look=>img('assets/choga/'+look+'.webp', im=>CHOGA_RESIDENT_SHEETS.set(look,im))),
+    ...Object.entries(T.sprites).map(([n,s])=>img(s.src || embedded(s.png), im=>{ TOWN_SPRITE[n]={im, w:s.w, h:s.h, foot:s.foot, ppu:s.ppu, flat:!!s.flat}; })),
+    ...(P ? [img(embedded(P.tex.dirt), im=>{ PI.dirt=im; }), img(embedded(P.tex.grass), im=>{ PI.grass=im; }),
+             ...Object.entries(P.maps).map(([id,mp])=>img(embedded(mp.mask), im=>{ PI.mask[id]=im; })),
+             ...Object.entries(P.maps).filter(([,mp])=>mp.edge).map(([id,mp])=>img(embedded(mp.edge), im=>{ PI.edge[id]=im; })),
+             ...(P.tex.water ? [img(embedded(P.tex.water), im=>{ PI.water=im; })] : []),
+             ...Object.entries(P.maps).filter(([,mp])=>mp.water).map(([id,mp])=>img(embedded(mp.water), im=>{ PI.wmask[id]=im; }))] : []),
     loadHunt(),
   ]);
 }
@@ -1717,13 +2158,23 @@ function loadHunt(){
 // 조각 하나 굽기 — 바탕 무늬 위에 가리개가 128 이상인 점만 덧 무늬로(경계 안쪽 HUNT_RIM 점은 어둡게). 무늬 한 장 = 조각 한 장 크기라 원점이 맞는다
 //   가리개는 이 조각 몫을 둘레 1점 더 떠서 늘린다 — 조각 끝에서 늘린 값이 이웃 조각과 같아야 경계선이 안 끊긴다
 function huntChunk(m, cx, cy){
-  const S=HUNT_CH*32, k=window.HUNT.maskPx, f=32/k, c=document.createElement('canvas'); c.width=c.height=S;
+  const S=HUNT_CH*32, k=m.detailMaskPx || window.HUNT.maskPx, f=32/k, c=document.createElement('canvas'); c.width=c.height=S;
   const x=c.getContext('2d', {willReadFrequently:true});
   x.drawImage(HUNT_IM.tex[m.base],0,0,S,S); const b=x.getImageData(0,0,S,S);
-  x.drawImage(HUNT_IM.tex[m.patch],0,0,S,S); const p=x.getImageData(0,0,S,S);
+  x.drawImage(HUNT_IM.tex[m.patch],0,0,S,S);
+  if(m.patchTint){ x.fillStyle=m.patchTint; x.fillRect(0,0,S,S); }
+  const p=x.getImageData(0,0,S,S);
   x.clearRect(0,0,S,S); x.imageSmoothingEnabled=true;
   x.drawImage(HUNT_IM.mask[ZONE.mapId], cx*HUNT_CH*k-1, cy*HUNT_CH*k-1, HUNT_CH*k+2, HUNT_CH*k+2, -f, -f, S+2*f, S+2*f);
   const q=x.getImageData(0,0,S,S).data, o=b.data, pd=p.data;
+  if(m.detailMaskPx){
+    const foam=[165,205,185];
+    for(let i=0;i<o.length;i+=4){
+      const mix=q[i]/255, track=1-q[i+1]/255, water=q[i+2]/255;
+      for(let c=0;c<3;c++) o[i+c]=(o[i+c]*(1-mix)+pd[i+c]*track*mix)*(1-water)+foam[c]*water;
+    }
+    x.putImageData(b,0,0); return c;
+  }
   for(let i=0;i<o.length;i+=4){ const v=q[i]; if(v<128 || !q[i+3]) continue;
     const d=v<128+HUNT_RIM ? 1-HUNT_RIM_DARK*(1-(v-128)/HUNT_RIM) : 1; o[i]=pd[i]*d; o[i+1]=pd[i+1]*d; o[i+2]=pd[i+2]*d; }
   x.putImageData(b,0,0); return c;
@@ -1767,6 +2218,30 @@ function paintGround(id){
   }
   return c;
 }
+// 외부에서 구운 바닥은 해당 마을 입장 시 한 번만 읽는다. 그 사이에는 기존 흙 바닥을 그린다.
+const pendingFloors = new Map();
+function loadTownFloor(id){
+  const map=window.TOWN?.maps[id] || window.HUNT?.maps[id], src=map?.groundImage;
+  if(!map) return;
+  if(pendingFloors.has(id)) return pendingFloors.get(id);
+  const missing=Object.entries(map.art || {}).filter(([name])=>!TOWN_SPRITE[name]);
+  if((!src || TOWN_GROUND.has(id)) && !missing.length) return;
+  const floor=(!src || TOWN_GROUND.has(id)) ? Promise.resolve() : new Promise(resolve=>{
+    const im=new Image();
+    im.onload=()=>{ TOWN_GROUND.set(id,im); resolve(); };
+    im.onerror=()=>{ console.warn('[town] 바닥 그림 로드 실패',src); resolve(); };
+    im.src=src;
+  });
+  const drawings=missing.map(([name,s])=>new Promise(resolve=>{
+    const im=new Image();
+    im.onload=()=>{ TOWN_SPRITE[name]={...s,im}; resolve(); };
+    im.onerror=()=>{ console.warn('[town] 마을 그림 로드 실패',s.src); resolve(); };
+    im.src=s.src;
+  }));
+  const loading=Promise.all([floor,...drawings]).finally(()=>pendingFloors.delete(id));
+  pendingFloors.set(id,loading);
+  return loading;
+}
 function townGround(m){
   let c=TOWN_GROUND.get(ZONE.mapId); if(c) return c;
   if(paintReady(ZONE.mapId)){ c=paintGround(ZONE.mapId); TOWN_GROUND.set(ZONE.mapId,c); return c; }
@@ -1779,17 +2254,17 @@ function townGround(m){
 function townProps(m){
   const hw=VW/2/ZOOM+16, hh=VH/2/ZOOM+16, out=[];
   // flat(다리·징검돌·멍석·연잎 — 11-18) = 바닥에 깔리는 것: 정렬 값 z 를 맨 앞으로 — 위를 걷는 캐릭터가 난간에 가려지지 않게
-  for(const [name,x,y] of m.objects) if(Math.abs(x-cam.x)<=hw && Math.abs(y-cam.y)<=hh) out.push({x,y,kind:'town',name,z:(TOWN_SPRITE[name]||{}).flat ? -1e9 : y});
+  for(const [name,x,y,scale=1] of m.objects) if(Math.abs(x-cam.x)<=hw && Math.abs(y-cam.y)<=hh) out.push({x,y,scale,kind:'town',name,z:(TOWN_SPRITE[name]||{}).flat ? -1e9 : y});
   for(const [kind,x,y,v] of m.trees) if(Math.abs(x-cam.x)<=hw && Math.abs(y-cam.y)<=hh) out.push({x,y,kind,v});
   return out;
 }
 function drawTownObject(pr,see,seeTop){
   const s=TOWN_SPRITE[pr.name]; if(!s) return;
-  const k=s.ppu ? ZOOM/s.ppu : window.TOWN.tile/32*ZOOM;   // 원본 1px → 화면 px · 새 그림(11-18 코덱스 시트)은 ppu 점 = 1칸, 옛 LPC 그림은 32점 = TOWN.tile 칸
+  const k=(pr.scale || 1)*ZOOM/(s.ppu || 32/window.TOWN.tile);   // 원본 1px → 화면 px · 새 그림(11-18 코덱스 시트)은 ppu 점 = 1칸, 옛 LPC 그림은 32점 = TOWN.tile 칸
   const X=sx(pr.x)-s.w*k/2, Y=sy(pr.y)-(s.foot+1)*k;   // 발밑 줄을 y 에 · 그 아래는 그림자
   if(seeTop && !see){
     // 윗부분만 옅게(seeTop · 아래 hiddenBehind) — 발밑 줄에서 SEE_TOP_KEEP 칸 위까지(밑동 · 그림자)는 그대로, 그 위(잎 · 줄기 위쪽)는 SEE_ALPHA
-    const cut=Math.max(0, Math.min(s.h, Math.round(s.foot+1-SEE_TOP_KEEP*(s.ppu || 32/window.TOWN.tile))));
+    const cut=Math.max(0, Math.min(s.h, Math.round(s.foot+1-SEE_TOP_KEEP*ZOOM/k)));
     if(cut<s.h) ctx.drawImage(s.im, 0,cut, s.w,s.h-cut, X,Y+cut*k, s.w*k,(s.h-cut)*k);
     if(cut>0){ ctx.save(); ctx.globalAlpha=SEE_ALPHA; ctx.drawImage(s.im, 0,0, s.w,cut, X,Y, s.w*k,cut*k); ctx.restore(); }
     return;
@@ -1813,7 +2288,7 @@ function spriteAlpha(s){
 function coversMe(pr){ return !!self && coversBody(pr, self.rx, self.ry, SEE_BODY); }
 function coversBody(pr, bx, by, pts){
   const s=TOWN_SPRITE[pr.name]; if(!s || s.flat) return false;
-  const ppc=s.ppu || 32/window.TOWN.tile;   // 그림 점 / 월드 1칸 — drawTownObject 의 k 를 ZOOM 으로 나눈 것의 역수
+  const ppc=(s.ppu || 32/window.TOWN.tile)/(pr.scale || 1);   // 그림 점 / 월드 1칸 — drawTownObject 의 k 를 ZOOM 으로 나눈 것의 역수
   for(const [dx,dy] of pts){
     const px=Math.floor(s.w/2+(bx+dx-pr.x)*ppc), py=Math.floor(s.foot+1+(by+dy-pr.y)*ppc);
     if(px<0 || py<0 || px>=s.w || py>=s.h) continue;
@@ -1852,9 +2327,10 @@ function drawGround(){
   // 마을(맵 표 kind = town)은 흙, 그 밖(던전·표를 못 받음)은 풀 — 두 시트가 같은 꼴(96×192, 아래 칸이 채움 무늬)이라 칸 자리를 같이 쓴다
   const town=(MAPS.get(ZONE.mapId)||{}).kind==='town';
   const m=townMap(), painted=!!m && paintReady(ZONE.mapId);
-  if(painted){
+  const fringe=m && m.fringe, outside=painted ? TOWN_PAINT_IM.grass : fringe && HUNT_IM.tex[fringe.texture];
+  if(outside){
     // 새 땅 그림이 있는 맵은 맵 밖도 그 풀 무늬로(맵 안 바탕이 풀이라 경계에서 옛 흙이 보이지 않게) — 무늬 한 장 = 512점 = 16칸, 맵 원점에 맞춤
-    const P=TOWN_PAINT_IM.grass, step=P.width/window.TOWN_PAINT.unit;
+    const P=outside, step=P.width/(painted ? window.TOWN_PAINT.unit : fringe.ppu);
     const u0=Math.floor((cam.x - VW/2/ZOOM)/step)*step, u1=cam.x + VW/2/ZOOM;
     const v0=Math.floor((cam.y - VH/2/ZOOM)/step)*step, v1=cam.y + VH/2/ZOOM;
     for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step) ctx.drawImage(P, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
@@ -1870,7 +2346,15 @@ function drawGround(){
     }
   }
   // 마을 그림이 있는 맵은 그 땅을 위에 덮는다 — 예전 땅을 먼저 까는 건 맵 밖까지 보이는 창(?rows=0 등)에서 빈칸이 안 생기게
-  if(m && (TOWN_ATLAS || painted)){ const size=m.cells*window.TOWN.tile*ZOOM; ctx.drawImage(townGround(m), sx(0), sy(0), size, size); }
+  if(m && (m.groundImage ? TOWN_GROUND.has(ZONE.mapId) : TOWN_ATLAS || painted)){
+    const size=m.cells*window.TOWN.tile*ZOOM;
+    ctx.drawImage(townGround(m), sx(0), sy(0), size, size);
+    const detail=m.groundDetail, sprite=detail && TOWN_SPRITE[detail.sprite];
+    if(sprite){
+      const scale=ZOOM/sprite.ppu;
+      ctx.drawImage(sprite.im,sx(detail.x),sy(detail.y),sprite.w*scale,sprite.h*scale);
+    }
+  }
 }
 function propsInView(){
   const m=townMap(); if(m) return townProps(m);   // 마을 그림이 있는 맵은 정해 둔 집·소품·나무만(저절로 깔리는 나무·바위 없음)
@@ -1918,10 +2402,11 @@ function rigPose(R,o,row,t){
   }
   if(o.atkT>0){
     const sl=R.slash.sheets[row]; if(!sl) return pose;   // 공격 그림이 있는 방향만 — 없는 방향은 정지 그림 + 기본 호
-    const S=R.slash, elapsed=Math.max(0,S.durationMs-o.atkT*1000);
+    const S=R.slash, elapsed=warriorStudy?.holdsContact?.(o)
+      ? S.frameDurationsMs[0] : Math.max(0,S.durationMs-o.atkT*1000);
     let frame=0, end=S.frameDurationsMs[0];
     while(frame<S.frames.length-1 && elapsed>=end) end+=S.frameDurationsMs[++frame];
-    const tr=R.trail.find(p=>elapsed>=p.startMs && elapsed<p.endMs);
+    const tr=!warriorStudy?.replacesTrail(o) && R.trail.find(p=>elapsed>=p.startMs && elapsed<p.endMs);
     return {...pose, sheet:IM[sl.body], frame:S.frames[frame], slashing:true,
       trail:tr && {...tr, sheet:IM[sl.trail], behind:!!sl.behind} };
   }
@@ -1932,6 +2417,21 @@ function rigPose(R,o,row,t){
 }
 function charPose(o,row,t,mon){
   if(mon) return monPose(mon,o,row,t);
+  const npc=npcOf(o), look=npc?.look;
+  const residentSheet=npc?.mapId===0 && CHOGA_RESIDENT_SHEETS.get(look);
+  if(residentSheet){
+    const size=residentSheet.naturalWidth;  // 정사각 한 장 · 36px/칸 · 윗줄은 머리, 아랫줄은 발
+    return {sheet:residentSheet,frame:0,frameSize:size,sizeTiles:size/36,foot:1,head:0};
+  }
+  if(look && townMap()?.residents?.includes(look) && TOWN_SPRITE[look]){
+    const sprite=TOWN_SPRITE[look];
+    return {sheet:sprite.im,frame:0,foot:sprite.foot/64,head:sprite.head/64};
+  }
+  const workMs=look && townMap()?.workers?.[look];
+  if(workMs && TOWN_SPRITE[look] && !o.dead && !o.moveState){
+    const sprite=TOWN_SPRITE[look];
+    return {sheet:sprite.im,frame:Math.floor(t*1000/workMs)%2,foot:sprite.foot/64,head:sprite.head/64};
+  }
   const R=rigOf(o); if(R) return rigPose(R,o,row,t);
   const H=ANIM.hurt;
   if(o.dead && H){ const sheet=sheetFor(o,0,'hurt');
@@ -1967,14 +2467,16 @@ function drawChar(o,isMe,t,fade=1){
   const mon=monMeta(o);
   const { sheet, frame, slashing, drop=0, alpha, top, frameSize=64, sizeTiles=3,
     foot, head, trail } = charPose(o,row,t,mon); if(!sheet) return;
-  const px=sx(o.rx), py=sy(o.ry);
+  const pose=warriorStudy?.stance?.(o);
+  const px=sx(o.rx)+(pose?.x || 0)*ZOOM, groundY=sy(o.ry)+(pose?.y || 0)*ZOOM;
+  const py=groundY-(pose?.lift || 0)*ZOOM;
   const sc=(mon && mon.scale) || 1;   // 보스는 그림만 키운다 — 발 위치(py)는 그대로, 판정은 서버의 점
   const H0=sizeTiles*ZOOM*sc, dw=H0, dh=H0;   // 몬스터도 같은 크기 — 시트 여백이 이미 뱀을 사람의 0.69배로 만든다
   const monA=(mon && alpha!==undefined) ? alpha : 1;   // 죽는 몬스터는 그림자·이름표·막대도 몸과 같이 옅어진다(사람 시체는 이름표를 남긴다)
   // 나타나기(바람 플레이 메모 조각 4) — spawnT 가 도는 동안 몸 · 그림자 · 이름표 · 막대가 다 같이 옅음 → 진함(fade 에 곱해 넷이 한 값을 쓴다)
   //   옛 퍼지는 동그라미(부활 섬광)는 뺐다 — 「나타났다」를 몸 자체로 보인다(메이플식). 0 에서 시작 = 첫 장은 안 보인다
   if(o.spawnT>0) fade*=1-o.spawnT/SPAWN_LIFE;
-  shadow(px,py,0.75*ZOOM*sc,fade*monA);
+  shadow(px,groundY,0.75*ZOOM*sc,fade*monA);
   ctx.imageSmoothingEnabled=false;
 
   // 휘두른 호는 캐릭터 뒤에 (앞에 두면 몸을 가린다) — 베는 그림이 도는 사람·무는/주문 그림이 도는 몬스터는 안 그린다(단검 그림에 궤적이 있어 두 겹이 된다 · 10-30 사진).
@@ -1985,14 +2487,17 @@ function drawChar(o,isMe,t,fade=1){
   //   점멸(알파)만으로는 정지 화면에서 맞은 티가 거의 안 났다 — 실제로 캡처해 보고 알았다.
   const hit=o.hitT>0;
   ctx.save();
-  ctx.globalAlpha=(alpha!==undefined ? alpha : o.dead ? 0.32 : 1)*fade;   // alpha = 쓰러지는 사람(charPose) · 그 밖의 시체는 옛 그대로 0.32
-  const shake = hit ? Math.sin(o.hitT*55)*2.5 : 0;
+  if(pose){
+    ctx.translate(px,py); ctx.rotate(pose.roll); ctx.scale(pose.wide,pose.high); ctx.translate(-px,-py);
+  }
+  ctx.globalAlpha=(alpha!==undefined ? alpha : o.dead ? 0.32 : 1)*fade*(warriorStudy?.fade?.(o) ?? 1);   // alpha = 쓰러지는 사람(charPose) · 그 밖의 시체는 옛 그대로 0.32 · 끝의 손잡이 = 연습장 은신·잔상(fx26)
+  const shake = hit && pose?.tint===undefined ? Math.sin(o.hitT*55)*2.5 : 0;
   // 발 위치: 사람은 칸 바닥(y=62)에 발이 닿아 0.92, 뱀은 발 끝이 y=47 이라 그대로 두면 15px 뜬다 → 메타의 footAdj(0.69)
   const dx=px-dw/2+shake, dy=py-dh*(foot!==undefined ? foot : mon ? mon.footAdj : 0.92);
   const drawTrail=()=>{ const a0=ctx.globalAlpha; ctx.globalAlpha=a0*trail.alpha;
     ctx.drawImage(trail.sheet,trail.frame*frameSize,0,frameSize,frameSize,dx,dy,dw,dh); ctx.globalAlpha=a0; };
   if(trail && trail.behind) drawTrail();   // 위(등을 보임)를 벨 때 — 칼이 몸 앞(화면 안쪽)을 지나므로 몸이 호를 가린다
-  if(hit && !o.dead) drawTinted(sheet, frame, dx, dy, dw, dh, 0.25+0.5*(o.hitT/HIT_LIFE), frameSize);
+  if(hit && !o.dead && pose?.tint!==0) drawTinted(sheet, frame, dx, dy, dw, dh, pose?.tint ?? (0.25+0.5*(o.hitT/HIT_LIFE)), frameSize);
   else ctx.drawImage(sheet, frame*frameSize, 0, frameSize,frameSize, dx, dy, dw,dh);
   if(trail && !trail.behind) drawTrail();
   ctx.restore();
@@ -2008,7 +2513,9 @@ function drawChar(o,isMe,t,fade=1){
   const ny = headY-TAG_GAP-1;   // 이름표 글자 바닥줄 — 상자는 ny-14 ~ ny+1
   o.tagOff = ny-py;             // 말풍선이 이 자리를 따라온다(drawBubble 은 사람을 다 그린 뒤라 발에서 잰 거리로 넘긴다)
   const isNpc = o.disp===P.DISPLAY_NPC, npc = isNpc ? npcOf(o) : null;
-  const tag = mon ? mon.label : isNpc ? (npc ? npc.name : 'NPC') : nameText(o===self ? selfName : o.name, o.disp);
+  const jobName = !mon && !isNpc && JOBS.get(jobOf(o));
+  const tag = mon ? mon.label : isNpc ? (npc ? npc.name : 'NPC') :
+    nameText(o===self ? selfName : o.name, o.disp)+(jobName ? ' · '+jobName : '');
   // 머리 위 표시(이름표 · 체력 막대 · 퀘스트 ! ? · 내 화살표 · 피해 숫자)는 몸과 따로 모아 두었다가 몸 · 나무 · 집을 다 그린 뒤 한 층으로 그린다
   //   (판정 #2 · 11-24 · render 의 drawOverheads). 그 전엔 몸과 같은 차례(발 y 정렬)라 앞(아래)에 선 나무 · 집이 숫자 · 이름표를 덮었다(조각 13 사진 p13/shots/dmg.png).
   //   사람끼리는 몸과 같은 차례 그대로 — 앞(아래)에 선 사람의 표시가 위
@@ -2257,7 +2764,11 @@ function drawFxLayer(layer,near){
     const cell=sheet.img.naturalHeight, size=e.fx.sizeTiles*ZOOM;
     ctx.save();
     ctx.translate(sx(e.actor.rx), sy(e.actor.ry)-e.fx.liftTiles*ZOOM);
-    if(e.fx.rotate){ const v=dvec(e.dir); if(v.x||v.y) ctx.rotate(Math.atan2(v.y,v.x)); }
+    if(e.fx.rotate){
+      const v=dvec(e.dir);
+      if(e.fx.mirrorLeft && v.x<0){ ctx.scale(-1,1); ctx.rotate(Math.atan2(v.y,-v.x)); }
+      else if(v.x||v.y) ctx.rotate(Math.atan2(v.y,v.x));
+    }
     ctx.imageSmoothingEnabled=false;
     ctx.drawImage(sheet.img, f*cell,0,cell,cell, -size/2,-size/2,size,size);
     ctx.restore();
@@ -2456,10 +2967,50 @@ function toggleFold(k){
     case 'party': party.fold=!party.fold; party.hover=null; partyChanged(); break;
   }
 }
-// 단축키 안내 판 높이 — 줄 20 × 여덟 줄 + 여백(우편 줄을 더해 138 → 158 · 퀘스트 줄을 더해 158 → 178). 추적 줄이 이 판 위에 놓일 때도 쓴다
-const KEY_HELP_H = 178;
-// (?side 시험) 오른쪽 띠에 레이더가 들어가면 단축키 안내가 레이더 위로 올라간다 — 그 판단 한 곳(안내 판 · 추적 줄)
-function keyHelpUp(){ return VIEW_SIDE && W-(VX+VW) >= RADAR_S+28; }
+// 단축키 안내 판 높이 — 추적 줄이 이 판 위에 놓일 때도 쓴다
+const KEY_HELP=[['I','가방'],['C','상태창'],['P','파티'],['M','우편'],['Q','퀘스트'],['W','세계지도'],['Z','줍기'],['K','스킬 배치'],['F','상호작용'],['`','서버 정보']];
+const KEY_HELP_H = KEY_HELP.length*20+18;
+const KEY_HELP_W=104;
+function rightHudLayout(){
+  const right=W-14, radarX=right-RADAR_S;
+  const stack=mapGmMode && VIEW_SIDE && W-(VX+VW) >= RADAR_S+28;
+  const keyX=mapGmMode && !stack ? radarX-10-KEY_HELP_W : right-KEY_HELP_W;
+  const leftEdge=mapGmMode ? Math.min(keyX,radarX) : keyX;
+  const bottom=skillDock.x+skillDock.w+4>leftEdge ? Math.min(H-14,skillDock.y-6) : H-14;
+  const radarY=bottom-RADAR_S;
+  const keyY=(stack ? radarY-10 : bottom)-KEY_HELP_H;
+  return {radarX,radarY,keyX,keyY,top:mapGmMode ? Math.min(radarY,keyY) : keyY};
+}
+function drawRadar(mx,my){
+  // 로컬 레이더 (우하단) — 클라는 AOI만 받으므로 "세계지도"가 아니라 내 주변만 (맵핵 방지)
+  const ms=RADAR_S;
+  panel(mx,my,ms,ms);
+  ctx.save(); rrq(mx+3,my+3,ms-6,ms-6,8); ctx.clip();
+  ctx.fillStyle='#141925'; ctx.fillRect(mx+3,my+3,ms-6,ms-6);
+  const cxp=mx+ms/2, cyp=my+ms/2, s=ZONE.sectorSize;
+  // 표시 반경(월드 단위) → px. 섹터 2칸 = 서버가 알려 주는 범위(내 섹터 ±1)의 가장 먼 끝 — 섹터 끝에 서면 반대쪽이 섹터 2칸이다.
+  //   그 밖은 받는 것이 없어 늘 빈다(2.5칸일 때 바깥 고리가 비어 점이 뭉쳤다)
+  const RANGE=s*2.0, sc=(ms-8)/(RANGE*2);
+  const ox=self?self.rx:ZONE.mapWidth/2, oy=self?self.ry:ZONE.mapHeight/2;
+  // 로컬 섹터 그리드
+  ctx.strokeStyle='rgba(120,220,210,.16)'; ctx.lineWidth=1;
+  for(let gx=Math.ceil((ox-RANGE)/s)*s; gx<=ox+RANGE; gx+=s){ const p=cxp+(gx-ox)*sc; ctx.beginPath(); ctx.moveTo(p,my+3); ctx.lineTo(p,my+ms-3); ctx.stroke(); }
+  for(let gy=Math.ceil((oy-RANGE)/s)*s; gy<=oy+RANGE; gy+=s){ const p=cyp+(gy-oy)*sc; ctx.beginPath(); ctx.moveTo(mx+3,p); ctx.lineTo(mx+ms-3,p); ctx.stroke(); }
+  // 내 섹터
+  if(self){ const cs=secIdx(self.x,s,ZONE.mapWidth), rs=secIdx(self.y,s,ZONE.mapHeight);
+    ctx.fillStyle='rgba(70,235,215,.15)'; ctx.fillRect(cxp+(cs*s-ox)*sc, cyp+(rs*s-oy)*sc, s*sc, s*sc); }
+  // AOI 반경 링
+  ctx.strokeStyle='rgba(90,232,214,.35)'; ctx.setLineDash([4,4]); ctx.lineWidth=1;
+  ctx.beginPath(); ctx.arc(cxp,cyp, s*1.5*sc, 0,7); ctx.stroke(); ctx.setLineDash([]);
+  // 주변 플레이어
+  ctx.fillStyle='#e7d16a';
+  others.forEach(o=>{ const dx=o.rx-ox, dy=o.ry-oy; if(Math.abs(dx)>RANGE||Math.abs(dy)>RANGE) return;
+    ctx.fillRect(cxp+dx*sc-1.5, cyp+dy*sc-1.5, 3,3); });
+  // 나
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(cxp,cyp,3.2,0,7); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(10,600); ctx.fillText(SHOW_SERVER ? '레이더 · 주변(AOI)' : '레이더', mx+10, my+16);
+}
 // 사냥터 이름 = 그 맵으로 들어오는 포털 중 마을 쪽에서 오는 것의 이름(포털 표 name 칸 그대로 — 들판 · 들판 2층 · 뱀굴 2층) — 판정 #3 · 11-24
 //   한 맵에 들어오는 포털은 둘씩이다 — 아래층에서 오는 「들판 2층」과 위층에서 내려오는 「들판 2층으로」. 마을(kind town)에서 포털을 몇 번 거쳐
 //   닿는 맵인지(너비 우선)를 재서 덜 거친 쪽 출발 포털을 고른다 — 이름 끝말(「으로」)로 가르지 않는 까닭: 표 문구를 바꿔도 안 깨지게
@@ -2485,7 +3036,7 @@ function drawHUD(){
   if(me.level!==null){ ctx.fillStyle='#f8e498'; ctx.font=uiFont(11,600,true); ctx.fillText('Lv.'+me.level, lvX, 35); }
   // 어느 맵인가 — 맵 표의 kind(마을·던전)와 채널. 표를 못 받았으면 번호만
   //   던전(사냥터)은 「던전」 대신 그 맵으로 들어오는 포털 이름(entryName — 판정 #3 · 11-24). 포털 표가 없으면 옛 「던전」
-  const mk=(MAPS.get(ZONE.mapId)||{}).kind, mapFull = ZONE.mapId<0 ? '' : (mk==='town'?'마을':mk==='dungeon'?(entryName(ZONE.mapId)||'던전'):'맵 '+ZONE.mapId)+(mk==='town'||mk==='dungeon'?' · '+myVisibleNo()+'채널':'');
+  const mk=(MAPS.get(ZONE.mapId)||{}).kind, mapFull = ZONE.mapId<0 ? '' : (mk==='town'?mapName(ZONE.mapId):mk==='dungeon'?(entryName(ZONE.mapId)||'던전'):'맵 '+ZONE.mapId)+(mk==='town'||mk==='dungeon'?' · '+myVisibleNo()+'채널':'');
   // 긴 이름 · 두 자리 레벨 · 세 자리 채널이 겹치면 맵 이름을 빼고 채널만 적는다
   const lvEnd = lvX + (me.level!==null ? ctx.measureText('Lv.'+me.level).width : 0);
   ctx.font=uiFont(11);
@@ -2578,47 +3129,19 @@ function drawHUD(){
   });
   }
 
-  // 로컬 레이더 (우하단) — 클라는 AOI만 받으므로 "세계지도"가 아니라 내 주변만 (맵핵 방지)
-  const ms=RADAR_S, mx=W-14-ms, my=H-14-ms;
-  panel(mx,my,ms,ms);
-  ctx.save(); rrq(mx+3,my+3,ms-6,ms-6,8); ctx.clip();
-  ctx.fillStyle='#141925'; ctx.fillRect(mx+3,my+3,ms-6,ms-6);
-  const cxp=mx+ms/2, cyp=my+ms/2, s=ZONE.sectorSize;
-  // 표시 반경(월드 단위) → px. 섹터 2칸 = 서버가 알려 주는 범위(내 섹터 ±1)의 가장 먼 끝 — 섹터 끝에 서면 반대쪽이 섹터 2칸이다.
-  //   그 밖은 받는 것이 없어 늘 빈다(2.5칸일 때 바깥 고리가 비어 점이 뭉쳤다)
-  const RANGE=s*2.0, sc=(ms-8)/(RANGE*2);
-  const ox=self?self.rx:ZONE.mapWidth/2, oy=self?self.ry:ZONE.mapHeight/2;
-  // 로컬 섹터 그리드
-  ctx.strokeStyle='rgba(120,220,210,.16)'; ctx.lineWidth=1;
-  for(let gx=Math.ceil((ox-RANGE)/s)*s; gx<=ox+RANGE; gx+=s){ const p=cxp+(gx-ox)*sc; ctx.beginPath(); ctx.moveTo(p,my+3); ctx.lineTo(p,my+ms-3); ctx.stroke(); }
-  for(let gy=Math.ceil((oy-RANGE)/s)*s; gy<=oy+RANGE; gy+=s){ const p=cyp+(gy-oy)*sc; ctx.beginPath(); ctx.moveTo(mx+3,p); ctx.lineTo(mx+ms-3,p); ctx.stroke(); }
-  // 내 섹터
-  if(self){ const cs=secIdx(self.x,s,ZONE.mapWidth), rs=secIdx(self.y,s,ZONE.mapHeight);
-    ctx.fillStyle='rgba(70,235,215,.15)'; ctx.fillRect(cxp+(cs*s-ox)*sc, cyp+(rs*s-oy)*sc, s*sc, s*sc); }
-  // AOI 반경 링
-  ctx.strokeStyle='rgba(90,232,214,.35)'; ctx.setLineDash([4,4]); ctx.lineWidth=1;
-  ctx.beginPath(); ctx.arc(cxp,cyp, s*1.5*sc, 0,7); ctx.stroke(); ctx.setLineDash([]);
-  // 주변 플레이어
-  ctx.fillStyle='#e7d16a';
-  others.forEach(o=>{ const dx=o.rx-ox, dy=o.ry-oy; if(Math.abs(dx)>RANGE||Math.abs(dy)>RANGE) return;
-    ctx.fillRect(cxp+dx*sc-1.5, cyp+dy*sc-1.5, 3,3); });
-  // 나
-  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(cxp,cyp,3.2,0,7); ctx.fill();
-  ctx.restore();
-  ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(10,600); ctx.fillText(SHOW_SERVER ? '레이더 · 주변(AOI)' : '레이더', mx+10, my+16);
+  const hud=rightHudLayout();
+  if(mapGmMode) drawRadar(hud.radarX,hud.radarY);
 
   // 단축키 안내 (레이더 왼쪽) — 창을 여는 키는 창을 열어야 「I 키로 닫기」로 보여서, 처음 온 사람은 찾을 길이 없었다
-  const KEY_HELP=[['I','가방'],['C','상태창'],['P','파티'],['M','우편'],['Q','퀘스트'],['Z','줍기'],['F','말 걸기'],['`','서버 정보']];
   // (?side 시험) 오른쪽 띠에 레이더가 들어가면 안내는 레이더 위로 — 옆에 두면 띠(약 260px)를 넘어 게임 화면 끝에 걸친다
-  const keyUp = keyHelpUp();
-  const kw=104, kx= keyUp ? W-14-kw : mx-10-kw;
-  const kh=KEY_HELP_H, ky= keyUp ? my-10-kh : H-14-kh;   // 높이는 줄 수에 맞춘다(KEY_HELP_H) — 레이더를 키워도 아래 끝만 맞춘다(같이 키우면 빈 줄이 생긴다)
+  const kw=KEY_HELP_W, kh=KEY_HELP_H, kx=hud.keyX, ky=hud.keyY;
   panel(kx,ky,kw,kh);
   const newMail=mailBadge();   // 새 우편 수 — 두 탭의 합(못 읽은 탭은 0). 0 이면 안 그린다 · 100 이상은 99+
+  const target=interactTarget(), fHelp=target?.portal ? '맵 이동' : target?.npc ? '말 걸기' : '상호작용';
   KEY_HELP.forEach(([k,t],i)=>{ const y=ky+22+i*20;
     ctx.fillStyle='rgba(214,182,112,.25)'; rrq(kx+10,y-12,18,16,3); ctx.fill();
     ctx.textAlign='center'; ctx.fillStyle='#ffe9b8'; ctx.font=uiFont(10,600,true); ctx.fillText(k, kx+19, y);
-    ctx.textAlign='left'; ctx.fillStyle='rgba(232,226,210,.85)'; ctx.font=uiFont(10); ctx.fillText(t, kx+36, y);
+    ctx.textAlign='left'; ctx.fillStyle='rgba(232,226,210,.85)'; ctx.font=uiFont(10); ctx.fillText(k==='F' ? fHelp : t, kx+36, y);
     if(k==='M' && newMail>0){ const s=newMail>99 ? '99+' : String(newMail); ctx.font=uiFont(10,600,true);
       const bw=Math.max(18, ctx.measureText(s).width+8), bx=kx+kw-10-bw;
       ctx.fillStyle='rgba(226,87,74,.85)'; rrq(bx,y-12,bw,16,3); ctx.fill();
@@ -2628,7 +3151,7 @@ function drawHUD(){
   // '주변' 채팅이다 — 서버가 채팅을 존 전체가 아니라 AOI(내 섹터 ±1)로만 뿌린다
   // (CGameServer::HandleChat → BroadcastAroundSector / RegisterSectorItem). '전체'로 적으면
   // 5,000명 전원 브로드캐스트로 읽혀 오히려 설계를 깎아먹는다.
-  const bw=CHAT_W, bh=172, bx=14, by=H-52-bh;   // 폭은 resize() 가 왼쪽 여백에 맞춰 정한다
+  const bw=CHAT_W, bh=172, bx=14, by=H-52-bh-chatLift;   // 폭은 resize() 가 왼쪽 여백에 맞춰 정한다
   panel(bx,by,bw,bh);
   h2Title('주변 채팅', bx+14, by+20, 12);
   ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(bx+14,by+27); ctx.lineTo(bx+bw-14,by+27); ctx.stroke();
@@ -2644,7 +3167,7 @@ function drawHUD(){
   drawMapTitle();   // 맵 이름 판 — 게임 화면 맨 위 가운데(바람 플레이 메모 조각 3 · 판정 11-26). 보스 막대보다 먼저(막대가 뜨면 판은 비켜 준다)
   drawBossBar();    // 게임 화면 위 가운데(조각 13) — 창들보다 먼저(창이 겹치면 창이 위)
   drawBuffRow();    // 게임 화면 왼쪽 위(조각 13) — 내게 걸린 지속 효과
-  drawSkillBar();   // 게임 화면 아래 가운데 — 상태창·가방 창보다 먼저(창이 겹치면 창이 위)
+  drawSkillBar(); drawSkillTip();   // 게임 화면 아래 가운데 — 상태창·가방 창보다 먼저(창이 겹치면 창이 위)
   drawQuestTrack(); // 오른쪽 레이더 위(퀘스트 Q-7) — 진행 중 셋까지. 창들보다 먼저(가방 · 상태창이 내려오면 창이 위)
   if(stw.open) drawStatus();   // 오른쪽 위 가방 왼쪽 — 채팅 패널 뒤라 창이 낮아도 상태창이 위에 그려진다
   drawPartyPanel();            // 이름표 아래(왼쪽) — 파티에 들면 늘, P 로 연 관리 창이면 파티가 없어도
@@ -2768,21 +3291,50 @@ function drawBuffRow(){
   ctx.textAlign='left';
 }
 
-// ---- 스킬 막대 (USE_SKILL) — 게임 화면 아래 가운데. 표에 있는 스킬마다 한 칸: 키 번호 · 이름 · 쿨타임 덮개 · (지속 효과 스킬) 남은 시간 띠 ----
-//   덮개 = 남은 쿨타임만큼 위에서부터 어둡게 + 남은 초. 쿨타임은 내 SKILL_CAST 를 받은 순간부터 센다(skillReadyAt).
-//   띠 = 효과가 buff 인 칸에, 그 버프(power = 버프 번호)가 내게 걸려 있으면 칸 아래쪽에 초록 띠(남은 시간 ÷ 버프 표의 durationMs) + 남은 초. 값은 S2C_ACTOR_BUFF 가 준 remainMs 를
-//   받은 시각부터 깎은 것(self.buffs). 덮개(위)와 자리가 달라 쿨타임 60초·지속 30초가 같이 보인다.
-//   체력·마력 막대는 왼쪽 위 이름표에 있다(drawHUD) — 여기는 스킬 칸만.
-const SKILL_CELL_W=68, SKILL_CELL_H=50, SKILL_GAP=8;
-// 자리 계산 한 곳 — 그리기와 헤드리스 시험이 같이 쓴다(bagLayout · statusLayout 과 같은 꼴).
+// ---- 스킬 막대 (USE_SKILL) — 게임 화면 아래 가운데. 등록된 스킬 여덟 칸이 숫자 키와 같은 순서다. ----
+// 쿨타임 덮개는 skillReadyAt, 버프 지속 띠는 S2C_ACTOR_BUFF로 받은 self.buffs를 따른다.
+let skillTipId=null;
 function skillBarLayout(){
-  const ids=playerSkillIds();   // 사람이 쓰는 줄만 — 몬스터 줄(user=monster)은 막대에 안 낸다
-  const cellsW=ids.length ? ids.length*SKILL_CELL_W+(ids.length-1)*SKILL_GAP : 0;
-  const w=cellsW;
-  const x0=Math.round(VX+VW/2-w/2), y0=Math.round(VY+VH-SKILL_CELL_H-12);
-  return { cells: ids.map((id,i)=>({id, key:i+1, x:x0+i*(SKILL_CELL_W+SKILL_GAP), y:y0})) };   // key = 칸 순서 = 숫자 키
+  const {catalog,slots}=skillLoadout(), {x,y,size,gap}=skillDock;
+  const cells=catalog.length ? slots.map((id,i)=>({id,key:i+1,x:x+4+i*(size+gap),y:y+4,w:size,h:size})) : [];
+  return {cells};
 }
-// 띠 글자 앞머리 — 버프 표의 첫 수정 항목(×2 · +30% · +5). 표를 못 받았으면 숫자 없이 남은 초만
+function skillCellAt(x,y){
+  if(!inRect(x,y,skillDock)) return null;
+  return skillBarLayout().cells.find(c=>inRect(x,y,c));
+}
+// 시트의 두 레이어를 합쳐 가장 또렷한 프레임을 한 번만 잘라 쓴다.
+function skillIcon(fx){
+  if(!fx) return null;
+  if(fx.icon!==undefined) return fx.icon;
+  const layers=[fx.under,fx.over].filter(Boolean), frames=Math.max(...layers.map(l=>l.frames));
+  const side=40, strip=document.createElement('canvas');
+  strip.width=frames*side; strip.height=side;
+  const g=strip.getContext('2d');
+  for(const layer of layers){
+    const src=layer.img.naturalHeight;
+    for(let f=0;f<layer.frames;f++) g.drawImage(layer.img,f*src,0,src,src,f*side,0,side,side);
+  }
+  const pixels=g.getImageData(0,0,strip.width,side).data;
+  let best=0, crop=null;
+  for(let f=0;f<frames;f++){
+    let sum=0, x0=side, y0=side, x1=-1, y1=-1;
+    for(let y=0;y<side;y++) for(let x=0;x<side;x++){
+      const alpha=pixels[4*(y*strip.width+f*side+x)+3];
+      if(alpha<40) continue;
+      sum+=alpha; x0=Math.min(x0,x); x1=Math.max(x1,x); y0=Math.min(y0,y); y1=Math.max(y1,y);
+    }
+    if(sum>best){ best=sum; crop={x:f*side+x0,y:y0,w:x1-x0+1,h:y1-y0+1}; }
+  }
+  fx.icon=null;
+  if(crop){
+    const icon=document.createElement('canvas'); icon.width=crop.w; icon.height=crop.h;
+    icon.getContext('2d').drawImage(strip,crop.x,crop.y,crop.w,crop.h,0,0,crop.w,crop.h);
+    fx.icon=icon;
+  }
+  return fx.icon;
+}
+// 지속 효과 설명 — 버프 표의 첫 수정 항목(×2 · +30% · +5). 표를 못 받았으면 숫자 없이 남은 초만
 function buffTag(d){
   const m=d && d.mods[0];
   if(!m) return '';
@@ -2793,39 +3345,69 @@ function buffTag(d){
   }
   return '';
 }
+const SKILL_TINTS=['#482721','#23363e','#342a43','#44321d','#36332a'];
 function drawSkillBar(){
-  const L=skillBarLayout();
-  const now=performance.now();
-  L.cells.forEach(c=>{
-    const id=c.id, s=SKILLS.get(id), x=c.x, y0=c.y;
-    panel(x,y0,SKILL_CELL_W,SKILL_CELL_H);
-    ctx.textAlign='left'; ctx.fillStyle='#ffd84d'; ctx.font=uiFont(12,700,true); ctx.fillText(String(c.key), x+8, y0+17);   // 키 번호 = 칸 순서
-    ctx.textAlign='center'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13,600); ctx.fillText(fitText(s.name, SKILL_CELL_W-12), x+SKILL_CELL_W/2, y0+38);
-    const left=(skillReadyAt.get(id)||0)-now;
-    if(left>0 && s.cooldownMs>0){
-      const r=Math.min(1,left/s.cooldownMs);
-      ctx.save(); rrq(x,y0,SKILL_CELL_W,SKILL_CELL_H,10); ctx.clip();
-      ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillRect(x,y0,SKILL_CELL_W,SKILL_CELL_H*r);
-      ctx.restore();
-      ctx.textAlign='right'; ctx.fillStyle='#ffffff'; ctx.font=uiFont(11,700,true); ctx.fillText((left/1000).toFixed(1), x+SKILL_CELL_W-7, y0+17);
-    }
-    // 지속 효과 띠 — 이 칸의 버프가 내게 걸려 있을 때만. 덮개 뒤에 그려 쿨타임이 돌아도 보인다
-    if(s.effect==='buff' && self && self.buffs){
-      const until=self.buffs.get(s.power);
-      const bl=until!==undefined ? until-now : 0;
-      if(bl>0){
-        const d=BUFFS.get(s.power);
-        const r=(d && d.durationMs>0) ? Math.min(1, bl/d.durationMs) : 1;
-        const bh=8, by=y0+SKILL_CELL_H-bh;
-        ctx.save(); rrq(x,y0,SKILL_CELL_W,SKILL_CELL_H,10); ctx.clip();
-        ctx.fillStyle='rgba(0,0,0,.45)'; ctx.fillRect(x,by,SKILL_CELL_W,bh);
-        ctx.fillStyle='rgba(95,211,138,.95)'; ctx.fillRect(x,by,Math.round(SKILL_CELL_W*r),bh);
-        ctx.restore();
-        ctx.textAlign='center'; ctx.fillStyle='#ffffff'; ctx.font=uiFont(9,700,true); ctx.fillText(buffTag(d)+(bl/1000).toFixed(1)+'s', x+SKILL_CELL_W/2, by+7);
+  const {cells}=skillBarLayout(); if(!cells.length) return;
+  const {x,y,w,h,size}=skillDock, now=performance.now(), {catalog}=skillLoadout();
+  panel(x,y,w,h,{orn:false,solid:true});
+  ctx.save();
+  ctx.imageSmoothingEnabled=false;
+  for(const c of cells){
+    const s=SKILLS.get(c.id), cx=c.x, cy=c.y, mid=cx+size/2;
+    ctx.fillStyle=s ? SKILL_TINTS[catalog.indexOf(c.id)%SKILL_TINTS.length] : '#282720';
+    ctx.fillRect(cx+1,cy+1,size-2,size-2);
+    h2Ring(cx,cy,size,size,s ? (skillTipId===c.id ? '#ffdfa0' : '#ac8953') : '#585348');
+    if(s){
+      const icon=skillIcon(SKILL_FX.get(c.id));
+      if(icon){
+        const k=(size-8)/Math.max(icon.width,icon.height), iw=Math.round(icon.width*k), ih=Math.round(icon.height*k);
+        ctx.drawImage(icon,Math.round(mid-iw/2),Math.round(cy+(size-ih)/2),iw,ih);
+      }else{
+        ctx.fillStyle='#f5d899'; ctx.font=uiFont(12,700); ctx.textAlign='center'; ctx.fillText(s.name.slice(0,2),mid,cy+size/2+6);
       }
+      const left=(skillReadyAt.get(c.id)||0)-now;
+      if(left>0 && s.cooldownMs>0){
+        ctx.fillStyle='rgba(8,10,14,.73)'; ctx.fillRect(cx+1,cy+1,size-2,(size-2)*Math.min(1,left/s.cooldownMs));
+        const label=left<1000 ? (left/1000).toFixed(1) : String(Math.ceil(left/1000));
+        ctx.font=uiFont(13,700,true); ctx.textAlign='center'; ctx.strokeStyle='#161613'; ctx.lineWidth=3;
+        ctx.strokeText(label,mid,cy+size/2+6); ctx.fillStyle='#fff5e2'; ctx.fillText(label,mid,cy+size/2+6);
+      }
+      if(s.costHpPct){
+        const bx=cx+size-7, by=cy+size-10;
+        ctx.fillStyle='#f08369'; ctx.fillRect(bx+1,by,1,2); ctx.fillRect(bx,by+2,3,2); ctx.fillRect(bx-1,by+4,5,2); ctx.fillRect(bx,by+6,3,1);
+      }
+      if(s.effect==='buff'){
+        const left=(self?.buffs?.get(s.power)||0)-now;
+        if(left>0){
+          const duration=BUFFS.get(s.power)?.durationMs || left;
+          ctx.fillStyle='#75ce9d'; ctx.fillRect(cx+1,cy+size-3,Math.ceil((size-2)*Math.min(1,left/duration)),2);
+        }
+      }
+    }else{
+      ctx.fillStyle='#656054'; ctx.fillRect(mid-3,cy+size/2,7,1); ctx.fillRect(mid,cy+size/2-3,1,7);
     }
-  });
+    ctx.fillStyle=s ? '#231f19' : '#282720'; ctx.fillRect(cx+2,cy+2,8,10);
+    ctx.fillStyle=s ? '#f6dba3' : '#aaa28f'; ctx.textAlign='left'; ctx.font=uiFont(9,600,true);
+    ctx.fillText(String(c.key),cx+3,cy+10);
+  }
+  ctx.restore();
+}
+
+function drawSkillTip(){
+  if(skillTipId===null) return;
+  const cell=skillBarLayout().cells.find(c=>c.id===skillTipId), s=SKILLS.get(skillTipId);
+  if(!cell || !s) return;
+  const range=s.radius ? '내 주변 '+s.radius+'칸' : s.range ? '사거리 '+s.range+'칸' : '';
+  const lines=[s.name, s.costHpPct ? '현재 체력 '+s.costHpPct+'% 소모' : '체력 소모 없음',
+    '마력 '+s.costMp+' · 재사용 '+(s.cooldownMs/1000)+'초',range].filter(Boolean);
+  const buffLeft=s.effect==='buff' ? (self?.buffs?.get(s.power)||0)-performance.now() : 0;
+  if(buffLeft>0) lines.push('지속 효과 '+buffTag(BUFFS.get(s.power))+(buffLeft/1000).toFixed(1)+'초');
+  const w=206,h=20+lines.length*18,x=Math.max(4,Math.min(W-w-4,cell.x+cell.w/2-w/2)),y=cell.y-h-5;
+  panel(x,y,w,h,{solid:true});
   ctx.textAlign='left';
+  lines.forEach((line,i)=>{ctx.font=uiFont(i===0?14:12,i<2?600:400);
+    ctx.fillStyle=i===0?'#ffe6ac':i===1&&s.costHpPct?'#ffbd99':'#eee4cf';
+    ctx.fillText(line,x+12,y+19+i*18);});
 }
 
 // ---- 가방 창 (USE_INVENTORY) — 그리기와 마우스 판정이 같은 자리 계산(bagLayout)을 쓴다 ----
@@ -2888,11 +3470,14 @@ function drawBag(){
   if(bag.fold) return;   // 접힘 — 제목 줄뿐
   // 안쪽 부품(구분선·탭·칸)도 바깥 테두리(panel)와 같은 금색 계열 — 모서리는 바깥(8)보다 각지게(3)
   ctx.strokeStyle='rgba(214,182,112,.28)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+30.5); ctx.lineTo(px+pw-12,py+30.5); ctx.stroke();
+  if(bag.lastPickup && !bag.hintUntil) bag.hintUntil=performance.now()+3500;
+  bag.pickups.delete(bag.tab);
   L.tabs.forEach((t,i)=>{ const on=i===bag.tab;
     ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : 'rgba(255,255,255,.04)'; rrq(t.x+.5,t.y+.5,t.w-1,t.h-1,3); ctx.fill();
     ctx.strokeStyle = on ? 'rgba(214,182,112,.80)' : 'rgba(214,182,112,.22)'; ctx.lineWidth=1; ctx.stroke();
     ctx.textAlign='center'; ctx.fillStyle = on ? '#ffe9b8' : 'rgba(210,200,180,.60)'; ctx.font=uiFont(12,on?600:400);
-    ctx.fillText(INV_TAB_NAMES[i], t.x+t.w/2, t.y+15); });
+    const count=bag.pickups.get(i);
+    ctx.fillText(INV_TAB_NAMES[i]+(count?' +'+Math.min(count,99):''), t.x+t.w/2, t.y+15); });
   ctx.textAlign='left';
   let used=0, hover=null;
   for(const c of L.cells){
@@ -2918,6 +3503,12 @@ function drawBag(){
   }
   ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11);
   ctx.fillText(INV_TAB_NAMES[bag.tab]+'  '+used+' / '+L.cells.length+'칸', px+12, py+ph-9);
+  if(bag.lastPickup && performance.now()<bag.hintUntil && shop.mode!=='sell' && !trade.win && !mail.open){
+    const p=bag.lastPickup, y=py+ph+4;
+    ctx.fillStyle='#262329'; rr(px,y,pw,26,4); ctx.fill();
+    ctx.textAlign='center'; ctx.fillStyle='#ffe4a5'; ctx.font=uiFont(12,600);
+    ctx.fillText(fitText(itemName(p.id)+' ×'+p.count+' → '+INV_TAB_NAMES[p.tab],pw-16),px+pw/2,y+18);
+  }
   // 가진 돈 — 오른쪽 아래(돈은 칸이 아니라 숫자 하나 — Inventory.h [돈])
   ctx.textAlign='right'; ctx.fillStyle='#ffe98a'; ctx.font=uiFont(11,600,true); ctx.fillText(fmtMoney(me.money), px+pw-12, py+ph-9); ctx.textAlign='left';
   // 설명 상자는 창들 뒤에 그린다(drawHUD — 우편 창이 가방 왼쪽 설명 자리까지 온다). 우편 보내기 중엔 가방 아래 —
@@ -2975,7 +3566,7 @@ function statusLayout(){
   let px=W-14-pw, py=B.py;                                       // 가방이 닫혀 있다 — 가방 자리(오른쪽 맞춤)
   if(bag.open){
     const below=B.py+B.ph+12;
-    if(below+ph <= H-14-RADAR_S-12) py=below;                    // 가방 바로 아래 — 레이더 위 12px 까지 들어가면
+    if(below+ph <= rightHudLayout().top-12) py=below;            // 아래 고정 HUD와 12px 간격
     else px=Math.max(14, B.px-12-pw);                            // 안 들어가면 가방 왼쪽(위 끝은 가방과 같은 줄)
   }
   const cy=py+ST_TOP+10+ST_ROWS*ST_ROW+10;
@@ -3132,7 +3723,7 @@ function questTrackLayout(){
   let h=30; const rows=ids.map(id=>{ const q=questOf(id), met=questGoalsMet(q) && q.goals.some(g=>g.kind!=='TALK'), n=met ? 1 : q.goals.length, r={ q, met, dy:h };
     h+=18+n*15+4; return r; });
   h+=2;
-  const my=H-14-RADAR_S, bottom = keyHelpUp() ? my-10-KEY_HELP_H : my;
+  const bottom=rightHudLayout().top;
   return { x:W-14-QT_W, y:bottom-10-h, w:QT_W, h, rows };
 }
 function drawQuestTrack(){
@@ -3153,6 +3744,9 @@ function questWinLayout(){
   const x=Math.round(VX+VW/2-QW_W/2), y=VY+86;
   let h=QW_TOP; const rows=questActiveIds().map(id=>{ const q=questOf(id), ready=!!q && questGoalsMet(q) && q.goals.some(g=>g.kind!=='TALK');
     const n=(q ? Math.max(1,q.goals.length) : 1)+(ready ? 1 : 0), r={ id, q, ready, y:y+h, h:24+n*15 };
+    if(id===1 && !ready && window.HUNT?.maps[25]){
+      r.guide={x:x+QW_W-80,y:r.y+30,w:66,h:23}; r.h+=27;
+    }
     r.abandon={ x:x+QW_W-80, y:r.y+6, w:66, h:20 }; h+=r.h; return r; });
   if(!rows.length) h+=46;
   h+=44;   // 아래 줄 — 닫기
@@ -3161,11 +3755,15 @@ function questWinLayout(){
 function questUiHit(x,y){
   const L=questWinLayout(); if(!L || !inRect(x,y,L)) return null;
   if(inRect(x,y,L.close)) return { btn:'close' };
-  for(const r of L.rows) if(inRect(x,y,r.abandon)) return { btn:'abandon', id:r.id };
+  for(const r of L.rows){
+    if(inRect(x,y,r.guide)) return {btn:'guide', id:r.id};
+    if(inRect(x,y,r.abandon)) return {btn:'abandon', id:r.id};
+  }
   return { btn:null };
 }
 function questClick(h){
   if(h.btn==='close'){ closeQuestWin(); return; }
+  if(h.btn==='guide'){ closeQuestWin(); beginGuide(25,window.HUNT.maps[25].name); return; }
   if(h.btn==='abandon'){
     if(quest.confirm!==h.id){ quest.confirm=h.id; questChanged(); return; }   // 첫 번째 — 단추를 「정말 포기」로 바꾸기만
     if(ws && ws.readyState===1){ ws.send(P.enc.questAbandon(h.id)); quest.sent++; }
@@ -3191,6 +3789,11 @@ function drawQuestWin(){
     let ty=r.y+19;
     if(r.q) for(const g of r.q.goals){ ty+=15; ctx.fillStyle = g.kind!=='TALK' && questGoalMet(r.q,g) ? '#9fe0a8' : H2.text; ctx.font=uiFont(11); ctx.fillText(fitText(questGoalText(r.q,g), w-120), x+22, ty); }
     if(r.ready){ ty+=15; ctx.fillStyle='#9fe0a8'; ctx.font=uiFont(11); ctx.fillText(fitText('완료 가능 — '+questTurnInName(r.q)+'에게', w-120), x+22, ty); }
+    if(r.guide){
+      ctx.fillStyle='#ead6a5'; ctx.font=uiFont(11);
+      ctx.fillText('초가마을 동문 → '+window.HUNT.maps[25].name,x+21,ty+19);
+      smallBtn(r.guide,'길 안내',questHover('guide',r.id),false);
+    }
     const c=quest.confirm===r.id;
     smallBtn(r.abandon, c ? '정말 포기' : '포기', questHover('abandon', r.id) || c, true);
   }
@@ -3224,9 +3827,9 @@ function shopLayout(){
     else L.btns.qback=b2;
   } else {
     if(shop.mode==='buy'){
-      L.h=40+sells.length*SHOP_ROW+48;
-      sells.forEach((l,i)=>{ const ry=y+38+i*SHOP_ROW;
-        L.rows.push({ y:ry, itemId:l.itemId, b1:{ x:x+SHOP_W-116, y:ry+5, w:48, h:22 }, b10:{ x:x+SHOP_W-62, y:ry+5, w:48, h:22 } }); });
+      L.h=55+sells.length*SHOP_ROW+48;
+      sells.forEach((l,i)=>{ const ry=y+53+i*SHOP_ROW;
+        L.rows.push({ y:ry, itemId:l.itemId, b1:{ x:x+SHOP_W-144, y:ry+5, w:63, h:22 }, b10:{ x:x+SHOP_W-76, y:ry+5, w:63, h:22 } }); });
     }
     L.btns.back={ x:x+SHOP_W-84, y:y+L.h-34, w:70, h:24 };
   }
@@ -3293,12 +3896,19 @@ function drawShop(){
     return;
   }
   if(shop.mode==='buy'){
+    ctx.font=uiFont(11,600); ctx.fillStyle='#ddccab'; ctx.textAlign='center';
+    ctx.fillText('1개 값',x+w-112,y+48); ctx.fillText('10개 값',x+w-44,y+48);
     for(const r of L.rows){ const it=ITEMS.get(r.itemId);
       h2Slot(x+12,r.y+3,28,28,false);
       drawItemIcon(x+12,r.y+3,28,r.itemId);
-      ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+r.itemId, 140), x+48, r.y+15);
+      ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+r.itemId, w-198), x+48, r.y+15);
       ctx.fillStyle='#ffd98a'; ctx.font=uiFont(11,400,true); ctx.fillText(it ? fmtMoney(it.price) : '—', x+48, r.y+29);
-      smallBtn(r.b1,'1개',shopHover('buy1',r.itemId),false); smallBtn(r.b10,'10개',shopHover('buy10',r.itemId),false);
+      for(const [count,button] of [[1,r.b1],[10,r.b10]]){
+        const enabled=shopAffordable(r.itemId,count);
+        ctx.save(); if(!enabled) ctx.globalAlpha=.52;
+        smallBtn(button,it?fmtMoney(it.price*count):'—',enabled && shopHover('buy'+count,r.itemId),false);
+        ctx.restore();
+      }
     }
   } else {
     ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText('가방에서 팔 물건을 누르세요', x+14, y+50);
@@ -3308,7 +3918,9 @@ function drawShop(){
   const fy=y+h-17;
   ctx.textAlign='left'; ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(12); ctx.fillText('가진 돈', x+14, fy);
   ctx.fillStyle='#ffe98a'; ctx.font=uiFont(12,600,true); const mt=fmtMoney(me.money); ctx.fillText(mt, x+62, fy);
-  if(me.moneyT>0){ const dx=x+62+ctx.measureText(mt).width+8;
+  if(shop.mode==='buy' && L.rows.length && me.money!==null && L.rows.every(r=>!shopAffordable(r.itemId,1))){
+    ctx.fillStyle='#efbc9e';ctx.font=uiFont(11);ctx.fillText('금액 부족',x+74+ctx.measureText(mt).width,fy);
+  } else if(me.moneyT>0){ const dx=x+62+ctx.measureText(mt).width+8;
     ctx.fillStyle = me.moneyDelta<0 ? '#f0a89c' : '#9fe0a8'; ctx.font=uiFont(11,400,true); ctx.fillText((me.moneyDelta>0?'+':'')+me.moneyDelta.toLocaleString('ko-KR'), dx, fy); }
   smallBtn(L.btns.back,'뒤로',shopHover('back'),false);
 }
@@ -3378,15 +3990,16 @@ function partyPlace(m){ return m.visibleChannel>0 ? mapName(m.mapId)+' · '+m.vi
 // 맵 이름 글씨(바람 플레이 메모 조각 3) — 마을 = 「마을」 · 사냥터 = 그 맵으로 들어오는 포털 이름(entryName) · 마을 포털이 바로 가리키는 맵(1층)은 뒤에 「1층」
 //   (포털 이름이 「들판」 뿐이라 — 길 안내 routeAlert 의 「이제 들판 1층」과 같은 부름) · 파티 방 = 들어가는 포털 이름(「구렁이 굴(파티)」)
 function mapTitleText(id){
+  if(window.HUNT?.maps[id]?.worldPin) return window.HUNT.maps[id].name;
   const k=(MAPS.get(id)||{}).kind, n=entryName(id);
   switch(k){
-    case 'town':     return '마을';
+    case 'town':     return mapName(id);
     case 'dungeon':  return n ? n+(PORTALS.some(pt=>pt.targetMapId===id && (MAPS.get(pt.mapId)||{}).kind==='town') ? ' 1층' : '') : '맵 '+id;
     case 'instance': return n || '파티 방';
     default:         return '맵 '+id;   // 맵 표를 아직 못 받았다
   }
 }
-function mapName(id){ const k=(MAPS.get(id)||{}).kind; return k==='town' ? '마을' : k==='dungeon' ? (entryName(id)||'던전 '+id) : k==='instance' ? '파티 방 '+id : '맵 '+id; }
+function mapName(id){ const k=(MAPS.get(id)||{}).kind; return k==='town' ? (id===0 ? '초가마을' : (entryName(id)||'마을')) : k==='dungeon' ? (entryName(id)||'던전 '+id) : k==='instance' ? '파티 방 '+id : '맵 '+id; }
 function smallBtn(r, label, on, danger){
   ctx.fillStyle = on ? (danger?'rgba(226,87,74,.35)':'rgba(214,182,112,.30)') : 'rgba(255,255,255,.07)'; rrq(r.x,r.y,r.w,r.h,3); ctx.fill();
   ctx.strokeStyle = danger ? 'rgba(226,120,100,.5)' : 'rgba(214,182,112,.55)'; ctx.lineWidth=1; ctx.stroke();
@@ -3870,19 +4483,27 @@ function syncMailInputs(){
 // ---- frame ----
 const dvec=d=> d===1?{x:0,y:-1}: d===2?{x:0,y:1}: d===3?{x:-1,y:0}: d===4?{x:1,y:0}:{x:0,y:0};
 function advance(o,dt,k){
+  let blocked=false;
   // 데드레커닝: 서버 틱 사이를 방향·속도로 이어 그림(끊김 제거).
   // 서버 위치(o.x,o.y)를 속도로 전진시키고, 렌더(rx,ry)는 그 목표를 부드럽게 추종.
   // 상한은 서버 CZone::IsBlockedByWall 과 같은 mapWidth-1 (mapWidth 를 쓰면 없는 섹터가 잠깐 표시됨).
   // 서버 CZone::Tick 은 mapWidth 를 넘긴 뒤에야 mapWidth-1 로 되돌리므로, 경계에서 한 틱 정도는 서버가 더 나가 있을 수 있다.
   // 막힌 칸은 맵 끝 클램프 뒤에 본다(서버 CZone::Tick 과 같은 순서) — 집 벽 앞에서 서버가 세우는 자리와 같은 자리에 선다
   if(o.moveState===1){ const v=dvec(o.dir), s=o.speed||30, px=o.x, py=o.y;
-    const nx=Math.max(0,Math.min(ZONE.mapWidth -1, o.x+v.x*s*dt));
-    const ny=Math.max(0,Math.min(ZONE.mapHeight-1, o.y+v.y*s*dt));
-    const r=walkResolve(ZONE.mapId,px,py,nx,ny); o.x=r.x; o.y=r.y; }
+    let distance=s*dt;
+    if(o===self && cornerTurn && o.dir===cornerTurn.side){
+      const left=(cornerTurn.x-px)*v.x+(cornerTurn.y-py)*v.y;
+      distance=Math.min(distance,Math.max(0,left));
+    }
+    const nx=Math.max(0,Math.min(ZONE.mapWidth -1, o.x+v.x*distance));
+    const ny=Math.max(0,Math.min(ZONE.mapHeight-1, o.y+v.y*distance));
+    const r=walkResolve(ZONE.mapId,px,py,nx,ny); o.x=r.x; o.y=r.y; blocked=!!r.blocked; }
   o.rx+=(o.x-o.rx)*k; o.ry+=(o.y-o.ry)*k;
+  return blocked;
 }
 function step(dt,t){
-  if(self){ advance(self,dt,Math.min(1,dt*20));   // 내 캐릭터는 더 즉각적으로
+  if(self){ const blocked=advance(self,dt,Math.min(1,dt*20));   // 내 캐릭터는 더 즉각적으로
+    cornerTick(dt,blocked);
     walkTick(dt);                                  // 찍어 이동 — 옮긴 자리로 꺾는 자리를 지났는지 본다(조각 13)
     const hw=VW/2/ZOOM, hh=VH/2/ZOOM;               // 카메라를 맵 경계 안으로 클램프
     cam.x = ZONE.mapWidth  > hw*2 ? Math.max(hw, Math.min(ZONE.mapWidth -hw, self.rx)) : ZONE.mapWidth/2;
@@ -3930,12 +4551,24 @@ function drawPortalGlow(X, Y, R, tint, on, t){
   ctx.save(); ctx.beginPath(); ctx.ellipse(X, Y, R*1.27, R*0.64, 0, 0, Math.PI*2);
   ctx.strokeStyle='rgba('+tint+','+(on ? 0.95 : 0.75)+')'; ctx.lineWidth=on ? 2.5 : 1.6; ctx.stroke(); ctx.restore();
 }
-function drawPortals(t){
-  const reach=portalInReach();
+const HUNT_PASSAGE = {open:'gate_brush',field:'gate_brush',snake:'s_hole',forest:'w_tree_hollow',cave:'c_mine_frame',ruins:'r_stairs'};
+function drawPortals(t,view){
+  const reach=interactTarget()?.portal;
+  if(reach) drawPortalGlow(sx(reach.x),sy(reach.y),reach.radius*ZOOM,'255,208,104',true,t);
   for(const pt of portalsInView()){
+    // 마을 입구는 지형 소품과 이정표로 표시한다. 사냥터 안에서는 해당 지형의 통로를 쓴다.
+    if(window.TOWN?.maps[pt.mapId]?.landmarkEntrances) continue;
+    const field=window.HUNT?.maps[pt.mapId];
+    const passage=field?.portalArt?.[pt.id] || (MAPS.get(pt.targetMapId)?.kind==='instance' ? 's_hole' :
+      (HUNT_PASSAGE[field?.zone] || (MAPS.get(pt.mapId)?.kind==='instance' ? 's_hole' : null)));
+    if(passage && TOWN_SPRITE[passage]){
+      const sprite=TOWN_SPRITE[passage];
+      view.push({y:sprite.flat ? -1e9 : pt.y,kind:'prop',pr:{kind:'town',name:passage,x:pt.x,y:pt.y}});
+      continue;
+    }
     const X=sx(pt.x), Y=sy(pt.y), R=pt.radius*ZOOM, on=(reach===pt);
     if(TOWN_PORTAL){
-      drawPortalGlow(X, Y, R, portalTint(pt), on, t);
+      if(!on) drawPortalGlow(X, Y, R, portalTint(pt), false, t);
       const T=window.TOWN.portal, f=on ? 1+Math.floor(t*8)%(T.frames-1) : 0;   // 켜짐 = 1~4번 장을 초당 8장
       ctx.save(); ctx.imageSmoothingEnabled=true;                               // 3D 렌더 그림을 줄여 그린다 — 픽셀 그림이 아니라 부드럽게
       ctx.drawImage(TOWN_PORTAL, 0, f*T.fh, T.fw, T.fh, X-R*1.2, Y-R*0.62, R*2.4, R*1.2);
@@ -3959,19 +4592,35 @@ function routeAlert(from, to){
   for(const pt of PORTALS){
     if((MAPS.get(pt.mapId)||{}).kind!=='town') continue;
     const t=MAPS.get(pt.targetMapId); if(!t || !t.rec) continue;
-    if(t.rec[0]>from && t.rec[0]<=to && (!best || t.rec[0]>best.lv)) best={ name:pt.name, lv:t.rec[0] };
+    if(t.rec[0]>from && t.rec[0]<=to && (!best || t.rec[0]>best.lv)) best={ name:mapTitleText(pt.targetMapId), lv:t.rec[0] };
   }
   if(!best) return;
-  me.routeMsg='이제 '+best.name+' 1층'; me.routeT=ROUTE_LIFE; sysMsg(me.routeMsg);
+  me.routeMsg='이제 '+best.name; me.routeT=ROUTE_LIFE; sysMsg(me.routeMsg);
 }
 // 포털 이름표 — 이름 뒤에 가는 맵의 권장 레벨(맵 표 · 조각 13). 색 = 내 레벨과 견줌: 아직 이르다 붉게 · 맞다 초록 · 지났다 회색 · 레벨을 아직 모르면 옅은 보라
 function recColor(rec){ return me.level===null ? '#cfc8e8' : me.level<rec[0] ? '#ff9a8a' : me.level>rec[1] ? '#a8a8b8' : '#9ff0a8'; }
+function drawPortalPrompt(pt,X,Y){
+  const name=pt.name.replace(/(층)으로$/,'$1'), last=name.replace(/[)\s]+$/,'').slice(-1);
+  const jong=/[가-힣]/.test(last) ? (last.charCodeAt(0)-0xac00)%28 : 0;
+  const title=name+(jong && jong!==8 ? '으로' : '로')+' 이동', level=pt.rec ? '권장 Lv '+pt.rec.join('–') : '';
+  ctx.font=uiFont(15,700);
+  const w=Math.min(VW-12,Math.max(138,ctx.measureText(title).width+64)), h=level ? 49 : 38;
+  const x=Math.max(VX+6,Math.min(VX+VW-w-6,X-w/2));
+  const y=Math.max(VY+6,Math.min(VY+VH-h-65,Y));
+  ctx.fillStyle='#29221f'; rr(x,y,w,h,5); ctx.fill(); ctx.strokeStyle='#edc777'; ctx.lineWidth=1.5; ctx.stroke();
+  ctx.fillStyle='#e8c46d'; rr(x+7,y+(h-27)/2,28,27,3); ctx.fill();
+  ctx.textAlign='center'; ctx.fillStyle='#332519'; ctx.fillText('F',x+21,y+h/2+5);
+  ctx.textAlign='left'; ctx.fillStyle='#fff1c5'; ctx.fillText(fitText(title,w-49),x+42,y+(level?20:24));
+  if(level){ctx.font=uiFont(12);ctx.fillStyle='#ecce98';ctx.fillText(level,x+42,y+38);}
+}
 function drawPortalLabels(){
-  const reach=portalInReach();
+  const reach=interactTarget()?.portal;
   for(const pt of portalsInView()){
+    if(window.HUNT?.maps[pt.mapId]?.quietPortals && reach!==pt) continue;
     const X=sx(pt.x), Y=sy(pt.y), R=pt.radius*ZOOM, on=(reach===pt);
     const y1=Y+R*0.5+16;
-    const rec=(MAPS.get(pt.targetMapId)||{}).rec, lv=rec ? '  Lv'+rec[0]+'~'+rec[1] : '';
+    if(on){ctx.save();drawPortalPrompt(pt,X,y1-12);ctx.restore();continue;}
+    const rec=pt.rec, lv=rec ? '  Lv'+rec[0]+'~'+rec[1] : '';
     ctx.save(); ctx.textAlign='left'; ctx.font=uiFont(12,600);
     const nw=ctx.measureText(pt.name).width, x0=X-(nw+(lv ? ctx.measureText(lv).width : 0))/2;   // 이름 + 레벨을 한 줄로 가운데
     // 바탕 판 — 도착하면 내 머리(체력 막대 · 이름표)가 이 줄에 온다(도착 = 출구 판 3칸 아래). 판이 없으면 막대가 글자를 가로질러 못 읽었다(바람 플레이 메모 #2)
@@ -3981,15 +4630,12 @@ function drawPortalLabels(){
     ctx.globalAlpha = onMe ? 0.3 : 1;
     ctx.fillStyle='rgba(16,13,30,.78)'; rr(plate.x, plate.y, plate.w, plate.h, 4); ctx.fill();
     ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillText(pt.name+lv, x0+1, y1+1);
-    ctx.fillStyle='#e6dcff'; ctx.fillText(pt.name, x0, y1);
+    const villageExit=window.TOWN?.maps[pt.mapId]?.landmarkEntrances;
+    ctx.fillStyle=villageExit ? (MAPS.get(pt.targetMapId)?.kind==='town' ? '#ffedba' : '#dff3ad') : '#e6dcff';
+    ctx.fillText(pt.name, x0, y1);
     if(lv){ ctx.fillStyle=recColor(rec); ctx.fillText(lv, x0+nw, y1); }
     ctx.textAlign='center';
-    if(on){
-      ctx.font=uiFont(12,700); ctx.globalAlpha=1;
-      { const hw2=ctx.measureText('F 키로 이동').width/2+6; ctx.fillStyle='rgba(16,13,30,.78)'; rr(X-hw2, y1+4, hw2*2, 16, 4); ctx.fill(); }
-      ctx.fillStyle='rgba(0,0,0,.6)'; ctx.fillText('F 키로 이동', X+1, y1+17);
-      ctx.fillStyle='#fff4b0'; ctx.fillText('F 키로 이동', X, y1+16);
-    }
+
     ctx.restore();
   }
 }
@@ -4045,9 +4691,11 @@ function render(t){
   ctx.save(); ctx.beginPath(); ctx.rect(VX,VY,VW,VH); ctx.clip();
   drawGround();
   drawSectorGrid(t);
-  drawPortals(t);      // 포털 고리 — 땅에 깔린다(땅의 아이템 아래)
+  const view=[];
+  drawPortals(t,view); // 바닥 고리는 지금 그리고, 입체 입구는 깊이 정렬할 목록에 넣는다.
   drawGroundItems();   // 땅의 아이템 — 나무·캐릭터보다 먼저(발밑에 깔린다)
   drawWalkMark();      // 찍어 이동의 가는 곳(조각 13) — 땅에 깔린다
+  drawMapGuide();
   // depth-sorted props + players
   //   유효범위(60)가 화면(30)보다 넓어서 받은 캐릭터의 대부분은 화면 밖에 있다 — 화면 밖 5칸까지만 그린다
   //   (5칸 = 스프라이트 키 3칸 + 그 위의 이름표·HP 막대·화살표가 걸칠 수 있는 폭).
@@ -4057,7 +4705,7 @@ function render(t){
   drawSkillHits(near);    // 스킬에 맞은 상대 발밑 고리 — 땅에 깔린다(땅의 아이템 위, 나무·캐릭터 아래)
   pruneFx();
   drawFxLayer('under',near);   // 이펙트 뒤 층 — 땅 갈라짐·그림자처럼 몹 뒤에 깔리는 것
-  const view=[];
+  warriorStudy?.drawGround?.(ctx,sx,sy,ZOOM);
   propsInView().forEach(pr=>view.push({y:pr.z!==undefined ? pr.z : pr.y,kind:'prop',pr}));   // z = 정렬만 따로(바닥에 깔리는 마을 물건)
   others.forEach((o,id)=>{ if(near(o)) view.push({y:o.ry,kind:'char',o:Object.assign(o,{id}),isMe:false,fade:1}); });
   fading.forEach((o,id)=>{ if(near(o)) view.push({y:o.ry,kind:'char',o:Object.assign(o,{id}),isMe:false,fade:o.fadeLife ? o.fadeT/o.fadeLife : 1}); });
@@ -4075,6 +4723,7 @@ function render(t){
   drawOverheads();             // 머리 위 표시 — 몸 · 나무 · 집 위(판정 #2). 수리검 · 앞 이펙트 · 대상 네모 · 포털 이름 · 말풍선은 그 전처럼 이 위
   drawShots();                 // 날아가는 수리검 — 캐릭터 위(던진 사람·대상 몸에 안 가리게)
   drawFxLayer('over',near);    // 이펙트 앞 층 — 번쩍임·불꽃처럼 몹을 덮는 것
+  if(warriorStudy) warriorStudy.draw(ctx,sx,sy,ZOOM);
   drawTargetBox();             // 고른 대상 네모 — 이펙트 위(시전 중에도 누가 대상인지 보인다)
   drawPortalLabels();   // 포털 이름·안내 — 캐릭터 뒤(몸에 안 가리게), 말풍선 앞
   others.forEach(o=>{ if(o.chat && near(o)) drawBubble(o); });
@@ -4086,7 +4735,7 @@ function render(t){
   drawSectorLabels();   // 월드 위 (나무·캐릭터에 가리지 않게), 비네트 뒤라 흐려지지도 않게
   ctx.restore();
   if(margin){ ctx.strokeStyle='rgba(150,200,150,.28)'; ctx.lineWidth=1; ctx.strokeRect(VX+.5,VY+.5,VW-1,VH-1); }   // 게임 화면 테두리
-  drawHUD();
+  if(!warriorStudy) drawHUD();
 }
 
 // ---- networking (live) ----
@@ -4114,8 +4763,11 @@ function moveToZone(addr, code){
   connect();
 }
 function connect(){
+  if(skillBook.open) skillBook.close();
   clearZoneWorld(); self=null; selfName=''; selfBody=null;   // 재접속 시 유령 엔티티 제거
+  setMapGmMode(false);
   chan.open=false; chan.rows=[]; chan.zone=0; chan.hover=null; channelChanged();   // 번호는 새 접속의 답으로 다시 안다
+  bag.pickups.clear(); bag.lastPickup=null; bag.hintUntil=0; skillTipId=null;
   bag.slots.clear(); adminSent=false; me.money=null; me.moneyT=0; bagChanged();   // 가방·돈은 입장 때 전체가 다시 온다 · 운영자 켜기도 새 접속마다
   myJob=null; jobHover=null; jobChanged();   // 끊기면 새 접속의 MY_JOB 을 기다린다(그때까지 공용 기술만)
   party.info=null; party.ask=null; party.menu=null; partyChanged();   // 끊겨도 월드 서버의 파티에는 오프라인으로 남는다 — 화면은 비우고 새 접속의 명단을 다시 받는다
@@ -4129,6 +4781,7 @@ function connect(){
   ws.onmessage=(ev)=>{ const b=ev.data; stat.bytes+=b.byteLength||b.length||0; re.push(new Uint8Array(b)); };
   ws.onerror=()=>setConn(false,'연결 오류 — 릴레이/서버 확인');
   ws.onclose=()=>{
+    setMapGmMode(false);
     closeMail();   // 끊긴 순간 닫는다 — 다시 잇는 1.5초 동안 입력 칸이 떠 있지 않게(mail-plan.md 10절 「연결 끊김」)
     // 입장 번호로 들어왔으면 다시 잇지 않는다 — 번호는 이미 쓰였다. 캐릭터 창에서 다시 고른다. 그 창이 까닭을 띄운다
     if(ENTRY){ if(!leavingToLobby) sessionStorage.setItem('mmo.notice', self ? '게임 서버와 연결이 끊겼습니다' : '게임 서버에 들어가지 못했습니다'); toLobby(); return; }
@@ -4159,7 +4812,7 @@ function loadAssets(){
   const weapons=LPC_ANIMS.flatMap(a=>(ANIM.weapons||[]).flatMap(wn=>{ const box=(WEAPON_IMG[a][wn]={});
     return load({ front:'assets/lpc/weapon_'+wn+'_'+a+'_front.png', behind:'assets/lpc/weapon_'+wn+'_'+a+'_behind.png' }, box); }));
   // 88px 그림 벌 — 직업마다 한 벌(RIGS). 벌마다 이름 → Image 상자를 RIG_IMG 에 두고 채운다
-  const rigs=Object.values(RIGS).filter(Boolean).flatMap(R=>{ const box={}; RIG_IMG.set(R,box); return load(R.images,box); });
+  const rigs=[...new Set(Object.values(RIGS))].filter(Boolean).flatMap(R=>{ const box={}; RIG_IMG.set(R,box); return load(R.images,box); });
   const shur={}, shuriken=load({ s:'assets/salsu88/kunai.png' }, shur).map(p=>p.then(()=>{ SHURIKEN.img=shur.s||null; }));
   return Promise.all([...load(window.IMG,IMG), ...lpc, ...weapons, ...load(window.MON,MONIMG),
     ...rigs, ...shuriken]);   // 타일(IMG) + LPC 부위(LAYER) + 무기(WEAPON_IMG) + 몬스터(MONIMG) + 88px 그림 벌(RIG_IMG) + 수리검
@@ -4232,19 +4885,33 @@ function loadSkillFx(){
     .catch(e=>console.warn('[fx] 이펙트 표를 못 받았다 — 기술을 도형으로 그린다:', e))
     .then(fxChanged);
 }
-function loadFxSheet(name){
+function loadFxSheet(name, dir='assets/fx/'){
   return new Promise((res,rej)=>{ const img=new Image();
     img.onload=()=>res({ img, frames:Math.floor(img.naturalWidth/img.naturalHeight) });   // 시트 = 정사각 칸 가로 띠 — 장 수는 표에 안 적는다
     img.onerror=()=>rej(name);
-    img.src='assets/fx/'+name+'.png'; });
+    img.src=dir+name+'.png'; });
 }
 function parseSkillFxTable(text){
   const jobs=[];
   for(const c of csvRows(text)){
     if(c.length<8) continue;
     const id=Number(c[0]);
-    jobs.push(Promise.all([c[1]?loadFxSheet(c[1]):null, c[2]?loadFxSheet(c[2]):null])
-      .then(([under,over])=>{ if(under||over) SKILL_FX.set(id, { at:c[3], sizeTiles:Number(c[4]), liftTiles:Number(c[5]), frameMs:Number(c[6]), rotate:c[7]==='yes', under, over }); })
+    let dir='assets/fx/';
+    let sizeTiles=Number(c[4]);
+    if(q.get('fx')==='effekseer' && [1,11,14,22,32].includes(id)){
+      dir+='review/effekseer/';
+      sizeTiles=6;
+    } else if(q.get('fx')==='review' && [1,2,11,14].includes(id)){
+      dir+='review/';
+      const twin=q.get('twin');
+      if(id===11 && ['2','3','4','5'].includes(twin)){
+        dir+='twin-v'+twin+'/';
+        if(twin==='4') sizeTiles=7;
+        if(twin==='5') sizeTiles*=128/96;   // 은빛 원본의 픽셀 배율로 넓어진 잔상까지 그린다.
+      }
+    }
+    jobs.push(Promise.all([c[1]?loadFxSheet(c[1],dir):null, c[2]?loadFxSheet(c[2],dir):null])
+      .then(([under,over])=>{ if(under||over) SKILL_FX.set(id, { at:c[3], sizeTiles, liftTiles:Number(c[5]), frameMs:Number(c[6]), rotate:c[7]==='yes', mirrorLeft:id===1 && q.get('fx')==='effekseer', under, over }); })
       .catch(name=>console.warn('[fx] 시트를 못 받았다 — 기술 '+id+' 은 도형으로 그린다:', name)));
   }
   return Promise.all(jobs);
@@ -4308,7 +4975,21 @@ function loadWorldTables(){
   const questD = fetch('/data/QuestDialog.csv', {cache:'no-store'})
     .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status)).then(parseQuestDialog)
     .catch(e=>console.warn('[quest] 대사 표를 못 받았다 — 대사 없이 목표 · 보상 · 단추만 뜬다:', e));
-  return Promise.all([map, portal, monster, npc, shopT, block, questT, questD]).then(()=>{ portalChanged(); shopChanged(); questChanged(); });
+  return Promise.all([map, portal, monster, npc, shopT, block, questT, questD]).then(()=>{
+    // 마을 입구에는 사냥터 전체, 층간 통로에는 도착 층의 권장 레벨을 표시한다.
+    const ranges=new Map();
+    for(const [id,map] of MAPS){
+      const zone=window.HUNT?.maps[id]?.zone;
+      if(!zone || zone==='open' || !map.rec) continue;
+      const range=ranges.get(zone) || [...map.rec];
+      range[0]=Math.min(range[0],map.rec[0]); range[1]=Math.max(range[1],map.rec[1]); ranges.set(zone,range);
+    }
+    for(const pt of PORTALS){
+      const zone=window.HUNT?.maps[pt.targetMapId]?.zone;
+      pt.rec=(MAPS.get(pt.mapId)?.kind==='town' && ranges.get(zone)) || MAPS.get(pt.targetMapId)?.rec;
+    }
+    portalChanged(); shopChanged(); questChanged();
+  });
 }
 // 칸 위치로 읽는다 — questId,name,giverNpcId,turnInNpcId,minLevel,prevQuestId,repeat,goal1Kind,goal1Id,goal1Count,(goal2 · goal3 같은 셋),rewardExp,rewardMoney,rewardItemId,rewardItemCount
 //   (서버 QuestTable.cpp 와 같은 순서 · 값 검사는 서버가 기동 때 했다). 빈 목표 칸은 건너뛰되 칸 번호(slot)는 지킨다 — STATE 의 progress 가 칸 번호로 온다
@@ -4380,7 +5061,7 @@ function parsePortalTable(text){
 }
 async function boot(){
   // 입장 번호도 ?account= 도 없음 → 캐릭터 창으로. 파일로 바로 연 경우(_launch.ps1)는 예전 그대로 개발용 입장이다 — 파일에는 서버 주소가 안 따라간다
-  if(!SNAP && !ENTRY && !q.has('account') && location.protocol!=='file:'){ toLobby(); return; }
+  if(!SNAP && !WARRIOR_STUDY && !ENTRY && !q.has('account') && location.protocol!=='file:'){ toLobby(); return; }
   setupLobbyButton();
   resize(); await loadFonts(); await loadAssets(); await loadTown(); checkLayers(); await loadItems(); await loadBuffs(); await loadSkills(); await loadSkillFx(); await loadJobs(); await loadLooks(); await loadWorldTables();
   if(SNAP){
@@ -4388,6 +5069,7 @@ async function boot(){
     // 전투 확인용 스냅샷을 따로 두려고 파일명을 열어 둔다 (?snap&file=snapshot-combat.json)
     const snap = await fetch(q.get('file') || 'snapshot.json').then(r=>r.json());
     ZONE = snap.zone || ZONE;
+    await loadTownFloor(ZONE.mapId);
     // COMBAT_INIT 을 먼저 깔고 스냅샷 값으로 덮는다 — 안 깔면 hp 가 undefined 라
     //   막대 자리만 그려지고 채움이 NaN 으로 사라진다(라이브에서는 CREATE 가 깔아 준다).
     if(snap.self){ self={...COMBAT_INIT(), ...snap.self, rx:snap.self.x, ry:snap.self.y}; cam.x=self.rx; cam.y=self.ry; }
@@ -4399,9 +5081,52 @@ async function boot(){
     document.documentElement.setAttribute('data-ready','1');
     return;
   }
-  connect();
+  if(WARRIOR_STUDY){
+    try{
+      const {startStudy}=await import('./tools/warrior-study/field.js');
+      // map= 으로 다른 마을 맵 위에서도 돌린다(이펙트 톤 비교 · 11-29). 기본 17 숯고개 · 크기 = 바닥 칸 수 × 1.5칸
+      { const id=q.has('map')?Number(q.get('map')):17, n=(window.TOWN?.maps[id]?.cells||40)*1.5; ZONE={...ZONE,mapId:id,mapWidth:n,mapHeight:n}; }
+      await loadTownFloor(ZONE.mapId);
+      myJob=1; selfName='전사';
+      self={...COMBAT_INIT(),id:701,disp:87,hp:100,maxHp:100,speed:7};
+      const boar={...COMBAT_INIT(),id:702,disp:P.DISPLAY_MONSTER,defId:101,maxHp:100};
+      others.set(boar.id,boar);
+      const emit=(name,data)=>onPacket({type:P.MSG[name],name,...data});
+      // 넷째 인자 = fx26 연습장(26종 이펙트 시안 · 11-29)이 쓰는 손잡이 — 몬스터·아군 더 세우기 · 직업 그림 바꾸기. 옛 시안 모듈은 안 쓴다
+      warriorStudy=await startStudy(self,boar,emit,{others,COMBAT_INIT,P,RIGS,RIG_IMG,setJob:j=>{myJob=j;},setName:n=>{selfName=n;}});
+      connEl.style.display='none'; chatbox.hidden=true;
+    }catch(error){setConn(false,'연습장 로드 실패 · 새로고침해 주세요');console.error(error);return;}
+  }else connect();
+  if(!ENTRY && q.get('account')==='0'){
+    if(q.get('tour')==='west-bridge') startTownTour([[24.5,42.5],[24.5,43.5]]);
+    if(q.get('tour')==='ferry-cave') {
+      const ferry=PORTALS.find(pt=>pt.mapId===0 && pt.targetMapId===18);
+      if(ferry) startTownTour([[ferry.x+0.5,ferry.y+0.5]]);
+    }
+  }
   let last=0;
-  (function frame(ts){ const t=ts/1000; let dt=last?Math.min(0.05,t-last):0; last=t; step(dt,t); render(t); requestAnimationFrame(frame); })(0);
+  (function frame(ts){ const t=ts/1000; let dt=last?Math.min(0.05,t-last):0; last=t; if(warriorStudy)warriorStudy.step(dt); step(dt,t); render(t); requestAnimationFrame(frame); })(0);
+}
+// 마을 시안 링크로 들어온 손님만 전사를 고르고, 정해 둔 지점까지 걸어간다.
+function startTownTour(stops){
+  const manual=new AbortController();
+  let next=0, requestedJob=false, departed=false;
+  function finish(){ clearInterval(timer); manual.abort(); }
+  const deadline=performance.now()+45000;
+  const timer=setInterval(()=>{
+    if(performance.now()>deadline || (departed && (!self || ZONE.mapId!==0 || ws?.readyState!==1))){ finish(); return; }
+    if(!self || ws?.readyState!==1 || ZONE.mapId!==0) return;
+    if(jobPicking() && !requestedJob){ requestedJob=true; ws.send(P.enc.chooseJob(1)); }
+    if(myJob!==1 || walk.path) return;
+    if(next===stops.length){ finish(); return; }
+    const [x,y]=stops[next];
+    departed=true;
+    if(walkTo(sx(x),sy(y),0) || Math.hypot(self.x-x,self.y-y)<0.85) next++;
+  },200);
+  cv.addEventListener('pointerdown',finish,{signal:manual.signal});
+  window.addEventListener('keydown',e=>{
+    if(e.key.startsWith('Arrow') || ['KeyW','KeyA','KeyS','KeyD'].includes(e.code)) finish();
+  },{signal:manual.signal});
 }
 window.onerror=(m,s,l,c)=>{ document.documentElement.setAttribute('data-err',(m||'')+' @L'+l+':'+c); };
 if(document.readyState==='complete') boot(); else addEventListener('load',boot);

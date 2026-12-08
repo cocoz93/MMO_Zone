@@ -24,6 +24,7 @@
       <div class="form">
         <input id="makerName" class="text" maxlength="6" placeholder="이름 — 한글 · 영문 · 숫자 2~6글자">
         <div class="jobs" id="makerJobs"></div>
+        <span class="sub" id="jobStyle"></span>
         <div class="row"><span class="label">성별</span><button class="btn small" id="gender1">남</button><button class="btn small" id="gender2">여</button></div>
         <div id="makerParts"></div>
       </div>
@@ -49,6 +50,9 @@
 
 <script src="proto-lobby.js"></script>
 <script src="assets/lpc/anim.js"></script>
+<script src="assets/warrior88/anim.js"></script>
+<script src="assets/salsu88/anim.js"></script>
+<script src="assets/job-appearance.js"></script>
 <script>
 (()=>{
 const L = window.LobbyProto, S = L.STORE;
@@ -155,14 +159,14 @@ function onPacket(p) {
 }
 
 // ── 그림 ──
-function image(name) {
+function image(name, src = 'assets/lpc/' + name + '_idle.png') {
   let e = images.get(name);
   if (e) return e;
   e = { ready: false, img: new Image() };
   images.set(name, e);
   e.img.onload = () => { e.ready = true; };
   e.img.onerror = () => console.warn('[look] 그림 없음:', name);
-  e.img.src = 'assets/lpc/' + name + '_idle.png';
+  e.img.src = src;
   return e;
 }
 // 표의 그림을 미리 받는다 — 안 받아 두면 ◀▶ 를 처음 누를 때 그 부위가 잠깐 비어 보인다
@@ -172,16 +176,23 @@ function preloadLooks() {
     for (const part of Object.keys(looks[g]))
       for (const e of looks[g][part]) { image(e.sprite); if (e.head) image(e.head); }
 }
-function drawLook(canvas, look) {
+function drawLook(canvas, look, job) {
+  const rig = window.JOB_RIGS[job], size = rig ? rig.frame : SPRITE;
+  if (canvas.width !== size) canvas.width = canvas.height = size;
   const cx = canvas.getContext('2d'); cx.clearRect(0, 0, canvas.width, canvas.height);
+  if (rig) {
+    const idle = image(rig.images.idle, rig.images.idle);
+    if (idle.ready) cx.drawImage(idle.img, 2*size, 0, size, size, 0, 0, size, size);
+    return;
+  }
   const names = L.lookLayers(looks, look);
   if (!names) return;
   const frame = Math.floor(performance.now() / IDLE_FRAME_MS) % 2;
   for (const n of names) { const e = image(n); if (e.ready) cx.drawImage(e.img, frame * SPRITE, DOWN_ROW * SPRITE, SPRITE, SPRITE, 0, 0, SPRITE, SPRITE); }
 }
 function tick() {
-  for (const c of document.querySelectorAll('canvas[data-look]')) drawLook(c, JSON.parse(c.dataset.look));
-  if (!$('makerShade').hidden) drawLook($('makerCanvas'), makerLook());
+  for (const c of document.querySelectorAll('canvas[data-look]')) drawLook(c, JSON.parse(c.dataset.look), Number(c.dataset.job));
+  if (!$('makerShade').hidden) drawLook($('makerCanvas'), makerLook(), pick.job);
   requestAnimationFrame(tick);
 }
 
@@ -203,7 +214,7 @@ function render() {
     } else {
       const pending = r.deleteLeftSec > 0;
       if (pending) el.classList.add('pending');
-      const c = document.createElement('canvas'); c.width = SPRITE; c.height = SPRITE; c.dataset.look = JSON.stringify(r.look); el.appendChild(c);
+      const c = document.createElement('canvas'); c.width = SPRITE; c.height = SPRITE; c.dataset.look = JSON.stringify(r.look); c.dataset.job = r.job; el.appendChild(c);
       const name = document.createElement('div'); name.className = 'name'; name.textContent = r.name; el.appendChild(name);
       const info = document.createElement('div'); info.className = 'info'; info.textContent = 'Lv.' + r.level + ' · ' + (jobs.get(r.job) || '직업 ' + r.job); el.appendChild(info);
       if (pending) { const w = document.createElement('div'); w.className = 'wait'; w.textContent = '삭제 대기 · ' + leftText(r.deleteLeftSec); el.appendChild(w); }
@@ -230,7 +241,10 @@ function renderMaker() {
   $('gender1').className = 'btn small' + (pick.gender === 1 ? ' on' : ''); $('gender2').className = 'btn small' + (pick.gender === 2 ? ' on' : '');
   const jobBox = $('makerJobs'); jobBox.textContent = '';
   for (const [id, name] of jobs) { const b = document.createElement('button'); b.className = 'btn small' + (pick.job === id ? ' on' : ''); b.textContent = name; b.id = 'job' + id; b.onclick = () => { pick.job = id; renderMaker(); }; jobBox.appendChild(b); }
-  const box = $('makerParts'); box.textContent = '';
+  const descriptions = {1:'근접 · 검으로 적에게 붙어 싸웁니다.', 2:'원거리 · 쿠나이로 거리를 두고 싸웁니다.', 3:'주술사 · 전사 외형으로 주문을 사용합니다.', 4:'도사 · 도적 외형으로 아군을 돕습니다.'};
+  $('jobStyle').textContent = descriptions[pick.job] || '';
+  const box = $('makerParts'); box.textContent = ''; box.hidden = !!window.JOB_RIGS[pick.job];
+  if (box.hidden) return;
   for (const [part, label] of [['skin', '피부'], ['hair', '머리'], ['top', '윗옷'], ['bottom', '아래옷']]) {
     const list = partList(part), row = document.createElement('div'); row.className = 'row';
     const lab = document.createElement('span'); lab.className = 'label'; lab.textContent = label; row.appendChild(lab);
@@ -282,7 +296,8 @@ $('confirmOk').onclick = () => { const id = confirmId; closeConfirm(); waiting =
   $('who').textContent = loginName() ? '계정: ' + loginName() : '';
   if (!loginName() && !sessionStorage.getItem(S.authToken)) { toLogin(); return; }
   await loadTables();
-  preloadLooks();
+  for (const rig of new Set(Object.values(window.JOB_RIGS))) image(rig.images.idle, rig.images.idle);
+  if ([...jobs.keys()].some(id=>!window.JOB_RIGS[id])) preloadLooks();
   render();
   requestAnimationFrame(tick);
   noticeText = sessionStorage.getItem(S.notice) || ''; sessionStorage.removeItem(S.notice);   // 게임에서 돌아온 까닭 — 목록 창에 띄운다
