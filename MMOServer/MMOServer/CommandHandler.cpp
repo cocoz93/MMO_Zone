@@ -277,7 +277,9 @@ namespace
         {
             const int32_t id = ToInt(m.mapId);
             const auto    e  = entry.find(id);
-            out.emplace_back(id, m.kind == MapKind::TOWN ? std::string("마을") : e != entry.end() ? *e->second.second : std::string());
+            const bool defaultTown = m.mapId == maps.All().front().mapId;
+            const std::string fallback = m.kind == MapKind::TOWN ? "마을" : "";
+            out.emplace_back(id, defaultTown || e == entry.end() ? fallback : *e->second.second);
         }
         return out;
     }
