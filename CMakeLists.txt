@@ -543,4 +543,5 @@ if(WIN32)
 
     add_bot_test(bot_enter_move EnterMoveTest.cpp "smoke")
     add_bot_test(bot_save_reconnect SaveReconnectTest.cpp "critical")
+    add_bot_test(bot_pickup PickupTest.cpp "critical")
 endif()

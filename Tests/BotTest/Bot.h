@@ -52,6 +52,21 @@ namespace BotTest
         return CountedEntries<MSG_S2C_INVENTORY, InventoryEntry>(p, ok);
     }
 
+    // 등장 엔트리 — 한 명 꼴(CREATE_OTHER)과 묶음 꼴(CREATE_PLAYER_BATCH)이 같은 구조체를 싣는다. 둘 다 아니거나 크기가 틀리면 빈 벡터
+    inline std::vector<CreatePlayerEntry> CreateEntries(const Packet& p)
+    {
+        if (p.type == MSG_S2C_CREATE_OTHER_PLAYER::TYPE)
+        {
+            if (p.bytes.size() != sizeof(MSG_S2C_CREATE_OTHER_PLAYER))
+                return {};
+            MSG_S2C_CREATE_OTHER_PLAYER m{};
+            std::memcpy(&m, p.bytes.data(), sizeof(m));
+            return { m.entry };
+        }
+        bool ok = false;
+        return CountedEntries<MSG_S2C_CREATE_PLAYER_BATCH, CreatePlayerEntry>(p, ok);
+    }
+
     class Bot
     {
     public:
@@ -141,15 +156,22 @@ namespace BotTest
         }
 
         // 운영자 켜기 — 첫 /gm = 운영자 + 강한 몸, 둘째 /gm = 강한 몸만 끔([Zone] AllowDevAdmin=1 · CommandHandler.cpp).
-        //   시험은 운영자(명령)만 필요하고 강한 몸은 체력·피해를 바꾸므로 끈다
-        bool BecomeAdmin(int ms)
+        //   시험은 보통 운영자(명령)만 필요하고 강한 몸은 체력·피해·속도를 바꾸므로 끈다. strongBody = 켠 채로 둔다
+        bool BecomeAdmin(int ms, bool strongBody = false)
         {
             if (!Chat(u"/gm") || !WaitFor<MSG_S2C_ADMIN_LOGIN_OK>(ms))
                 return false;
+            return strongBody || ToggleStrongBody(ms, false);
+        }
+
+        // 강한 몸 켜고 끄기(운영자가 된 뒤의 /gm) — 서버 답 「GM 켬 …」·「GM 끔 …」을 기다린다
+        bool ToggleStrongBody(int ms, bool expectOn)
+        {
             if (!Chat(u"/gm"))
                 return false;
-            return WaitFor<MSG_S2C_ERROR>(ms, [](const MSG_S2C_ERROR& m) {
-                return std::strncmp(m.message, "GM 끔", std::strlen("GM 끔")) == 0;
+            const char* want = expectOn ? "GM 켬" : "GM 끔";
+            return WaitFor<MSG_S2C_ERROR>(ms, [want](const MSG_S2C_ERROR& m) {
+                return std::strncmp(m.message, want, std::strlen(want)) == 0;
             }).has_value();
         }
 
@@ -171,6 +193,32 @@ namespace BotTest
                 const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
                 if (left <= 0 || _closed)
                     return std::nullopt;
+                Pump(static_cast<int>(left < 50 ? left : 50));
+            }
+        }
+
+        // ms 동안 받으며 그 종류의 패킷을 다 모은다(모은 것은 대기열에서 뺀다).
+        //   ★ WaitAny 에 「늘 false」 술어를 줘서 모으면 안 된다 — 안 빠진 패킷이 50ms 마다 술어에 다시 들어가
+        //     같은 것을 여러 번 센다(4-b 첫 실행: 드랍 2~3개가 90개로 셌다)
+        std::vector<Packet> Collect(MsgType type, int ms)
+        {
+            std::vector<Packet> out;
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            for (;;)
+            {
+                for (auto it = _queue.begin(); it != _queue.end();)
+                {
+                    if (it->type == type)
+                    {
+                        out.push_back(std::move(*it));
+                        it = _queue.erase(it);
+                    }
+                    else
+                        ++it;
+                }
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+                if (left <= 0 || _closed)
+                    return out;
                 Pump(static_cast<int>(left < 50 ? left : 50));
             }
         }
