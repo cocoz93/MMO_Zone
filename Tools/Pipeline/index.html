@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>AI 공정 — 러프판</title>
+<style>
+  body { font-family: "Malgun Gothic", sans-serif; margin: 0; background: #f4f5f7; color: #222; }
+  header { background: #2b3440; color: #fff; padding: 12px 20px; font-size: 18px; }
+  header small { color: #b8c2cc; margin-left: 10px; font-size: 13px; }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px; }
+  main > div { min-width: 0; } /* 카드 줄이 넓어도 오른쪽 칸 안에서만 가로로 밀린다 */
+  section { background: #fff; border: 1px solid #dde1e6; border-radius: 6px; padding: 14px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  textarea, input, select { width: 100%; box-sizing: border-box; font: inherit; padding: 6px; margin-bottom: 8px; border: 1px solid #c8ced6; border-radius: 4px; }
+  button { font: inherit; padding: 5px 12px; border: 1px solid #8a96a3; background: #fff; border-radius: 4px; cursor: pointer; }
+  button.primary { background: #2f6fde; color: #fff; border-color: #2f6fde; }
+  button:disabled { opacity: .4; cursor: default; }
+  .runs div { padding: 5px 6px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+  .runs div:hover, .runs div.on { background: #e8eefc; }
+  .flow { display: flex; gap: 8px; align-items: stretch; overflow-x: auto; padding-bottom: 6px; }
+  .arrow { align-self: center; color: #8a96a3; }
+  .card { flex: 1 0 120px; border: 2px solid #c8ced6; border-radius: 6px; padding: 8px; background: #fafbfc; font-size: 13px; cursor: pointer; }
+  .card.sel { box-shadow: 0 0 0 3px #9db8f2; }
+  .card b { font-size: 14px; display: block; margin-bottom: 3px; }
+  .who { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #e3e7ec; }
+  .who.ai { background: #efe3fb; } .who.machine { background: #e1f1e6; }
+  .st-waiting { border-color: #d6dadf; color: #999; } .st-ready { border-color: #2f6fde; }
+  .st-running { border-color: #e0a000; background: #fff8e6; } .st-pass { border-color: #2e9d58; } .st-manual { border-color: #8e6bd6; border-style: dashed; } .st-fail { border-color: #d23c3c; background: #fdeeee; }
+  .card .btns { margin-top: 6px; display: flex; gap: 4px; }
+  .approved { color: #2e9d58; font-weight: bold; }
+  pre { background: #1e232a; color: #d7dde4; padding: 10px; border-radius: 4px; max-height: 360px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
+  table { border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+  td, th { border: 1px solid #dde1e6; padding: 3px 8px; text-align: left; }
+  .fail { color: #d23c3c; } .pass { color: #2e9d58; }
+  .muted { color: #777; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>AI 공정 <small>요청 → 단계마다 AI · 기계가 하고 → 단계 사이에 사람이 승인 (러프판 · 12-10)</small></header>
+<main>
+  <div>
+    <section>
+      <h2>새 요청</h2>
+      <select id="line"></select>
+      <textarea id="request" rows="3" placeholder="요청 한 줄 또는 버그 신고"></textarea>
+      <input id="testName" placeholder="시험 이름 (ctest 이름 · 테스트 단계에서 정해도 됨)">
+      <button class="primary" id="create">시작</button>
+    </section>
+    <section style="margin-top:12px">
+      <h2>지난 실행</h2>
+      <div class="runs" id="runs"></div>
+    </section>
+    <section style="margin-top:12px">
+      <label><input type="checkbox" id="liveAi" style="width:auto"> AI 실제 호출 (claude -p)</label>
+      <div class="muted">끄면 보낼 명령만 보여 준다. 켜면 코드가 바뀐다 — 작업 폴더에서만</div>
+    </section>
+  </div>
+  <div>
+    <section>
+      <h2 id="title">실행을 고르거나 새로 시작</h2>
+      <div class="muted" id="summary"></div>
+      <div class="flow" id="flow"></div>
+    </section>
+    <section style="margin-top:12px">
+      <h2 id="detailTitle">단계 내용</h2>
+      <div id="detail" class="muted">카드를 누르면 여기에 출력 · 결과 표가 나온다</div>
+    </section>
+  </div>
+</main>
+<script>
+let DEF = null, current = null, selected = 0, timer = null;
+const $ = id => document.getElementById(id);
+const api = async (url, body) => (await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+const sec = ms => (ms / 1000).toFixed(1) + '초';
+const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const STATUS = { waiting: '대기', ready: '할 차례', running: '도는 중', pass: '통과', fail: '실패', manual: '사람이 직접' };
+const WHO = { ai: 'AI', machine: '기계' };
+
+async function boot() {
+  DEF = await api('/api/pipeline');
+  $('line').innerHTML = Object.entries(DEF.lines).map(([k, v]) => `<option value="${k}" title="${esc(v.title)}">${esc(v.title.split(' (')[0])}</option>`).join('');
+  await listRuns();
+  if (location.hash.length > 1) await open(decodeURIComponent(location.hash.slice(1))); // 주소 끝 #<실행 이름> = 그 실행을 바로 연다
+}
+async function listRuns() {
+  const list = await api('/api/runs');
+  $('runs').innerHTML = list.map(r => `<div data-id="${r.id}" class="${current && current.id === r.id ? 'on' : ''}">${esc(DEF.lines[r.line].title.split(' ')[0])} · ${esc(r.request.slice(0, 28))}<br><span class="muted">${r.id}</span></div>`).join('') || '<span class="muted">없음</span>';
+  for (const d of $('runs').children) d.onclick = () => open(d.dataset.id);
+}
+async function open(id) {
+  current = await api('/api/runs/' + id);
+  if (!current.stages) { current = null; return; }
+  history.replaceState(null, '', '#' + id);
+  selected = Math.max(0, current.stages.map(s => s.attempts > 0).lastIndexOf(true)); // 연 실행은 마지막으로 돈 단계를 보여 준다
+  render();
+  listRuns();
+  clearInterval(timer);
+  timer = setInterval(async () => { if (current) { current = await api('/api/runs/' + current.id); render(); } }, 1500);
+}
+function render() {
+  const r = current;
+  $('title').textContent = `${DEF.lines[r.line].title} — ${r.request}`;
+  const total = r.stages.reduce((a, s) => a + s.totalMs, 0);
+  const laps = r.stages.reduce((a, s) => a + s.attempts, 0);
+  const passed = r.stages.filter(s => s.approved).length;
+  $('summary').textContent = `승인까지 끝난 단계 ${passed}/${r.stages.length} · 걸린 시간 합 ${sec(total)} · 단계 실행 ${laps}번 · 시험 이름 ${r.testName || '(없음)'}`;
+  $('flow').innerHTML = r.stages.map((s, i) => {
+    const d = DEF.stages[s.key];
+    return (i ? '<span class="arrow">▶</span>' : '') +
+      `<div class="card st-${s.status} ${i === selected ? 'sel' : ''}" data-i="${i}">
+        <b>${esc(d.title)}</b><span class="who ${d.who}">${WHO[d.who]}</span>
+        <div>${STATUS[s.status]}${s.approved ? ' · <span class="approved">승인</span>' : ''}</div>
+        <div class="muted">${s.attempts ? `${s.attempts}번 · ${sec(s.totalMs)}` : ''}</div>
+        <div class="btns"><button data-run="${i}" ${s.status === 'waiting' || s.status === 'running' ? 'disabled' : ''}>${s.attempts ? '다시' : '실행'}</button>
+        <button data-ok="${i}" ${(s.status === 'pass' || s.status === 'manual') && !s.approved ? '' : 'disabled'}>승인</button></div></div>`;
+  }).join('');
+  for (const c of $('flow').querySelectorAll('.card')) c.onclick = e => { if (e.target.tagName !== 'BUTTON') { selected = Number(c.dataset.i); render(); } };
+  for (const b of $('flow').querySelectorAll('[data-run]')) b.onclick = async () => {
+    const i = Number(b.dataset.run);
+    const d = DEF.stages[r.stages[i].key];
+    if (d.check && !r.testName) {
+      const n = prompt('시험 이름(ctest 이름 — 예: bot_mail)');
+      if (n) current = await api(`/api/runs/${r.id}/test-name`, { testName: n });
+    }
+    selected = i;
+    current = await api(`/api/runs/${r.id}/stages/${i}/run`, { liveAi: $('liveAi').checked });
+    render();
+  };
+  for (const b of $('flow').querySelectorAll('[data-ok]')) b.onclick = async () => { current = await api(`/api/runs/${r.id}/stages/${b.dataset.ok}/approve`, {}); render(); };
+  renderDetail();
+}
+function renderDetail() {
+  const s = current.stages[selected];
+  const d = DEF.stages[s.key];
+  $('detailTitle').textContent = `${d.title} — 통과 조건: ${d.pass}`;
+  let html = '';
+  const res = s.result;
+  if (res && res.cases) {
+    html += `<div>통과 ${res.passed}/${res.tests} · 빌드 ${res.buildSec}초 · 테스트 ${res.testSec}초 · 소스 ${res.source ? esc(res.source.head) + (res.source.dirty ? ` + 안 커밋 ${res.source.dirty}` : '') : '-'}${res.mixed && res.mixed.length ? ' · <b class="fail">exe 섞임</b>' : ''}</div>`;
+    html += '<table><tr><th>테스트</th><th>결과</th><th>칸</th><th>초</th></tr>' + res.cases.map(c =>
+      `<tr><td>${esc(c.name)}</td><td class="${c.pass ? 'pass' : 'fail'}">${c.pass ? '통과' : '실패'}</td><td>${esc(c.checks)}</td><td>${c.sec}</td></tr>` +
+      c.fails.map(f => `<tr><td colspan="4" class="fail">　[FAIL] ${esc(f)}</td></tr>`).join('')).join('') + '</table>';
+  }
+  html += `<pre>${esc(s.log || '(아직 출력 없음)')}</pre>`;
+  $('detail').innerHTML = html;
+}
+$('create').onclick = async () => {
+  const request = $('request').value.trim();
+  if (!request) return;
+  const r = await api('/api/runs', { line: $('line').value, request, testName: $('testName').value.trim() });
+  selected = 0;
+  await open(r.id);
+};
+boot();
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+{
+  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서(노션 발행 예정). 단계 하나 = 툴 화면 카드 하나",
+  "lines": {
+    "main": { "title": "본 줄기 (새 기능 · 스킬 · 맵 · 테이블)", "stages": ["design", "test", "implement", "qa", "regression", "critical"] },
+    "bug": { "title": "버그 가지", "stages": ["reproduce", "test", "fix", "qa", "regression", "critical"] }
+  },
+  "aiCommand": ["claude", "-p", "{prompt}"],
+  "stages": {
+    "design": {
+      "title": "설계", "who": "ai",
+      "pass": "사람 승인",
+      "prompt": "다음 요청의 설계 문서를 써라. 바꿀 패킷 · 테이블 · 코드 자리와 시험 목록(깨지면 피해가 큰 것부터)을 적는다. 코드는 아직 쓰지 않는다.\n요청: {request}"
+    },
+    "reproduce": {
+      "title": "재현", "who": "ai",
+      "pass": "같은 증상을 봇으로 냄",
+      "prompt": "다음 버그 신고를 재현하라. 재현 절차와 증상을 낸 코드 줄을 적는다. 고치지 않는다.\n신고: {request}"
+    },
+    "test": {
+      "title": "테스트", "who": "ai",
+      "pass": "빌드됨 + 지금 서버에서 실패(구현 · 수정 전이니까)",
+      "prompt": "설계의 시험 목록으로 Tests/BotTest/ 에 C++ 봇 테스트를 쓰고 CMakeLists.txt 에 add_bot_test 로 등록하라. 서버 코드는 고치지 않는다. 지금 서버에서 실패해야 한다.\n요청: {request}",
+      "check": { "cmd": ["ctest", "--test-dir", "build-vs", "-C", "Release", "-R", "^{testName}$"], "expect": "fail", "build": ["cmake", "--build", "build-vs", "--config", "Release", "--parallel", "--target", "{testName}"] }
+    },
+    "implement": {
+      "title": "구현", "who": "ai",
+      "pass": "그 시험 통과 + 일부러 틀리기 두 방향이 잡힘",
+      "prompt": "실패하는 봇 테스트를 통과시키도록 서버 코드를 고쳐라. 테스트는 고치지 않는다.\n요청: {request}",
+      "check": { "cmd": ["ctest", "--test-dir", "build-vs", "-C", "Release", "-R", "^{testName}$"], "expect": "pass", "build": ["cmake", "--build", "build-vs", "--config", "Release", "--parallel", "--target", "MMOServer", "{testName}"] }
+    },
+    "fix": {
+      "title": "수정", "who": "ai",
+      "pass": "재현 시험 통과 + 일부러 틀리기 두 방향이 잡힘",
+      "prompt": "재현 봇 테스트를 통과시키도록 서버 코드를 고쳐라. 테스트는 고치지 않는다. 증상을 낸 줄을 고치고 구조를 키우지 않는다.\n신고: {request}",
+      "check": { "cmd": ["ctest", "--test-dir", "build-vs", "-C", "Release", "-R", "^{testName}$"], "expect": "pass", "build": ["cmake", "--build", "build-vs", "--config", "Release", "--parallel", "--target", "MMOServer", "{testName}"] }
+    },
+    "qa": {
+      "title": "QA (더미)", "who": "machine",
+      "pass": "더미 300명 · 120초 · 판정 13칸 통과",
+      "cmd": ["node", "Tests/BotTest/run-bot-tests.js", "--only", "qa"]
+    },
+    "regression": {
+      "title": "주변 회귀", "who": "machine",
+      "pass": "주요 · QA 를 뺀 봇 테스트 전부 통과",
+      "cmd": ["node", "Tests/BotTest/run-bot-tests.js", "--except", "critical"]
+    },
+    "critical": {
+      "title": "주요 테스트", "who": "machine",
+      "pass": "저장·재접속 · 줍기 · 상점 · 거래 · 우편 전부 통과 — 건너뛰기 없음",
+      "cmd": ["node", "Tests/BotTest/run-bot-tests.js", "--only", "critical"]
+    }
+  }
+}
