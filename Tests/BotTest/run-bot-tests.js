@@ -3,6 +3,8 @@
 //   쓰는 법(리포 뿌리에서):
 //     node Tests/BotTest/run-bot-tests.js              모든 봇 테스트(ctest 이름표 bot)
 //     node Tests/BotTest/run-bot-tests.js --only critical   주요 테스트만(저장·재접속 · 줍기 · 상점 · 거래 · 우편)
+//     node Tests/BotTest/run-bot-tests.js --only qa    더미 QA(몇 분 · 다른 이름표에서는 빠진다)
+//     node Tests/BotTest/run-bot-tests.js --except critical   주변 회귀 — 주요 테스트를 뺀 나머지(공정에서 주요 테스트는 따로 매번 돈다)
 //     node Tests/BotTest/run-bot-tests.js --no-build   빌드를 건너뛴다(방금 빌드했을 때)
 //   결과 = 화면 표 + build-vs/bot-results/latest.json(툴 화면이 읽는다) + 시각별 사본. 종료 값 = 실패가 있으면 1
 //   exe 지문: 실행 앞뒤로 Run/bin 서버 exe 의 SHA-256 앞 12자를 남긴다 — 도중에 다시 빌드됐으면 「섞임」으로 표시(어느 판으로 돌렸는지 가린다)
@@ -20,12 +22,15 @@ const SERVERS = ['MMOServer', 'AccountServer', 'CharacterServer', 'WorldServer']
 
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : 'bot';
+const except = args.includes('--except') ? args[args.indexOf('--except') + 1] : '';
 const noBuild = args.includes('--no-build');
-if (!/^[a-z_]+$/.test(only || '')) {
-  console.error('--only 뒤에는 이름표 하나(bot · critical · smoke)');
+if (!/^[a-z_]+$/.test(only || '') || !/^[a-z_]*$/.test(except || '')) {
+  console.error('--only · --except 뒤에는 이름표 하나(bot · critical · smoke · qa)');
   process.exit(2);
 }
 
+// 더미 QA(이름표 qa)는 몇 분 걸려 회귀 바퀴에서 뺀다 — 따로 --only qa 로
+const labelArgs = label => label === 'qa' ? ['-L', 'qa'] : ['-L', label, '-LE', except ? `qa|${except}` : 'qa'];
 const run = (cmd, argv, opt = {}) => spawnSync(cmd, argv, Object.assign({ cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 }, opt));
 const seconds = ms => Math.round(ms / 100) / 10;
 
@@ -46,7 +51,7 @@ function fingerprint() {
 
 // ctest -N 목록에서 테스트 이름 — 빌드할 대상과 같다(add_bot_test 의 이름 = 실행 파일 이름)
 function listTests(label) {
-  const r = run('ctest', ['--test-dir', BUILD, '-C', 'Release', '-N', '-L', label]);
+  const r = run('ctest', ['--test-dir', BUILD, '-C', 'Release', '-N', ...labelArgs(label)]);
   return [...(r.stdout || '').matchAll(/Test\s+#\d+:\s+(\S+)/g)].map(m => m[1]);
 }
 
@@ -103,9 +108,9 @@ if (!noBuild) {
 
 const before = fingerprint();
 const junit = path.join(OUT, `junit-${stamp}.xml`);
-console.log(`실행 — 이름표 ${only} · ${tests.length}개 (차례대로)`);
+console.log(`실행 — 이름표 ${only}${except ? ' (' + except + ' 뺌)' : ''} · ${tests.length}개 (차례대로)`);
 const t1 = Date.now();
-run('ctest', ['--test-dir', BUILD, '-C', 'Release', '-L', only, '--output-junit', junit,
+run('ctest', ['--test-dir', BUILD, '-C', 'Release', ...labelArgs(only), '--output-junit', junit,
   // 통과한 테스트 출력은 기본 1KB 에서 잘린다 — 끝줄(== 이름 n/m)이 안 실려 칸 수를 못 읽었다(12-10 첫 바퀴)
   '--test-output-size-passed', '262144', '--test-output-size-failed', '262144'], { stdio: ['ignore', 'pipe', 'pipe'] });
 const testSec = seconds(Date.now() - t1);
@@ -132,7 +137,7 @@ console.log(`소스 ${src.head}` + (src.dirty ? ` + 안 커밋한 서버 쪽 파
 console.log('exe 지문 ' + SERVERS.map(s => `${s} ${after[s]}`).join(' · ') + (mixed.length ? ` — ★ 도중에 바뀜(섞임): ${mixed.join(', ')}` : ''));
 
 const result = {
-  stamp, label: only, tests: tests.length, passed, buildSec, testSec, totalSec: total,
+  stamp, label: only, except, tests: tests.length, passed, buildSec, testSec, totalSec: total,
   source: src, fingerprint: after, mixed, missing, cases, junit: path.relative(ROOT, junit),
 };
 fs.writeFileSync(path.join(OUT, `result-${stamp}.json`), JSON.stringify(result, null, 2));
