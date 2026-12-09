@@ -1,0 +1,228 @@
+﻿#pragma once
+// 봇 테스트 공용 — 봇 하나. 패킷은 Protocol.h 구조체 그대로 주고받는다(위치를 손으로 베끼지 않는다)
+//   와이어 = [u16 전체 크기][u16 종류][본문] (MsgHeader · ServerCore/Network/NetHeader.h)
+#include <chrono>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "Protocol/Protocol.h"
+#include "TestHelp.h"
+
+namespace BotTest
+{
+    struct Packet
+    {
+        MsgType type{};
+        std::string bytes;   // 머리 포함 전체
+    };
+
+    // 가변 길이 섹터 묶음의 엔트리들 — 크기가 count 와 안 맞으면 빈 벡터 + ok=false
+    inline std::vector<SectorUpdateEntry> SectorEntries(const Packet& p, bool& ok)
+    {
+        std::vector<SectorUpdateEntry> out;
+        ok = false;
+        const size_t head = offsetof(MSG_S2C_SECTOR_UPDATES, entries);
+        if (p.type != MSG_S2C_SECTOR_UPDATES::TYPE || p.bytes.size() < head)
+            return out;
+        uint16_t count = 0;
+        std::memcpy(&count, p.bytes.data() + offsetof(MSG_S2C_SECTOR_UPDATES, count), sizeof(count));
+        if (p.bytes.size() != head + count * sizeof(SectorUpdateEntry))
+            return out;
+        out.resize(count);
+        if (count)
+            std::memcpy(out.data(), p.bytes.data() + head, count * sizeof(SectorUpdateEntry));
+        ok = true;
+        return out;
+    }
+
+    class Bot
+    {
+    public:
+        Bot()
+        {
+            static const bool started = Platform::SocketStartup();
+            (void)started;
+        }
+        ~Bot() { Close(); }
+        Bot(const Bot&) = delete;
+        Bot& operator=(const Bot&) = delete;
+
+        bool Connect(int port)
+        {
+            _s = TestHelp::ConnectRaw("127.0.0.1", port);
+            _closed = (_s == INVALID_SOCKET);
+            return !_closed;
+        }
+
+        void Close()
+        {
+            if (_s != INVALID_SOCKET)
+            {
+                Platform::CloseSocket(_s);
+                _s = INVALID_SOCKET;
+            }
+            _closed = true;
+        }
+
+        bool Closed() const { return _closed; }
+
+        bool SendRaw(const void* data, size_t len)
+        {
+            const char* p = static_cast<const char*>(data);
+            while (len > 0 && !_closed)
+            {
+                const int n = ::send(_s, p, static_cast<int>(len), 0);
+                if (n <= 0)
+                {
+                    _closed = true;
+                    return false;
+                }
+                p += n;
+                len -= static_cast<size_t>(n);
+            }
+            return !_closed;
+        }
+
+        // TYPE 이 있는 구조체 — 머리를 채워 보낸다
+        template <typename T>
+        bool Send(T msg)
+        {
+            msg.header.size = static_cast<uint16_t>(sizeof(T));
+            msg.header.type = T::TYPE;
+            return SendRaw(&msg, sizeof(T));
+        }
+
+        // TYPE 이 없는 C2S 구조체 — 종류를 같이 준다
+        template <typename T>
+        bool Send(T msg, MsgType type)
+        {
+            msg.header.size = static_cast<uint16_t>(sizeof(T));
+            msg.header.type = type;
+            return SendRaw(&msg, sizeof(T));
+        }
+
+        // 개발용 입장 — 입장 번호(ticket)를 비우고 캐릭터 번호만 든다([Zone] AllowDevEnter=1)
+        bool EnterDev(int64_t characterId)
+        {
+            MSG_C2S_ENTER_GAME msg{};
+            msg.devCharacterId = characterId;
+            return Send(msg, MsgType::C2S_ENTER_GAME);
+        }
+
+        bool Heartbeat() { return Send(MSG_C2S_HEARTBEAT{}, MsgType::C2S_HEARTBEAT); }
+
+        // 받은 것 중 조건에 맞는 첫 패킷(맞은 것은 대기열에서 뺀다). 없으면 ms 동안 받으며 기다린다
+        std::optional<Packet> WaitAny(int ms, const std::function<bool(const Packet&)>& pred)
+        {
+            const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+            for (;;)
+            {
+                for (auto it = _queue.begin(); it != _queue.end(); ++it)
+                {
+                    if (pred(*it))
+                    {
+                        Packet p = std::move(*it);
+                        _queue.erase(it);
+                        return p;
+                    }
+                }
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+                if (left <= 0 || _closed)
+                    return std::nullopt;
+                Pump(static_cast<int>(left < 50 ? left : 50));
+            }
+        }
+
+        std::optional<Packet> WaitRaw(MsgType type, int ms, const std::function<bool(const Packet&)>& pred = nullptr)
+        {
+            return WaitAny(ms, [&](const Packet& p) { return p.type == type && (!pred || pred(p)); });
+        }
+
+        // 고정 길이 패킷 — 받은 크기가 sizeof(T) 와 다르면 그 패킷은 버리고 SizeMismatch 를 센다(조용히 틀리지 않게)
+        template <typename T>
+        std::optional<T> WaitFor(int ms, const std::function<bool(const T&)>& pred = nullptr)
+        {
+            std::optional<T> found;
+            WaitAny(ms, [&](const Packet& p) {
+                if (p.type != T::TYPE)
+                    return false;
+                if (p.bytes.size() != sizeof(T))
+                {
+                    ++_sizeMismatch;
+                    _mismatchNote = "종류 " + std::to_string(static_cast<int>(p.type)) + " 받은 " +
+                                    std::to_string(p.bytes.size()) + "B · 구조체 " + std::to_string(sizeof(T)) + "B";
+                    return true;   // 버린다
+                }
+                T v{};
+                std::memcpy(&v, p.bytes.data(), sizeof(T));
+                if (pred && !pred(v))
+                    return false;
+                found = v;
+                return true;
+            });
+            return found;
+        }
+
+        int SizeMismatch() const { return _sizeMismatch; }
+        const std::string& MismatchNote() const { return _mismatchNote; }
+        int Count(MsgType type) const
+        {
+            const auto it = _counts.find(static_cast<uint16_t>(type));
+            return it == _counts.end() ? 0 : it->second;
+        }
+        size_t Received() const { return _received; }
+
+    private:
+        // ms 까지 읽을 게 오면 읽어서 끊어 대기열에 넣는다
+        void Pump(int ms)
+        {
+            if (_closed)
+                return;
+            fd_set rd;
+            FD_ZERO(&rd);
+            FD_SET(_s, &rd);
+            timeval tv{ ms / 1000, (ms % 1000) * 1000 };
+            if (::select(0, &rd, nullptr, nullptr, &tv) <= 0)
+                return;
+            char buf[8192];
+            const int n = ::recv(_s, buf, sizeof(buf), 0);
+            if (n <= 0)
+            {
+                _closed = true;
+                return;
+            }
+            _buf.append(buf, static_cast<size_t>(n));
+            while (_buf.size() >= sizeof(MsgHeader))
+            {
+                MsgHeader h{};
+                std::memcpy(&h, _buf.data(), sizeof(h));
+                if (h.size < sizeof(MsgHeader))
+                {
+                    _closed = true;   // 와이어가 깨졌다 — 더 읽으면 엉뚱한 자리를 머리로 읽는다
+                    return;
+                }
+                if (_buf.size() < h.size)
+                    break;
+                Packet p{ h.type, _buf.substr(0, h.size) };
+                _buf.erase(0, h.size);
+                ++_counts[static_cast<uint16_t>(p.type)];
+                ++_received;
+                _queue.push_back(std::move(p));
+            }
+        }
+
+        SOCKET _s = INVALID_SOCKET;
+        bool _closed = true;
+        std::string _buf;
+        std::deque<Packet> _queue;
+        std::map<uint16_t, int> _counts;
+        size_t _received = 0;
+        int _sizeMismatch = 0;
+        std::string _mismatchNote;
+    };
+}

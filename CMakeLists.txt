@@ -524,3 +524,22 @@ target_link_libraries(character_unit_test PRIVATE ServerCommonLib)
 add_executable(quest_rule_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/QuestRuleTest.cpp ${SRV_DIR}/QuestLog.cpp ${SRV_DIR}/QuestRules.cpp)
 target_include_directories(quest_rule_test PRIVATE ${SRV_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Shared)
 target_link_libraries(quest_rule_test PRIVATE ServerCommonLib)
+# ────────────────────────────────────────────────────────
+#  봇 테스트 — 임시 폴더에 서버를 띄우고 봇으로 컨텐츠를 끝까지 돈다(Tests/BotTest). 윈도 전용(잡 객체 · CreateProcess)
+#    돌리기: ctest --test-dir build-vs -C Release -L bot   · 주요 테스트만: -L critical
+#    BOTTEST_RUNBIN = 복사해 갈 원본 실행 폴더. 원본은 안 건드린다(격리 폴더 사본만 바꾼다)
+# ────────────────────────────────────────────────────────
+if(WIN32)
+    enable_testing()
+    function(add_bot_test name src labels)
+        add_executable(${name} ${CMAKE_CURRENT_SOURCE_DIR}/Tests/BotTest/${src})
+        target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Tests ${CMAKE_CURRENT_SOURCE_DIR}/Tests/BotTest)
+        target_compile_definitions(${name} PRIVATE BOTTEST_RUNBIN="${CMAKE_CURRENT_SOURCE_DIR}/Run/bin" NOMINMAX)
+        target_link_libraries(${name} PRIVATE ServerCommonLib ws2_32)   # 봇 소켓은 코어 송수신 계층을 안 거치고 직접 연다
+        add_test(NAME ${name} COMMAND ${name})
+        # 한 테스트 8분 상한 — 넘으면 멈춘 것으로 본다
+        set_tests_properties(${name} PROPERTIES LABELS "bot;${labels}" TIMEOUT 480)
+    endfunction()
+
+    add_bot_test(bot_enter_move EnterMoveTest.cpp "smoke")
+endif()
