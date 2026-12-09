@@ -21,23 +21,35 @@ namespace BotTest
         std::string bytes;   // 머리 포함 전체
     };
 
-    // 가변 길이 섹터 묶음의 엔트리들 — 크기가 count 와 안 맞으면 빈 벡터 + ok=false
-    inline std::vector<SectorUpdateEntry> SectorEntries(const Packet& p, bool& ok)
+    // 가변 길이 패킷(머리 · uint16 count · 엔트리 × count)의 엔트리들 — 와이어에는 count 개만 실린다.
+    //   크기가 count 와 안 맞으면 빈 벡터 + ok=false (조용히 틀리지 않게)
+    template <typename TMsg, typename TEntry>
+    std::vector<TEntry> CountedEntries(const Packet& p, bool& ok)
     {
-        std::vector<SectorUpdateEntry> out;
+        std::vector<TEntry> out;
         ok = false;
-        const size_t head = offsetof(MSG_S2C_SECTOR_UPDATES, entries);
-        if (p.type != MSG_S2C_SECTOR_UPDATES::TYPE || p.bytes.size() < head)
+        const size_t head = offsetof(TMsg, entries);
+        if (p.type != TMsg::TYPE || p.bytes.size() < head)
             return out;
         uint16_t count = 0;
-        std::memcpy(&count, p.bytes.data() + offsetof(MSG_S2C_SECTOR_UPDATES, count), sizeof(count));
-        if (p.bytes.size() != head + count * sizeof(SectorUpdateEntry))
+        std::memcpy(&count, p.bytes.data() + offsetof(TMsg, count), sizeof(count));
+        if (p.bytes.size() != head + count * sizeof(TEntry))
             return out;
         out.resize(count);
         if (count)
-            std::memcpy(out.data(), p.bytes.data() + head, count * sizeof(SectorUpdateEntry));
+            std::memcpy(out.data(), p.bytes.data() + head, count * sizeof(TEntry));
         ok = true;
         return out;
+    }
+
+    inline std::vector<SectorUpdateEntry> SectorEntries(const Packet& p, bool& ok)
+    {
+        return CountedEntries<MSG_S2C_SECTOR_UPDATES, SectorUpdateEntry>(p, ok);
+    }
+
+    inline std::vector<InventoryEntry> InventoryEntries(const Packet& p, bool& ok)
+    {
+        return CountedEntries<MSG_S2C_INVENTORY, InventoryEntry>(p, ok);
     }
 
     class Bot
@@ -115,6 +127,31 @@ namespace BotTest
         }
 
         bool Heartbeat() { return Send(MSG_C2S_HEARTBEAT{}, MsgType::C2S_HEARTBEAT); }
+
+        // 채팅 — 가변 길이(머리 + UTF-16 글자 + 끝 0). 서버는 최소 한 글자 · 최대 MSG_C2S_CHAT 크기로 받는다(ChatHandler.cpp)
+        bool Chat(const std::u16string& text)
+        {
+            std::string buf(sizeof(MsgHeader) + (text.size() + 1) * sizeof(ChatChar), '\0');
+            MsgHeader h{};
+            h.size = static_cast<uint16_t>(buf.size());
+            h.type = MsgType::C2S_CHAT;
+            std::memcpy(buf.data(), &h, sizeof(h));
+            std::memcpy(buf.data() + sizeof(h), text.data(), text.size() * sizeof(ChatChar));
+            return SendRaw(buf.data(), buf.size());
+        }
+
+        // 운영자 켜기 — 첫 /gm = 운영자 + 강한 몸, 둘째 /gm = 강한 몸만 끔([Zone] AllowDevAdmin=1 · CommandHandler.cpp).
+        //   시험은 운영자(명령)만 필요하고 강한 몸은 체력·피해를 바꾸므로 끈다
+        bool BecomeAdmin(int ms)
+        {
+            if (!Chat(u"/gm") || !WaitFor<MSG_S2C_ADMIN_LOGIN_OK>(ms))
+                return false;
+            if (!Chat(u"/gm"))
+                return false;
+            return WaitFor<MSG_S2C_ERROR>(ms, [](const MSG_S2C_ERROR& m) {
+                return std::strncmp(m.message, "GM 끔", std::strlen("GM 끔")) == 0;
+            }).has_value();
+        }
 
         // 받은 것 중 조건에 맞는 첫 패킷(맞은 것은 대기열에서 뺀다). 없으면 ms 동안 받으며 기다린다
         std::optional<Packet> WaitAny(int ms, const std::function<bool(const Packet&)>& pred)

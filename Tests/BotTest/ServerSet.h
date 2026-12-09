@@ -71,7 +71,7 @@ namespace BotTest
         {
             Proc p;
             p.exe = exe;
-            p.log = (_sb.Root() / (exe + ".log")).wstring();
+            p.log = NextLog(exe, ".log");
             if (!Launch((_sb.Bin() / exe).wstring(), Widen(args), _sb.Bin().wstring(), p.log, _job.Handle(), p.pi))
                 return false;
             _procs.push_back(p);
@@ -83,7 +83,7 @@ namespace BotTest
         {
             Proc p;
             p.exe = exe;
-            p.log = (_sb.Root() / (exe + ".bootfail.log")).wstring();
+            p.log = NextLog(exe, ".bootfail.log");
             exitCode = static_cast<DWORD>(-1);
             if (!Launch((_sb.Bin() / exe).wstring(), L"", _sb.Bin().wstring(), p.log, _job.Handle(), p.pi))
                 return false;
@@ -111,20 +111,44 @@ namespace BotTest
             return it == m.end() ? fallback : it->second;
         }
 
+        // 이름 + 라벨 여럿({…})을 다 더한 값 — 라벨로 갈린 카운터를 한 수로 본다. 하나도 없으면 fallback
+        double MetricSum(int monitorPort, const std::string& name, double fallback = -1) const
+        {
+            const Metrics m = Read(monitorPort);
+            double sum = 0;
+            bool any = false;
+            for (const auto& [k, v] : m)
+            {
+                if (k == name || k.compare(0, name.size() + 1, name + "{") == 0)
+                {
+                    sum += v;
+                    any = true;
+                }
+            }
+            return any ? sum : fallback;
+        }
+
+        // 강제 종료 — 저장할 틈 없이 죽는 경우(정전·작업 관리자)를 흉내 낸다
+        bool Kill(const std::string& exe)
+        {
+            const Proc* p = Last(exe);
+            if (!p)
+                return false;
+            ::TerminateProcess(p->pi.hProcess, 9);
+            return ::WaitForSingleObject(p->pi.hProcess, 5000) == WAIT_OBJECT_0;
+        }
+
+        // 같은 exe 를 다시 띄웠으면 마지막 것을 본다
         bool Alive(const std::string& exe) const
         {
-            for (const auto& p : _procs)
-                if (p.exe == exe)
-                    return ::WaitForSingleObject(p.pi.hProcess, 0) == WAIT_TIMEOUT;
-            return false;
+            const Proc* p = Last(exe);
+            return p && ::WaitForSingleObject(p->pi.hProcess, 0) == WAIT_TIMEOUT;
         }
 
         std::string Log(const std::string& exe) const
         {
-            for (const auto& p : _procs)
-                if (p.exe == exe)
-                    return ReadBytes(fs::path(p.log));
-            return {};
+            const Proc* p = Last(exe);
+            return p ? ReadBytes(fs::path(p->log)) : std::string{};
         }
 
     private:
@@ -134,6 +158,25 @@ namespace BotTest
             std::wstring log;
             PROCESS_INFORMATION pi{};
         };
+
+        const Proc* Last(const std::string& exe) const
+        {
+            for (auto it = _procs.rbegin(); it != _procs.rend(); ++it)
+                if (it->exe == exe)
+                    return &*it;
+            return nullptr;
+        }
+
+        // 로그 파일 이름 — 다시 띄우면 앞 로그를 덮지 않게 번호를 붙인다(MMOServer.exe.1.log …)
+        std::wstring NextLog(const std::string& exe, const char* tag) const
+        {
+            int n = 0;
+            for (const auto& p : _procs)
+                if (p.exe == exe)
+                    ++n;
+            return (_sb.Root() / (exe + (n ? "." + std::to_string(n) : std::string{}) + tag)).wstring();
+        }
+
         Sandbox& _sb;
         Job _job;
         std::vector<Proc> _procs;
