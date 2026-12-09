@@ -115,12 +115,12 @@ namespace BotTest
             return !_closed;
         }
 
-        // TYPE 이 있는 구조체 — 머리를 채워 보낸다
+        // TYPE 이 있는 구조체 — 머리를 채워 보낸다. 계정 · 캐릭터 서버 패킷(AccountProtocol.h · CharacterProtocol.h)은 TYPE 이 uint16_t 라 바꿔 넣는다
         template <typename T>
         bool Send(T msg)
         {
             msg.header.size = static_cast<uint16_t>(sizeof(T));
-            msg.header.type = T::TYPE;
+            msg.header.type = static_cast<MsgType>(T::TYPE);
             return SendRaw(&msg, sizeof(T));
         }
 
@@ -138,6 +138,14 @@ namespace BotTest
         {
             MSG_C2S_ENTER_GAME msg{};
             msg.devCharacterId = characterId;
+            return Send(msg, MsgType::C2S_ENTER_GAME);
+        }
+
+        // 정식 입장 — 캐릭터 서버가 고르기(S2C_CHAR_SELECT)에서 준 입장 번호를 든다(Login.h)
+        bool EnterTicket(const char (&code)[ENTER_TICKET_MAX_LEN])
+        {
+            MSG_C2S_ENTER_GAME msg{};
+            std::memcpy(msg.ticket, code, sizeof(msg.ticket));
             return Send(msg, MsgType::C2S_ENTER_GAME);
         }
 
@@ -234,7 +242,7 @@ namespace BotTest
         {
             std::optional<T> found;
             WaitAny(ms, [&](const Packet& p) {
-                if (p.type != T::TYPE)
+                if (p.type != static_cast<MsgType>(T::TYPE))
                     return false;
                 if (p.bytes.size() != sizeof(T))
                 {
