@@ -1,0 +1,140 @@
+'use strict';
+// 봇 테스트 회귀 실행기 — 명령 하나로 빌드 → 전부(또는 주요 테스트만) 실행 → 통과/실패 표 + 한 바퀴 시간
+//   쓰는 법(리포 뿌리에서):
+//     node Tests/BotTest/run-bot-tests.js              모든 봇 테스트(ctest 이름표 bot)
+//     node Tests/BotTest/run-bot-tests.js --only critical   주요 테스트만(저장·재접속 · 줍기 · 상점 · 거래 · 우편)
+//     node Tests/BotTest/run-bot-tests.js --no-build   빌드를 건너뛴다(방금 빌드했을 때)
+//   결과 = 화면 표 + build-vs/bot-results/latest.json(툴 화면이 읽는다) + 시각별 사본. 종료 값 = 실패가 있으면 1
+//   exe 지문: 실행 앞뒤로 Run/bin 서버 exe 의 SHA-256 앞 12자를 남긴다 — 도중에 다시 빌드됐으면 「섞임」으로 표시(어느 판으로 돌렸는지 가린다)
+//     같은 소스를 다시 빌드해도 지문이 바뀐다(12-10 실측: 변이 복구 뒤 04d02bdf1fb8 → 1c8b6e725066) — 소스 판은 커밋 번호 + 안 커밋한 파일 수로 따로 남긴다
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+const ROOT = path.resolve(__dirname, '..', '..');
+const BUILD = path.join(ROOT, 'build-vs');
+const BIN = path.join(ROOT, 'Run', 'bin');
+const OUT = path.join(BUILD, 'bot-results');
+const SERVERS = ['MMOServer', 'AccountServer', 'CharacterServer', 'WorldServer'];
+
+const args = process.argv.slice(2);
+const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : 'bot';
+const noBuild = args.includes('--no-build');
+if (!/^[a-z_]+$/.test(only || '')) {
+  console.error('--only 뒤에는 이름표 하나(bot · critical · smoke)');
+  process.exit(2);
+}
+
+const run = (cmd, argv, opt = {}) => spawnSync(cmd, argv, Object.assign({ cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 }, opt));
+const seconds = ms => Math.round(ms / 100) / 10;
+
+function sourceState() {
+  const head = run('git', ['rev-parse', '--short', 'HEAD']).stdout.trim();
+  const dirty = run('git', ['status', '--porcelain', '--', 'MMOServer', 'Shared', 'ServerCore', 'AccountServer', 'CharacterServer', 'WorldServer', 'Run/bin']).stdout.split(/\r?\n/).filter(Boolean);
+  return { head, dirty: dirty.length, dirtyFiles: dirty.slice(0, 20) };
+}
+
+function fingerprint() {
+  const out = {};
+  for (const s of SERVERS) {
+    const f = path.join(BIN, s + '.exe');
+    out[s] = fs.existsSync(f) ? crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 12) : '없음';
+  }
+  return out;
+}
+
+// ctest -N 목록에서 테스트 이름 — 빌드할 대상과 같다(add_bot_test 의 이름 = 실행 파일 이름)
+function listTests(label) {
+  const r = run('ctest', ['--test-dir', BUILD, '-C', 'Release', '-N', '-L', label]);
+  return [...(r.stdout || '').matchAll(/Test\s+#\d+:\s+(\S+)/g)].map(m => m[1]);
+}
+
+const xmlText = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+
+// JUnit 파일(ctest --output-junit)에서 테스트마다 결과 · 시간 · 출력
+function parseJunit(file) {
+  const xml = fs.readFileSync(file, 'utf8');
+  const cases = [];
+  for (const m of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
+    const attr = k => { const a = m[1].match(new RegExp(`\\b${k}="([^"]*)"`)); return a ? xmlText(a[1]) : ''; };
+    const body = m[3] || '';
+    const outM = body.match(/<system-out>([\s\S]*?)<\/system-out>/);
+    const output = outM ? xmlText(outM[1]) : '';
+    const failed = /<failure\b/.test(body) || attr('status') === 'fail';
+    const tally = output.match(/^== \S+ (\d+)\/(\d+)/m);
+    cases.push({
+      name: attr('name'),
+      pass: !failed && attr('status') !== 'notrun',
+      status: attr('status'),
+      sec: Math.round((Number(attr('time')) || 0) * 10) / 10,
+      checks: tally ? `${tally[1]}/${tally[2]}` : '-',
+      fails: output.split(/\r?\n/).filter(l => l.startsWith('[FAIL]')).map(l => l.slice(7).trim()),
+    });
+  }
+  return cases;
+}
+
+const started = Date.now();
+const now = new Date();
+const two = n => String(n).padStart(2, '0');
+const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;   // 현지 시각
+fs.mkdirSync(OUT, { recursive: true });
+
+const tests = listTests(only);
+if (!tests.length) {
+  console.error(`이름표 「${only}」 테스트가 없다 — cmake -S . -B build-vs 를 먼저`);
+  process.exit(2);
+}
+
+let buildSec = 0;
+if (!noBuild) {
+  const t0 = Date.now();
+  console.log(`빌드 (Release) — 서버 ${SERVERS.length} + 테스트 ${tests.length}`);
+  const b = run('cmake', ['--build', BUILD, '--config', 'Release', '--parallel', '--target', ...SERVERS, ...tests]);
+  buildSec = seconds(Date.now() - t0);
+  if (b.status !== 0) {
+    const lines = (b.stdout + b.stderr).split(/\r?\n/).filter(l => /error|warning C/.test(l)).slice(0, 20);
+    console.log(lines.join('\n'));
+    console.log(`빌드 실패 (${buildSec}초) — 테스트는 안 돌림`);
+    process.exit(1);
+  }
+}
+
+const before = fingerprint();
+const junit = path.join(OUT, `junit-${stamp}.xml`);
+console.log(`실행 — 이름표 ${only} · ${tests.length}개 (차례대로)`);
+const t1 = Date.now();
+run('ctest', ['--test-dir', BUILD, '-C', 'Release', '-L', only, '--output-junit', junit,
+  // 통과한 테스트 출력은 기본 1KB 에서 잘린다 — 끝줄(== 이름 n/m)이 안 실려 칸 수를 못 읽었다(12-10 첫 바퀴)
+  '--test-output-size-passed', '262144', '--test-output-size-failed', '262144'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const testSec = seconds(Date.now() - t1);
+const after = fingerprint();
+const mixed = SERVERS.filter(s => before[s] !== after[s]);
+
+const cases = fs.existsSync(junit) ? parseJunit(junit) : [];
+const missing = tests.filter(t => !cases.some(c => c.name === t));
+const passed = cases.filter(c => c.pass).length;
+
+const pad = (s, n) => { s = String(s); let w = 0; for (const ch of s) w += ch.charCodeAt(0) > 0x2e80 ? 2 : 1; return s + ' '.repeat(Math.max(0, n - w)); };
+console.log('');
+console.log(pad('테스트', 22) + pad('결과', 8) + pad('칸', 8) + '초');
+for (const c of cases) {
+  console.log(pad(c.name, 22) + pad(c.pass ? '통과' : '실패', 8) + pad(c.checks, 8) + c.sec);
+  for (const f of c.fails) console.log('    [FAIL] ' + f);
+}
+for (const m of missing) console.log(pad(m, 22) + '결과 없음');
+const total = seconds(Date.now() - started);
+console.log('');
+console.log(`통과 ${passed}/${tests.length} · 빌드 ${buildSec}초 · 테스트 ${testSec}초 · 한 바퀴 ${total}초`);
+const src = sourceState();
+console.log(`소스 ${src.head}` + (src.dirty ? ` + 안 커밋한 서버 쪽 파일 ${src.dirty}개` : ' (서버 쪽 안 커밋한 것 없음)'));
+console.log('exe 지문 ' + SERVERS.map(s => `${s} ${after[s]}`).join(' · ') + (mixed.length ? ` — ★ 도중에 바뀜(섞임): ${mixed.join(', ')}` : ''));
+
+const result = {
+  stamp, label: only, tests: tests.length, passed, buildSec, testSec, totalSec: total,
+  source: src, fingerprint: after, mixed, missing, cases, junit: path.relative(ROOT, junit),
+};
+fs.writeFileSync(path.join(OUT, `result-${stamp}.json`), JSON.stringify(result, null, 2));
+fs.writeFileSync(path.join(OUT, 'latest.json'), JSON.stringify(result, null, 2));
+process.exit(passed === tests.length && !missing.length && !mixed.length ? 0 : 1);
