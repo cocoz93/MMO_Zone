@@ -6,6 +6,10 @@
 //     node Tests/BotTest/run-bot-tests.js --only qa    더미 QA(몇 분 · 다른 이름표에서는 빠진다)
 //     node Tests/BotTest/run-bot-tests.js --except critical   주변 회귀 — 주요 테스트를 뺀 나머지(공정에서 주요 테스트는 따로 매번 돈다)
 //     node Tests/BotTest/run-bot-tests.js --no-build   빌드를 건너뛴다(방금 빌드했을 때)
+//     node Tests/BotTest/run-bot-tests.js --no-clients   서버 · 테스트만 짓고 클라 솔루션은 건너뛴다
+//   빌드는 서버 · 테스트(CMake)에 더해 Shared/Protocol 을 include 하는 클라 솔루션 셋(CLIENT_SLNS)도 짓는다 — CMake 밖이라
+//     서버만 지으면 공유 헤더 한 줄이 클라를 깨뜨려도 모른다(리포 함정: 헤더 교체가 클라 3곳을 3주 빌드 불가로 둠 ·
+//     12-10 귓속말 파일럿에서 공정에 이 관문이 없음을 확인). 셋 중 하나라도 오류면 테스트를 안 돌린다
 //   결과 = 화면 표 + build-vs/bot-results/latest.json(툴 화면이 읽는다) + 시각별 사본. 종료 값 = 실패가 있으면 1
 //   exe 지문: 실행 앞뒤로 Run/bin 서버 exe 의 SHA-256 앞 12자를 남긴다 — 도중에 다시 빌드됐으면 「섞임」으로 표시(어느 판으로 돌렸는지 가린다)
 //     같은 소스를 다시 빌드해도 지문이 바뀐다(12-10 실측: 변이 복구 뒤 04d02bdf1fb8 → 1c8b6e725066) — 소스 판은 커밋 번호 + 안 커밋한 파일 수로 따로 남긴다
@@ -19,11 +23,15 @@ const BUILD = path.join(ROOT, 'build-vs');
 const BIN = path.join(ROOT, 'Run', 'bin');
 const OUT = path.join(BUILD, 'bot-results');
 const SERVERS = ['MMOServer', 'AccountServer', 'CharacterServer', 'WorldServer'];
+// Shared/Protocol/Protocol.h 를 include 하는 클라 솔루션(12-10 grep: GameClient 셋 파일 · 두 부하 클라 DummyClient.h).
+//   AcceptStressTest 는 안 쓴다 — 넣지 않는다. 새 소비자가 생기면 여기에 더한다
+const CLIENT_SLNS = ['GameClient/GameClient.sln', 'StressTest/2. Custom_echo_stress/EchoStressClient.sln', 'StressTest/3. MMO_stress/MMOStressClient.sln'];
 
 const args = process.argv.slice(2);
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : 'bot';
 const except = args.includes('--except') ? args[args.indexOf('--except') + 1] : '';
 const noBuild = args.includes('--no-build');
+const noClients = args.includes('--no-clients');
 if (!/^[a-z_]+$/.test(only || '') || !/^[a-z_]*$/.test(except || '')) {
   console.error('--only · --except 뒤에는 이름표 하나(bot · critical · smoke · qa)');
   process.exit(2);
@@ -53,6 +61,15 @@ function fingerprint() {
 function listTests(label) {
   const r = run('ctest', ['--test-dir', BUILD, '-C', 'Release', '-N', ...labelArgs(label)]);
   return [...(r.stdout || '').matchAll(/Test\s+#\d+:\s+(\S+)/g)].map(m => m[1]);
+}
+
+// MSBuild 위치 — vswhere(비주얼 스튜디오 설치기가 깔아 두는 찾기 도구)로. 못 찾으면 null
+function findMsbuild() {
+  const vswhere = path.join(process.env['ProgramFiles(x86)'] || 'C:/Program Files (x86)', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
+  if (!fs.existsSync(vswhere)) return null;
+  const r = run(vswhere, ['-latest', '-requires', 'Microsoft.Component.MSBuild', '-find', 'MSBuild\\**\\Bin\\MSBuild.exe']);
+  const found = (r.stdout || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean)[0];
+  return found && fs.existsSync(found) ? found : null;
 }
 
 const xmlText = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
@@ -106,6 +123,32 @@ if (!noBuild) {
   }
 }
 
+let clientSec = 0;
+const clientBuilt = [];
+if (!noBuild && !noClients) {
+  const t0 = Date.now();
+  const msbuild = findMsbuild();
+  if (!msbuild) {
+    console.log('클라 솔루션 빌드 실패 — MSBuild 를 못 찾음(vswhere) · 클라를 안 지으려면 --no-clients');
+    process.exit(1);
+  }
+  console.log(`빌드 (Release x64) — 클라 솔루션 ${CLIENT_SLNS.length}(공유 헤더 소비자)`);
+  for (const sln of CLIENT_SLNS) {
+    const b = run(msbuild, [path.join(ROOT, sln), '-p:Configuration=Release', '-p:Platform=x64', '-m', '-nologo', '-v:minimal']);
+    const lines = (b.stdout + b.stderr).split(/\r?\n/);
+    const errors = lines.filter(l => /\berror\b/.test(l));
+    const warnings = lines.filter(l => /warning C\d+/.test(l));
+    clientBuilt.push({ sln, ok: b.status === 0, errors: errors.length, warnings: warnings.length });
+    if (b.status !== 0) {
+      console.log(errors.slice(0, 20).join('\n'));
+      console.log(`클라 솔루션 빌드 실패: ${sln} (${seconds(Date.now() - t0)}초) — 테스트는 안 돌림`);
+      process.exit(1);
+    }
+    if (warnings.length) console.log(`  ${sln} — 경고 ${warnings.length}줄(빌드는 통과): ${warnings[0].trim().slice(0, 160)}`);
+  }
+  clientSec = seconds(Date.now() - t0);
+}
+
 const before = fingerprint();
 const junit = path.join(OUT, `junit-${stamp}.xml`);
 console.log(`실행 — 이름표 ${only}${except ? ' (' + except + ' 뺌)' : ''} · ${tests.length}개 (차례대로)`);
@@ -131,13 +174,13 @@ for (const c of cases) {
 for (const m of missing) console.log(pad(m, 22) + '결과 없음');
 const total = seconds(Date.now() - started);
 console.log('');
-console.log(`통과 ${passed}/${tests.length} · 빌드 ${buildSec}초 · 테스트 ${testSec}초 · 한 바퀴 ${total}초`);
+console.log(`통과 ${passed}/${tests.length} · 빌드 ${buildSec}초${clientBuilt.length ? ` + 클라 ${clientBuilt.length}개 ${clientSec}초` : ''} · 테스트 ${testSec}초 · 한 바퀴 ${total}초`);
 const src = sourceState();
 console.log(`소스 ${src.head}` + (src.dirty ? ` + 안 커밋한 서버 쪽 파일 ${src.dirty}개` : ' (서버 쪽 안 커밋한 것 없음)'));
 console.log('exe 지문 ' + SERVERS.map(s => `${s} ${after[s]}`).join(' · ') + (mixed.length ? ` — ★ 도중에 바뀜(섞임): ${mixed.join(', ')}` : ''));
 
 const result = {
-  stamp, label: only, except, tests: tests.length, passed, buildSec, testSec, totalSec: total,
+  stamp, label: only, except, tests: tests.length, passed, buildSec, clientSec, clientBuilt, testSec, totalSec: total,
   source: src, fingerprint: after, mixed, missing, cases, junit: path.relative(ROOT, junit),
 };
 fs.writeFileSync(path.join(OUT, `result-${stamp}.json`), JSON.stringify(result, null, 2));
