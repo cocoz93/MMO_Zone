@@ -553,6 +553,23 @@ inline const char* EquipRejectName(EquipReject r)
     }
     return "?";
 }
+
+#if USE_DROP
+inline const char* DiscardRejectName(DiscardReject r)
+{
+    static_assert(static_cast<int>(DiscardReject::COUNT) == 5, "DiscardReject 를 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case DiscardReject::DEAD:          return "dead";
+    case DiscardReject::BAD_SLOT:      return "bad_slot";
+    case DiscardReject::IN_TRADE:      return "in_trade";
+    case DiscardReject::NOT_DROPPABLE: return "not_droppable";
+    case DiscardReject::BAD_COUNT:     return "bad_count";
+    case DiscardReject::COUNT:         break;
+    }
+    return "?";
+}
+#endif
 #endif
 
 #if USE_SHOP
@@ -843,6 +860,10 @@ public:
         Counter _snapshotsSent;                                               // 전체 목록(S2C_INVENTORY) 보낸 수 — 입장마다 1
         Counter _itemsUsed;                                                   // 쓴 아이템 개수(성공)
         Counter _useRejected[static_cast<int>(UseItemReject::COUNT)];         // 쓰기 거절, 사유별
+#if USE_DROP
+        Counter _itemsDiscarded;                                              // 버린 아이템 개수(성공 — 칸 수가 아니라 개수). 땅에 놓인 덩이 수는 _drop._dropped 가 같이 센다
+        Counter _discardRejected[static_cast<int>(DiscardReject::COUNT)];     // 버리기 거절, 사유별
+#endif
 
         // ── DB 불러오기 (USE_DB_WORKER) — 게임 스레드가 센다. 칸 저장은 저장 묶음 지표(_save · _db)가 센다 ──
         Counter _loadedSlots;                                                 // 불러와 가방에 넣은 칸 수

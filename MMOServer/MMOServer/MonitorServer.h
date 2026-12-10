@@ -554,6 +554,20 @@ private:
         }
         ss << "\n";
 
+#if USE_DROP
+        WriteCounter(ss, "mmo_inv_items_discarded_total",
+                     "Items discarded from the bag onto the ground (count of items, not slots)",
+                     inv._itemsDiscarded);
+        ss << "# HELP mmo_inv_discard_rejected_total Item discards refused, split by reason (nothing changed)\n";
+        ss << "# TYPE mmo_inv_discard_rejected_total counter\n";
+        for (int i = 0; i < static_cast<int>(DiscardReject::COUNT); ++i)
+        {
+            ss << "mmo_inv_discard_rejected_total{reason=\"" << DiscardRejectName(static_cast<DiscardReject>(i))
+               << "\"} " << inv._discardRejected[i] << "\n";
+        }
+        ss << "\n";
+#endif
+
         // 돈 — 금액(전) 합. 가방 토글 안 · DB 토글 밖(돈은 DB 를 끈 빌드에도 메모리에 있다). 길은 표를 돈다(늘어도 노출에서 안 빠진다)
         ss << "# HELP mmo_money_in_total Jeon that came into bags, split by source\n";
         ss << "# TYPE mmo_money_in_total counter\n";

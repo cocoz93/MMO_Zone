@@ -4,6 +4,7 @@
 // [책임]
 //  - 물약 쓰기: 쓸 수 있나(판정) → 체력 또는 마력 채우기·한 개 줄이기·대기시간
 //  - 장착: 끼울·뺄 수 있나(판정) → 칸 둘 맞바꾸기·대기시간·스탯 다시 세우기(CStatSystem)
+//  - 버리기(USE_DROP): 버릴 수 있나(판정) → 그 칸에서 빼기. 땅에 놓기는 부르는 쪽(CItemHandler) — 이 층은 존을 모른다
 //  - 그 과정에서 정한 것(성공·거절 사유)을 지표(CGameMonitor)로 센다 — CCombatSystem 과 같은 꼴
 //  - 보내기·저장은 하지 않는다 — 바뀐 칸은 가방이 스스로 표시해 두고(CInventory), 부르는 쪽(CGameServer)이
 //    FlushInventory(칸 패킷 + 틱 끝 저장 요청)·물약 체력·마력 표시·거절 패킷을 낸다. 장착 뒤 스탯은 스탯 세우기가 표시해 틱 끝 CStatSync 가 보낸다
@@ -30,6 +31,7 @@ class CGameDataFiles;
 class CGameMonitor;
 class CStatSystem;
 struct ItemDef;
+struct Item;
 
 // 쓰기 거절 사유 — 열거 순서가 곧 확인 순서다(여럿이 겹치면 먼저 걸린 하나로 답한다). 통과 = COUNT.
 //   판정을 값을 돌려주는 함수로 둔 이유 — 사유가 일곱이라 호출부에서 if 사슬로 쓰면 하나를 빠뜨려도 안 보인다.
@@ -60,6 +62,20 @@ enum class EquipReject : uint8_t
     COUNT
 };
 
+#if USE_DROP
+// 버리기 거절 사유 — 열거 순서가 곧 확인 순서다. 통과 = COUNT. 와이어 DiscardFail 과 같은 열이다(CItemHandler 가 switch 로 옮긴다).
+//   사유가 다섯이라 값을 돌려주는 함수로 판정한다(쓰기와 같은 까닭).
+enum class DiscardReject : uint8_t
+{
+    DEAD,            // 쓰러져 있다
+    BAD_SLOT,        // 칸 번호가 어느 탭 구간에도 없다 · 착용 칸(끼운 무기는 빼고 버린다 — 상점 팔기와 같은 규칙) · 빈 칸
+    IN_TRADE,        // 거래창에 올린 칸(가방이 잠갔다) — 버리면 올린 것이 사라진다
+    NOT_DROPPABLE,   // 거래 불가 아이템 — 땅에 놓으면 남이 주워 가므로 거래창을 거치지 않고 넘기는 길이 된다 · 표에서 사라진 번호 포함
+    BAD_COUNT,       // 개수가 1..그 칸 개수 밖
+    COUNT
+};
+#endif
+
 class CItemSystem
 {
 public:
@@ -80,6 +96,12 @@ public:
     EquipReject Equip(CPlayer* player, uint16_t slot, bool unequip, uint64_t frame);
 #endif
 
+#if USE_DROP
+    // 버리기 — 판정 → 성공이면 그 칸에서 count 개를 빼고 outItem 에 뺀 것(아이템 번호 · 개수)을 담는다. 통과면 COUNT.
+    //   땅에 놓기 · 내보내기는 부르는 쪽(CItemHandler::RecvDiscard — 존의 땅 관리자 Drop → FlushInventory). 세는 것은 여기 한 곳.
+    DiscardReject Discard(CPlayer* player, uint16_t slot, int32_t count, Item& outItem);
+#endif
+
 private:
     // 쓸 수 있나 — UseItemReject 순서대로 보고 먼저 걸린 하나. 통과면 COUNT 이고 outIndex·outDef 에 쓸 칸과 아이템.
     UseItemReject CheckUseItem(const CPlayer* player, uint16_t slot, uint64_t frame, int& outIndex, const ItemDef*& outDef) const;
@@ -89,6 +111,11 @@ private:
     //   ★ 끼우기는 가방 칸이면 탭을 안 가린다: 물약 칸을 보내면 BAD_SLOT 이 아니라 NOT_EQUIPPABLE 이다(쓰기가 NOT_USABLE 인 것과 같다).
     //     BAD_SLOT 은 "그런 가방 칸이 없다"(없는 번호 · 착용 칸 번호)뿐이다.
     EquipReject CheckEquip(const CPlayer* player, uint16_t slot, bool unequip, uint64_t frame, int& outFrom, int& outTo) const;
+#endif
+
+#if USE_DROP
+    // 버릴 수 있나 — DiscardReject 순서대로 보고 먼저 걸린 하나. 통과면 COUNT 이고 outIndex 에 뺄 칸.
+    DiscardReject CheckDiscard(const CPlayer* player, uint16_t slot, int32_t count, int& outIndex) const;
 #endif
 
     // 물약 대기시간 1초 — 서버 틱 수로 잰다(사용자 결정 09-23). 틱 주기가 바뀌어도 1초가 되게 FRAME_PER_SEC 로 쓴다.

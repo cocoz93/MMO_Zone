@@ -107,6 +107,10 @@ private:
     //   가방 넣기(TryAdd)가 먼저, 땅에서 빼기가 나중 — 반대면 가득 찬 가방에서 아이템이 사라진다.
     void RecvPickup(CPlayer* player, CSerialBuffer* pMsg);
 
+    // 버리기 — 가방 칸에서 count 개를 내 발밑 땅에(주인 없음 — 누구나 바로 줍는다). 판정 · 빼기 · 세기는 CItemSystem::Discard,
+    //   땅에 놓기(존의 관리자 Drop → 주변에 CREATE(DROP))와 FlushInventory 는 여기. 거절 = S2C_ITEM_DISCARD_FAIL(요청 칸, 사유).
+    void RecvDiscard(CPlayer* player, CSerialBuffer* pMsg);
+
     // 땅 아이템 알림과 번호 부탁 (IGroundItemEvents) — 뜻은 GroundItemManager.h.
     int32_t AllocGroundId() override;                                         // _nextGroundId — 존을 넘어 번호 공간이 하나
     void OnGroundItemDrop(CZone* zone, const CGroundItem& item,

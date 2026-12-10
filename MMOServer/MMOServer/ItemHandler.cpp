@@ -149,6 +149,35 @@ namespace
         assert(buf->GetDataSize() == sizeof(MSG_S2C_PICKUP_FAIL));
         return buf;
     }
+
+    // 버리기 거절 사유 → 와이어 값. 사유를 정하는 건 CItemSystem(ItemSystem.h), 패킷 값으로 바꾸는 건 여기(ToPickupFail 과 같은 꼴)
+    DiscardFail ToDiscardFail(DiscardReject reject)
+    {
+        switch (reject)
+        {
+        case DiscardReject::DEAD:          return DiscardFail::DEAD;
+        case DiscardReject::BAD_SLOT:      return DiscardFail::BAD_SLOT;
+        case DiscardReject::IN_TRADE:      return DiscardFail::IN_TRADE;
+        case DiscardReject::NOT_DROPPABLE: return DiscardFail::NOT_DROPPABLE;
+        case DiscardReject::BAD_COUNT:     return DiscardFail::BAD_COUNT;
+        case DiscardReject::COUNT:         break;
+        }
+        assert(false && "거절이 아닌 결과를 실패 패킷으로 바꾸려 했다");
+        return DiscardFail::BAD_SLOT;
+    }
+
+    CSerialBuffer* MakeDiscardFail(uint16_t slot, DiscardFail reason)
+    {
+        CSerialBuffer* buf = CSerialBuffer::Alloc();
+        BeginPacket(buf, MSG_S2C_ITEM_DISCARD_FAIL::TYPE);
+        *buf << static_cast<uint16_t>(slot);
+        *buf << static_cast<uint8_t>(reason);
+        FinalizePacket(buf);
+        assert(buf->GetDataSize() == sizeof(MSG_S2C_ITEM_DISCARD_FAIL));
+        return buf;
+    }
+
+    const std::vector<CharacterId> NO_OWNER_GROUP;   // 버린 것은 주인이 없다 — 필드 보스 때린 사람 목록도 빈 것
 #endif // USE_DROP
 }
 
@@ -168,6 +197,9 @@ bool CItemHandler::RegisterRoutes(CPacketRoutes& routes)
 #if USE_DROP
     ok &= routes.OnPlayer(MsgType::C2S_PICKUP, sizeof(MSG_C2S_PICKUP),   // 몸 없음 — 헤더뿐
                            [this](CPlayer* p, CSerialBuffer* m) { RecvPickup(p, m); });
+    // 이 줄이 없으면 버리기가 조용히 버려진다(위 물약과 같은 함정 — 거절 패킷도 안 간다).
+    ok &= routes.OnPlayer(MsgType::C2S_ITEM_DISCARD, sizeof(MSG_C2S_ITEM_DISCARD),
+                           [this](CPlayer* p, CSerialBuffer* m) { RecvDiscard(p, m); });
 #endif
     return ok;
 }
@@ -368,6 +400,31 @@ void CItemHandler::RecvPickup(CPlayer* player, CSerialBuffer* /*pMsg*/)   // 몸
 
     _gameMonitor._drop._pickupRejected[static_cast<int>(fail)].Inc();
     _sessionHub.SendPacket(player, MakePickupFail(fail, failItemId));
+}
+
+void CItemHandler::RecvDiscard(CPlayer* player, CSerialBuffer* pMsg)
+{
+    MSG_C2S_ITEM_DISCARD recvMsg{};
+    pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
+
+    CZone* zone = _mapManager.GetZone(player->_zoneId);
+    if (zone == nullptr)
+        return;   // 줍기와 같은 방어 — 가방을 건드리기 전에 끝낸다
+
+    Item dropped;
+    const DiscardReject reject = _itemSystem.Discard(player, recvMsg.slot, recvMsg.count, dropped);
+    if (reject != DiscardReject::COUNT)
+    {
+        _sessionHub.SendPacket(player, MakeDiscardFail(recvMsg.slot, ToDiscardFail(reject)));
+        return;
+    }
+
+    // 가방에서 뺀 뒤 땅에 — Drop 은 실패 길이 없어(땅 수 상한 없음) 둘 사이에 빠지는 길이 없다. 같은 틱 한 함수 안이다.
+    //   주인 없음(NO_CHARACTER) = 누구나 바로 줍는다 — 스스로 버린 것이라 우선 줍기를 줄 까닭이 없다(설계 phase2-c2 1절).
+    //   한 덩이 목록을 그때 만든다 — 버리기는 사람 손으로 드물게 오는 요청이라 할당 한 번을 아끼려고 멤버를 두지 않는다.
+    const std::vector<Item> one{ dropped };
+    zone->GetGroundItemManager().Drop(MakeGroundItemContext(), one, player->_x, player->_y, NO_CHARACTER, NO_OWNER_GROUP, _frameCount);
+    FlushInventory(player);   // 칸 패킷 + 그 틱 끝 저장 요청 — 성공 알림은 따로 없다(칸 패킷 + 땅 CREATE 가 결과)
 }
 #endif // USE_DROP
 

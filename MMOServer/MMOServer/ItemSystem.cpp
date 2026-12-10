@@ -163,4 +163,54 @@ EquipReject CItemSystem::Equip(CPlayer* player, uint16_t slot, bool unequip, uin
 }
 #endif // USE_EQUIP
 
+#if USE_DROP
+// ==========================================================================
+// 버리기 — 가방 칸에서 빼기까지. 땅에 놓기는 부르는 쪽(존을 아는 CItemHandler)이 한다.
+// ==========================================================================
+DiscardReject CItemSystem::CheckDiscard(const CPlayer* player, uint16_t slot, int32_t count, int& outIndex) const
+{
+    // DiscardReject 의 순서 그대로 본다 — 여럿이 겹치면 먼저 걸린 하나로 답한다.
+    if (player->_health.IsDead())
+        return DiscardReject::DEAD;
+
+    // 칸 — 범위 밖 · 착용 칸 · 빈 칸. 착용 칸 번호(900~)도 FindInvSlot 이 색인으로 바꿔 주므로 따로 거른다
+    InvTab tab;
+    if (!FindInvSlot(slot, tab, outIndex) || IsWornIndex(outIndex))
+        return DiscardReject::BAD_SLOT;
+    const Item& s = player->_inventory.At(outIndex);
+    if (s.itemId == 0)
+        return DiscardReject::BAD_SLOT;
+
+    if (player->_inventory.IsLocked(outIndex))
+        return DiscardReject::IN_TRADE;
+
+    // 거래 불가면 땅에 못 놓는다 — 남이 주우면 거래를 우회한 것이 된다. 표에서 사라진 번호도 여기로 떨어진다
+    const ItemDef* def = _tables.Item().Find(s.itemId);
+    if (def == nullptr || !def->tradable)
+        return DiscardReject::NOT_DROPPABLE;
+
+    if (count < 1 || count > s.count)
+        return DiscardReject::BAD_COUNT;
+
+    return DiscardReject::COUNT;   // 통과
+}
+
+DiscardReject CItemSystem::Discard(CPlayer* player, uint16_t slot, int32_t count, Item& outItem)
+{
+    int index = -1;
+    const DiscardReject reject = CheckDiscard(player, slot, count, index);
+    if (reject != DiscardReject::COUNT)
+    {
+        _gameMonitor._inventory._discardRejected[static_cast<int>(reject)].Inc();
+        return reject;
+    }
+
+    outItem.itemId = player->_inventory.At(index).itemId;   // 빼기 전에 읽는다 — 다 빼면 칸이 비어 번호가 0 이 된다
+    outItem.count  = count;
+    player->_inventory.Remove(index, count);
+    _gameMonitor._inventory._itemsDiscarded.Add(count);
+    return DiscardReject::COUNT;
+}
+#endif // USE_DROP
+
 #endif // USE_INVENTORY
