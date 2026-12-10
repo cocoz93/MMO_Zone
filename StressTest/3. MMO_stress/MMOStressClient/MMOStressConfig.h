@@ -26,6 +26,7 @@ struct MMOStressConfig
     int         zoneChangeProbability   = 5;
     int         heartbeatIntervalSec    = 20;
     int         targetMapId             = 1;
+    int         whisperProbability      = 0;   // 틱마다 따로 굴리는 귓속말 몫(%) — 0 = 안 함. 이동·채팅 굴림과 따로라 켜도 그 몫은 그대로
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -33,6 +34,8 @@ struct MMOStressConfig
     // ── [Test] ──────────────────────────────────────────────────
     int         testDurationSec     = 0;
     int         rampUpIntervalMs    = 0;
+    long long   devCharacterIdBase  = 0;   // 0 = 서버가 번호를 붙인다. 아니면 더미 i 가 기본 + i 로 입장(이름 행을 DB 에 심어 둔 시험용)
+    int         whisperForSec       = 0;   // 입장 뒤 이 초 동안만 귓속말(0 = 끝없이) — 끝나기 전에 멈춰 길 위의 귓속말을 비우려고
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -92,6 +95,7 @@ struct MMOStressConfig
         zoneChangeProbability   = GetPrivateProfileIntW(L"Scenario", L"ZoneChangeProbability", zoneChangeProbability, path);
         heartbeatIntervalSec    = GetPrivateProfileIntW(L"Scenario", L"HeartbeatIntervalSec", heartbeatIntervalSec, path);
         targetMapId             = GetPrivateProfileIntW(L"Scenario", L"TargetMapId", targetMapId, path);
+        whisperProbability      = GetPrivateProfileIntW(L"Scenario", L"WhisperProbability", whisperProbability, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -99,6 +103,11 @@ struct MMOStressConfig
         // [Test]
         testDurationSec     = GetPrivateProfileIntW(L"Test", L"TestDurationSec", testDurationSec, path);
         rampUpIntervalMs    = GetPrivateProfileIntW(L"Test", L"RampUpIntervalMs", rampUpIntervalMs, path);
+        // 2^31 이상이라 Int 읽기(UINT)로는 못 받는다 — 글자로 읽어 64비트로
+        wchar_t baseBuf[32]{};
+        GetPrivateProfileStringW(L"Test", L"DevCharacterIdBase", L"0", baseBuf, 32, path);
+        devCharacterIdBase  = _wcstoi64(baseBuf, nullptr, 10);
+        whisperForSec       = GetPrivateProfileIntW(L"Test", L"WhisperForSec", whisperForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -145,10 +154,13 @@ private:
         wprintf(L"  ZoneChangeProbab  : %d\n", zoneChangeProbability);
         wprintf(L"  HeartbeatSec      : %d\n", heartbeatIntervalSec);
         wprintf(L"  TargetMapId       : %d\n", targetMapId);
+        wprintf(L"  WhisperProbab     : %d\n", whisperProbability);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
         wprintf(L"  TestDurationSec   : %d\n", testDurationSec);
         wprintf(L"  RampUpIntervalMs  : %d\n", rampUpIntervalMs);
+        wprintf(L"  DevCharacterIdBase: %lld\n", devCharacterIdBase);
+        wprintf(L"  WhisperForSec     : %d\n", whisperForSec);
     }
 };

@@ -314,6 +314,9 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
     //   퀘스트를 안 불러온다(퀘스트 플랜 6절) — 올 일이 없다. 등록은 같은 까닭(전례)
     case MsgType::S2C_QUEST_STATE:        return sizeof(MSG_S2C_QUEST_STATE);
     case MsgType::S2C_QUEST_FAIL:         return sizeof(MSG_S2C_QUEST_FAIL);
+    // USE_WHISPER: 귓속말 — 더미가 보낼 때만 온다(WhisperProbability > 0). 둘 다 고정 크기
+    case MsgType::S2C_WHISPER:            return sizeof(MSG_S2C_WHISPER);
+    case MsgType::S2C_WHISPER_FAIL:       return sizeof(MSG_S2C_WHISPER_FAIL);
     default: return 0;
     }
 }
@@ -392,6 +395,14 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_ZONE_INFO:
             HandleZoneInfo(packet);
             break;
+        case MsgType::S2C_WHISPER:             HandleWhisper(stats, packet);    break;
+        case MsgType::S2C_WHISPER_FAIL:
+        {
+            auto* fail = reinterpret_cast<const MSG_S2C_WHISPER_FAIL*>(packet);
+            if (fail->reason < MMOStats::WHISPER_FAIL_SLOTS)
+                stats.whisperFail[fail->reason] += 1;
+            break;
+        }
         default: break;
         }
     }
@@ -468,6 +479,28 @@ void DummyClient::HandleChat(const char* packet)
         _chatSentMs = 0;
         _lastRttMs  = rtt;  // stats 접근 가능한 ProcessPackets에서 RecordRtt
     }
+}
+
+// 귓속말 한 줄 — 보냄 확인이면 세기만, 받음이면 말 「보낸번호>받는번호」의 받는 번호가 나인지 본다
+void DummyClient::HandleWhisper(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_WHISPER*>(packet);
+    if (msg->dir == static_cast<uint8_t>(WhisperDir::SENT))
+    {
+        stats.whisperEcho += 1;
+        return;
+    }
+    stats.whisperRecv += 1;
+    int to = -1;
+    bool afterMark = false;
+    for (int i = 0; i < WHISPER_MAX_LEN && msg->message[i] != 0; ++i)
+    {
+        const ChatChar c = msg->message[i];
+        if (c == u'>') { afterMark = true; to = 0; continue; }
+        if (afterMark && c >= u'0' && c <= u'9') to = to * 10 + (c - u'0');
+    }
+    if (to != _index)
+        stats.whisperMisdelivered += 1;
 }
 
 void DummyClient::HandleSectorUpdates(const char* packet)
@@ -606,7 +639,7 @@ void DummyClient::SendEnterGame(StatsLocal& stats)
     MSG_C2S_ENTER_GAME msg{};   // 입장권 64바이트를 0 으로 채우려면 값 초기화가 필요하다
     msg.header.size = sizeof(msg);
     msg.header.type = MsgType::C2S_ENTER_GAME;
-    msg.devCharacterId = 0;
+    msg.devCharacterId = _devCharacterId;   // 0 이 기본 — 더미 QA 만 기본 + i 를 준다(SetIdentity)
 
     if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
     {
@@ -714,6 +747,32 @@ void DummyClient::SendChat(StatsLocal& stats, int64_t nowMs)
     stats.chatSent += 1;
 }
 
+// 귓속말 — 받는 번호 j 를 [0, N + N/10) 에서 고른다: 열에 하나쯤은 없는 이름(이름 행 없음), 가끔은 나.
+//   이름 = QA + 번호 네 자리(시험이 character_roster 에 심은 것) · 말 = 「i>j」(받는 쪽이 잘못 배달을 센다)
+void DummyClient::SendWhisper(StatsLocal& stats, int clientCount)
+{
+    std::uniform_int_distribution<int> pick(0, clientCount + clientCount / 10 - 1);
+    const int to = pick(_rng);
+
+    MSG_C2S_WHISPER msg{};
+    char name[16];
+    std::snprintf(name, sizeof(name), "QA%04d", to);
+    for (int i = 0; i < CHAR_NAME_MAX_LEN && name[i] != 0; ++i)
+        msg.toName[i] = static_cast<ChatChar>(name[i]);
+    char text[32];
+    const int len = std::snprintf(text, sizeof(text), "%d>%d", _index, to);
+    for (int i = 0; i < len && i < WHISPER_MAX_LEN; ++i)
+        msg.message[i] = static_cast<ChatChar>(text[i]);
+
+    if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
+    {
+        stats.sendBufferFull += 1;
+        return;
+    }
+    stats.sendPackets += 1;
+    stats.whisperSent += 1;
+}
+
 void DummyClient::SendZoneChange(StatsLocal& stats, int targetMapId)
 {
     MSG_C2S_ZONE_CHANGE msg;
@@ -745,6 +804,16 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     // 이동 중이면 좌표 갱신
     if (_moving)
         UpdateLocalPosition(deltaTime, _mapWidth, _mapHeight);
+
+    // 귓속말 — 이동·채팅 굴림과 따로 굴린다(켜도 그 몫이 안 바뀌게). 0 이면 굴리지도 않아 난수 순서가 예전 그대로
+    if (config.whisperProbability > 0)
+    {
+        if (_whisperUntilMs == 0)
+            _whisperUntilMs = config.whisperForSec > 0 ? nowMs + static_cast<int64_t>(config.whisperForSec) * 1000 : INT64_MAX;
+        std::uniform_int_distribution<int> whisperRoll(1, 100);
+        if (nowMs < _whisperUntilMs && whisperRoll(_rng) <= config.whisperProbability)
+            SendWhisper(stats, config.clientCount);
+    }
 
     // 랜덤 행동 결정
     std::uniform_int_distribution<int> roll(1, 100);

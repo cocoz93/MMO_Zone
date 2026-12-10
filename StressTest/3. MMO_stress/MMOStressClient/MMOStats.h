@@ -35,6 +35,14 @@ struct MMOStats
     std::atomic<int64_t> sendError           {0};   // 송신 소켓 에러 횟수
     std::atomic<int64_t> packetParseFail     {0};   // 패킷 파싱 실패 횟수
 
+    // ── 귓속말 (누적) — 더미 QA 가 존 · 월드 지표와 대조한다: 보냄 = 확인 + 실패 · 받음 = 존 배달 ──
+    static constexpr int WHISPER_FAIL_SLOTS = 5;   // WhisperFail 1~4 · 0 칸은 안 쓴다
+    std::atomic<int64_t> whisperSent          {0};
+    std::atomic<int64_t> whisperEcho          {0};   // 보냄 확인(dir = SENT)
+    std::atomic<int64_t> whisperRecv          {0};   // 받음(dir = RECEIVED)
+    std::atomic<int64_t> whisperMisdelivered  {0};   // 받은 말 속 받는 번호가 내가 아님
+    std::atomic<int64_t> whisperFail[WHISPER_FAIL_SLOTS] = {};
+
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
     // 앞 3개는 recvBufferOverflow로 나누면 오버플로 사건만의 평균이 된다(같은 사건 집합이라 짝이 맞음).
@@ -100,6 +108,13 @@ struct StatsLocal
     int64_t recvBufferOverflow  = 0;
     int64_t sendError           = 0;
     int64_t packetParseFail     = 0;
+
+    // 귓속말
+    int64_t whisperSent          = 0;
+    int64_t whisperEcho          = 0;
+    int64_t whisperRecv          = 0;
+    int64_t whisperMisdelivered  = 0;
+    int64_t whisperFail[MMOStats::WHISPER_FAIL_SLOTS] = {};
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -186,6 +201,12 @@ struct StatsLocal
         if (recvBufferOverflow != 0)  g.recvBufferOverflow.fetch_add(recvBufferOverflow, std::memory_order_relaxed);
         if (sendError != 0)           g.sendError.fetch_add(sendError, std::memory_order_relaxed);
         if (packetParseFail != 0)     g.packetParseFail.fetch_add(packetParseFail, std::memory_order_relaxed);
+        if (whisperSent != 0)         g.whisperSent.fetch_add(whisperSent, std::memory_order_relaxed);
+        if (whisperEcho != 0)         g.whisperEcho.fetch_add(whisperEcho, std::memory_order_relaxed);
+        if (whisperRecv != 0)         g.whisperRecv.fetch_add(whisperRecv, std::memory_order_relaxed);
+        if (whisperMisdelivered != 0) g.whisperMisdelivered.fetch_add(whisperMisdelivered, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::WHISPER_FAIL_SLOTS; ++i)
+            if (whisperFail[i] != 0)  g.whisperFail[i].fetch_add(whisperFail[i], std::memory_order_relaxed);
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
         if (rttSamples != 0)  g.rttSamples.fetch_add(rttSamples, std::memory_order_relaxed);
@@ -262,6 +283,11 @@ struct StatsLocal
         recvBufferOverflow = 0;
         sendError = 0;
         packetParseFail = 0;
+        whisperSent = 0;
+        whisperEcho = 0;
+        whisperRecv = 0;
+        whisperMisdelivered = 0;
+        std::memset(whisperFail, 0, sizeof(whisperFail));
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;

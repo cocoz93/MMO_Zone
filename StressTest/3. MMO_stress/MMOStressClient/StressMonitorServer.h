@@ -124,6 +124,24 @@ private:
         WriteCounter(ss, "mmo_dummy_packet_parse_fail_total",
                      "Total packet parse failure disconnects", _stats.packetParseFail);
 
+        // ── 귓속말 — 존 mmo_whisper_* · 월드 mmo_world_whisper_* 와 대조하는 더미 쪽 장부 ──
+        WriteCounter(ss, "mmo_dummy_whisper_sent_total",
+                     "Total whispers sent", _stats.whisperSent);
+        WriteCounter(ss, "mmo_dummy_whisper_echo_total",
+                     "Total whisper sent-confirmations received", _stats.whisperEcho);
+        WriteCounter(ss, "mmo_dummy_whisper_recv_total",
+                     "Total whispers received", _stats.whisperRecv);
+        WriteCounter(ss, "mmo_dummy_whisper_misdelivered_total",
+                     "Total received whispers addressed to someone else", _stats.whisperMisdelivered);
+        {
+            static constexpr const char* REASONS[MMOStats::WHISPER_FAIL_SLOTS] = { "", "no_target", "self", "empty", "no_world" };   // WhisperFail 순서
+            ss << "# HELP mmo_dummy_whisper_fail_total Total whisper failures received, by reason\n";
+            ss << "# TYPE mmo_dummy_whisper_fail_total counter\n";
+            for (int i = 1; i < MMOStats::WHISPER_FAIL_SLOTS; ++i)
+                ss << "mmo_dummy_whisper_fail_total{reason=\"" << REASONS[i] << "\"} " << _stats.whisperFail[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+        }
+
         // ── 수신 오버플로 진단 ──
         // 아래 3개를 recv_buffer_overflow_total로 나누면 오버플로 사건만의 평균이 된다.
         WriteCounter(ss, "mmo_dummy_ovf_gap_ms_sum",

@@ -13,7 +13,10 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
 {
     _clients.reserve(clientCount);
     for (int i = 0; i < clientCount; ++i)
+    {
         _clients.push_back(std::make_unique<DummyClient>());
+        _clients.back()->SetIdentity(i, config.devCharacterIdBase != 0 ? config.devCharacterIdBase + i : 0);
+    }
 }
 
 DummyManager::~DummyManager()
