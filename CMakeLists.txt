@@ -551,6 +551,8 @@ if(WIN32)
     endfunction()
 
     add_bot_test(bot_enter_move EnterMoveTest.cpp "smoke")
+    # 표 검사 — 표마다 규칙을 어긴 줄을 심어 서버가 기동을 거부하는지 + 정상 표로는 뜨는지. 봇 없이 기동만 봐서 스모크로 (12-11 공정 E)
+    add_bot_test(bot_tables TablesTest.cpp "smoke")
     add_bot_test(bot_save_reconnect SaveReconnectTest.cpp "critical")
     add_bot_test(bot_pickup PickupTest.cpp "critical")
     add_bot_test(bot_shop ShopTest.cpp "critical")
