@@ -917,6 +917,12 @@ const PICKUP_FAIL_TEXT = {
   NOT_OWNER:'다른 사람이 먼저 주울 수 있는 아이템입니다 — 잠시 뒤에 다시',
   MONEY_FULL:'들 수 있는 돈(1억 전)을 넘어 주울 수 없습니다',
 };
+// 버리기 거절 사유(P.DISCARD_FAIL 이름) → 채팅 칸 [System] 문구
+const DISCARD_FAIL_TEXT = {
+  DEAD:'쓰러진 동안에는 버릴 수 없습니다', BAD_SLOT:'버릴 아이템이 없는 칸입니다',
+  IN_TRADE:'거래창에 올린 아이템은 버릴 수 없습니다', NOT_DROPPABLE:'거래할 수 없는 물건은 버릴 수 없습니다',
+  BAD_COUNT:'버릴 개수가 맞지 않습니다',
+};
 // 전투 필드 기본값 — CREATE 와 부활 양쪽에서 같은 모양으로 만들려고 한 곳에 둔다
 //   mp·maxMp(USE_SKILL) — S2C_ACTOR_MP 가 채운다. 본인 것만 오므로 남의 액터는 null 그대로다(남의 마력은 안 그린다). null = 아직 한 장도 못 받음
 //   buffs(USE_COMBAT) — S2C_ACTOR_BUFF 가 채우는 Map(버프 번호 → 끝나는 시각). 본인 것만 오므로 남의 액터는 null 그대로다(남의 효과는 안 그린다)
@@ -1360,6 +1366,9 @@ function onPacket(p){
     case P.MSG.S2C_PICKUP_FAIL:
       if(p.reasonName==='TAB_FULL'){ const it=ITEMS.get(p.itemId); sysMsg((it ? INV_TAB_NAMES[it.tab]+' 가방' : '가방')+'이 가득 찼습니다'); }
       else sysMsg(PICKUP_FAIL_TEXT[p.reasonName] || ('줍지 못했습니다 ('+p.reasonName+')'));
+      break;
+    case P.MSG.S2C_ITEM_DISCARD_FAIL:   // 성공은 따로 안 온다 — 칸 패킷 + 발밑 땅 CREATE(DROP) 가 결과
+      sysMsg(DISCARD_FAIL_TEXT[p.reasonName] || ('버리지 못했습니다 ('+p.reasonName+')'));
       break;
 
     // ---- 파티 (USE_PARTY) — 판정은 서버. 여기는 받은 것을 담고 그리기만 한다 ----
@@ -2089,6 +2098,14 @@ if(!SNAP && !WARRIOR_STUDY){
     if(!bag.open || shop.mode==='sell' || trade.win || (mail.open && mail.mode==='send')) return;   // 팔기 모드·거래창·우편 보내기에선 칸 누르기가 팔기·올리기·첨부다 — 두 번 누르기로 물약을 써 버리지 않게
     const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
     ws.send(isEquipTabSlot(h.slot) ? P.enc.equip(h.slot) : P.enc.useItem(h.slot)); });
+  // 오른쪽 클릭 = 가방 칸 버리기 — 1개, Shift 를 누른 채면 그 칸 전부(팔기와 같은 짝). 내 발밑 땅에 놓이고 누구나 줍는다(설계 phase2-c2).
+  //   캔버스 위 브라우저 메뉴는 늘 막는다 — 오른쪽 클릭을 쓰는 다른 자리가 없다. 되는지(거래 중 · 거래 불가 · 쓰러짐)는 서버가 가른다
+  cv.addEventListener('contextmenu',e=>{ e.preventDefault();
+    if(!ws || ws.readyState!==1 || !bag.open) return;
+    if(shop.mode==='sell' || trade.win || (mail.open && mail.mode==='send')) return;   // 칸 누르기가 팔기·올리기·첨부인 화면에선 안 버린다
+    const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
+    const it=bag.slots.get(h.slot);
+    ws.send(P.enc.itemDiscard(h.slot, e.shiftKey ? it.c : 1)); });
 }
 function sendChat(text){
   if(!ws || ws.readyState!==1 || !self) return;
@@ -3554,6 +3571,8 @@ function drawItemTip(winX, y, e, at){   // at = {x,y} 이면 그 자리(왼쪽 �
   } else {
     if(it && (it.healHp>0 || it.healMp>0)) lines.push(['두 번 눌러 사용', 'rgba(255,233,138,.9)']);
     if(equip) lines.push(['두 번 눌러 장착', 'rgba(255,233,138,.9)']);
+    if(it && it.trade===0) lines.push(['버릴 수 없는 물건', 'rgba(200,180,170,.8)']);
+    else { lines.push(['오른쪽 클릭 = 버리기', 'rgba(214,182,112,.85)']); lines.push(['Shift 누른 채면 전부', 'rgba(214,182,112,.7)']); }   // 두 줄 — 한 줄이면 폭 156 을 넘는다(우편 · 거래 안내와 같은 까닭)
   }
   const tw=156, th=58+lines.length*17+6, tx=at ? at.x : winX-tw-10, ty=Math.min(at ? at.y : y, H-14-th);
   panel(tx,ty,tw,th,{solid:true, orn:false});   // 게임 화면 위에 뜨므로 뒤가 비치지 않게 거의 불투명 · 설명 상자라 무늬 없이
