@@ -506,7 +506,10 @@ int main()
         "(" + S(idC) + "," + S(ST_LAST) + "," + S(POTION) + ",98),"
         "(" + S(idD) + "," + S(ETC_LAST) + "," + S(HIDE) + ",98),"
         "(" + S(idD) + "," + S(ST_HIDE) + "," + S(HIDE) + ",3),"
-        "(" + S(idE) + "," + S(SLOT_A) + "," + S(POTION) + ",1)";
+        "(" + S(idE) + "," + S(SLOT_A) + "," + S(POTION) + ",1),"
+        // 창고 구간 바로 뒤(520) — 불러오기가 칸 번호 오류(bad_slot)로 건너뛰어야 한다. 창고 칸 찾기가 구간 밖을 「찾았다」고 하면
+        //   색인 없이 넣으려다 다른 사유로 걸리거나 배열 밖을 쓴다 — 와이어로는 안 보여 사유 라벨로 본다(일부러 틀리기 12-11 에서 살아남은 줄)
+        "(" + S(idE) + "," + S(ST_BEGIN + 20) + "," + S(POTION) + ",1)";
     for (int s = ST_BEGIN; s < ST_LAST; ++s)
         rows += ",(" + S(idC) + "," + S(s) + "," + S(HIDE) + ",99)";
     for (int s = ETC_FIRST; s < ETC_LAST; ++s)
@@ -525,7 +528,7 @@ int main()
         "INSERT INTO inventory (character_id, slot, item_id, count) VALUES " + rows + ";\n",
         &err);
     const int64_t rows0 = DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id IN (" + allIds + ");");
-    Check(seeded && rows0 == 3 + 1 + 21 + 21 + 1, "심기 — 다섯 캐릭터 · 가방/창고 줄 " + S(rows0) + " (기대 47) " + err);
+    Check(seeded && rows0 == 3 + 1 + 21 + 21 + 2, "심기 — 다섯 캐릭터 · 가방/창고 줄 " + S(rows0) + " (기대 48 — E 의 520 줄 포함) " + err);
     if (!seeded)
         return Finish(sb, set);
 
@@ -534,6 +537,7 @@ int main()
     const double opened0 = set.Metric(mon, "mmo_storage_opened_total", 0);
     const double loaded0 = set.Metric(mon, "mmo_inv_loaded_slots_total", 0);
     const double skipped0 = set.MetricSum(mon, "mmo_inv_load_skipped_total", 0);
+    const double badSlot0 = set.Metric(mon, "mmo_inv_load_skipped_total{reason=\"bad_slot\"}", 0);
     double rejected0[REASONS] = {};
     for (int i = 0; i < REASONS; ++i)
         rejected0[i] = set.Metric(mon, Rejects(REASON_LABEL[i]), 0);
@@ -810,7 +814,7 @@ int main()
           "7 DB D 창고 500 = " + S(DbSlot(db, idD, ST_HIDE, HIDE)) + " · 가방 219 = " + S(DbSlot(db, idD, ETC_LAST, HIDE)) +
           " (기대 3 · 98 — BAG_FULL 은 아무것도 안 옮김)");
     Check(DbSlot(db, idB, SLOT_A, POTION) == 1 && DbSlot(db, idE, SLOT_A, POTION) == 1 &&
-          DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id IN (" + S(idB) + "," + S(idE) + ") AND slot>=500 AND slot<900;") == 0,
+          DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id IN (" + S(idB) + "," + S(idE) + ") AND slot BETWEEN 500 AND 519;") == 0,
           "7 DB B · E 가방 금창약 1 그대로 · 창고 줄 0");
 
     const int64_t rowsA2 = DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id=" + S(idA) + ";");
@@ -856,9 +860,11 @@ int main()
           "8 받은 거절 합 " + S(fails) + " · 사유별 합 " + S(seenTotal) + " · 모르는 사유 " + S(g_failStray) + " (기대 " + S(wantTotal) + " · 0)");
     const double loaded = set.Metric(mon, "mmo_inv_loaded_slots_total", 0) - loaded0;
     const double skipped = set.MetricSum(mon, "mmo_inv_load_skipped_total", 0) - skipped0;
-    Check(skipped == 0 && loaded == static_cast<double>(rows0 + rowsA2),
-          "8 불러온 칸 +" + S(static_cast<int64_t>(loaded)) + " · 건너뜀 +" + S(static_cast<int64_t>(skipped)) + " (기대 DB 줄 " + S(rows0) + " + " + S(rowsA2) +
-          " · 0 — 창고 줄이 불러오기에서 안 버려짐)");
+    const double badSlot = set.Metric(mon, "mmo_inv_load_skipped_total{reason=\"bad_slot\"}", 0) - badSlot0;
+    Check(skipped == 1 && badSlot == 1 && loaded == static_cast<double>(rows0 - 1 + rowsA2),
+          "8 불러온 칸 +" + S(static_cast<int64_t>(loaded)) + " · 건너뜀 +" + S(static_cast<int64_t>(skipped)) + "(칸 번호 오류 +" +
+          S(static_cast<int64_t>(badSlot)) + ") (기대 DB 줄 " + S(rows0) + " − 1 + " + S(rowsA2) +
+          " · 1(1) — 창고 줄은 안 버려지고 구간 밖 520 줄 하나만 칸 번호 오류로)");
 
     Check(set.MetricSum(mon, "mmo_db_failed_total") == 0, "DB 저장 실패 0");
     Check(set.Alive(ACCOUNT) && set.Alive(CHARACTER) && set.Alive(WORLD) && set.Alive(ZONE), "네 서버가 끝까지 살아 있음");
