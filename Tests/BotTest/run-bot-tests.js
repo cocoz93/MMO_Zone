@@ -2,7 +2,7 @@
 // 봇 테스트 회귀 실행기 — 명령 하나로 빌드 → 전부(또는 주요 테스트만) 실행 → 통과/실패 표 + 한 바퀴 시간
 //   쓰는 법(리포 뿌리에서):
 //     node Tests/BotTest/run-bot-tests.js              모든 봇 테스트(ctest 이름표 bot)
-//     node Tests/BotTest/run-bot-tests.js --only critical   주요 테스트만(저장·재접속 · 줍기 · 상점 · 거래 · 우편)
+//     node Tests/BotTest/run-bot-tests.js --only critical   주요 테스트만(저장·재접속 · 줍기 · 상점 · 거래 · 우편 · 캐릭터 만들기·지우기)
 //     node Tests/BotTest/run-bot-tests.js --only qa    더미 QA(몇 분 · 다른 이름표에서는 빠진다)
 //     node Tests/BotTest/run-bot-tests.js --except critical   주변 회귀 — 주요 테스트를 뺀 나머지(공정에서 주요 테스트는 따로 매번 돈다)
 //     node Tests/BotTest/run-bot-tests.js --no-build   빌드를 건너뛴다(방금 빌드했을 때)
