@@ -43,6 +43,7 @@ CWorldServer::CWorldServer(const WorldServerConfig& config, const ServerLinkConf
     , _partyFlow(_peers, _monitor, _presence, _metrics, (link.retrySec + RESTORE_MARGIN_SEC) * int64_t{ 1000 })
     , _mailRelay(_peers, _account, _monitor, _presence, link.replyTimeoutSec)
     , _mailSignal(_peers, _monitor, _presence)
+    , _whisper(_peers, _monitor, _presence)
     , _accountTable(LINK_PACKET_FIRST, LINK_PACKET_LAST)
     , _zoneTable(LINK_PACKET_FIRST, LINK_PACKET_LAST)
     , _coreMetrics(_monitor)
@@ -64,6 +65,7 @@ bool CWorldServer::RegisterRoutes()
     ok = _partyFlow.RegisterRoutes(_zoneTable) && ok;
     ok = _mailRelay.RegisterRoutes(_zoneTable, _accountTable) && ok;
     ok = _mailSignal.RegisterRoutes(_zoneTable, _accountTable) && ok;
+    ok = _whisper.RegisterRoutes(_zoneTable) && ok;
     return ok;
 }
 
@@ -333,5 +335,6 @@ std::string CWorldServer::BuildMetricsText()
     _account.WriteMetrics(ss);
     _mailRelay.WriteMetrics(ss);
     _mailSignal.WriteMetrics(ss);
+    _whisper.WriteMetrics(ss);
     return ss.str();
 }

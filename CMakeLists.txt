@@ -205,6 +205,7 @@ set(GAME_SOURCES
     ${SRV_DIR}/EntryHandler.cpp
     ${SRV_DIR}/JobHandler.cpp
     ${SRV_DIR}/ChatHandler.cpp
+    ${SRV_DIR}/WhisperHandler.cpp
     ${SRV_DIR}/CommandHandler.cpp
     ${SRV_DIR}/MapManager.cpp
     ${SRV_DIR}/SectorManager.cpp
@@ -452,6 +453,7 @@ set(WORLD_SOURCES
     ${WORLD_DIR}/PartyFlow.cpp
     ${WORLD_DIR}/AccountMailRelay.cpp
     ${WORLD_DIR}/MailSignalRelay.cpp
+    ${WORLD_DIR}/WhisperRelay.cpp
 )
 
 if(WIN32)

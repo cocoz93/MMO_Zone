@@ -616,6 +616,9 @@ bool CGameServer::RegisterRoutes()
     ok &= _moveHandler.RegisterRoutes(_routes);
     // 채팅 — CChatHandler 가 자기 줄을 등록한다(CChatHandler::RegisterRoutes · 게임 서버 나누기 13 단계)
     ok &= _chatHandler.RegisterRoutes(_routes);
+    // 귓속말 — 클라 패킷 하나 + 월드 서버 패킷 둘(CWhisperHandler · 토글 없음 — 월드 연결이 없으면 NO_WORLD 로 답한다)
+    ok &= _whisperHandler.RegisterRoutes(_routes);
+    ok &= _whisperHandler.RegisterWorldRoutes();
     // 존 이동 · 포털 · 입장 요청(USE_LOGIN — 끄면 크기만) — CEntryHandler 가 자기 줄을 등록한다(CEntryHandler::RegisterRoutes · 게임 서버 나누기 12 단계)
     ok &= _entryHandler.RegisterRoutes(_routes);
     // 채널 목록 — CChannelListFlow 가 자기 줄을 등록한다
