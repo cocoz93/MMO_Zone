@@ -254,7 +254,14 @@ enum class MsgType : uint16_t
     //--------------------------------------------------
     C2S_WHISPER = 1110,          // 클라이언트 → 서버: 이 이름에게 이 말을
     S2C_WHISPER,                 // 서버 → 클라이언트: 귓속말 한 줄 — 받음(보낸 사람 이름) 또는 보냄 확인(받는 사람 이름)
-    S2C_WHISPER_FAIL             // 서버 → 클라이언트: 못 보냄 + 사유 (아무에게도 안 갔다)
+    S2C_WHISPER_FAIL,            // 서버 → 클라이언트: 못 보냄 + 사유 (아무에게도 안 갔다)
+
+    //--------------------------------------------------
+    // 아이템 버리기 (USE_DROP) — 가방 칸에서 내 발밑 땅으로(주인 없음 — 누구나 바로 줍는다)
+    //   1113~1119 는 비워 둔다(다른 작업이 귓속말 뒤에 잇는 자리) — 번호를 못박는다
+    //--------------------------------------------------
+    C2S_ITEM_DISCARD = 1120,     // 클라이언트 → 서버: 이 가방 칸에서 몇 개를 내 발밑에 버린다
+    S2C_ITEM_DISCARD_FAIL        // 서버 → 클라이언트: 버리기 거절 + 사유 (아무것도 안 바뀌었다 — 성공은 칸 패킷 + 땅 CREATE(DROP) 가 결과)
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -951,7 +958,7 @@ struct MSG_S2C_USE_ITEM_FAIL
 enum class GroundItemAppear : uint8_t
 {
     SEEN = 0,   // 이미 땅에 있던 것이 시야에 들어왔다 (섹터를 넘음 · 입장)
-    DROP = 1,   // 방금 떨어졌다 (몬스터가 죽음)
+    DROP = 1,   // 방금 떨어졌다 (몬스터가 죽음 · 가방에서 버림)
 };
 
 // 땅의 아이템이 안 보이게 된 까닭
@@ -2324,5 +2331,47 @@ static_assert(sizeof(MSG_S2C_WHISPER)      == 217, "S2C_WHISPER 는 머리 4B + 
 static_assert(sizeof(MSG_S2C_WHISPER_FAIL) == 17,  "S2C_WHISPER_FAIL 은 머리 4B + 사유 1B + 이름 12B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_WHISPER)      == 1110, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_WHISPER_FAIL) == 1112, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 아이템 버리기 (USE_DROP) — 가방 칸 → 내 발밑 땅. 땅에 놓인 뒤는 몬스터 드랍과 같은 땅 아이템이다(주인 없음 · 60초)
+//==================================================
+
+// 버리기 거절 사유 — 서버 판정 순서 그대로(겹치면 먼저 걸린 하나). 와이어 값 — 끝에만 붙인다
+enum class DiscardFail : uint8_t
+{
+    DEAD          = 0,   // 쓰러져 있다
+    BAD_SLOT      = 1,   // 칸 번호 범위 밖 · 착용 칸(900~ — 빼고 버린다) · 빈 칸
+    IN_TRADE      = 2,   // 거래창에 올린 칸(가방이 잠갔다)
+    NOT_DROPPABLE = 3,   // 거래 불가 아이템(땅에 놓으면 남이 주워 거래를 우회한다) · 표에서 사라진 번호
+    BAD_COUNT     = 4,   // 개수가 1..그 칸 개수 밖
+    COUNT
+};
+
+// C2S: 이 가방 칸에서 count 개를 내 발밑에 버린다
+struct MSG_C2S_ITEM_DISCARD
+{
+    static constexpr MsgType TYPE = MsgType::C2S_ITEM_DISCARD;
+    MsgHeader header;
+    uint16_t  slot;    // 가방 칸 번호(INV_TAB_RANGES)
+    int32_t   count;
+
+    MSG_C2S_ITEM_DISCARD() : header{ sizeof(*this), TYPE }, slot(0), count(0) {}
+};
+
+// S2C: 버리기 거절 — 본인에게만. 아무것도 안 바뀌었다
+struct MSG_S2C_ITEM_DISCARD_FAIL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_ITEM_DISCARD_FAIL;
+    MsgHeader header;
+    uint16_t  slot;    // 요청에 실려 온 칸 번호 그대로
+    uint8_t   reason;  // DiscardFail
+
+    MSG_S2C_ITEM_DISCARD_FAIL() : header{ sizeof(*this), TYPE }, slot(0), reason(0) {}
+};
+
+static_assert(sizeof(MSG_C2S_ITEM_DISCARD)      == 10, "C2S_ITEM_DISCARD 는 머리 4B + 칸 2B + 개수 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_ITEM_DISCARD_FAIL) == 7,  "S2C_ITEM_DISCARD_FAIL 은 머리 4B + 칸 2B + 사유 1B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_ITEM_DISCARD)      == 1120, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_ITEM_DISCARD_FAIL) == 1121, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)

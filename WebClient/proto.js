@@ -65,7 +65,9 @@
     // 퀘스트 (USE_QUEST) — 말 걸기 · 대사는 웹 혼자(QuestDialog.csv). 받기 · 완료 · 포기만 서버가 본다. STATE 는 최종값(본인)
     C2S_QUEST_ACCEPT:1097, C2S_QUEST_COMPLETE:1098, C2S_QUEST_ABANDON:1099, S2C_QUEST_STATE:1100, S2C_QUEST_FAIL:1101,
     // 귓속말 — 이름으로 한 사람에게만. 1102~1109 는 다른 작업 몫이라 1110 부터(Protocol.h 와 같은 번호)
-    C2S_WHISPER:1110, S2C_WHISPER:1111, S2C_WHISPER_FAIL:1112
+    C2S_WHISPER:1110, S2C_WHISPER:1111, S2C_WHISPER_FAIL:1112,
+    // 아이템 버리기 (USE_DROP) — 가방 칸 → 내 발밑 땅. 1113~1119 는 비워 둔다(Protocol.h 와 같은 번호)
+    C2S_ITEM_DISCARD:1120, S2C_ITEM_DISCARD_FAIL:1121
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -106,6 +108,7 @@
   const WHISPER_MAX_LEN = 100;      // Protocol.h WHISPER_MAX_LEN — 귓속말 말 칸
   const WHISPER_DIR = ['RECEIVED','SENT'];                              // Protocol.h WhisperDir — 0 받음 · 1 보냄 확인
   const WHISPER_FAIL = ['','NO_TARGET','SELF','EMPTY','NO_WORLD'];   // Protocol.h WhisperFail — 값이 곧 자리(0 은 안 쓴다)
+  const DISCARD_FAIL = ['DEAD','BAD_SLOT','IN_TRADE','NOT_DROPPABLE','BAD_COUNT'];   // Protocol.h DiscardFail 순서 그대로
   const MAIL_BODY_MAX = 200;        // Protocol.h MAIL_BODY_MAX — 본문 칸(줄바꿈도 1칸)
   const MAIL_LINE_BYTES = 138;      // Protocol.h MailLine = mailId i64 · money i64 · fromName u16×6 · title u16×20 · remainSec u32 · flags u8 · itemCount u8 · 칸(8B) × 8
   const MAIL_LINE_READ = 0x01, MAIL_LINE_CLAIMING = 0x02;   // Protocol.h MAIL_LINE_* — flags 비트
@@ -462,6 +465,10 @@
       //   WHISPER_FAIL 17B = reason u8 (WHISPER_FAIL) · toName u16×6(보내려던 이름)
       case MSG.S2C_WHISPER_FAIL:
         p.reason=dv.getUint8(o); p.reasonName=WHISPER_FAIL[p.reason] || ('?'+p.reason); p.toName=readName(dv, o+1); break;
+      // ---- 아이템 버리기 ----
+      //   ITEM_DISCARD_FAIL 7B = slot u16(요청에 실려 온 칸) · reason u8 (DISCARD_FAIL)
+      case MSG.S2C_ITEM_DISCARD_FAIL:
+        p.slot=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=DISCARD_FAIL[p.reason] || ('?'+p.reason); break;
       default: break; // ADMIN_* etc. — not needed for the view
     }
     return p;
@@ -529,6 +536,8 @@
     // C2S_SHOP_BUY: header(4) + npcActorId i32 + itemId i32 + count i32 = 16B · npcActorId = 등장 엔트리의 playerId(NPC 표 번호 아님)
     shopBuy(npcActorId, itemId, count){ const {b,d}=hdr(16,MSG.C2S_SHOP_BUY); d.setInt32(4, npcActorId, true); d.setInt32(8, itemId, true); d.setInt32(12, count, true); return b; },
     // C2S_SHOP_SELL: header(4) + npcActorId i32 + slot u16 + count i32 = 14B (slot = 가방 칸 번호)
+    // C2S_ITEM_DISCARD 10B = header(4) · slot u16 · count i32
+    itemDiscard(slot, count){ const {b,d}=hdr(10,MSG.C2S_ITEM_DISCARD); d.setUint16(4, slot, true); d.setInt32(6, count, true); return b; },
     shopSell(npcActorId, slot, count){ const {b,d}=hdr(14,MSG.C2S_SHOP_SELL); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); return b; },
     // C2S_PARTY_ANSWER: header(4) + requestId u32 + accept u8 = 9B
     partyAnswer(requestId, accept){ const {b,d}=hdr(9,MSG.C2S_PARTY_ANSWER); d.setUint32(4, requestId>>>0, true); d.setUint8(8, accept?1:0); return b; },
@@ -586,6 +595,7 @@
                 MAIL_TAB, MAIL_ACTION, MAIL_RESULT, MAIL_COUNT_KIND, MAIL_MAX_ITEMS, MAIL_TITLE_MAX, MAIL_BODY_MAX, MAIL_LINE_READ, MAIL_LINE_CLAIMING,
                 QUEST_STATE, QUEST_FAIL, QUEST_MAX_ACTIVE, QUEST_GOAL_SLOTS,
                 WHISPER_MAX_LEN, WHISPER_DIR, WHISPER_FAIL,
+                DISCARD_FAIL,
                 decodePacket, Reassembler, enc };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else global.Proto = API;
