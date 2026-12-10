@@ -67,7 +67,9 @@
     // 귓속말 — 이름으로 한 사람에게만. 1102~1109 는 다른 작업 몫이라 1110 부터(Protocol.h 와 같은 번호)
     C2S_WHISPER:1110, S2C_WHISPER:1111, S2C_WHISPER_FAIL:1112,
     // 아이템 버리기 (USE_DROP) — 가방 칸 → 내 발밑 땅. 1113~1119 는 비워 둔다(Protocol.h 와 같은 번호)
-    C2S_ITEM_DISCARD:1120, S2C_ITEM_DISCARD_FAIL:1121
+    C2S_ITEM_DISCARD:1120, S2C_ITEM_DISCARD_FAIL:1121,
+    // 창고 (USE_STORAGE) — 창고 NPC 앞에서 가방 ↔ 창고 20칸. 1122~1129 는 비워 둔다(Protocol.h 와 같은 번호)
+    C2S_STORAGE_OPEN:1130, S2C_STORAGE_LIST:1131, C2S_STORAGE_PUT:1132, C2S_STORAGE_TAKE:1133, S2C_STORAGE_FAIL:1134
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -109,6 +111,8 @@
   const WHISPER_DIR = ['RECEIVED','SENT'];                              // Protocol.h WhisperDir — 0 받음 · 1 보냄 확인
   const WHISPER_FAIL = ['','NO_TARGET','SELF','EMPTY','NO_WORLD'];   // Protocol.h WhisperFail — 값이 곧 자리(0 은 안 쓴다)
   const DISCARD_FAIL = ['DEAD','BAD_SLOT','IN_TRADE','NOT_DROPPABLE','BAD_COUNT'];   // Protocol.h DiscardFail 순서 그대로
+  const STORAGE_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_STORAGE','BAD_SLOT','IN_TRADE','BAD_COUNT','STORAGE_FULL','BAG_FULL'];   // Protocol.h StorageFail 순서 그대로
+  const STORAGE_SLOT_FIRST = 500, STORAGE_SLOTS = 20;   // Protocol.h — 창고 칸 번호 500~519(가방 탭과 착용 칸 900 사이). 칸 패킷이 이 구간이면 창고 칸이다
   const MAIL_BODY_MAX = 200;        // Protocol.h MAIL_BODY_MAX — 본문 칸(줄바꿈도 1칸)
   const MAIL_LINE_BYTES = 138;      // Protocol.h MailLine = mailId i64 · money i64 · fromName u16×6 · title u16×20 · remainSec u32 · flags u8 · itemCount u8 · 칸(8B) × 8
   const MAIL_LINE_READ = 0x01, MAIL_LINE_CLAIMING = 0x02;   // Protocol.h MAIL_LINE_* — flags 비트
@@ -469,6 +473,20 @@
       //   ITEM_DISCARD_FAIL 7B = slot u16(요청에 실려 온 칸) · reason u8 (DISCARD_FAIL)
       case MSG.S2C_ITEM_DISCARD_FAIL:
         p.slot=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=DISCARD_FAIL[p.reason] || ('?'+p.reason); break;
+      // ---- 창고 ----
+      //   STORAGE_LIST 가변 = count u16 · 칸(slot u16 · itemId i32 · count i32 = 10B) × count — 찬 칸만 실린다(빠진 창고 칸은 비었다)
+      //   count 는 header.size 와 STORAGE_SLOTS 로 한 번 더 막는다(서버 이상 시 넘겨 읽지 않게 — S2C_INVENTORY 와 같은 꼴)
+      case MSG.S2C_STORAGE_LIST: {
+        let count = dv.getUint16(o, true);
+        const avail = Math.min(STORAGE_SLOTS, Math.floor((size - 6) / 10)); if (count > avail) count = avail;
+        p.count = count; p.entries = [];
+        let e = o + 2;
+        for (let i=0;i<count;i++){ p.entries.push({ slot:dv.getUint16(e,true), itemId:dv.getInt32(e+2,true), count:dv.getInt32(e+6,true) }); e += 10; }
+        break;
+      }
+      //   STORAGE_FAIL 7B = slot u16(요청에 실려 온 칸 · 열기는 0) · reason u8 (STORAGE_FAIL)
+      case MSG.S2C_STORAGE_FAIL:
+        p.slot=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=STORAGE_FAIL[p.reason] || ('?'+p.reason); break;
       default: break; // ADMIN_* etc. — not needed for the view
     }
     return p;
@@ -538,6 +556,13 @@
     // C2S_SHOP_SELL: header(4) + npcActorId i32 + slot u16 + count i32 = 14B (slot = 가방 칸 번호)
     // C2S_ITEM_DISCARD 10B = header(4) · slot u16 · count i32
     itemDiscard(slot, count){ const {b,d}=hdr(10,MSG.C2S_ITEM_DISCARD); d.setUint16(4, slot, true); d.setInt32(6, count, true); return b; },
+    // ---- 창고 (USE_STORAGE) — npcActorId = 등장 엔트리의 playerId(NPC 표 번호 아님 · 상점과 같은 꼴) ----
+    // C2S_STORAGE_OPEN 8B = header(4) · npcActorId i32
+    storageOpen(npcActorId){ const {b,d}=hdr(8,MSG.C2S_STORAGE_OPEN); d.setInt32(4, npcActorId, true); return b; },
+    // C2S_STORAGE_PUT 14B = header(4) · npcActorId i32 · slot u16(가방 칸) · count i32
+    storagePut(npcActorId, slot, count){ const {b,d}=hdr(14,MSG.C2S_STORAGE_PUT); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); return b; },
+    // C2S_STORAGE_TAKE 14B = header(4) · npcActorId i32 · slot u16(창고 칸 500~) · count i32
+    storageTake(npcActorId, slot, count){ const {b,d}=hdr(14,MSG.C2S_STORAGE_TAKE); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); return b; },
     shopSell(npcActorId, slot, count){ const {b,d}=hdr(14,MSG.C2S_SHOP_SELL); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); return b; },
     // C2S_PARTY_ANSWER: header(4) + requestId u32 + accept u8 = 9B
     partyAnswer(requestId, accept){ const {b,d}=hdr(9,MSG.C2S_PARTY_ANSWER); d.setUint32(4, requestId>>>0, true); d.setUint8(8, accept?1:0); return b; },
@@ -596,6 +621,7 @@
                 QUEST_STATE, QUEST_FAIL, QUEST_MAX_ACTIVE, QUEST_GOAL_SLOTS,
                 WHISPER_MAX_LEN, WHISPER_DIR, WHISPER_FAIL,
                 DISCARD_FAIL,
+                STORAGE_FAIL, STORAGE_SLOT_FIRST, STORAGE_SLOTS,
                 decodePacket, Reassembler, enc };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else global.Proto = API;

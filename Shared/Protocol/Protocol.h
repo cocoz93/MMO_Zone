@@ -261,7 +261,17 @@ enum class MsgType : uint16_t
     //   1113~1119 는 비워 둔다(다른 작업이 귓속말 뒤에 잇는 자리) — 번호를 못박는다
     //--------------------------------------------------
     C2S_ITEM_DISCARD = 1120,     // 클라이언트 → 서버: 이 가방 칸에서 몇 개를 내 발밑에 버린다
-    S2C_ITEM_DISCARD_FAIL        // 서버 → 클라이언트: 버리기 거절 + 사유 (아무것도 안 바뀌었다 — 성공은 칸 패킷 + 땅 CREATE(DROP) 가 결과)
+    S2C_ITEM_DISCARD_FAIL,       // 서버 → 클라이언트: 버리기 거절 + 사유 (아무것도 안 바뀌었다 — 성공은 칸 패킷 + 땅 CREATE(DROP) 가 결과)
+
+    //--------------------------------------------------
+    // 창고 (USE_STORAGE) — 창고 NPC 앞에서 가방 ↔ 창고(캐릭터마다 STORAGE_SLOTS 칸) 옮기기
+    //   1122~1129 는 비워 둔다(다른 작업이 버리기 뒤에 잇는 자리) — 번호를 못박는다
+    //--------------------------------------------------
+    C2S_STORAGE_OPEN = 1130,     // 클라이언트 → 서버: 이 NPC(액터 번호)의 창고를 연다 — 답은 목록 한 장 또는 거절
+    S2C_STORAGE_LIST,            // 서버 → 클라이언트: 내 창고 전체(찬 칸만) — 열기의 답
+    C2S_STORAGE_PUT,             // 클라이언트 → 서버: 이 가방 칸에서 몇 개를 창고에 맡긴다
+    C2S_STORAGE_TAKE,            // 클라이언트 → 서버: 이 창고 칸에서 몇 개를 가방으로 찾는다
+    S2C_STORAGE_FAIL             // 서버 → 클라이언트: 열기 · 맡기기 · 찾기 거절 + 사유 (아무것도 안 바뀌었다 — 성공은 바뀐 두 칸의 칸 패킷이 결과)
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -2373,5 +2383,103 @@ static_assert(sizeof(MSG_C2S_ITEM_DISCARD)      == 10, "C2S_ITEM_DISCARD 는 머
 static_assert(sizeof(MSG_S2C_ITEM_DISCARD_FAIL) == 7,  "S2C_ITEM_DISCARD_FAIL 은 머리 4B + 칸 2B + 사유 1B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_ITEM_DISCARD)      == 1120, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_ITEM_DISCARD_FAIL) == 1121, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 창고 (USE_STORAGE) — phase2-c3-storage-design.md. 창고 NPC 앞에서 가방 ↔ 창고. 캐릭터마다 STORAGE_SLOTS 칸 · 맵을 옮겨도 · 다시 들어와도 남는다
+//==================================================
+//   창고 칸은 가방 · 착용과 같은 DB 테이블에 같은 열쇠(캐릭터, 칸)로 들어간다 — 칸 번호 구간만 다르다.
+//   입장 때 전체 목록(S2C_INVENTORY)에는 안 실린다 — 열 때 S2C_STORAGE_LIST 로 간다. 칸이 바뀐 결과는 가방과 같은 S2C_INVENTORY_SLOT(칸 번호 500~)이다.
+//   서버는 「창고를 열었다」는 상태를 안 든다 — 맡기기 · 찾기도 요청마다 NPC 를 처음부터 다시 본다(상점과 같은 꼴).
+//   ★ WebClient/proto.js 에 같은 값을 옮겨 둔다.
+constexpr uint16_t STORAGE_SLOT_FIRST = 500;   // 창고 칸 번호 = 500 ~ 500 + STORAGE_SLOTS - 1
+constexpr int      STORAGE_SLOTS      = 20;
+
+static_assert(STORAGE_SLOT_FIRST >= INV_TAB_RANGES[static_cast<unsigned>(InvTab::COUNT) - 1].firstSlot +
+                                    INV_TAB_RANGES[static_cast<unsigned>(InvTab::COUNT) - 1].slotCount,
+              "창고 칸 번호가 가방 탭 구간과 겹친다");
+static_assert(STORAGE_SLOT_FIRST + STORAGE_SLOTS <= EQUIP_SLOT_FIRST, "창고 칸 번호가 착용 칸(900~)과 겹친다");
+static_assert(STORAGE_SLOT_FIRST == 500 && STORAGE_SLOTS == 20, "창고 칸 500~519 (설계 3절 · proto.js 와 맞출 것)");
+
+// 열기 · 맡기기 · 찾기 거절 사유 — 서버 판정 순서 그대로(겹치면 먼저 걸린 하나). NPC 셋은 상점(ShopFail)의 이름 · 순서를 따른다. 와이어 값 — 끝에만 붙인다
+enum class StorageFail : uint8_t
+{
+    DEAD         = 0,   // 쓰러져 있다
+    NO_NPC       = 1,   // 주변에 그 번호의 캐릭터가 없다 · NPC 가 아니다(말 걸기 칸 없음)
+    NOT_IN_REACH = 2,   // 그 NPC 가 있지만 손이 안 닿는다(반경 밖)
+    NOT_STORAGE  = 3,   // 창고지기가 아닌 NPC(NPC 표 storage 0)
+    BAD_SLOT     = 4,   // 맡기기 — 가방 칸이 아니다(범위 밖 · 착용 칸 · 창고 칸) · 빈 칸 / 찾기 — 창고 칸이 아니다 · 빈 칸
+    IN_TRADE     = 5,   // 맡기기 — 거래창에 올린 칸(가방이 잠갔다)
+    BAD_COUNT    = 6,   // 개수가 1..그 칸 개수 밖
+    STORAGE_FULL = 7,   // 맡기기 — 창고에 다 안 들어간다(같은 아이템 덜 찬 칸 + 빈 칸 · 일부만 맡기기 없음)
+    BAG_FULL     = 8,   // 찾기 — 가방 그 탭에 다 안 들어간다(일부만 찾기 없음)
+    COUNT
+};
+
+// C2S: 이 NPC 의 창고를 연다 — 답은 S2C_STORAGE_LIST 한 장 또는 S2C_STORAGE_FAIL(칸 0)
+struct MSG_C2S_STORAGE_OPEN
+{
+    static constexpr MsgType TYPE = MsgType::C2S_STORAGE_OPEN;
+    MsgHeader header;
+    int32_t   npcActorId;   // 등장 엔트리의 playerId(NPC 의 액터 번호) — NPC 표 번호(defId)가 아니다(MSG_C2S_SHOP_BUY 와 같은 꼴)
+
+    MSG_C2S_STORAGE_OPEN() : header{ sizeof(*this), TYPE }, npcActorId(0) {}
+};
+
+// S2C: 내 창고 전체 — 열기의 답(본인).
+//   가변 길이 — 와이어에는 header + count + InventoryEntry × count 만 실린다(빈 칸은 안 싣는다 · S2C_INVENTORY 와 같은 꼴).
+//   ★ 빈 창고여도 한 장 간다(count 0). 실리지 않은 창고 칸은 비었다.
+struct MSG_S2C_STORAGE_LIST
+{
+    static constexpr MsgType TYPE = MsgType::S2C_STORAGE_LIST;
+    MsgHeader      header;
+    uint16_t       count;
+    InventoryEntry entries[STORAGE_SLOTS];   // slot = 창고 칸 번호(STORAGE_SLOT_FIRST~)
+
+    MSG_S2C_STORAGE_LIST() : header{ sizeof(*this), TYPE }, count(0), entries{} {}
+};
+
+// C2S: 이 가방 칸에서 count 개를 창고에 맡긴다 — 자리는 서버가 고른다(같은 아이템 덜 찬 창고 칸부터 · 없으면 첫 빈 칸)
+struct MSG_C2S_STORAGE_PUT
+{
+    static constexpr MsgType TYPE = MsgType::C2S_STORAGE_PUT;
+    MsgHeader header;
+    int32_t   npcActorId;
+    uint16_t  slot;    // 가방 칸 번호(INV_TAB_RANGES)
+    int32_t   count;
+
+    MSG_C2S_STORAGE_PUT() : header{ sizeof(*this), TYPE }, npcActorId(0), slot(0), count(0) {}
+};
+
+// C2S: 이 창고 칸에서 count 개를 가방으로 찾는다 — 가방 자리는 서버가 고른다(줍기 · 사기와 같은 넣기)
+struct MSG_C2S_STORAGE_TAKE
+{
+    static constexpr MsgType TYPE = MsgType::C2S_STORAGE_TAKE;
+    MsgHeader header;
+    int32_t   npcActorId;
+    uint16_t  slot;    // 창고 칸 번호(STORAGE_SLOT_FIRST~)
+    int32_t   count;
+
+    MSG_C2S_STORAGE_TAKE() : header{ sizeof(*this), TYPE }, npcActorId(0), slot(0), count(0) {}
+};
+
+// S2C: 열기 · 맡기기 · 찾기 거절 — 본인에게만. 아무것도 안 바뀌었다
+struct MSG_S2C_STORAGE_FAIL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_STORAGE_FAIL;
+    MsgHeader header;
+    uint16_t  slot;    // 요청에 실려 온 칸 번호 그대로(열기는 칸이 없어 0)
+    uint8_t   reason;  // StorageFail
+
+    MSG_S2C_STORAGE_FAIL() : header{ sizeof(*this), TYPE }, slot(0), reason(0) {}
+};
+
+static_assert(sizeof(MSG_C2S_STORAGE_OPEN) == 8,   "C2S_STORAGE_OPEN 은 머리 4B + NPC 액터 4B (proto.js 와 맞출 것)");
+static_assert(offsetof(MSG_S2C_STORAGE_LIST, entries) == 6, "STORAGE_LIST 머리는 머리 4B + 개수 2B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 206, "S2C_STORAGE_LIST 는 머리 4B + 개수 2B + 칸 10B x 20 (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_STORAGE_PUT)  == 14,  "C2S_STORAGE_PUT 은 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_STORAGE_TAKE) == 14,  "C2S_STORAGE_TAKE 는 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_STORAGE_FAIL) == 7,   "S2C_STORAGE_FAIL 은 머리 4B + 칸 2B + 사유 1B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_STORAGE_OPEN) == 1130, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_STORAGE_FAIL) == 1134, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)
