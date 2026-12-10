@@ -270,7 +270,7 @@ void CEntryHandler::OnCharacterLoaded(const DBResult& result, int64_t nowNs)
 #if USE_INVENTORY
         place.loaded = &result;   // 가방 줄 — 검사와 적재는 SpawnPlayer 가 한다(이 함수 안에서 동기로 불리므로 가리켜도 안전)
 #endif
-        place.roster = &result;              // 이름·몸 — 정식 입장만 값이 있다(rosterFound)
+        place.roster = &result;              // 이름·몸 — 소유 표를 읽은 입장(정식 · 번호를 들고 온 개발용)에 행이 있을 때만 값이 있다(rosterFound)
         place.cooldownsAndBuffs = &result;   // 쿨타임·버프 묶음 — 풀기·검사·칸 채우기도 SpawnPlayer 가 한다(같은 수명)
 
 #if USE_COMBAT
@@ -715,8 +715,10 @@ void CEntryHandler::RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg)
         KickDuplicateCharacter(characterId, sessionId);
 
     // ⑷ 조회를 던진다. 거절되면 결과가 안 오므로 매달아 두지 않고 끊는다(rejected 는 안에서 셌다).
-    //    소유 표는 정식 입장만 읽는다 — 개발용 입장은 소유 구간이 막혀 행이 있을 수 없고, 더미의 DB 왕복이 그대로여야 한다.
-    const bool readRoster = (who.accountId != NO_ACCOUNT);
+    //    소유 표는 정식 입장과 번호를 들고 온 개발용 입장이 읽는다 — 자동 번호 입장(부하 더미)은 이번에 처음 뽑은 번호라 행이 있을 수 없고
+    //    더미의 DB 왕복이 그대로여야 해서 건너뛴다(아래 퀘스트와 같은 선). 개발용 번호는 소유 구간(10^12~) 밖이라 캐릭터 서버가 행을 만들지 않는다 —
+    //    시험이 심은 행만 있다(더미 QA 가 귓속말 이름으로 심는다 · 12-11). 행이 없으면 이름·몸 없이 들어간다(예전과 같음)
+    const bool readRoster = (who.accountId != NO_ACCOUNT) || (who.characterId != NO_CHARACTER);
     //    퀘스트 진행은 번호를 들고 온 입장만 읽는다(지정 번호 · 정식 · 채널 이동) — 자동 번호는 이번에 처음 뽑은 번호라 행이 있을 수 없고,
     //    부하 더미가 전부 그 길이라 더미의 DB 왕복이 그대로다(퀘스트 플랜 6절 — 지정 번호 입장만 SELECT 하나가 는다)
     const bool readQuests = (who.characterId != NO_CHARACTER);

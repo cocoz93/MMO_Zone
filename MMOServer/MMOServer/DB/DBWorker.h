@@ -167,7 +167,7 @@ struct DBLoadJob
     CharacterId characterId;
     SessionId sessionId;   // 결과의 주인. 게임 스레드가 세션 번호 "전체"로 대조한다(자리 재사용 방어)
     int64_t requestNs;   // 요청 시각(steady_clock, ns) — 요청→결과 수령 지연을 재는 기준
-    bool    readRoster;  // 소유 표(이름·몸)도 읽나 — 정식 입장만 true. 개발용 입장은 소유 구간이 막혀 행이 있을 수 없고 더미 DB 왕복이 그대로여야 한다
+    bool    readRoster;  // 소유 표(이름·몸)도 읽나 — 자동 번호 입장(부하 더미)만 false. 행이 있을 수 없고 더미 DB 왕복이 그대로여야 한다(readQuests 와 같은 선)
     bool    readQuests;  // 퀘스트 진행도 읽나 — 자동 번호 입장(부하 더미)만 false. 더미는 퀘스트를 안 받아 줄이 없고 DB 왕복이 그대로여야 한다(퀘스트 플랜 6절)
 };
 
