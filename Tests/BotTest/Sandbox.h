@@ -71,17 +71,17 @@ namespace BotTest
         return false;
     }
 
-    // 포트 한 벌 — 열두 개를 붙은 번호로 받는다(묶음 시작 + 0~11 · 마지막은 더미 클라 감시 포트). 원래 포트(6000~9096)와 안 겹치고
+    // 포트 한 벌 — 열네 개를 붙은 번호로 받는다(묶음 시작 + 0~13 · 11 은 더미 클라 감시 포트 · 12·13 은 둘째 존 서버). 원래 포트(6000~9096)와 안 겹치고
     //   윈도 동적 포트(49152~)보다 아래다. 묶음은 pid 로 고르고, 하나라도 못 열면 다음 묶음으로 간다
     //   — 다른 서버가 쓰는 포트(12-09 z2_zone_link 의 6301)와 윈도가 막아 둔 구간(netsh … excludedportrange)을 피한다
     struct Ports
     {
-        int zone, zoneMon, chr, chrMon, acc, accMon, world, worldMon, accLink, chrLink, worldLink, dummyMon;
+        int zone, zoneMon, chr, chrMon, acc, accMon, world, worldMon, accLink, chrLink, worldLink, dummyMon, zone2, zone2Mon;
     };
 
     constexpr int PORT_BASE = 30000;
-    constexpr int PORT_STRIDE = 16;   // 한 묶음 열두 개 + 여유
-    constexpr int PORT_SLOTS = 900;   // 30000 + 899 × 16 + 11 = 44395 < 49152
+    constexpr int PORT_STRIDE = 16;   // 한 묶음 열네 개 + 여유
+    constexpr int PORT_SLOTS = 900;   // 30000 + 899 × 16 + 13 = 44397 < 49152
 
     // 지금 이 포트를 열 수 있나
     inline bool PortFree(int port)
@@ -111,10 +111,10 @@ namespace BotTest
             {
                 const int b = PORT_BASE + static_cast<int>((pid + static_cast<DWORD>(i)) % PORT_SLOTS) * PORT_STRIDE;
                 found = true;
-                for (int k = 0; k <= 11 && found; ++k)
+                for (int k = 0; k <= 13 && found; ++k)
                     found = PortFree(b + k);
                 if (found)
-                    _ports = { b, b + 1, b + 2, b + 3, b + 4, b + 5, b + 6, b + 7, b + 8, b + 9, b + 10, b + 11 };
+                    _ports = { b, b + 1, b + 2, b + 3, b + 4, b + 5, b + 6, b + 7, b + 8, b + 9, b + 10, b + 11, b + 12, b + 13 };
             }
             if (!found)
                 _errors.push_back("빈 포트 묶음을 못 찾음");
@@ -145,6 +145,10 @@ namespace BotTest
             Ini("MMOServerConfig.ini", "Server", "Port", _ports.zone);
             Ini("MMOServerConfig.ini", "Server", "MonitorPort", _ports.zoneMon);
             Ini("MMOServerConfig.ini", "DB", "Database", "gamedb_test");
+            // 둘째 존 서버(ZoneServerId=2) — 띄우는 시험만 띄운다(ServerSet::Start 의 --config). 안 띄워도 포트 · DB 는 맞춰 둔다
+            Ini("MMOServerConfig.zone2.ini", "Server", "Port", _ports.zone2);
+            Ini("MMOServerConfig.zone2.ini", "Server", "MonitorPort", _ports.zone2Mon);
+            Ini("MMOServerConfig.zone2.ini", "DB", "Database", "gamedb_test");
             Ini("CharacterServerConfig.ini", "Server", "Port", _ports.chr);
             Ini("CharacterServerConfig.ini", "Server", "MonitorPort", _ports.chrMon);
             Ini("CharacterServerConfig.ini", "DB", "Database", "gamedb_test");

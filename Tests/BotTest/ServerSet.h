@@ -67,15 +67,16 @@ namespace BotTest
         }
 
         // 띄우고 /metrics 가 답할 때까지 기다린다. 시한 안에 안 뜨면 false(로그는 격리 폴더에 남는다)
-        bool Start(const std::string& exe, int monitorPort, int readyMs = 20000, const std::string& args = "")
+        //   name = 같은 exe 를 둘 띄울 때 가르는 이름(둘째 존 서버 「zone2」) — Alive · Kill · Log 에 이 이름을 준다. 비우면 exe 이름
+        bool Start(const std::string& exe, int monitorPort, int readyMs = 20000, const std::string& args = "", const std::string& name = "")
         {
             Proc p;
-            p.exe = exe;
-            p.log = NextLog(exe, ".log");
+            p.exe = name.empty() ? exe : name;
+            p.log = NextLog(p.exe, ".log");
             if (!Launch((_sb.Bin() / exe).wstring(), Widen(args), _sb.Bin().wstring(), p.log, _job.Handle(), p.pi))
                 return false;
             _procs.push_back(p);
-            return TestHelp::WaitUntil([&] { return !Read(monitorPort).empty() || !Alive(exe); }, readyMs) && Alive(exe);
+            return TestHelp::WaitUntil([&] { return !Read(monitorPort).empty() || !Alive(p.exe); }, readyMs) && Alive(p.exe);
         }
 
         // 기동 거부를 기대 결과로 — 시한 안에 스스로 끝나고(/metrics 도 안 뜨고) 끝값이 0 이 아니면 true

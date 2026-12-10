@@ -100,6 +100,13 @@ namespace BotTest
         // 돌려주는 값 = CharSelectResult, 답이 없으면 -1. ZONE_DOWN(존 서버 연결 전) · DUPLICATE_LOGIN(앞 접속의 나가기 처리 전)은 ms 안에서 다시 낸다
         int Select(int64_t characterId, int ms, char (&code)[ENTER_TICKET_MAX_LEN])
         {
+            std::string addr;
+            return Select(characterId, ms, code, addr);
+        }
+
+        // 위와 같고 존 서버 웹 주소(존 서버 [Zone] PublicWsAddr — 존 서버가 둘이면 어느 쪽으로 보냈나)도 받는다
+        int Select(int64_t characterId, int ms, char (&code)[ENTER_TICKET_MAX_LEN], std::string& zoneAddr)
+        {
             static_assert(CHAR_CODE_BYTES == ENTER_TICKET_MAX_LEN, "입장 번호 칸 크기");
             const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
             for (;;)
@@ -115,6 +122,7 @@ namespace BotTest
                 if (!retry || std::chrono::steady_clock::now() >= until)
                 {
                     std::memcpy(code, r->enterCode, sizeof(code));
+                    zoneAddr.assign(r->zoneWsAddr, strnlen(r->zoneWsAddr, sizeof(r->zoneWsAddr)));
                     return r->result;
                 }
                 ::Sleep(300);
