@@ -42,9 +42,10 @@ const labelArgs = label => label === 'qa' ? ['-L', 'qa'] : ['-L', label, '-LE', 
 const run = (cmd, argv, opt = {}) => spawnSync(cmd, argv, Object.assign({ cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 }, opt));
 const seconds = ms => Math.round(ms / 100) / 10;
 
+// 서버 넷이 빌드에 쓰는 폴더 — ServerCommon · LockFree 가 빠져 있어 그 폴더만 고친 판이 「안 커밋한 것 없음」으로 찍혔다(12-10 버그 벤치 d1 에이전트가 찾음)
 function sourceState() {
   const head = run('git', ['rev-parse', '--short', 'HEAD']).stdout.trim();
-  const dirty = run('git', ['status', '--porcelain', '--', 'MMOServer', 'Shared', 'ServerCore', 'AccountServer', 'CharacterServer', 'WorldServer', 'Run/bin']).stdout.split(/\r?\n/).filter(Boolean);
+  const dirty = run('git', ['status', '--porcelain', '--', 'MMOServer', 'Shared', 'ServerCommon', 'ServerCore', 'LockFree', 'AccountServer', 'CharacterServer', 'WorldServer', 'Run/bin']).stdout.split(/\r?\n/).filter(Boolean);
   return { head, dirty: dirty.length, dirtyFiles: dirty.slice(0, 20) };
 }
 
