@@ -3,6 +3,7 @@
 //   0 은 「없었다」와 「못 읽었다」를 안 가른다(지표가 안 읽혀도 0 이 나온다)
 //   판정: 서버 생존 · 덤프 0 · 오류 로그 0 · 더미 다 들어옴 · 서버가 끊은 더미 0 · 패킷 해석 실패 0 · 틱 지연 상한 안 · DB 실패 · 유실 0
 //   크기: BOTTEST_QA_CLIENTS(기본 300) · BOTTEST_QA_SEC(기본 120) — 실측(부하 한계)이 아니라 「돌려도 깨지는 게 없나」를 보는 크기다
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -20,8 +21,9 @@ namespace
     constexpr const char* DUMMY = "MMOStressClient.exe";
     constexpr int SAMPLE_MS = 10000;
     // 틱 판정 — 틱 일 시간(mmo_tick_duration_seconds)이 틱 주기 40ms(MMOStressConfig TickIntervalMs · 서버 틱)를 넘으면 다음 틱이 밀린다.
-    //   1% 는 「가끔 한 번」은 봐주되 꾸준히 밀리면 잡는 선. 200ms(히스토그램 맨 위 경계 · 5틱)를 넘는 틱은 사람이 끊김으로 느껴 하나도 안 된다
-    constexpr double OVER_PERIOD_SHARE_MAX = 0.01;
+    //   0.1% = 120초 창(틱 약 2,930)에 2번까지 · 30초 창(약 730)이면 0번. 200ms(히스토그램 맨 위 경계 · 5틱)를 넘는 틱은 사람이 끊김으로 느껴 하나도 안 된다
+    //   12-10 처음 값 1%(30번)는 근거 없이 정했고, 통과 실행 3번(창 안 틱 2,939 · 733 · 734)에서 40ms 넘음이 0번이라 2분에 20번 밀리는 결함도 통과시켰다 → 조임
+    constexpr double OVER_PERIOD_SHARE_MAX = 0.001;
 
     int EnvInt(const char* name, int fallback)
     {
@@ -173,7 +175,7 @@ int main()
     const double over200 = (t1.all - t1.upTo200) - (t0.all - t0.upTo200);
     const bool tickRead = t0.all >= 0 && t1.upTo40 >= 0 && t1.upTo200 >= 0;
     Check(tickRead && ticks > 0 && over40 <= ticks * OVER_PERIOD_SHARE_MAX && over200 == 0,
-          "틱 지연 — 40ms 넘음 " + S(over40) + " · 200ms 넘음 " + S(over200) + " / 창 안 틱 " + S(ticks) + " (기대 1% 이하 · 0)");
+          "틱 지연 — 40ms 넘음 " + S(over40) + " · 200ms 넘음 " + S(over200) + " / 창 안 틱 " + S(ticks) + " (기대 " + S(std::floor(ticks * OVER_PERIOD_SHARE_MAX)) + "번(0.1%) 이하 · 0)");
 
     Check(set.MetricSum(mon, "mmo_db_failed_total") == 0 && set.MetricSum(mon, "mmo_db_save_lost_total") == 0,
           "DB 실패 · 유실 0 (DB 큐 최대 " + S(queueMax) + ")");
