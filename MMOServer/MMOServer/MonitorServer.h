@@ -627,6 +627,22 @@ private:
         }
         ss << "\n";
 #endif
+
+#if USE_STORAGE
+        // 창고 — 맡기기 · 찾기는 개수, 열기는 보낸 목록 수, 거절은 사유마다 한 줄(열기 · 맡기기 · 찾기 합). 사유는 표를 돈다(늘어도 노출에서 안 빠진다)
+        const auto& st = _gameMonitor._storage;
+        WriteCounter(ss, "mmo_storage_put_total",    "Item units moved from bags into storage (count of items, not requests)", st._put);
+        WriteCounter(ss, "mmo_storage_taken_total",  "Item units moved from storage back into bags (count of items, not requests)", st._taken);
+        WriteCounter(ss, "mmo_storage_opened_total", "Storage open requests that passed (one S2C_STORAGE_LIST each)", st._opened);
+        ss << "# HELP mmo_storage_rejected_total Storage open / put / take requests refused, split by reason (nothing changed)\n";
+        ss << "# TYPE mmo_storage_rejected_total counter\n";
+        for (int i = 0; i < static_cast<int>(StorageReject::COUNT); ++i)
+        {
+            ss << "mmo_storage_rejected_total{reason=\"" << StorageRejectName(static_cast<StorageReject>(i))
+               << "\"} " << st._rejected[i] << "\n";
+        }
+        ss << "\n";
+#endif
 #endif
 
 #if USE_QUEST

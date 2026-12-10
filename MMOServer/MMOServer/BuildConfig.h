@@ -212,6 +212,20 @@
 	#error "USE_SHOP requires USE_INVENTORY=1 (사고팔기가 가방·돈을 바꾼다)"
 #endif
 
+// 창고 — 창고 NPC 앞에서 가방 ↔ 창고(캐릭터마다 STORAGE_SLOTS 칸) 옮기기(phase2-c3-storage-design.md). 규칙은 CStorageSystem, 와이어는 Protocol.h 창고 절.
+//   창고 칸은 가방 배열 뒤에 이어 붙는다(Inventory.h [창고]) — 저장·불러오기·칸 패킷이 가방과 한 길이다.
+//   1: 창고 활성 — 열기 · 맡기기 · 찾기 요청을 받고, DB 의 창고 줄(칸 500~)을 불러온다 [기본 = 가방을 따름]
+//   0: 창고 경로가 컴파일에서 빠짐 — 요청은 조용히 버려진다(크기 등록이 빠짐). 가방 배열에 창고 칸이 안 붙고,
+//      DB 의 창고 줄은 불러올 때 bad_slot 으로 건너뛴다(줄은 DB 에 그대로 남는다 — 저장이 그 칸을 안 덮는다)
+//   NPC 표의 storage 칸은 이 토글과 상관없이 읽는다(세계 데이터 — 상점 번호와 같은 규칙).
+#ifndef USE_STORAGE
+#define USE_STORAGE USE_INVENTORY
+#endif
+
+#if USE_STORAGE && !USE_INVENTORY
+	#error "USE_STORAGE requires USE_INVENTORY=1 (창고 칸이 가방 배열 뒤에 붙고 · 옮기는 것이 가방 칸이다)"
+#endif
+
 #if USE_EQUIP && !USE_INVENTORY
 	#error "USE_EQUIP requires USE_INVENTORY=1 (끼울 장비가 가방에서 온다)"
 #endif

@@ -39,16 +39,16 @@ bool CNpcTable::Load(const std::string& path, const CMapTable& maps)
     for (const DataLine& dl : lines)
     {
         SplitCsv(dl.text, cell);
-        if (cell.size() < 9)
+        if (cell.size() < 10)
         {
-            SLOG_ERROR("[NpcTable] {}줄: 칸이 {}개입니다 — npcId,mapId,x,y,radius,name,look,greeting,shopId 아홉이 필요합니다",
+            SLOG_ERROR("[NpcTable] {}줄: 칸이 {}개입니다 — npcId,mapId,x,y,radius,name,look,greeting,shopId,storage 열이 필요합니다",
                        dl.fileLine, cell.size());
             return false;
         }
 
-        int64_t npcId = 0, mapId = 0, x = 0, y = 0, radius = 0, shopId = 0;
+        int64_t npcId = 0, mapId = 0, x = 0, y = 0, radius = 0, shopId = 0, storage = 0;
         if (!ParseInt(cell[0], npcId) || !ParseInt(cell[1], mapId) || !ParseInt(cell[2], x) || !ParseInt(cell[3], y) ||
-            !ParseInt(cell[4], radius) || !ParseInt(cell[8], shopId))
+            !ParseInt(cell[4], radius) || !ParseInt(cell[8], shopId) || !ParseInt(cell[9], storage))
         {
             SLOG_ERROR("[NpcTable] {}줄: 숫자여야 하는 칸이 숫자가 아닙니다 — \"{}\"", dl.fileLine, dl.text);
             return false;
@@ -103,6 +103,13 @@ bool CNpcTable::Load(const std::string& path, const CMapTable& maps)
             return false;
         }
 
+        // ⑺ 창고 — 0(아님) 또는 1(창고지기). 다른 값은 오타다(2 를 「창고 둘」로 읽지 않게)
+        if (storage != 0 && storage != 1)
+        {
+            SLOG_ERROR("[NpcTable] {}줄: storage {} 는 0 또는 1 이어야 합니다 (NPC {})", dl.fileLine, storage, npcId);
+            return false;
+        }
+
         NpcDef d;
         d.npcId    = static_cast<int32_t>(npcId);
         d.mapId    = MapId{ static_cast<int32_t>(mapId) };
@@ -113,6 +120,7 @@ bool CNpcTable::Load(const std::string& path, const CMapTable& maps)
         d.look     = cell[6];
         d.greeting = cell[7];
         d.shopId   = static_cast<int32_t>(shopId);
+        d.storage  = (storage == 1);
         d.fileLine = dl.fileLine;
         _rows.push_back(d);
     }

@@ -77,11 +77,25 @@ bool FindInvSlot(uint16_t slot, InvTab& outTab, int& outIndex)
     return false;
 }
 
+#if USE_STORAGE
+bool FindStorageSlot(uint16_t slot, int& outIndex)
+{
+    if (slot < STORAGE_SLOT_FIRST || slot >= STORAGE_SLOT_FIRST + STORAGE_SLOTS)
+        return false;
+    outIndex = STORAGE_BASE_INDEX + (slot - STORAGE_SLOT_FIRST);
+    return true;
+}
+#endif
+
 uint16_t CInventory::SlotNumberOf(int index)
 {
-    assert(index >= 0 && index < INVENTORY_ALL_SLOTS);
+    assert(index >= 0 && index < INVENTORY_ARRAY_SLOTS);
     if (IsWornIndex(index))
         return static_cast<uint16_t>(EQUIP_SLOT_FIRST + (index - WORN_BASE_INDEX));
+#if USE_STORAGE
+    if (IsStorageIndex(index))
+        return static_cast<uint16_t>(STORAGE_SLOT_FIRST + (index - STORAGE_BASE_INDEX));
+#endif
 
     int base = 0;
     for (unsigned i = 0; i < TAB_COUNT; ++i)
@@ -96,10 +110,11 @@ uint16_t CInventory::SlotNumberOf(int index)
 
 int CInventory::CountNonEmpty() const
 {
+    // 가방 + 착용 칸만 — 입장 목록(SelfNotifier MakeInventory)이 같은 구간을 돌며 싣는다. 창고 칸까지 세면 개수와 실은 칸이 어긋난다
     int n = 0;
-    for (const Item& s : _slots)
+    for (int i = 0; i < INVENTORY_ALL_SLOTS; ++i)
     {
-        if (s.itemId != 0)
+        if (_slots[i].itemId != 0)
             ++n;
     }
     return n;
@@ -122,7 +137,19 @@ InvAddResult CInventory::TryAdd(const ItemDef& def, int32_t count)
     assert(def.maxStack >= 1);   // 표 로드가 막는다(ItemTable.cpp ⑷)
     const int begin = TabBaseIndex(def.tab);
     const int end   = begin + INV_TAB_RANGES[static_cast<unsigned>(def.tab)].slotCount;
+    return FillRange(begin, end, def, count) ? InvAddResult::OK : InvAddResult::TAB_FULL;
+}
 
+#if USE_STORAGE
+bool CInventory::TryAddStorage(const ItemDef& def, int32_t count)
+{
+    assert(count >= 1 && def.store == ItemStore::SLOT && def.maxStack >= 1 && "개수 · 돈 줄은 부르는 쪽(창고 규칙)이 걸렀다");
+    return FillRange(STORAGE_BASE_INDEX, INVENTORY_ARRAY_SLOTS, def, count);
+}
+#endif
+
+bool CInventory::FillRange(int begin, int end, const ItemDef& def, int32_t count)
+{
     // ⑴ 먼저 다 들어가는지만 본다 — 여기서는 한 칸도 안 바꾼다(전부 들어갈 때만 넣는다)
     int64_t room = 0;
     for (int i = begin; i < end; ++i)
@@ -136,7 +163,7 @@ InvAddResult CInventory::TryAdd(const ItemDef& def, int32_t count)
             room += def.maxStack;              // 빈 칸 하나에 한도만큼
     }
     if (room < count)
-        return InvAddResult::TAB_FULL;
+        return false;
 
     // ⑵ 덜 찬 칸부터(칸 번호 순) 채운다
     int32_t left = count;
@@ -165,12 +192,12 @@ InvAddResult CInventory::TryAdd(const ItemDef& def, int32_t count)
     }
 
     assert(left == 0);   // ⑴ 에서 자리를 셌으므로 반드시 다 들어간다
-    return InvAddResult::OK;
+    return true;
 }
 
 void CInventory::Remove(int index, int32_t count)
 {
-    assert(index >= 0 && index < INVENTORY_ALL_SLOTS);
+    assert(index >= 0 && index < INVENTORY_ARRAY_SLOTS);   // 창고 칸도 — 찾기(CStorageSystem::Take)가 창고 칸에서 뺀다
     Item& s = _slots[index];
     assert(s.itemId != 0 && count >= 1 && count <= s.count);   // 부르는 쪽(물약 쓰기 · 팔기)이 빈 칸 · 개수를 이미 거절했다
     assert(!IsLocked(index) && "거래창에 올린 칸 — 부르는 쪽이 IN_TRADE 로 거절했다");
@@ -250,8 +277,14 @@ int CInventory::FirstEmptyInTab(InvTab tab) const
 
 InvLoadResult CInventory::LoadSlot(int index, const ItemDef& def, int32_t count)
 {
-    assert(index >= 0 && index < INVENTORY_ALL_SLOTS);
-    if (def.tab != TabOfIndex(index))
+    assert(index >= 0 && index < INVENTORY_ARRAY_SLOTS);
+#if USE_STORAGE
+    const bool storage = IsStorageIndex(index);
+#else
+    const bool storage = false;
+#endif
+    // 창고 칸은 탭을 안 본다 — 돈 줄만 거른다(헤더 [창고]). TabOfIndex 는 창고 색인을 모른다(가방 · 착용 칸의 탭만)
+    if (storage ? def.store != ItemStore::SLOT : def.tab != TabOfIndex(index))
         return InvLoadResult::WRONG_TAB;   // 무기 칸에 물약·재료가 든 줄도 여기서 걸린다
     if (count <= 0 || count > def.maxStack)
         return InvLoadResult::BAD_COUNT;

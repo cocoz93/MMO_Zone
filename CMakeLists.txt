@@ -192,6 +192,7 @@ set(GAME_SOURCES
     ${SRV_DIR}/NpcHandler.cpp
     ${SRV_DIR}/NpcLookup.cpp
     ${SRV_DIR}/ShopHandler.cpp
+    ${SRV_DIR}/StorageHandler.cpp
     ${SRV_DIR}/TradeHandler.cpp
     ${SRV_DIR}/MailHandler.cpp
     ${SRV_DIR}/AccountMailClient.cpp
@@ -226,6 +227,7 @@ set(GAME_SOURCES
     ${SRV_DIR}/StatSync.cpp
     ${SRV_DIR}/ItemSystem.cpp
     ${SRV_DIR}/ShopSystem.cpp
+    ${SRV_DIR}/StorageSystem.cpp
     ${SRV_DIR}/TradeSystem.cpp
     ${SRV_DIR}/MailSystem.cpp
     ${SRV_DIR}/SkillSystem.cpp

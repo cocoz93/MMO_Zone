@@ -758,7 +758,7 @@ void CCharacterStore::PrepareBundle(CPlayer* player, DBSaveBundle& head, std::ve
     head.slotCount = 0;
 #if USE_INVENTORY
     f.slots = player->_inventory.TakeUnsaved();
-    for (int i = 0; i < INVENTORY_ALL_SLOTS; ++i)
+    for (int i = 0; i < INVENTORY_ARRAY_SLOTS; ++i)   // 창고 칸까지(USE_STORAGE) — 같은 테이블 · 같은 묶음(Inventory.h [창고])
     {
         if (!f.slots.test(static_cast<size_t>(i)))
             continue;
@@ -1049,7 +1049,7 @@ void CCharacterStore::FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows
     // 표시 칸 ∪ 비행 중 칸 — 비행 중이던 묶음이 나중에 실패해도 그 칸이 빠지지 않게(최종값이라 두 번 써도 같다)
     const CInventory::SlotBits bits = player->_inventory.TakeUnsaved() | player->_dbFlight.slots;
     player->_dbFlight.slots.reset();
-    for (int i = 0; i < INVENTORY_ALL_SLOTS; ++i)
+    for (int i = 0; i < INVENTORY_ARRAY_SLOTS; ++i)   // 창고 칸까지 — 비행 중 칸(SlotBits)도 같은 크기다
     {
         if (!bits.test(static_cast<size_t>(i)))
             continue;
@@ -1411,7 +1411,7 @@ bool CCharacterStore::RequestMailJob(const DBMailJob& job)
 
 #if USE_INVENTORY
 #if USE_DB_WORKER
-static_assert(DB_INV_MAX_ROWS >= INVENTORY_ALL_SLOTS, "결과에 실을 가방 줄 수가 가방·착용 칸 수보다 적다");
+static_assert(DB_INV_MAX_ROWS >= INVENTORY_ARRAY_SLOTS, "결과에 실을 가방 줄 수가 가방·착용·창고 칸 수보다 적다");
 
 namespace
 {
@@ -1460,7 +1460,12 @@ void CCharacterStore::LoadInventoryRows(CPlayer* player, const DBResult& result)
 
         InvTab tab;
         int index = -1;
-        if (r.slot < 0 || r.slot > 0xFFFF || !FindInvSlot(static_cast<uint16_t>(r.slot), tab, index))
+        bool found = r.slot >= 0 && r.slot <= 0xFFFF && FindInvSlot(static_cast<uint16_t>(r.slot), tab, index);
+#if USE_STORAGE
+        // 창고 칸(500~) — 가방 칸 찾기(FindInvSlot)는 창고 칸 번호를 모른다(다른 기능이 창고 칸을 못 건드리게 · Inventory.h [창고]). 불러오기만 한 번 더 본다
+        found = found || (r.slot >= 0 && r.slot <= 0xFFFF && FindStorageSlot(static_cast<uint16_t>(r.slot), index));
+#endif
+        if (!found)
         {
             skip(InvLoadSkip::BAD_SLOT, r);   // uint16 로 줄이기 전에 범위부터 — 큰 값이 엉뚱한 칸으로 접히지 않게
             continue;

@@ -29,6 +29,7 @@
 #include <Protocol/PartyNoticeName.h>   // 존 서버가 낸 파티 거절의 지표 이름
 #include "Room.h"             // USE_PARTY — 방 들어가기 결과(RoomEntryReject) 수만큼 칸을 잡는다
 #include "ShopSystem.h"       // USE_SHOP — 사고팔기 거절 사유(ShopReject) 수만큼 칸을 잡는다
+#include "StorageSystem.h"    // USE_STORAGE — 창고 거절 사유(StorageReject) 수만큼 칸을 잡는다
 #include "QuestRules.h"       // USE_QUEST — 퀘스트 거절 사유(QuestReject) 수만큼 칸을 잡는다
 
 // [사유 enum 의 집 — 규칙 하나] 사유는 그것을 정하는 층의 헤더에 산다(10-06, 아키텍처 전수검사 7번).
@@ -596,6 +597,28 @@ inline const char* ShopRejectName(ShopReject r)
 }
 #endif
 
+#if USE_STORAGE
+// 창고 거절의 지표 라벨 — 사유 enum 은 CStorageSystem 이 정한다(StorageSystem.h). 와이어 값으로는 CStorageHandler 가 바꾼다.
+inline const char* StorageRejectName(StorageReject r)
+{
+    static_assert(static_cast<int>(StorageReject::COUNT) == 9, "StorageReject 를 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case StorageReject::DEAD:         return "dead";
+    case StorageReject::NO_NPC:       return "no_npc";
+    case StorageReject::NOT_IN_REACH: return "not_in_reach";
+    case StorageReject::NOT_STORAGE:  return "not_storage";
+    case StorageReject::BAD_SLOT:     return "bad_slot";
+    case StorageReject::IN_TRADE:     return "in_trade";
+    case StorageReject::BAD_COUNT:    return "bad_count";
+    case StorageReject::STORAGE_FULL: return "storage_full";
+    case StorageReject::BAG_FULL:     return "bag_full";
+    case StorageReject::COUNT:        break;
+    }
+    return "?";
+}
+#endif
+
 #if USE_QUEST
 // 퀘스트 거절의 지표 라벨 — 사유 enum 은 QuestRules 가 정한다(QuestRules.h). 와이어 값으로는 CQuestHandler 가 바꾼다.
 inline const char* QuestRejectName(QuestReject r)
@@ -866,7 +889,7 @@ public:
 #endif
 
         // ── DB 불러오기 (USE_DB_WORKER) — 게임 스레드가 센다. 칸 저장은 저장 묶음 지표(_save · _db)가 센다 ──
-        Counter _loadedSlots;                                                 // 불러와 가방에 넣은 칸 수
+        Counter _loadedSlots;                                                 // 불러와 가방에 넣은 칸 수(착용 칸 · 창고 칸 포함 — 같은 테이블 · 같은 배열)
         Counter _loadSkipped[static_cast<int>(InvLoadSkip::COUNT)];           // 불러올 때 건너뛴 줄, 사유별 — 평소 0
 
         // ── 돈 (가방의 일부) — 금액(전)을 더한다(횟수가 아니라). 위 MoneySource · MoneySink ──
@@ -898,6 +921,20 @@ public:
         Counter _sold;                                              // 팔기 성공(요청 수)
         Counter _rejected[static_cast<int>(ShopReject::COUNT)];     // 거절, 사유별
     } _shop;
+#endif
+
+#if USE_STORAGE
+    // ══════════════════════════════════════════════════════════════
+    // 창고 (USE_STORAGE) — 맡기기 · 찾기는 개수(칸 수 · 요청 수가 아니라), 열기는 보낸 목록 수, 거절은 사유마다 한 칸(배열 · 열기 · 맡기기 · 찾기 합).
+    //   세는 곳은 CStorageSystem::Open · Put · Take 한 곳씩 — 「사유 칸 합 = 거절 수」 · 「맡긴 개수 − 찾은 개수 = 창고에 늘어난 개수」.
+    // ══════════════════════════════════════════════════════════════
+    struct alignas(64) StorageCounters
+    {
+        Counter _put;                                                  // 맡긴 아이템 개수(성공)
+        Counter _taken;                                                // 찾은 아이템 개수(성공)
+        Counter _opened;                                               // 열기 성공 = 보낸 창고 목록(S2C_STORAGE_LIST) 수
+        Counter _rejected[static_cast<int>(StorageReject::COUNT)];     // 거절, 사유별
+    } _storage;
 #endif
 #endif
 

@@ -4,7 +4,7 @@
 #include <cstdint>
 
 #include "BuildConfig.h"
-#include <Protocol/Protocol.h>   // InvTab · INV_TAB_RANGES · INVENTORY_TOTAL_SLOTS · EquipSlot · INVENTORY_ALL_SLOTS
+#include <Protocol/Protocol.h>   // InvTab · INV_TAB_RANGES · INVENTORY_TOTAL_SLOTS · EquipSlot · INVENTORY_ALL_SLOTS · STORAGE_SLOT_FIRST · STORAGE_SLOTS
 #include "Item.h"                // 가방 칸 하나 = Item (땅의 아이템도 같은 타입을 든다)
 
 #if USE_INVENTORY
@@ -47,6 +47,22 @@ constexpr int WORN_BASE_INDEX = INVENTORY_TOTAL_SLOTS;
 constexpr int WornIndexOf(EquipSlot s) { return WORN_BASE_INDEX + static_cast<int>(s); }
 constexpr bool IsWornIndex(int index) { return index >= WORN_BASE_INDEX && index < INVENTORY_ALL_SLOTS; }
 
+// 배열 전체 칸 수 — 가방 + 착용(INVENTORY_ALL_SLOTS · 와이어 입장 목록의 크기) 뒤에 창고 칸(USE_STORAGE)이 붙는다. 서버만 쓰는 수다.
+//   ★ 배열 · 바뀐 칸 비트 · 저장 루프는 이 값을 쓴다. 입장 때 전체 목록(S2C_INVENTORY)은 INVENTORY_ALL_SLOTS 그대로 — 창고를 안 싣는다.
+#if USE_STORAGE
+// 창고 칸의 배열 색인 — 착용 칸 뒤에 이어 붙는다(색인 61 = 창고 칸 500). 아래 [창고].
+constexpr int STORAGE_BASE_INDEX    = INVENTORY_ALL_SLOTS;
+constexpr int INVENTORY_ARRAY_SLOTS = INVENTORY_ALL_SLOTS + STORAGE_SLOTS;
+constexpr bool IsStorageIndex(int index) { return index >= STORAGE_BASE_INDEX && index < INVENTORY_ARRAY_SLOTS; }
+
+// 창고 칸 번호(500~) → 배열 색인. 구간 밖이면 false.
+//   ★ FindInvSlot 과 따로 둔다 — FindInvSlot 이 창고 칸 번호를 모르니 그것을 부르는 자리(쓰기 · 끼우기 · 버리기 · 팔기 · 거래 올리기 · 우편 첨부)가
+//     창고 칸 번호를 받으면 저절로 BAD_SLOT 이다. 창고 칸을 찾는 것은 창고 규칙(CStorageSystem)과 불러오기 둘뿐이다.
+bool FindStorageSlot(uint16_t slot, int& outIndex);
+#else
+constexpr int INVENTORY_ARRAY_SLOTS = INVENTORY_ALL_SLOTS;
+#endif
+
 // ==========================================================================
 // CInventory — 한 캐릭터의 가방
 //
@@ -54,6 +70,12 @@ constexpr bool IsWornIndex(int index) { return index >= WORN_BASE_INDEX && index
 //        착용 칸 번호(900~)는 와이어와 DB 에만 쓰는 번호이고, 배열 색인은 탭 순서대로 이어 붙인 뒤 착용 칸을 붙인 것이다.
 //        착용 칸도 같은 배열이라 바뀐 칸 표시·내보내기(FlushInventory)·전체 목록이 한 길로 돈다.
 //        넣기(TryAdd)는 아이템 탭의 구간만 돌아 착용 칸에 저절로 안 들어간다.
+//
+// [창고] (USE_STORAGE) 착용 칸 뒤에 창고 STORAGE_SLOTS 칸이 더 붙는다(색인 STORAGE_BASE_INDEX~ · 칸 번호 500~) — 배열 크기 INVENTORY_ARRAY_SLOTS.
+//        같은 배열이라 바뀐 칸 표시 · 저장 묶음 · 칸 패킷(칸 번호 500~)이 착용 칸처럼 한 길로 돈다(새 테이블 · 새 저장 묶음 없음).
+//        창고 칸은 탭이 없다 — 어느 아이템이든 든다(돈 줄만 못 든다). 넣기(TryAdd)는 탭 구간만 돌아 줍기 · 보상이 창고에 저절로 안 들어가고,
+//        가방 칸 찾기(FindInvSlot)는 창고 칸 번호를 몰라 다른 기능이 창고 칸을 못 건드린다. 창고에 넣기는 TryAddStorage 하나다.
+//        입장 때 전체 목록(S2C_INVENTORY · CountNonEmpty)에는 창고 칸을 안 싣는다 — 열 때 창고 목록(S2C_STORAGE_LIST)으로 간다.
 //
 // [돈] 칸이 아니라 숫자 하나(_money · 0~MONEY_MAX)다. 땅·드랍에서는 「돈」 아이템(아이템 표 store = MONEY) 한 덩이로 다니다가
 //        넣기(TryAdd)가 담는 자리를 보고 칸 대신 돈에 더한다 — 줍기·보상·명령에 돈 분기가 따로 없다. 상한을 넘으면 아무것도 안 바꾸고 MONEY_FULL.
@@ -89,7 +111,14 @@ public:
     //   ★ 거래로 잠긴 칸에는 안 쌓는다(위 [거래 잠금]) — 자리 계산에서도 뺀다. 잠긴 칸은 늘 차 있어 빈 칸 자리에는 안 걸린다.
     InvAddResult TryAdd(const ItemDef& def, int32_t count);
 
+#if USE_STORAGE
+    // 창고에 def 를 count 개 넣는다 — 위 [창고]. 자리 고르기는 TryAdd 와 같다: 같은 아이템이 든 덜 찬 창고 칸부터(칸 번호 순) · 남으면 빈 칸.
+    //   ★ 전부 들어갈 때만 넣는다 — 모자라면 아무것도 안 바꾸고 false(일부만 맡기기 없음). count ≥ 1 · 칸에 드는 아이템(돈 아님)은 부르는 쪽이 봤다(어기면 단언).
+    bool TryAddStorage(const ItemDef& def, int32_t count);
+#endif
+
     // 불러올 때 칸을 채운다 — 탭·개수가 안 맞으면 안 넣고 사유를 돌려준다. 바뀐 칸 표시를 안 켠다(DB 와 같은 값이다).
+    //   창고 칸은 탭을 안 본다(위 [창고]) — 돈 줄만 WRONG_TAB(가방 칸에서도 돈 줄의 탭이 칸 탭과 안 맞아 같은 사유다).
     InvLoadResult LoadSlot(int index, const ItemDef& def, int32_t count);
 
     // count 개 줄인다 — 0 이 되면 칸을 비운다(itemId 0). 되는지(빈 칸 · 개수)는 부르는 쪽이 이미 봤다(어기면 단언).
@@ -114,7 +143,7 @@ public:
 
     const Item& At(int index) const { return _slots[index]; }
     static uint16_t SlotNumberOf(int index);   // 배열 색인 → 칸 번호
-    int CountNonEmpty() const;
+    int CountNonEmpty() const;                 // 가방 + 착용 칸 중 찬 칸 수 — 입장 목록(S2C_INVENTORY)의 개수라 창고 칸은 안 센다(위 [창고])
 
     // 바뀐 칸마다 fn(index) 를 부르고 표시를 지운다 — CItemHandler::FlushInventory 만 부른다(화면용 표시).
     template <class Fn>
@@ -122,7 +151,7 @@ public:
     {
         if (_changed.none())
             return;
-        for (int i = 0; i < INVENTORY_ALL_SLOTS; ++i)
+        for (int i = 0; i < INVENTORY_ARRAY_SLOTS; ++i)   // 창고 칸까지 — 창고 칸 패킷도 이 길로 나간다(칸 번호 500~)
         {
             if (_changed.test(static_cast<size_t>(i)))
                 fn(i);
@@ -133,7 +162,7 @@ public:
 
     // 저장 안 된 칸 — 화면용 표시(_changed)와 따로 든다. 저장소가 묶음에 실을 때 가져가고(TakeUnsaved),
     //   DB 가 실패를 회신하면 되돌려 놓는다(MarkUnsaved). 화면 패킷이 나갔다고 저장된 것이 아니다(save-unify-plan.md 「표시」).
-    using SlotBits = std::bitset<INVENTORY_ALL_SLOTS>;
+    using SlotBits = std::bitset<INVENTORY_ARRAY_SLOTS>;
     SlotBits TakeUnsaved() { const SlotBits b = _unsaved; _unsaved.reset(); return b; }
     void MarkUnsaved(const SlotBits& bits) { _unsaved |= bits; }
     bool HasUnsaved() const { return _unsaved.any(); }
@@ -155,8 +184,12 @@ private:
         _unsaved.set(static_cast<size_t>(index));
     }
 
-    Item _slots[INVENTORY_ALL_SLOTS];            // 가방 60 + 착용 칸(색인 WORN_BASE_INDEX~)
-    std::bitset<INVENTORY_ALL_SLOTS> _changed;   // 화면에 아직 안 보낸 칸(FlushInventory 가 지움)
+    // 같은 아이템이 든 덜 찬 칸부터 · 남으면 빈 칸에 — 색인 [begin, end) 안에서만. 전부 들어갈 때만 넣는다(모자라면 false · 아무것도 안 바뀜).
+    //   넣기(TryAdd — 탭 구간)와 창고 넣기(TryAddStorage — 창고 구간)가 같이 쓴다.
+    bool FillRange(int begin, int end, const ItemDef& def, int32_t count);
+
+    Item _slots[INVENTORY_ARRAY_SLOTS];            // 가방 60 + 착용 칸(색인 WORN_BASE_INDEX~) + 창고 칸(USE_STORAGE · 색인 STORAGE_BASE_INDEX~)
+    std::bitset<INVENTORY_ARRAY_SLOTS> _changed;   // 화면에 아직 안 보낸 칸(FlushInventory 가 지움)
     SlotBits                         _unsaved;   // DB 에 아직 확정 안 된 칸(저장소가 묶음에 실을 때 가져감)
     int64_t                          _money = 0;            // 가진 돈(전) — 0~MONEY_MAX
     bool                             _moneyChanged = false; // 화면에 아직 안 보낸 돈(FlushInventory 가 지움) — 저장 표시는 아니다(위 [돈])

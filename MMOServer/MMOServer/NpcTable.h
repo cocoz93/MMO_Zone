@@ -16,7 +16,7 @@ class CShopTable;
 // ==========================================================================
 // CNpcTable — 마을 NPC (Run/bin/NpcTable.csv)
 //
-// [무엇] 한 줄 = 「이 맵의 이 자리에 · 이 이름·생김새의 NPC 가 서 있고 · 이 반경 안에서 말 걸면 이 인사와 이 상점」.
+// [무엇] 한 줄 = 「이 맵의 이 자리에 · 이 이름·생김새의 NPC 가 서 있고 · 이 반경 안에서 말 걸면 이 인사와 이 상점(· 창고)」.
 //        존이 처음 돌 때 그 맵의 줄마다 NPC 하나를 깐다(CNpcManager). 와이어엔 번호(npcId)만 실리고(등장 엔트리 defId)
 //        이름·생김새·인사는 웹이 같은 파일을 읽어 번호로 찾는다(serve.js /data/NpcTable.csv). 서버는 이름을 로그에만 쓴다.
 //
@@ -37,6 +37,7 @@ struct NpcDef
     std::string look;           // 생김새 — 웹만 읽는다(서버 무시)
     std::string greeting;       // 인사 한 줄 — 웹만 읽는다(말 걸기는 서버 왕복이 없다)
     int32_t     shopId   = 0;   // 상점 표(ShopTable.csv) 번호 · 0 = 상점 없음
+    bool        storage  = false;   // 창고지기인가(표 0/1) — 창고 열기 · 맡기기 · 찾기는 이 NPC 앞에서만(CStorageSystem). 창고를 끈 빌드도 읽는다(세계 데이터)
     int32_t     fileLine = 0;   // 틀렸을 때 가리킬 줄
 };
 
