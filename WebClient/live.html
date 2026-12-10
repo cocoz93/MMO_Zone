@@ -451,7 +451,7 @@ function portalInReach(){
 //   NPC 는 등장 엔트리의 defId(= npcId)로 줄을 찾아 이름표·생김새·인사·메뉴를 정한다 — 말 걸기는 서버 왕복이 없다(판정할 것이 없다).
 //   상점 표는 메뉴(사기 목록 · 팔기 칸 표시)에만 쓴다 — 사고팔 수 있나는 요청마다 서버가 다시 본다(어긋나면 S2C_SHOP_FAIL 이 [System] 한 줄).
 //   못 받으면 NPC 를 번호로 고른 사람 모양 · 이름표 「NPC」로 그리고 메뉴를 못 연다(어느 상점인지 모른다). 없다는 사실은 콘솔 경고와 data-shop 에 남는다.
-const NPCS = new Map();                                                 // npcId -> {mapId, x, y, radius, name, look, greeting, shopId}
+const NPCS = new Map();                                                 // npcId -> {mapId, x, y, radius, name, look, greeting, shopId, storage}
 const SHOPS = new Map();                                                // shopId -> [{itemId, sells, buys}]
 // NPC 생김새 — NPC 표 look 칸 → 사람 겹 그림 조합(assets/lpc/ 의 이미 쓰는 겹 — 새로 그리지 않는다 · 플랜 「표」). 모르는 이름이면 번호로 고른 조합(사람과 같은 규칙)
 const NPC_LOOK = {
@@ -473,8 +473,13 @@ function npcInReach(){
   return best;
 }
 // 상점 (USE_SHOP) — 화면 상태만 든다. 서버는 「상점을 열었다」를 안 든다(Protocol.h 상점 절) — 사고팔기 요청마다 처음부터 다시 본다.
-//   npc = 메뉴를 연 NPC 의 액터 번호(등장 엔트리 playerId — 요청에 이 번호가 실린다 · NPC 표 번호가 아니다) · mode = null | 'menu' | 'buy' | 'sell' | 'quest'(대사 — quest.talk)
+//   npc = 메뉴를 연 NPC 의 액터 번호(등장 엔트리 playerId — 요청에 이 번호가 실린다 · NPC 표 번호가 아니다) · mode = null | 'menu' | 'buy' | 'sell' | 'quest'(대사 — quest.talk) | 'storage'(창고 — 아래 storage)
 const shop = { npc:0, mode:null, hover:null, lastFail:null, sent:0 };
+// 창고 (USE_STORAGE · phase2-c3) — 상점 창의 한 모드(shop.mode 'storage')로 연다. 서버는 「창고를 열었다」를 안 든다 — 맡기기 · 찾기도 요청마다 NPC 를 다시 본다(Protocol.h 창고 절).
+//   slots = 창고 칸 번호(500~519) -> {id, c} — 열 때 S2C_STORAGE_LIST 로 통째로, 그 뒤엔 칸 패킷(S2C_INVENTORY_SLOT 500~)의 최종값.
+//     가방 칸(bag.slots)과 섞지 않는다 — 섞으면 가방 개수(data-bag) · 퀘스트 모으기 수(questBagCount)가 창고까지 센다
+//   waiting = 열기를 보내고 목록을 기다리는 중 — 그동안 온 거절은 열기의 답이다(메뉴로 되돌린다. 칸 0 으로는 못 가른다 — 가방 0번 칸이 있다)
+const storage = { slots:new Map(), waiting:false, lastFail:null, sent:0 };
 // 퀘스트 (USE_QUEST) — 표 둘(QuestTable.csv · QuestDialog.csv)은 서버와 같은 파일을 serve.js 의 /data 로 받는다. 진행(log)은 서버가 보낸 S2C_QUEST_STATE 최종값만 담는다.
 //   받을 수 있나 · 끝낼 수 있나는 표시만(머리 표시 · NPC 창 줄 · 추적 줄) — 판정은 요청마다 서버가 다시 한다(어긋나면 S2C_QUEST_FAIL 이 알림 줄 · [System] 한 줄)
 //   log = questId -> {state:'NONE'|'ACTIVE'|'DONE', progress:[목표 칸 셋], doneCount} · open = Q 퀘스트 창 · talk = NPC 창 안 대사 {qid, stage, page}(shop.mode 'quest' 일 때만)
@@ -676,6 +681,17 @@ const SHOP_FAIL_TEXT = {
   NOT_ENOUGH_MONEY:'돈이 모자랍니다', BAG_FULL:'가방에 자리가 없습니다', MONEY_FULL:'들 수 있는 돈(1억 전)을 넘습니다',
   IN_TRADE:'거래창에 올린 물건은 팔 수 없습니다',
 };
+// 창고 거절 사유(P.STORAGE_FAIL 이름) → 채팅 칸 [System] 문구. 거절이면 가방 · 창고가 그대로다(일부만 옮기기는 없다 — 설계 4절)
+const STORAGE_FAIL_TEXT = {
+  DEAD:'쓰러진 동안에는 창고를 쓸 수 없습니다', NO_NPC:'창고를 맡아 줄 사람이 없습니다', NOT_IN_REACH:'창고지기에게 더 가까이 가세요',
+  NOT_STORAGE:'창고를 맡지 않는 사람입니다', BAD_SLOT:'옮길 아이템이 없는 칸입니다', IN_TRADE:'거래창에 올린 물건은 맡길 수 없습니다',
+  BAD_COUNT:'개수가 맞지 않습니다', STORAGE_FULL:'창고에 자리가 없습니다', BAG_FULL:'가방에 자리가 없습니다',
+};
+function isStorageSlot(slot){ return slot>=P.STORAGE_SLOT_FIRST && slot<P.STORAGE_SLOT_FIRST+P.STORAGE_SLOTS; }
+// 헤드리스 검증용 — 창고 요약(data-shop 과 같은 자리)
+function storageChanged(){
+  document.documentElement.setAttribute('data-storage', JSON.stringify({ mode:shop.mode, npc:shop.npc, waiting:storage.waiting,
+    slots:[...storage.slots].map(([k,e])=>[k,e.id,e.c]), lastFail:storage.lastFail, sent:storage.sent })); }
 // ---- 퀘스트 (USE_QUEST) — 표시 판단은 여기 한 곳(NPC 창 줄 · 머리 표시 · 퀘스트 창 · 추적 줄이 같이 쓴다) ----
 const QUEST_NOTE_LIFE = 3.0;   // 알림 줄 표시 시간(초) — 길 안내(4초)보다 짧게: 사냥 중에 처치 수마다 뜬다
 function questOf(id){ return QUESTS.get(id) || null; }
@@ -1315,6 +1331,9 @@ function onPacket(p){
     case P.MSG.S2C_INVENTORY:
       bag.slots.clear(); p.entries.forEach(e=>bag.slots.set(e.slot,{id:e.itemId,c:e.count})); bagChanged(); questChanged(); break;   // 판을 통째로 — 모으기 알림은 없다(입장)
     case P.MSG.S2C_INVENTORY_SLOT: {
+      if(isStorageSlot(p.slot)){   // 창고 칸(500~ · 맡기기 · 찾기의 결과) — 창고 창으로. 가방에 담지 않는다(위 storage 주석)
+        if(p.itemId===0) storage.slots.delete(p.slot); else storage.slots.set(p.slot,{id:p.itemId,c:p.count});
+        storageChanged(); break; }
       const qb=questBagCount(p.itemId);   // 모으기 알림용 — 바뀌기 전 그 아이템 수
       if(p.itemId===0) bag.slots.delete(p.slot); else bag.slots.set(p.slot,{id:p.itemId,c:p.count});
       bagChanged(); questBagNote(p.itemId, qb); break; }
@@ -1338,6 +1357,15 @@ function onPacket(p){
     // ---- 상점 (USE_SHOP) — 성공은 따로 안 온다(칸 갱신 + S2C_MONEY 가 곧 결과). 거절만 사유가 온다 ----
     case P.MSG.S2C_SHOP_FAIL:
       shop.lastFail=p.reasonName; sysMsg(SHOP_FAIL_TEXT[p.reasonName] || ('사고팔지 못했습니다 ('+p.reasonName+')')); shopChanged(); break;
+
+    // ---- 창고 (USE_STORAGE) — 열기의 답은 목록 한 장(빈 창고여도 온다). 맡기기 · 찾기의 성공은 따로 안 온다(바뀐 두 칸의 S2C_INVENTORY_SLOT 이 결과). 거절만 사유가 온다 ----
+    case P.MSG.S2C_STORAGE_LIST:
+      storage.slots.clear(); p.entries.forEach(e=>{ if(isStorageSlot(e.slot)) storage.slots.set(e.slot,{id:e.itemId,c:e.count}); });
+      storage.waiting=false; storageChanged(); break;
+    case P.MSG.S2C_STORAGE_FAIL:
+      storage.lastFail=p.reasonName; sysMsg(STORAGE_FAIL_TEXT[p.reasonName] || ('창고를 쓰지 못했습니다 ('+p.reasonName+')'));
+      if(storage.waiting){ storage.waiting=false; if(shop.mode==='storage'){ shop.mode='menu'; shop.hover=null; shopChanged(); } }   // 열기가 튕겼다 — 빈 창고로 보이지 않게 메뉴로
+      storageChanged(); break;
 
     // ---- 퀘스트 (USE_QUEST) — 받기 · 완료 · 포기 · 처치 세기의 결과는 STATE 한 장(최종값) · 거절만 사유가 온다. 입장 때는 손댄 퀘스트마다 STATE 한 장씩 ----
     case P.MSG.S2C_QUEST_STATE: onQuestState(p); break;
@@ -1817,6 +1845,21 @@ function shopSell(slot, all){
   const e=bag.slots.get(slot); if(!e || !ws || ws.readyState!==1 || !shop.npc) return;
   ws.send(P.enc.shopSell(shop.npc, slot, all ? e.c : 1)); shop.sent++; shopChanged();
 }
+// 창고 — 메뉴 「창고」 줄 = 열기(목록을 새로 받는다) · 창고 모드에서 가방 칸 = 맡기기 · 창고 칸 = 찾기. 1개, Shift 를 누른 채면 그 칸 전부(팔기와 같은 짝)
+//   들어갈 자리(어느 창고 칸 · 어느 가방 칸)는 서버가 고른다 — 결과는 바뀐 두 칸의 칸 패킷. 되는지(NPC · 거리 · 자리)도 서버가 가른다
+function storageOpen(){
+  if(!ws || ws.readyState!==1 || !shop.npc) return;
+  storage.slots.clear(); storage.waiting=true;
+  ws.send(P.enc.storageOpen(shop.npc)); storage.sent++; storageChanged();
+}
+function storagePut(slot, all){
+  const e=bag.slots.get(slot); if(!e || !ws || ws.readyState!==1 || !shop.npc) return;
+  ws.send(P.enc.storagePut(shop.npc, slot, all ? e.c : 1)); storage.sent++; storageChanged();
+}
+function storageTake(slot, all){
+  const e=storage.slots.get(slot); if(!e || !ws || ws.readyState!==1 || !shop.npc) return;
+  ws.send(P.enc.storageTake(shop.npc, slot, all ? e.c : 1)); storage.sent++; storageChanged();
+}
 if(!SNAP && !WARRIOR_STUDY){
   const worldMap=document.getElementById('worldMap');
   const pages={east:document.getElementById('mapEast'),home:document.getElementById('mapHome'),sea:document.getElementById('mapOverseas')};
@@ -2062,14 +2105,15 @@ if(!SNAP && !WARRIOR_STUDY){
     const qu=questUiHit(x,y);
     if(qu){ questClick(qu); return; }                        // 퀘스트 창 — 상점 · 우편과 같은 자리라 서로 닫는다(겹쳐 뜨지 않는다)
     const su=shopUiHit(x,y);
-    if(su){ shopClick(su); return; }
+    if(su){ shopClick(su, e.shiftKey); return; }
     const fk=foldHit(x,y);                                   // 가방·상태창·파티 창 제목 줄의 접기 단추 — 그 창의 다른 누르기보다 먼저
     if(fk){ toggleFold(fk); return; }
     if(pu){ partyClick(pu); return; }
     if(bag.open){ const h=bagHit(x,y);
       if(h){ if(trade.win && h.slot!==undefined && bag.slots.has(h.slot)) tradeOffer(h.slot, e.shiftKey);       // 거래창이 열렸으면 누르기가 올리기
              else if(mail.open && mail.mode==='send' && !mail.confirm && h.slot!==undefined && bag.slots.has(h.slot)) mailAttachSlot(h.slot, e.shiftKey);   // 우편 보내기 화면이면 첨부
-             else if(shop.mode==='sell' && h.slot!==undefined && bag.slots.has(h.slot)) shopSell(h.slot, e.shiftKey); return; } }
+             else if(shop.mode==='sell' && h.slot!==undefined && bag.slots.has(h.slot)) shopSell(h.slot, e.shiftKey);
+             else if(shop.mode==='storage' && h.slot!==undefined && bag.slots.has(h.slot)) storagePut(h.slot, e.shiftKey); return; } }   // 창고 모드면 맡기기
     if(stw.open && statusHit(x,y)) return;
     if(skillLoadout().catalog.length && inRect(x,y,skillDock)){
       const cell=skillCellAt(x,y);
@@ -2095,14 +2139,14 @@ if(!SNAP && !WARRIOR_STUDY){
     if(stw.open && statusHit(ex(e),ey(e))==='weapon'){
       if(bag.slots.has(P.EQUIP_SLOT.WEAPON)) ws.send(P.enc.unequip(P.EQUIP_SLOT.WEAPON));
       return; }
-    if(!bag.open || shop.mode==='sell' || trade.win || (mail.open && mail.mode==='send')) return;   // 팔기 모드·거래창·우편 보내기에선 칸 누르기가 팔기·올리기·첨부다 — 두 번 누르기로 물약을 써 버리지 않게
+    if(!bag.open || shop.mode==='sell' || shop.mode==='storage' || trade.win || (mail.open && mail.mode==='send')) return;   // 팔기 모드·거래창·우편 보내기에선 칸 누르기가 팔기·올리기·첨부다 — 두 번 누르기로 물약을 써 버리지 않게 (창고 모드 = 맡기기도 같다)
     const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
     ws.send(isEquipTabSlot(h.slot) ? P.enc.equip(h.slot) : P.enc.useItem(h.slot)); });
   // 오른쪽 클릭 = 가방 칸 버리기 — 1개, Shift 를 누른 채면 그 칸 전부(팔기와 같은 짝). 내 발밑 땅에 놓이고 누구나 줍는다(설계 phase2-c2).
   //   캔버스 위 브라우저 메뉴는 늘 막는다 — 오른쪽 클릭을 쓰는 다른 자리가 없다. 되는지(거래 중 · 거래 불가 · 쓰러짐)는 서버가 가른다
   cv.addEventListener('contextmenu',e=>{ e.preventDefault();
     if(!ws || ws.readyState!==1 || !bag.open) return;
-    if(shop.mode==='sell' || trade.win || (mail.open && mail.mode==='send')) return;   // 칸 누르기가 팔기·올리기·첨부인 화면에선 안 버린다
+    if(shop.mode==='sell' || shop.mode==='storage' || trade.win || (mail.open && mail.mode==='send')) return;   // 칸 누르기가 팔기·올리기·첨부·맡기기인 화면에선 안 버린다
     const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
     const it=bag.slots.get(h.slot);
     ws.send(P.enc.itemDiscard(h.slot, e.shiftKey ? it.c : 1)); });
@@ -3206,7 +3250,7 @@ function drawHUD(){
   drawTrade();              // 거래 창 — 상점 창과 같은 자리(거래창이 열리면 상점을 닫는다)
   drawMail();               // 우편 창 — 거래 창 뒤(거래창이 열리면 우편을 닫는다 · 상점과는 서로 닫는다)
   drawQuestWin();           // 퀘스트 창(Q) — 상점 · 우편과 같은 자리(서로 닫는다 · 거래 중엔 안 열린다)
-  if(bagTip){ drawItemTip(bagTip.px, bagTip.y, bagTip.e, bagTip.at); bagTip=null; }   // 가방 칸 설명 — 창들 위. 가방 안에서 그리면 우편 창(폭 636)이 덮었다(11-11 사진 w1_send)
+  if(bagTip){ drawItemTip(bagTip.px, bagTip.y, bagTip.e, bagTip.at, bagTip.storage); bagTip=null; }   // 가방 칸 설명 — 창들 위. 가방 안에서 그리면 우편 창(폭 636)이 덮었다(11-11 사진 w1_send)
   drawChannelList();        // 맵 이름 줄을 눌러 연 채널 목록
   drawPartyMenu();          // 캐릭터를 눌러 연 메뉴와 받은 요청 창은 모든 창 위에 — 답을 기다리는 것이라 가리면 안 된다
   drawPartyAsk();
@@ -3547,7 +3591,7 @@ function drawBag(){
 }
 // 마우스를 올린 칸의 설명 — 창 왼쪽(게임 화면 쪽)에 띄운다. 창 위에 띄우면 옆 칸을 가린다.
 //   "두 번 눌러 사용" 은 효과가 있는 아이템(물약)에만, "두 번 눌러 장착" 은 장비에만 — 재료에 적으면 안 되는 동작을 안내하게 된다.
-function drawItemTip(winX, y, e, at){   // at = {x,y} 이면 그 자리(왼쪽 위)에 — 우편 보내기 중엔 가방 아래(drawBag)
+function drawItemTip(winX, y, e, at, inStorage){   // at = {x,y} 이면 그 자리(왼쪽 위)에 — 우편 보내기 중엔 가방 아래(drawBag) · inStorage = 창고 칸의 설명
   const it=ITEMS.get(e.id);
   const name = it ? it.name : '#'+e.id;
   const equip = !!it && it.tab===INV_TAB_FILE.get('equip');
@@ -3564,6 +3608,8 @@ function drawItemTip(winX, y, e, at){   // at = {x,y} 이면 그 자리(왼쪽 �
     if(mailAttached(bag.hover)){ lines.push(['우편에 올림', 'rgba(255,233,138,.95)']); lines.push(['다시 누르면 뺌', 'rgba(255,233,138,.8)']); }   // 두 줄 — 한 줄이면 폭 156 을 넘었다(11-11 사진)
     else if(it && it.trade===0) lines.push(['보낼 수 없는 물건', 'rgba(200,180,170,.8)']);
     else { lines.push(['눌러 전부 올리기', 'rgba(255,233,138,.95)']); lines.push(['Shift 누른 채면 1개', 'rgba(255,233,138,.8)']); }
+  } else if(shop.mode==='storage'){   // 창고 모드 — 누르면 옮기기(두 번 누르기 쓰기 · 오른쪽 클릭 버리기는 꺼진다). 들어갈 자리는 서버가 본다(STORAGE_FULL · BAG_FULL)
+    lines.push([inStorage ? '눌러 1개 찾기' : '눌러 1개 맡기기', 'rgba(255,233,138,.9)']); lines.push(['Shift 누른 채면 전부', 'rgba(255,233,138,.75)']);
   } else if(shop.mode==='sell'){   // 팔기 모드 — 받을 값(한 개)을 보여 주기만. 정본은 서버(S2C_MONEY)
     //   두 줄로 — 한 줄에 다 쓰면 툴팁 폭(156)을 넘어 가방 창 위로 삐져나갔다(10-21 사진)
     if(it && shopBuysItem(e.id) && sellPriceOf(it)>0){ lines.push(['팔면 한 개 '+fmtMoney(sellPriceOf(it)), 'rgba(255,210,110,.95)']); lines.push(['눌러 팔기 · Shift 전부', 'rgba(255,233,138,.9)']); }
@@ -3709,6 +3755,7 @@ function npcAt(x,y){
 //   menu = 이름 · 인사 · 단추(사기 · 팔기 · 닫기 — 상점이 없거나 파는/사들이는 것이 없으면 그 단추를 안 낸다)
 //   buy  = 파는 물건 줄마다 그림 · 이름 · 값 · 단추(1개 · 10개) + 가진 돈 · 뒤로
 //   sell = 안내(가방 칸을 누르면 1개 · Shift 면 전부) + 가진 돈 · 뒤로 — 가방 창이 같이 열리고 사들이는 칸에 금빛 테두리
+//   storage = 안내 두 줄 + 창고 20칸(가방 창과 같은 칸 · 다섯 줄씩) + 찬 칸 수 · 뒤로 — 가방 창이 같이 열린다(가방 칸 = 맡기기 · 창고 칸 = 찾기 · phase2-c3)
 const SHOP_W=320, SHOP_ROW=34;
 // ---- 퀘스트 화면(퀘스트 Q-7) — NPC 창의 퀘스트 줄 · 대사 장 · 추적 줄 · 퀘스트 창(Q). 판단은 위 questLinesFor · questGoalsMet 한 곳 ----
 const QROW_H=26, QTALK_LINE=18;
@@ -3840,7 +3887,9 @@ function shopLayout(){
     // 퀘스트 줄(퀘스트 Q-7) — 인사 아래 한 줄씩(완료 가능 · 진행 중 · 받을 수 있음 순). 상점이 없는 NPC 는 「사고팔 것이 없습니다」 자리에 이 줄이 선다
     const qs = s.n ? questLinesFor(s.o.defId) : [];
     qs.forEach((l,i)=>L.qrows.push({ x:x+10, y:y+60+i*QROW_H, w:SHOP_W-20, h:QROW_H-4, qid:l.q.id, kind:l.kind, q:l.q }));
-    L.h = 104 + qs.length*QROW_H;
+    // 창고 줄(phase2-c3) — NPC 표 storage 1 인 NPC 만. 퀘스트 줄 아래 한 줄(같은 줄 꼴 · 누르면 열기)
+    if(s.n && s.n.storage) L.store={ x:x+10, y:y+60+qs.length*QROW_H, w:SHOP_W-20, h:QROW_H-4 };
+    L.h = 104 + (qs.length+(L.store ? 1 : 0))*QROW_H;
     const by=y+L.h-36; let bx=x+14;
     if(sells.length){ L.btns.buy={ x:bx, y:by, w:70, h:24 }; bx+=78; }
     if(buys.length){ L.btns.sell={ x:bx, y:by, w:70, h:24 }; }
@@ -3857,6 +3906,13 @@ function shopLayout(){
     else if(V.stage==='OFFER'){ L.btns.qaccept=b1; L.btns.qdecline=b2; }
     else if(V.stage==='DONE'){ L.btns.qcomplete=b1; L.btns.qback=b2; }
     else L.btns.qback=b2;
+  } else if(shop.mode==='storage'){
+    // 창고 — 안내 두 줄 아래 20칸(가방 창과 같은 칸 크기 · 다섯 줄씩 — 가방 한 탭과 같은 모양) · 아래 줄에 찬 칸 수 · 뒤로
+    const gw=BAG_COLS*BAG_CELL+(BAG_COLS-1)*BAG_GAP, rows=Math.ceil(P.STORAGE_SLOTS/BAG_COLS), gx=x+Math.round((SHOP_W-gw)/2), gy=y+80;
+    L.cells=[];
+    for(let i=0;i<P.STORAGE_SLOTS;i++) L.cells.push({ x:gx+(i%BAG_COLS)*(BAG_CELL+BAG_GAP), y:gy+Math.floor(i/BAG_COLS)*(BAG_CELL+BAG_GAP), w:BAG_CELL, h:BAG_CELL, slot:P.STORAGE_SLOT_FIRST+i });
+    L.h=(gy-y)+rows*BAG_CELL+(rows-1)*BAG_GAP+48;
+    L.btns.back={ x:x+SHOP_W-84, y:y+L.h-34, w:70, h:24 };
   } else {
     if(shop.mode==='buy'){
       L.h=55+sells.length*SHOP_ROW+48;
@@ -3873,9 +3929,11 @@ function shopUiHit(x,y){
   for(const [k,r] of Object.entries(L.btns)) if(inRect(x,y,r)) return { btn:k };
   for(const r of L.rows){ if(inRect(x,y,r.b1)) return { btn:'buy1', itemId:r.itemId }; if(inRect(x,y,r.b10)) return { btn:'buy10', itemId:r.itemId }; }
   for(const r of L.qrows) if(inRect(x,y,r)) return { btn:'quest', itemId:r.qid, kind:r.kind };   // itemId 자리에 퀘스트 번호(shopHover 가 같은 칸으로 가른다)
+  if(inRect(x,y,L.store)) return { btn:'storage' };
+  for(const c of L.cells||[]) if(inRect(x,y,c)) return { btn:'stake', slot:c.slot };   // 창고 칸 — 누르면 찾기
   return { btn:null };
 }
-function shopClick(h){
+function shopClick(h, shift){
   switch(h.btn){
     case 'quest':     shop.mode='quest'; quest.talk={ qid:h.itemId, stage: h.kind==='offer' ? 'OFFER' : h.kind==='done' ? 'DONE' : 'PROGRESS', page:0 }; questChanged(); break;
     case 'qnext':     if(quest.talk) quest.talk.page++; questChanged(); break;
@@ -3884,6 +3942,8 @@ function shopClick(h){
     case 'qdecline': case 'qback': shop.mode='menu'; quest.talk=null; questChanged(); break;
     case 'buy':   shop.mode='buy'; break;
     case 'sell':  shop.mode='sell'; if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; bagChanged(); } break;
+    case 'storage': shop.mode='storage'; if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; bagChanged(); } storageOpen(); break;   // 팔기와 같이 가방을 편다 — 맡길 물건은 가방 칸을 누른다
+    case 'stake': storageTake(h.slot, !!shift); return;
     case 'back':  shop.mode='menu'; break;
     case 'close': closeShop(); return;
     case 'buy1':  shopBuy(h.itemId, 1); return;
@@ -3902,7 +3962,7 @@ function drawShop(){
   h2Title(n ? n.name : 'NPC', x+14, y+24, 14);
   ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11);
   const V=L.V, pageTag = V && V.pages.length>1 ? '  '+(V.page+1)+'/'+V.pages.length : '';
-  ctx.fillText(shop.mode==='buy' ? '사기' : shop.mode==='sell' ? '팔기' : V ? fitText(V.q.name, w-150)+pageTag : 'Esc 로 닫기', x+w-14, y+24);
+  ctx.fillText(shop.mode==='buy' ? '사기' : shop.mode==='sell' ? '팔기' : shop.mode==='storage' ? '창고' : V ? fitText(V.q.name, w-150)+pageTag : 'Esc 로 닫기', x+w-14, y+24);
   ctx.textAlign='left';
   if(shop.mode==='quest'){
     ctx.fillStyle='#ffd98a'; ctx.font=uiFont(12,600); ctx.fillText(fitText(V.who, w-28), x+14, y+48);
@@ -3914,7 +3974,7 @@ function drawShop(){
   }
   if(shop.mode==='menu'){
     ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(n ? n.greeting : '', w-28), x+14, y+50);
-    if(!L.sells.length && !L.buys.length && !L.qrows.length){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('사고팔 것이 없습니다', x+14, y+68); }
+    if(!L.sells.length && !L.buys.length && !L.qrows.length && !L.store){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('사고팔 것이 없습니다', x+14, y+68); }
     for(const r of L.qrows){
       const on=shopHover('quest', r.qid), tag=QROW_TAG[r.kind];
       ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : 'rgba(255,255,255,.05)'; rrq(r.x,r.y,r.w,r.h,3); ctx.fill();
@@ -3922,9 +3982,35 @@ function drawShop(){
       ctx.textAlign='right'; ctx.font=uiFont(11); ctx.fillText(tag.text, r.x+r.w-8, r.y+15);
       ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText(fitText(r.q.name, r.w-100), r.x+26, r.y+15);
     }
+    if(L.store){ const r=L.store, on=shopHover('storage');   // 창고 줄 — 퀘스트 줄과 같은 꼴(앞 표시 자리는 비운다)
+      ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : 'rgba(255,255,255,.05)'; rrq(r.x,r.y,r.w,r.h,3); ctx.fill();
+      ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.7)'; ctx.font=uiFont(11); ctx.fillText('맡기기 · 찾기', r.x+r.w-8, r.y+15);
+      ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText('창고', r.x+26, r.y+15);
+    }
     if(L.btns.buy)  smallBtn(L.btns.buy,'사기',shopHover('buy'),false);
     if(L.btns.sell) smallBtn(L.btns.sell,'팔기',shopHover('sell'),false);
     smallBtn(L.btns.close,'닫기',shopHover('close'),false);
+    return;
+  }
+  if(shop.mode==='storage'){
+    ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText('가방 칸 = 맡기기 · 창고 칸 = 찾기', w-28), x+14, y+50);
+    ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(fitText('누르면 1개 · Shift 누른 채면 그 칸 전부', w-28), x+14, y+68);
+    let used=0, tip=null;
+    for(const c of L.cells){
+      const e=storage.slots.get(c.slot), on=!!shop.hover && shop.hover.btn==='stake' && shop.hover.slot===c.slot;
+      h2Slot(c.x,c.y,BAG_CELL,BAG_CELL,on);
+      if(!e) continue;
+      used++;
+      drawItemIcon(c.x,c.y,BAG_CELL,e.id);
+      if(e.c>1){ ctx.font=uiFont(10,600,true); ctx.textAlign='right';   // 개수 — 가방 칸과 같은 꼴
+        ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.strokeText(String(e.c), c.x+BAG_CELL-3, c.y+BAG_CELL-4);
+        ctx.fillStyle='#ffffff'; ctx.fillText(String(e.c), c.x+BAG_CELL-3, c.y+BAG_CELL-4); ctx.textAlign='left'; ctx.lineWidth=1; }
+      if(on) tip={ c, e };
+    }
+    ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11);
+    ctx.fillText(storage.waiting ? '창고를 여는 중…' : '창고  '+used+' / '+L.cells.length+'칸', x+14, y+h-17);
+    smallBtn(L.btns.back,'뒤로',shopHover('back'),false);
+    if(tip) bagTip={ px:x, y:tip.c.y, e:tip.e, at:null, storage:true };   // 창고 칸 설명 — 가방 칸과 같은 규칙(창 왼쪽 · 창들을 다 그린 뒤 drawHUD 가 그린다)
     return;
   }
   if(shop.mode==='buy'){
@@ -5047,10 +5133,11 @@ function parseQuestDialog(text){
     d[stage][page-1]={ speaker:Number(c[3]), text:line.slice(at).trim() };
   }
 }
-// 칸 위치로 읽는다 — npcId,mapId,x,y,radius,name,look,greeting,shopId (서버 NpcTable.cpp 와 같은 순서). 인사에 쉼표는 없다(서버 파서도 쉼표로 자른다)
+// 칸 위치로 읽는다 — npcId,mapId,x,y,radius,name,look,greeting,shopId,storage (서버 NpcTable.cpp 와 같은 순서). 인사에 쉼표는 없다(서버 파서도 쉼표로 자른다)
+//   storage(열째 · phase2-c3) = 1 이면 메뉴에 「창고」 줄. 그 칸이 없는 옛 표는 창고 없음(되는지는 요청마다 서버가 본다 — NOT_STORAGE)
 function parseNpcTable(text){
   for(const c of csvRows(text)) if(c.length>=9)
-    NPCS.set(Number(c[0]), { mapId:Number(c[1]), x:Number(c[2]), y:Number(c[3]), radius:Number(c[4]), name:c[5], look:c[6], greeting:c[7], shopId:Number(c[8]) });
+    NPCS.set(Number(c[0]), { mapId:Number(c[1]), x:Number(c[2]), y:Number(c[3]), radius:Number(c[4]), name:c[5], look:c[6], greeting:c[7], shopId:Number(c[8]), storage:c[9]==='1' });
 }
 // 칸 위치로 읽는다 — shopId,itemId,sells,buys (서버 ShopTable.cpp 와 같은 순서 · 1/0)
 function parseShopTable(text){
