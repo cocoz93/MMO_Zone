@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <random>
+#include <map>
 #include "../../../ServerCore/Base/RingBuffer.h"
 #include "../../../Shared/Protocol/Protocol.h"
 
@@ -39,6 +40,8 @@ public:
 
     // 매니저가 만들 때 한 번 — 더미 번호(귓속말 이름 QA0000~ · 말 속 번호)와 입장 번호(0 = 서버가 붙임)
     void SetIdentity(int index, int64_t devCharacterId) { _index = index; _devCharacterId = devCharacterId; }
+    // 매니저가 만들 때 한 번 — 창고꾼(더미 QA). 창고꾼은 걷지 · 말하지 · 맵을 옮기지 않고 주모 앞에서 창고만 쓴다(귓속말 굴림은 그대로)
+    void SetStorageWorker(bool on) { _storageWorker = on; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -74,6 +77,19 @@ private:
     void HandleZoneChangeOk(const char* packet);
     void HandleZoneChangeFail(const char* packet);
     void HandleWhisper(StatsLocal& stats, const char* packet);
+
+    // 창고 — 창고꾼만. 한 번에 요청 하나 · 답(목록 · 거절 · 칸 패킷 두 장)을 받은 뒤 다음
+    enum class StorageOp : uint8_t { OPEN = 0, PUT = 1, TAKE = 2, NONE = 3 };   // 앞 셋 = 지표 op 칸 순서(MMOStats::STORAGE_OPS)
+    void HandleCreateEntry(StatsLocal& stats, const CreatePlayerEntry& e);
+    void HandleCreateBatch(StatsLocal& stats, const char* packet);
+    void HandleInventory(const char* packet);
+    void HandleInventorySlot(StatsLocal& stats, const char* packet);
+    void HandleStorageList(StatsLocal& stats, const char* packet);
+    void HandleStorageFail(StatsLocal& stats, const char* packet);
+    void StorageTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    void SendStorage(StatsLocal& stats, StorageOp op, int32_t npc, uint16_t slot, int32_t count, int expect, int64_t nowMs);
+    void ClearStorageSession();
+    static int64_t SumCounts(const std::map<uint16_t, int32_t>& view);
 
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
@@ -120,6 +136,27 @@ private:
     int         _index           = 0;
     int64_t     _devCharacterId  = 0;
     int64_t     _whisperUntilMs  = 0;  // 첫 틱에 정한다(0 = 아직)
+
+    // 창고 — 더미 QA 용. 앞 셋은 다시 붙어도 이어진다(ResetState 가 안 건드린다) · 나머지는 접속마다 새로(ClearStorageSession)
+    bool        _storageWorker   = false;
+    bool        _keeperCounted   = false;  // 주모를 찾은 창고꾼 수는 더미마다 한 번만 센다
+    int64_t     _storageUntilMs  = 0;      // 첫 틱에 정한다(0 = 아직)
+    int32_t     _keeperId        = 0;      // 주모의 액터 번호(등장 엔트리의 playerId) — 0 = 아직 못 봄
+    bool        _storageKnown    = false;  // 이번 접속에서 목록을 받았다 — 그 전엔 열기만 보낸다
+    std::map<uint16_t, int32_t> _bagView;    // 가방 칸(창고 칸 번호 밑) → 개수 · 빈 칸은 없다
+    std::map<uint16_t, int32_t> _storeView;  // 창고 칸(STORAGE_SLOT_FIRST~) → 개수
+    struct StoragePending
+    {
+        StorageOp op          = StorageOp::NONE;   // NONE = 기다리는 답 없음
+        int       expect      = -1;                // -1 = 성공 기대 · 0 이상 = 그 StorageFail 로 거절 기대
+        uint16_t  slot        = 0;                 // 거절 패킷이 돌려줄 칸(열기 0)
+        int32_t   count       = 0;
+        int64_t   bagBefore   = 0;                 // 성공 판정 — 칸 패킷 두 장을 받은 뒤 가방 · 창고 합이 count 만큼 옮겨졌나
+        int64_t   storeBefore = 0;
+        bool      gotBag      = false;
+        bool      gotStore    = false;
+        int64_t   sentMs      = 0;
+    } _stPending;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

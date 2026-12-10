@@ -142,6 +142,43 @@ private:
             ss << "\n";
         }
 
+        // ── 창고 — 존 mmo_storage_* 와 대조하는 더미 쪽 장부(창고꾼만 센다) ──
+        ss << "# HELP mmo_dummy_storage_workers Dummies acting as storage workers\n";
+        ss << "# TYPE mmo_dummy_storage_workers gauge\n";
+        ss << "mmo_dummy_storage_workers " << _stats.storageWorkers.load(std::memory_order_relaxed) << "\n\n";
+        WriteCounter(ss, "mmo_dummy_storage_keeper_seen_total",
+                     "Storage workers that found the storage keeper actor", _stats.storageKeeperSeen);
+        {
+            static constexpr const char* OPS[MMOStats::STORAGE_OPS] = { "open", "put", "take" };   // DummyClient::StorageOp 순서
+            ss << "# HELP mmo_dummy_storage_sent_total Total storage requests sent, by op\n";
+            ss << "# TYPE mmo_dummy_storage_sent_total counter\n";
+            for (int i = 0; i < MMOStats::STORAGE_OPS; ++i)
+                ss << "mmo_dummy_storage_sent_total{op=\"" << OPS[i] << "\"} " << _stats.storageSent[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            ss << "# HELP mmo_dummy_storage_ok_total Total storage requests answered with success, by op\n";
+            ss << "# TYPE mmo_dummy_storage_ok_total counter\n";
+            for (int i = 0; i < MMOStats::STORAGE_OPS; ++i)
+                ss << "mmo_dummy_storage_ok_total{op=\"" << OPS[i] << "\"} " << _stats.storageOk[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+        }
+        WriteCounter(ss, "mmo_dummy_storage_put_items_total",
+                     "Total items put into storage (successful puts)", _stats.storagePutItems);
+        WriteCounter(ss, "mmo_dummy_storage_taken_items_total",
+                     "Total items taken from storage (successful takes)", _stats.storageTakenItems);
+        {
+            static constexpr const char* REASONS[MMOStats::STORAGE_FAIL_SLOTS] = {
+                "dead", "no_npc", "not_in_reach", "not_storage", "bad_slot", "in_trade", "bad_count", "storage_full", "bag_full" };   // StorageFail 순서 · 존 mmo_storage_rejected_total 과 같은 이름
+            ss << "# HELP mmo_dummy_storage_rejected_total Total storage rejections received, by reason\n";
+            ss << "# TYPE mmo_dummy_storage_rejected_total counter\n";
+            for (int i = 0; i < MMOStats::STORAGE_FAIL_SLOTS; ++i)
+                ss << "mmo_dummy_storage_rejected_total{reason=\"" << REASONS[i] << "\"} " << _stats.storageRejected[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+        }
+        WriteCounter(ss, "mmo_dummy_storage_no_answer_total",
+                     "Storage requests with no answer in time or cut by a disconnect", _stats.storageNoAnswer);
+        WriteCounter(ss, "mmo_dummy_storage_unexpected_total",
+                     "Storage answers that differ from what was expected", _stats.storageUnexpected);
+
         // ── 수신 오버플로 진단 ──
         // 아래 3개를 recv_buffer_overflow_total로 나누면 오버플로 사건만의 평균이 된다.
         WriteCounter(ss, "mmo_dummy_ovf_gap_ms_sum",

@@ -2,8 +2,18 @@
 #include <Windows.h>
 #include <cstring>
 #include <cstddef>  // offsetof
+#include <iterator> // std::advance(창고꾼이 찬 칸 고르기)
 #include "MMOStats.h"
 #include "MMOStressConfig.h"
+
+// 창고꾼(더미 QA) — 상수는 시험(Tests/BotTest/DummyQaTest.cpp)과 맞춘다
+namespace
+{
+    constexpr uint16_t KEEPER_NPC_ID     = 2;      // 주막 주모 — NpcTable.csv storage 1 · 맵 0 (68,38) 반경 10. 시험이 창고꾼의 캐릭터 행을 그 곁에 심는다
+    constexpr int      STORAGE_WRONG_PCT = 10;     // 일부러 틀리는 몫(%) — NPC 번호 0(no_npc) · 개수 밖(bad_count) · 빈 창고 칸(bad_slot) 셋을 고루
+    constexpr int64_t  STORAGE_ANSWER_MS = 5000;   // 답을 이만큼 못 받으면 「답 없음」으로 세고 다음 요청으로(마을 한 곳 왕복은 수 ms)
+}
+static_assert(MMOStats::STORAGE_FAIL_SLOTS == static_cast<int>(StorageFail::COUNT), "창고 거절 사유를 늘렸으면 더미 지표 칸(MMOStats) · 사유 이름(StressMonitorServer) · 시험도");
 
 // ─────────────────────────────────────────────────────────────────
 // 유틸
@@ -49,6 +59,16 @@ void DummyClient::ResetState()
     _lastRecvMs      = 0;   // 재접속 세션의 첫 OnRecv가 "끊겨 있던 시간"을 gap으로 세지 않도록
     _recvBuf.Clear();
     _sendBuf.Clear();
+    ClearStorageSession();
+}
+
+void DummyClient::ClearStorageSession()
+{
+    _keeperId     = 0;
+    _storageKnown = false;
+    _bagView.clear();
+    _storeView.clear();
+    _stPending    = StoragePending{};
 }
 
 void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
@@ -59,6 +79,8 @@ void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
         if (_ready)
             stats.readyDelta -= 1;
     }
+    if (_stPending.op != StorageOp::NONE)
+        stats.storageNoAnswer += 1;   // 끊겨서 답을 못 받은 창고 요청 — ResetState 가 지우기 전에 센다
 
     CloseSocket();
     _state          = ClientState::DISCONNECTED;
@@ -317,6 +339,9 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
     // USE_WHISPER: 귓속말 — 더미가 보낼 때만 온다(WhisperProbability > 0). 둘 다 고정 크기
     case MsgType::S2C_WHISPER:            return sizeof(MSG_S2C_WHISPER);
     case MsgType::S2C_WHISPER_FAIL:       return sizeof(MSG_S2C_WHISPER_FAIL);
+    // USE_STORAGE: 창고 — 창고꾼이 보낼 때만 온다(StorageEveryN > 0). 목록은 가변 길이(최소 = 머리 · 빈 창고), 거절은 고정 크기
+    case MsgType::S2C_STORAGE_LIST:       return static_cast<uint16_t>(offsetof(MSG_S2C_STORAGE_LIST, entries));
+    case MsgType::S2C_STORAGE_FAIL:       return sizeof(MSG_S2C_STORAGE_FAIL);
     default: return 0;
     }
 }
@@ -374,7 +399,11 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_MOVE_START:          HandleMoveStart(packet);         break;
         case MsgType::S2C_MOVE_STOP:           HandleMoveStop(packet);          break;
         case MsgType::S2C_SYNC_POSITION:       HandleSyncPosition(packet);      break;
-        case MsgType::S2C_CREATE_OTHER_PLAYER: HandleCreateOtherPlayer(packet); break;
+        case MsgType::S2C_CREATE_OTHER_PLAYER:
+            HandleCreateOtherPlayer(packet);
+            if (_storageWorker)
+                HandleCreateEntry(stats, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
+            break;
         case MsgType::S2C_DELETE_PLAYER:       HandleDeletePlayer(packet);      break;
         case MsgType::S2C_CHAT:
             HandleChat(packet);
@@ -385,7 +414,10 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             }
             break;
         case MsgType::S2C_SECTOR_UPDATES:      HandleSectorUpdates(packet);     break;
-        case MsgType::S2C_CREATE_PLAYER_BATCH:                                  break;  // 읽고 버림 (더미는 타인 미추적 — HandleCreateOtherPlayer와 동일)
+        case MsgType::S2C_CREATE_PLAYER_BATCH:                                          // 읽고 버림 (더미는 타인 미추적 — HandleCreateOtherPlayer와 동일)
+            if (_storageWorker)
+                HandleCreateBatch(stats, packet);   // 창고꾼만 — 주모의 액터 번호를 찾는다
+            break;
         case MsgType::S2C_DELETE_PLAYER_BATCH:                                  break;  // 읽고 버림
         case MsgType::S2C_ZONE_CHANGE_OK:      HandleZoneChangeOk(packet);      break;
         case MsgType::S2C_ZONE_CHANGE_FAIL:
@@ -396,6 +428,17 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             HandleZoneInfo(packet);
             break;
         case MsgType::S2C_WHISPER:             HandleWhisper(stats, packet);    break;
+        // 창고 — 가방 · 칸 패킷은 창고꾼만 읽는다(나머지 더미는 예전처럼 버린다)
+        case MsgType::S2C_INVENTORY:
+            if (_storageWorker)
+                HandleInventory(packet);
+            break;
+        case MsgType::S2C_INVENTORY_SLOT:
+            if (_storageWorker)
+                HandleInventorySlot(stats, packet);
+            break;
+        case MsgType::S2C_STORAGE_LIST:        HandleStorageList(stats, packet); break;
+        case MsgType::S2C_STORAGE_FAIL:        HandleStorageFail(stats, packet); break;
         case MsgType::S2C_WHISPER_FAIL:
         {
             auto* fail = reinterpret_cast<const MSG_S2C_WHISPER_FAIL*>(packet);
@@ -501,6 +544,284 @@ void DummyClient::HandleWhisper(StatsLocal& stats, const char* packet)
     }
     if (to != _index)
         stats.whisperMisdelivered += 1;
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 창고 — 창고꾼만(더미 QA). 서버 판정 순서 · 칸 고르기는 MMOServer StorageSystem.cpp
+// ─────────────────────────────────────────────────────────────────
+void DummyClient::HandleCreateEntry(StatsLocal& stats, const CreatePlayerEntry& e)
+{
+    if (e.displayChar != DISPLAY_NPC || e.defId != KEEPER_NPC_ID)
+        return;
+    _keeperId = e.playerId;
+    if (!_keeperCounted)
+    {
+        _keeperCounted = true;
+        stats.storageKeeperSeen += 1;
+    }
+}
+
+void DummyClient::HandleCreateBatch(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_CREATE_PLAYER_BATCH*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_CREATE_PLAYER_BATCH, entries)) / sizeof(CreatePlayerEntry));
+    if (count > avail)
+        count = avail;
+    for (uint16_t i = 0; i < count; ++i)
+        HandleCreateEntry(stats, msg->entries[i]);
+}
+
+// 가방 전체(입장 때 한 장) — 가방 칸만 본다(착용 칸 900~ 은 창고와 상관없다)
+void DummyClient::HandleInventory(const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_INVENTORY, entries)) / sizeof(InventoryEntry));
+    if (count > avail)
+        count = avail;
+    _bagView.clear();
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        const InventoryEntry& e = msg->entries[i];
+        if (e.itemId != 0 && e.count > 0 && e.slot < STORAGE_SLOT_FIRST)
+            _bagView[e.slot] = e.count;
+    }
+}
+
+int64_t DummyClient::SumCounts(const std::map<uint16_t, int32_t>& view)
+{
+    int64_t sum = 0;
+    for (const auto& kv : view)
+        sum += kv.second;
+    return sum;
+}
+
+// 칸 하나의 최종값 — 맡기기 · 찾기 성공은 이것 두 장(가방 칸 하나 · 창고 칸 하나)이 답이다(성공 알림은 따로 없다).
+//   두 장을 다 받으면 성공으로 세고, 가방 합 · 창고 합이 정확히 count 만큼 옮겨졌는지 본다(아니면 예상 밖)
+void DummyClient::HandleInventorySlot(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY_SLOT*>(packet);
+    const bool isStore = msg->slot >= STORAGE_SLOT_FIRST && msg->slot < STORAGE_SLOT_FIRST + STORAGE_SLOTS;
+    const bool isBag = msg->slot < STORAGE_SLOT_FIRST;
+    if (!isStore && !isBag)
+        return;   // 착용 칸 — 창고꾼은 안 낀다
+    std::map<uint16_t, int32_t>& view = isStore ? _storeView : _bagView;
+    if (msg->itemId == 0 || msg->count <= 0)
+        view.erase(msg->slot);
+    else
+        view[msg->slot] = msg->count;
+
+    StoragePending& p = _stPending;
+    if ((p.op != StorageOp::PUT && p.op != StorageOp::TAKE) || p.expect != -1)
+    {
+        stats.storageUnexpected += 1;   // 맡기기 · 찾기 성공을 기다리지 않는데 칸이 바뀌었다 — 기다리던 답은 그대로 둔다(안 오면 답 없음)
+        return;
+    }
+    (isStore ? p.gotStore : p.gotBag) = true;
+    if (!p.gotBag || !p.gotStore)
+        return;
+
+    const int64_t moved = p.op == StorageOp::PUT ? p.count : -static_cast<int64_t>(p.count);   // 가방 → 창고로 옮겨진 개수
+    if (SumCounts(_bagView) != p.bagBefore - moved || SumCounts(_storeView) != p.storeBefore + moved)
+        stats.storageUnexpected += 1;
+    stats.storageOk[static_cast<int>(p.op)] += 1;
+    (p.op == StorageOp::PUT ? stats.storagePutItems : stats.storageTakenItems) += p.count;
+    p = StoragePending{};
+}
+
+// 내 창고 전체 — 열기의 답. 이미 아는 창고(칸 패킷으로 따라온 것)와 다르면 예상 밖
+void DummyClient::HandleStorageList(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_STORAGE_LIST*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_STORAGE_LIST, entries)) / sizeof(InventoryEntry));
+    if (count > avail)
+        count = avail;
+    std::map<uint16_t, int32_t> list;
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        const InventoryEntry& e = msg->entries[i];
+        if (e.itemId != 0 && e.count > 0)
+            list[e.slot] = e.count;
+    }
+    if (_storageKnown && list != _storeView)
+        stats.storageUnexpected += 1;
+    _storeView = std::move(list);
+    _storageKnown = true;
+
+    StoragePending& p = _stPending;
+    if (p.op != StorageOp::OPEN)
+    {
+        stats.storageUnexpected += 1;   // 열기를 안 기다리는데 목록이 왔다
+        return;
+    }
+    if (p.expect == -1)
+        stats.storageOk[static_cast<int>(StorageOp::OPEN)] += 1;
+    else
+        stats.storageUnexpected += 1;   // 일부러 틀린 열기인데 열렸다
+    p = StoragePending{};
+}
+
+// 거절 — 사유별로 센다(시험이 존의 사유별 지표와 대조). 기다리던 요청의 답이고, 사유 · 칸이 보낸 것과 맞아야 한다
+void DummyClient::HandleStorageFail(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_STORAGE_FAIL*>(packet);
+    if (msg->reason < MMOStats::STORAGE_FAIL_SLOTS)
+        stats.storageRejected[msg->reason] += 1;
+    else
+        stats.storageUnexpected += 1;   // 와이어에 없는 사유
+
+    StoragePending& p = _stPending;
+    if (p.op == StorageOp::NONE)
+    {
+        stats.storageUnexpected += 1;   // 아무것도 안 기다리는데 거절이 왔다
+        return;
+    }
+    if (p.expect != static_cast<int>(msg->reason) || p.slot != msg->slot)
+        stats.storageUnexpected += 1;   // 바른 요청이 거절됐거나 · 틀린 사유 · 다른 칸
+    p = StoragePending{};
+}
+
+void DummyClient::SendStorage(StatsLocal& stats, StorageOp op, int32_t npc, uint16_t slot, int32_t count, int expect, int64_t nowMs)
+{
+    size_t queued = 0;
+    if (op == StorageOp::OPEN)
+    {
+        MSG_C2S_STORAGE_OPEN msg;
+        msg.npcActorId = npc;
+        queued = _sendBuf.Enqueue(&msg, sizeof(msg));
+        slot = 0;   // 열기 거절은 칸 0 으로 온다
+    }
+    else if (op == StorageOp::PUT)
+    {
+        MSG_C2S_STORAGE_PUT msg;
+        msg.npcActorId = npc;
+        msg.slot = slot;
+        msg.count = count;
+        queued = _sendBuf.Enqueue(&msg, sizeof(msg));
+    }
+    else
+    {
+        MSG_C2S_STORAGE_TAKE msg;
+        msg.npcActorId = npc;
+        msg.slot = slot;
+        msg.count = count;
+        queued = _sendBuf.Enqueue(&msg, sizeof(msg));
+    }
+    if (queued == 0)
+    {
+        stats.sendBufferFull += 1;
+        return;
+    }
+    stats.sendPackets += 1;
+    stats.storageSent[static_cast<int>(op)] += 1;
+
+    _stPending = StoragePending{};
+    _stPending.op          = op;
+    _stPending.expect      = expect;
+    _stPending.slot        = slot;
+    _stPending.count       = count;
+    _stPending.bagBefore   = SumCounts(_bagView);
+    _stPending.storeBefore = SumCounts(_storeView);
+    _stPending.sentMs      = nowMs;
+}
+
+// 창고꾼의 틱 — 답을 기다리는 중이면 아무것도 안 보낸다(한 번에 하나). 고르기: 목록을 받기 전엔 열기,
+//   그 뒤로는 STORAGE_WRONG_PCT% 만 일부러 틀리고 나머지는 열기 20 · 맡기기 40 · 찾기 40(가방 · 창고가 비었으면 다른 쪽)
+void DummyClient::StorageTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_storageUntilMs == 0)
+        _storageUntilMs = config.storageForSec > 0 ? nowMs + static_cast<int64_t>(config.storageForSec) * 1000 : INT64_MAX;
+
+    if (_stPending.op != StorageOp::NONE)
+    {
+        if (nowMs - _stPending.sentMs > STORAGE_ANSWER_MS)
+        {
+            stats.storageNoAnswer += 1;
+            _stPending = StoragePending{};
+        }
+        return;
+    }
+    if (_keeperId == 0 || nowMs >= _storageUntilMs || config.storageProbability <= 0)
+        return;
+    std::uniform_int_distribution<int> roll(1, 100);
+    if (roll(_rng) > config.storageProbability)
+        return;
+
+    if (!_storageKnown || (_bagView.empty() && _storeView.empty()))
+    {
+        SendStorage(stats, StorageOp::OPEN, _keeperId, 0, 0, -1, nowMs);
+        return;
+    }
+
+    // 찬 칸 하나를 고른다(호출 쪽이 비지 않았음을 본다)
+    const auto pick = [this](const std::map<uint16_t, int32_t>& view) {
+        std::uniform_int_distribution<size_t> d(0, view.size() - 1);
+        auto it = view.begin();
+        std::advance(it, static_cast<std::ptrdiff_t>(d(_rng)));
+        return *it;
+    };
+    std::uniform_int_distribution<int> coin(0, 1);
+
+    if (roll(_rng) <= STORAGE_WRONG_PCT)
+    {
+        std::uniform_int_distribution<int> kind(0, 2);
+        switch (kind(_rng))
+        {
+        case 0:   // NPC 번호 0 — 아무도 아니다. NPC 판정이 칸 판정보다 먼저라 칸은 아무것이나(열기 · 맡기기 · 찾기 고루)
+        {
+            std::uniform_int_distribution<int> op(0, 2);
+            const StorageOp o = static_cast<StorageOp>(op(_rng));
+            const uint16_t slot = o == StorageOp::TAKE ? STORAGE_SLOT_FIRST : (_bagView.empty() ? 0 : _bagView.begin()->first);
+            SendStorage(stats, o, 0, slot, 1, static_cast<int>(StorageFail::NO_NPC), nowMs);
+            break;
+        }
+        case 1:   // 찬 칸에 개수 밖 — 0 개 또는 그 칸보다 하나 많이
+        {
+            const bool put = !_bagView.empty() && (_storeView.empty() || coin(_rng) == 0);
+            const auto s = pick(put ? _bagView : _storeView);
+            SendStorage(stats, put ? StorageOp::PUT : StorageOp::TAKE, _keeperId, s.first, coin(_rng) == 0 ? 0 : s.second + 1,
+                        static_cast<int>(StorageFail::BAD_COUNT), nowMs);
+            break;
+        }
+        default:  // 빈 창고 칸에서 찾기 — 금창약은 많아야 창고 한 칸이라 빈 칸이 늘 있다
+        {
+            uint16_t empty[STORAGE_SLOTS];
+            int n = 0;
+            for (int i = 0; i < STORAGE_SLOTS; ++i)
+            {
+                const uint16_t slot = static_cast<uint16_t>(STORAGE_SLOT_FIRST + i);
+                if (_storeView.find(slot) == _storeView.end())
+                    empty[n++] = slot;
+            }
+            if (n == 0)
+                return;
+            std::uniform_int_distribution<int> e(0, n - 1);
+            SendStorage(stats, StorageOp::TAKE, _keeperId, empty[e(_rng)], 1, static_cast<int>(StorageFail::BAD_SLOT), nowMs);
+            break;
+        }
+        }
+        return;
+    }
+
+    const int m = roll(_rng);
+    StorageOp op = m <= 20 ? StorageOp::OPEN : (m <= 60 ? StorageOp::PUT : StorageOp::TAKE);
+    if (op == StorageOp::PUT && _bagView.empty())
+        op = StorageOp::TAKE;
+    else if (op == StorageOp::TAKE && _storeView.empty())
+        op = StorageOp::PUT;
+    if (op == StorageOp::OPEN)
+    {
+        SendStorage(stats, StorageOp::OPEN, _keeperId, 0, 0, -1, nowMs);
+        return;
+    }
+    const auto s = pick(op == StorageOp::PUT ? _bagView : _storeView);
+    std::uniform_int_distribution<int32_t> count(1, s.second);
+    SendStorage(stats, op, _keeperId, s.first, count(_rng), -1, nowMs);
 }
 
 void DummyClient::HandleSectorUpdates(const char* packet)
@@ -813,6 +1134,13 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
         std::uniform_int_distribution<int> whisperRoll(1, 100);
         if (nowMs < _whisperUntilMs && whisperRoll(_rng) <= config.whisperProbability)
             SendWhisper(stats, config.clientCount);
+    }
+
+    // 창고꾼 — 주모 곁에 머물러야 해서 이동 · 채팅 · 맵 옮기기 굴림을 안 한다. 창고꾼이 없으면(StorageEveryN 0) 아래가 예전 그대로
+    if (_storageWorker)
+    {
+        StorageTick(stats, config, nowMs);
+        return;
     }
 
     // 랜덤 행동 결정

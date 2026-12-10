@@ -16,6 +16,12 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
     {
         _clients.push_back(std::make_unique<DummyClient>());
         _clients.back()->SetIdentity(i, config.devCharacterIdBase != 0 ? config.devCharacterIdBase + i : 0);
+        // 창고꾼 — 시험(DummyQaTest)이 같은 규칙(번호 % N == 0)으로 그 캐릭터 행을 주모 곁에 심는다
+        if (config.storageEveryN > 0 && i % config.storageEveryN == 0)
+        {
+            _clients.back()->SetStorageWorker(true);
+            _stats.storageWorkers.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 }
 

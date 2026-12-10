@@ -27,6 +27,8 @@ struct MMOStressConfig
     int         heartbeatIntervalSec    = 20;
     int         targetMapId             = 1;
     int         whisperProbability      = 0;   // 틱마다 따로 굴리는 귓속말 몫(%) — 0 = 안 함. 이동·채팅 굴림과 따로라 켜도 그 몫은 그대로
+    int         storageEveryN           = 0;   // 더미 번호 % N == 0 이 창고꾼(주모 앞에서 창고만 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
+    int         storageProbability      = 0;   // 창고꾼이 답을 받은 뒤 틱마다 다음 창고 요청을 굴리는 몫(%)
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -36,6 +38,7 @@ struct MMOStressConfig
     int         rampUpIntervalMs    = 0;
     long long   devCharacterIdBase  = 0;   // 0 = 서버가 번호를 붙인다. 아니면 더미 i 가 기본 + i 로 입장(이름 행을 DB 에 심어 둔 시험용)
     int         whisperForSec       = 0;   // 입장 뒤 이 초 동안만 귓속말(0 = 끝없이) — 끝나기 전에 멈춰 길 위의 귓속말을 비우려고
+    int         storageForSec       = 0;   // 입장 뒤 이 초 동안만 창고 요청(0 = 끝없이) — 귓속말과 같은 까닭
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -96,6 +99,8 @@ struct MMOStressConfig
         heartbeatIntervalSec    = GetPrivateProfileIntW(L"Scenario", L"HeartbeatIntervalSec", heartbeatIntervalSec, path);
         targetMapId             = GetPrivateProfileIntW(L"Scenario", L"TargetMapId", targetMapId, path);
         whisperProbability      = GetPrivateProfileIntW(L"Scenario", L"WhisperProbability", whisperProbability, path);
+        storageEveryN           = GetPrivateProfileIntW(L"Scenario", L"StorageEveryN", storageEveryN, path);
+        storageProbability      = GetPrivateProfileIntW(L"Scenario", L"StorageProbability", storageProbability, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -108,6 +113,7 @@ struct MMOStressConfig
         GetPrivateProfileStringW(L"Test", L"DevCharacterIdBase", L"0", baseBuf, 32, path);
         devCharacterIdBase  = _wcstoi64(baseBuf, nullptr, 10);
         whisperForSec       = GetPrivateProfileIntW(L"Test", L"WhisperForSec", whisperForSec, path);
+        storageForSec       = GetPrivateProfileIntW(L"Test", L"StorageForSec", storageForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -155,6 +161,8 @@ private:
         wprintf(L"  HeartbeatSec      : %d\n", heartbeatIntervalSec);
         wprintf(L"  TargetMapId       : %d\n", targetMapId);
         wprintf(L"  WhisperProbab     : %d\n", whisperProbability);
+        wprintf(L"  StorageEveryN     : %d\n", storageEveryN);
+        wprintf(L"  StorageProbab     : %d\n", storageProbability);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -162,5 +170,6 @@ private:
         wprintf(L"  RampUpIntervalMs  : %d\n", rampUpIntervalMs);
         wprintf(L"  DevCharacterIdBase: %lld\n", devCharacterIdBase);
         wprintf(L"  WhisperForSec     : %d\n", whisperForSec);
+        wprintf(L"  StorageForSec     : %d\n", storageForSec);
     }
 };

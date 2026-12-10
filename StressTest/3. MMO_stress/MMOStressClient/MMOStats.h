@@ -43,6 +43,19 @@ struct MMOStats
     std::atomic<int64_t> whisperMisdelivered  {0};   // 받은 말 속 받는 번호가 내가 아님
     std::atomic<int64_t> whisperFail[WHISPER_FAIL_SLOTS] = {};
 
+    // ── 창고 (누적) — 더미 QA 가 존 mmo_storage_* 와 대조한다: 보냄 = 성공 + 거절 · 맡긴/찾은 개수 · 사유별 거절 ──
+    static constexpr int STORAGE_OPS        = 3;   // 열기 · 맡기기 · 찾기(DummyClient::StorageOp 순서)
+    static constexpr int STORAGE_FAIL_SLOTS = 9;   // StorageFail 0~8(DummyClient.cpp 가 와이어 값과 맞는지 본다)
+    std::atomic<int64_t> storageWorkers       {0};   // 창고꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> storageKeeperSeen    {0};   // 주모(NPC 2)의 액터 번호를 찾은 창고꾼 수(더미마다 한 번)
+    std::atomic<int64_t> storageSent[STORAGE_OPS] = {};
+    std::atomic<int64_t> storageOk[STORAGE_OPS]   = {};   // 열기 = 목록 · 맡기기 · 찾기 = 칸 패킷 두 장
+    std::atomic<int64_t> storagePutItems      {0};   // 성공한 맡기기의 개수 합
+    std::atomic<int64_t> storageTakenItems    {0};   // 성공한 찾기의 개수 합
+    std::atomic<int64_t> storageRejected[STORAGE_FAIL_SLOTS] = {};
+    std::atomic<int64_t> storageNoAnswer      {0};   // 5초 안에 답이 없었거나 답 전에 끊긴 요청
+    std::atomic<int64_t> storageUnexpected    {0};   // 기대와 다른 답(사유 · 칸 · 옮겨진 개수 · 목록 내용) · 안 기다리는 답
+
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
     // 앞 3개는 recvBufferOverflow로 나누면 오버플로 사건만의 평균이 된다(같은 사건 집합이라 짝이 맞음).
@@ -115,6 +128,16 @@ struct StatsLocal
     int64_t whisperRecv          = 0;
     int64_t whisperMisdelivered  = 0;
     int64_t whisperFail[MMOStats::WHISPER_FAIL_SLOTS] = {};
+
+    // 창고
+    int64_t storageKeeperSeen    = 0;
+    int64_t storageSent[MMOStats::STORAGE_OPS] = {};
+    int64_t storageOk[MMOStats::STORAGE_OPS]   = {};
+    int64_t storagePutItems      = 0;
+    int64_t storageTakenItems    = 0;
+    int64_t storageRejected[MMOStats::STORAGE_FAIL_SLOTS] = {};
+    int64_t storageNoAnswer      = 0;
+    int64_t storageUnexpected    = 0;
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -207,6 +230,18 @@ struct StatsLocal
         if (whisperMisdelivered != 0) g.whisperMisdelivered.fetch_add(whisperMisdelivered, std::memory_order_relaxed);
         for (int i = 0; i < MMOStats::WHISPER_FAIL_SLOTS; ++i)
             if (whisperFail[i] != 0)  g.whisperFail[i].fetch_add(whisperFail[i], std::memory_order_relaxed);
+        if (storageKeeperSeen != 0)   g.storageKeeperSeen.fetch_add(storageKeeperSeen, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::STORAGE_OPS; ++i)
+        {
+            if (storageSent[i] != 0)  g.storageSent[i].fetch_add(storageSent[i], std::memory_order_relaxed);
+            if (storageOk[i] != 0)    g.storageOk[i].fetch_add(storageOk[i], std::memory_order_relaxed);
+        }
+        if (storagePutItems != 0)     g.storagePutItems.fetch_add(storagePutItems, std::memory_order_relaxed);
+        if (storageTakenItems != 0)   g.storageTakenItems.fetch_add(storageTakenItems, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::STORAGE_FAIL_SLOTS; ++i)
+            if (storageRejected[i] != 0) g.storageRejected[i].fetch_add(storageRejected[i], std::memory_order_relaxed);
+        if (storageNoAnswer != 0)     g.storageNoAnswer.fetch_add(storageNoAnswer, std::memory_order_relaxed);
+        if (storageUnexpected != 0)   g.storageUnexpected.fetch_add(storageUnexpected, std::memory_order_relaxed);
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
         if (rttSamples != 0)  g.rttSamples.fetch_add(rttSamples, std::memory_order_relaxed);
@@ -288,6 +323,14 @@ struct StatsLocal
         whisperRecv = 0;
         whisperMisdelivered = 0;
         std::memset(whisperFail, 0, sizeof(whisperFail));
+        storageKeeperSeen = 0;
+        std::memset(storageSent, 0, sizeof(storageSent));
+        std::memset(storageOk, 0, sizeof(storageOk));
+        storagePutItems = 0;
+        storageTakenItems = 0;
+        std::memset(storageRejected, 0, sizeof(storageRejected));
+        storageNoAnswer = 0;
+        storageUnexpected = 0;
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;
