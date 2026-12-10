@@ -63,7 +63,9 @@
     // 채널 목록 · 다른 존 서버로 채널 바꾸기 — 1083~1092 는 우편 몫
     C2S_CHANNEL_LIST_REQ:1093, S2C_CHANNEL_LIST:1094, C2S_CHANNEL_MOVE_REQ:1095, S2C_CHANNEL_MOVE:1096,
     // 퀘스트 (USE_QUEST) — 말 걸기 · 대사는 웹 혼자(QuestDialog.csv). 받기 · 완료 · 포기만 서버가 본다. STATE 는 최종값(본인)
-    C2S_QUEST_ACCEPT:1097, C2S_QUEST_COMPLETE:1098, C2S_QUEST_ABANDON:1099, S2C_QUEST_STATE:1100, S2C_QUEST_FAIL:1101
+    C2S_QUEST_ACCEPT:1097, C2S_QUEST_COMPLETE:1098, C2S_QUEST_ABANDON:1099, S2C_QUEST_STATE:1100, S2C_QUEST_FAIL:1101,
+    // 귓속말 — 이름으로 한 사람에게만. 1102~1109 는 다른 작업 몫이라 1110 부터(Protocol.h 와 같은 번호)
+    C2S_WHISPER:1110, S2C_WHISPER:1111, S2C_WHISPER_FAIL:1112
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -101,6 +103,9 @@
   const QUEST_GOAL_SLOTS = 3;       // Protocol.h QUEST_GOAL_SLOTS — STATE 의 progress 칸 수
   const MAIL_MAX_ITEMS = 8;         // Protocol.h MAIL_MAX_ITEMS — 첨부 칸 상한
   const MAIL_TITLE_MAX = 20;        // Protocol.h MAIL_TITLE_MAX — 제목 칸(UTF-16 칸 · maxlength 와 같은 단위)
+  const WHISPER_MAX_LEN = 100;      // Protocol.h WHISPER_MAX_LEN — 귓속말 말 칸
+  const WHISPER_DIR = ['RECEIVED','SENT'];                              // Protocol.h WhisperDir — 0 받음 · 1 보냄 확인
+  const WHISPER_FAIL = ['','NO_TARGET','SELF','EMPTY','NO_WORLD'];   // Protocol.h WhisperFail — 값이 곧 자리(0 은 안 쓴다)
   const MAIL_BODY_MAX = 200;        // Protocol.h MAIL_BODY_MAX — 본문 칸(줄바꿈도 1칸)
   const MAIL_LINE_BYTES = 138;      // Protocol.h MailLine = mailId i64 · money i64 · fromName u16×6 · title u16×20 · remainSec u32 · flags u8 · itemCount u8 · 칸(8B) × 8
   const MAIL_LINE_READ = 0x01, MAIL_LINE_CLAIMING = 0x02;   // Protocol.h MAIL_LINE_* — flags 비트
@@ -450,6 +455,13 @@
       //   QUEST_FAIL 7B = questId u16(요청에 실려 온 번호) · reason u8 (QUEST_FAIL)
       case MSG.S2C_QUEST_FAIL:
         p.questId=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=QUEST_FAIL[p.reason] || ('?'+p.reason); break;
+      // ---- 귓속말 ----
+      //   WHISPER 217B = dir u8 (WHISPER_DIR) · name u16×6 → p.who(받음 = 보낸 사람 · 보냄 확인 = 받는 사람 · p.name 은 패킷 이름이라 안 덮는다) · message u16×100
+      case MSG.S2C_WHISPER:
+        p.dir=dv.getUint8(o); p.dirName=WHISPER_DIR[p.dir] || ('?'+p.dir); p.who=readName(dv, o+1); p.message=readCells(dv, o+13, WHISPER_MAX_LEN); break;
+      //   WHISPER_FAIL 17B = reason u8 (WHISPER_FAIL) · toName u16×6(보내려던 이름)
+      case MSG.S2C_WHISPER_FAIL:
+        p.reason=dv.getUint8(o); p.reasonName=WHISPER_FAIL[p.reason] || ('?'+p.reason); p.toName=readName(dv, o+1); break;
       default: break; // ADMIN_* etc. — not needed for the view
     }
     return p;
@@ -555,6 +567,8 @@
     },
     moveStart(dir,x,y){ const {b,d}=hdr(13,MSG.C2S_MOVE_START); d.setUint8(4,dir); d.setFloat32(5,x,true); d.setFloat32(9,y,true); return b; },
     moveStop(dir,x,y){ const {b,d}=hdr(13,MSG.C2S_MOVE_STOP); d.setUint8(4,dir); d.setFloat32(5,x,true); d.setFloat32(9,y,true); return b; },
+    // C2S_WHISPER 216B = header(4) · toName u16×6 · message u16×100 — 넘치면 자른다
+    whisper(toName, text){ const {b,d}=hdr(216,MSG.C2S_WHISPER); writeCells(d, 4, toName, NAME_CELLS); writeCells(d, 16, text, WHISPER_MAX_LEN); return b; },
     // C2S_CHAT: header + wchar_t[] UTF-16LE, 널 종단 포함, (len+1)*2 바이트만 전송 (서버가 header.size로 역산)
     chat(str){
       const s = (str||'').slice(0,511);            // 버퍼 512(널포함) 안으로
@@ -571,6 +585,7 @@
                 TRADE_FAIL, TRADE_END, TRADE_MAX_ITEMS,
                 MAIL_TAB, MAIL_ACTION, MAIL_RESULT, MAIL_COUNT_KIND, MAIL_MAX_ITEMS, MAIL_TITLE_MAX, MAIL_BODY_MAX, MAIL_LINE_READ, MAIL_LINE_CLAIMING,
                 QUEST_STATE, QUEST_FAIL, QUEST_MAX_ACTIVE, QUEST_GOAL_SLOTS,
+                WHISPER_MAX_LEN, WHISPER_DIR, WHISPER_FAIL,
                 decodePacket, Reassembler, enc };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else global.Proto = API;

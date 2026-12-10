@@ -246,7 +246,15 @@ enum class MsgType : uint16_t
     C2S_QUEST_COMPLETE,          // 클라이언트 → 서버: 이 NPC 에게 이 퀘스트를 끝낸다(모은 물건을 내고 보상을 받는다)
     C2S_QUEST_ABANDON,           // 클라이언트 → 서버: 진행 중인 이 퀘스트를 그만둔다(센 수는 버린다)
     S2C_QUEST_STATE,             // 서버 → 클라이언트: 이 퀘스트의 내 진행(최종값) — 입장 때 줄마다 · 받기 · 세기 · 완료 · 포기 뒤 (본인)
-    S2C_QUEST_FAIL               // 서버 → 클라이언트: 받기 · 완료 · 포기 거절 + 사유 (본인 — 아무것도 안 바뀌었다)
+    S2C_QUEST_FAIL,              // 서버 → 클라이언트: 받기 · 완료 · 포기 거절 + 사유 (본인 — 아무것도 안 바뀌었다)
+
+    //--------------------------------------------------
+    // 귓속말 — 이름으로 한 사람에게만. 받는 사람이 다른 존 서버여도 월드 서버가 이름 장부로 찾아 넘긴다
+    //   1102~1109 는 비워 둔다(다른 작업이 뒤에 잇는 자리) — 번호를 못박는다
+    //--------------------------------------------------
+    C2S_WHISPER = 1110,          // 클라이언트 → 서버: 이 이름에게 이 말을
+    S2C_WHISPER,                 // 서버 → 클라이언트: 귓속말 한 줄 — 받음(보낸 사람 이름) 또는 보냄 확인(받는 사람 이름)
+    S2C_WHISPER_FAIL             // 서버 → 클라이언트: 못 보냄 + 사유 (아무에게도 안 갔다)
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -2256,5 +2264,65 @@ static_assert(sizeof(MSG_S2C_QUEST_STATE)    == 15, "QUEST_STATE 는 15B (proto.
 static_assert(sizeof(MSG_S2C_QUEST_FAIL)     == 7,  "QUEST_FAIL 은 7B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_QUEST_ACCEPT) == 1097, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_QUEST_FAIL)   == 1101, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 귓속말 (whisper-design.md)
+//==================================================
+
+constexpr int WHISPER_MAX_LEN = 100;   // 말 칸 글자 수 — 채팅 칸과 같은 짜임(고정 칸 · 끝 0 없이 꽉 찰 수 있다)
+
+enum class WhisperDir : uint8_t
+{
+    RECEIVED = 0,   // 남이 나에게 — name = 보낸 사람
+    SENT     = 1,   // 내가 남에게(보냄 확인) — name = 받는 사람
+};
+
+enum class WhisperFail : uint8_t
+{
+    NO_TARGET = 1,   // 그 이름으로 접속 중인 사람이 없다(없는 이름 · 나감)
+    SELF      = 2,   // 나에게
+    EMPTY     = 3,   // 말이 비었다(또는 이름이 비었다)
+    NO_WORLD  = 4,   // 월드 서버와 끊겨 사람을 찾을 수 없다
+};
+
+// C2S: 이 이름에게 이 말을
+struct MSG_C2S_WHISPER
+{
+    static constexpr MsgType TYPE = MsgType::C2S_WHISPER;
+    MsgHeader header;
+    ChatChar  toName[CHAR_NAME_MAX_LEN];
+    ChatChar  message[WHISPER_MAX_LEN];
+
+    MSG_C2S_WHISPER() : header{ sizeof(*this), TYPE }, toName{}, message{} {}
+};
+
+// S2C: 귓속말 한 줄 — 받는 사람에게는 RECEIVED, 보낸 사람에게는 SENT(채팅 창에 「→ 이름」 줄을 그리려고)
+struct MSG_S2C_WHISPER
+{
+    static constexpr MsgType TYPE = MsgType::S2C_WHISPER;
+    MsgHeader header;
+    uint8_t   dir;                         // WhisperDir
+    ChatChar  name[CHAR_NAME_MAX_LEN];
+    ChatChar  message[WHISPER_MAX_LEN];
+
+    MSG_S2C_WHISPER() : header{ sizeof(*this), TYPE }, dir(0), name{}, message{} {}
+};
+
+// S2C: 못 보냄 — 보낸 사람에게만
+struct MSG_S2C_WHISPER_FAIL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_WHISPER_FAIL;
+    MsgHeader header;
+    uint8_t   reason;                      // WhisperFail
+    ChatChar  toName[CHAR_NAME_MAX_LEN];   // 보내려던 이름(웹이 「누구에게 못 보냈다」를 적는다)
+
+    MSG_S2C_WHISPER_FAIL() : header{ sizeof(*this), TYPE }, reason(0), toName{} {}
+};
+
+static_assert(sizeof(MSG_C2S_WHISPER)      == 216, "C2S_WHISPER 는 머리 4B + 이름 12B + 말 200B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_WHISPER)      == 217, "S2C_WHISPER 는 머리 4B + 방향 1B + 이름 12B + 말 200B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_WHISPER_FAIL) == 17,  "S2C_WHISPER_FAIL 은 머리 4B + 사유 1B + 이름 12B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_WHISPER)      == 1110, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_WHISPER_FAIL) == 1112, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)

@@ -599,6 +599,49 @@ struct LINK_PARTY_RESTORE
     uint16_t  count;
 };
 
+// ── 귓속말 (존 서버 ↔ 월드 서버) ──
+//   이름 찾기는 월드 서버의 접속 장부 한 곳 — 받는 사람이 같은 존 서버여도 월드를 거친다(우편 도착 신호와 같은 문).
+//   보낸 사람의 「보냄 확인」은 월드가 받는 사람을 찾은 뒤에만 — 그래서 RESULT 에 말을 실어 돌려준다(존이 보낸 말을 들고 기다리지 않는다)
+inline constexpr int LINK_WHISPER_CHARS = 100;   // 말 칸 — Protocol.h WHISPER_MAX_LEN 과 같아야 한다(존 서버가 static_assert 로 맞춘다)
+
+enum class LinkWhisperResult : uint8_t
+{
+    OK = 0,          // 받는 사람의 존 서버로 넘겼다
+    NO_TARGET = 1,   // 장부에 그 이름이 없다(없는 이름 · 접속 중 아님) 또는 받는 쪽 존 서버로 보내기가 실패했다
+};
+
+// 존 → 월드: 이 이름에게 이 말을
+struct LINK_WHISPER
+{
+    static constexpr uint16_t TYPE = 3043;
+    MsgHeader header;
+    int64_t   fromCharacterId;
+    char16_t  fromName[LINK_NAME_CHARS];
+    char16_t  toName[LINK_NAME_CHARS];
+    char16_t  message[LINK_WHISPER_CHARS];
+};
+
+// 월드 → 받는 사람의 존: 이 사람에게 이 말을 보여라
+struct LINK_WHISPER_DELIVER
+{
+    static constexpr uint16_t TYPE = 3044;
+    MsgHeader header;
+    int64_t   toCharacterId;
+    char16_t  fromName[LINK_NAME_CHARS];
+    char16_t  message[LINK_WHISPER_CHARS];
+};
+
+// 월드 → 보낸 사람의 존: 넘겼다(보냄 확인을 그려라) 또는 못 찾았다
+struct LINK_WHISPER_RESULT
+{
+    static constexpr uint16_t TYPE = 3045;
+    MsgHeader header;
+    int64_t   fromCharacterId;
+    uint8_t   result;                       // LinkWhisperResult
+    char16_t  toName[LINK_NAME_CHARS];
+    char16_t  message[LINK_WHISPER_CHARS];
+};
+
 #pragma pack(pop)
 
 static_assert(sizeof(LINK_HEARTBEAT) == 4);
@@ -630,6 +673,9 @@ static_assert(sizeof(LINK_MAIL_ARRIVED) == 4 + 8);
 static_assert(sizeof(LINK_ACCMAIL_ARRIVED) == 4 + 8);
 static_assert(sizeof(LINK_WORLD_REGISTER) == 4 + 4);
 static_assert(sizeof(LINK_ZONE_KICK_ACCOUNT) == 4 + 8);
+static_assert(sizeof(LINK_WHISPER) == 4 + 8 + 12 + 12 + 200);
+static_assert(sizeof(LINK_WHISPER_DELIVER) == 4 + 8 + 12 + 200);
+static_assert(sizeof(LINK_WHISPER_RESULT) == 4 + 8 + 1 + 12 + 200);
 static_assert(sizeof(LinkPartyPerson) == 8 + 1 + 1 + 4 + 12);
 static_assert(sizeof(LinkPartyStateRow) == 8 + 4 + 4 + 4 + 4 + 2);
 static_assert(sizeof(LinkPartyMemberRow) == 26 + 4 + 4 + 4 + 2 + 1);
