@@ -315,27 +315,28 @@ int main()
         Check(a.WaitFor<MSG_S2C_TRADE_END>(WAIT_MS).has_value(), "4 거래 그만둠");
         Idle(a, 200);
 
-        // ── 5 복사 없음 — 그만둔 뒤(잠금 풀림) 둘째 칸에서 2 버리고 곧바로 끊는다 ──
+        // ── 5 복사 없음 — 그만둔 뒤(잠금 풀림) 둘째 칸에서 딱 1 버리고 곧바로 끊는다 ──
+        //   1 = 개수 아래 끝(웹 오른쪽 클릭의 기본값). 1 · 3 에서 「3개」 · 「칸 전부」는 이미 본다 — 일부러 틀리기에서 `count < 1` → `<= 1` 을 못 잡아 더함
         a.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 0);
-        Discard(a, SLOT_B, 2);
+        Discard(a, SLOT_B, 1);
         const auto s5 = a.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_B; });
-        Check(s5 && s5->count == B_POTIONS - 2, "5 거래를 그만둔 뒤 2 버림 → 칸 " + S(s5 ? s5->count : -1) + " (기대 3 · 잠금 풀림)");
+        Check(s5 && s5->count == B_POTIONS - 1, "5 거래를 그만둔 뒤 1 버림 → 칸 " + S(s5 ? s5->count : -1) + " (기대 4 · 잠금 풀림)");
         Check(a.SizeMismatch() == 0 && b.SizeMismatch() == 0, "크기가 어긋난 패킷 0 " + a.MismatchNote() + b.MismatchNote());
         a.Close();
         b.Close();
     }
 
     Check(WaitDb([&] { return set.MetricSum(mon, "mmo_db_save_pending_leave") == 0; }, DB_WAIT_MS), "5 나간 뒤 남은 저장 0");
-    Check(WaitDb([&] { return DbItem(db, g_a, POTION) == B_POTIONS - 2 && DbSlot(db, g_a, SLOT_B) == B_POTIONS - 2; }, DB_WAIT_MS),
-          "5 DB A 금창약 " + S(DbItem(db, g_a, POTION)) + " · 둘째 칸 " + S(DbSlot(db, g_a, SLOT_B)) + " (기대 3 · 3 — 버린 13 은 가방에 없다)");
+    Check(WaitDb([&] { return DbItem(db, g_a, POTION) == B_POTIONS - 1 && DbSlot(db, g_a, SLOT_B) == B_POTIONS - 1; }, DB_WAIT_MS),
+          "5 DB A 금창약 " + S(DbItem(db, g_a, POTION)) + " · 둘째 칸 " + S(DbSlot(db, g_a, SLOT_B)) + " (기대 4 · 4 — 버린 11 은 가방에 없다)");
     Check(DbItem(db, g_a, HIDE) == HIDES && DbItem(db, g_a, DAGGER) == 1 && DbItem(db, g_b, POTION) == 3,
           "5 DB 거절된 것 그대로(뱀 가죽 " + S(DbItem(db, g_a, HIDE)) + " · 단검 " + S(DbItem(db, g_a, DAGGER)) + ") · B 가 주운 금창약 " + S(DbItem(db, g_b, POTION)));
 
     {
         Bot a2;
         const auto in2 = Enter(a2, port, idA);
-        Check(in2 && in2->slotA == 0 && in2->slotB == B_POTIONS - 2 && in2->hide == HIDES && in2->worn == 1,
-              "5 다시 입장 — 칸 " + S(in2 ? in2->slotA : -1) + " · " + S(in2 ? in2->slotB : -1) + " (기대 0 · 3) · 뱀 가죽 · 단검 그대로");
+        Check(in2 && in2->slotA == 0 && in2->slotB == B_POTIONS - 1 && in2->hide == HIDES && in2->worn == 1,
+              "5 다시 입장 — 칸 " + S(in2 ? in2->slotA : -1) + " · " + S(in2 ? in2->slotB : -1) + " (기대 0 · 4) · 뱀 가죽 · 단검 그대로");
 
         // ── 6 쓰러짐 ──
         const bool admin = a2.BecomeAdmin(WAIT_MS);
@@ -353,8 +354,8 @@ int main()
 
     // ── 7 지표 대조 ──
     const int wantRejected[5] = { 1, 3, 1, 1, 2 };   // dead · bad_slot · in_trade · not_droppable · bad_count
-    Check(WaitDb([&] { return set.Metric(mon, "mmo_inv_items_discarded_total", 0) - discarded0 == 3 + 7 + 2; }, DB_WAIT_MS),
-          "7 버린 개수 지표 +" + S(static_cast<int64_t>(set.Metric(mon, "mmo_inv_items_discarded_total", 0) - discarded0)) + " (기대 12)");
+    Check(WaitDb([&] { return set.Metric(mon, "mmo_inv_items_discarded_total", 0) - discarded0 == 3 + 7 + 1; }, DB_WAIT_MS),
+          "7 버린 개수 지표 +" + S(static_cast<int64_t>(set.Metric(mon, "mmo_inv_items_discarded_total", 0) - discarded0)) + " (기대 11)");
     Check(set.Metric(mon, "mmo_ground_items_dropped_total", 0) - dropped0 == 3,
           "7 땅에 놓인 수 +" + S(static_cast<int64_t>(set.Metric(mon, "mmo_ground_items_dropped_total", 0) - dropped0)) + " (기대 3 — 성공한 버리기 셋)");
     for (int i = 0; i < 5; ++i)
