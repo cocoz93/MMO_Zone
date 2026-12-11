@@ -57,33 +57,63 @@ void CGroundItemManager::Drop(const GroundItemContext& ctx, const std::vector<It
     };
     constexpr size_t OFFSET_COUNT = sizeof(OFFSETS) / sizeof(OFFSETS[0]);
 
-    const CSectorManager& sectors = _zone.GetSectorManager();   // 좌표 → 칸 번호만
     for (size_t i = 0; i < loot.size(); ++i)
-    {
-        CGroundItem g;
-        g.groundId        = ctx.events.AllocGroundId();
-        g.item            = loot[i];
-        float fx          = x + OFFSETS[i % OFFSET_COUNT][0];
-        float fy          = y + OFFSETS[i % OFFSET_COUNT][1];
-        _zone.ClampToWallLine(fx, fy);
-        g.x               = fx;
-        g.y               = fy;
-        g.ownerCharacterId  = ownerCharacterId;
-        g.ownerGroup      = ownerGroup;   // 필드 보스만 차 있다 — 일반 몬스터는 빈 목록이라 할당 없음
-        g.ownerUntilFrame = frame + LOOT_LOCK_FRAMES;
-        g.expireFrame     = frame + GROUND_ITEM_LIFE_FRAMES;
-
-        // 아이템마다 자기 섹터 — 경계에 떨어지면 한 번에 떨어진 것들의 섹터가 서로 다를 수 있다
-        const int32_t sx = sectors.CalcSectorX(g.x);
-        const int32_t sy = sectors.CalcSectorY(g.y);
-        AddAt(g, sx, sy);
-        ++_count;
-        ctx.monitor._drop._dropped.Inc();
-
-        ctx.events.OnGroundItemDrop(&_zone, g, sx, sy);   // 주변에 CREATE(DROP)
-    }
+        Place(ctx, loot[i], x + OFFSETS[i % OFFSET_COUNT][0], y + OFFSETS[i % OFFSET_COUNT][1],
+              ownerCharacterId, ownerGroup, frame + LOOT_LOCK_FRAMES, frame);
     // 게이지는 다 놓은 뒤 한 번 — 전 존 합계라 더하고 뺀다(존마다 든 _count 는 이 존 몫)
     ctx.monitor._drop._groundItems.Add(static_cast<int64_t>(loot.size()));
+}
+
+CGroundItemManager::Placed CGroundItemManager::DropDiscarded(const GroundItemContext& ctx, const Item& item, float x, float y,
+                                                             CharacterId owner, uint64_t frame)
+{
+    static const std::vector<CharacterId> NO_GROUP;   // 버린 것에는 주인 묶음(필드 보스 때린 사람)이 없다
+    const Placed at = Place(ctx, item, x, y, owner, NO_GROUP, LOCK_UNTIL_UNLOCKED, frame);
+    ctx.monitor._drop._groundItems.Add(1);
+    return at;
+}
+
+CGroundItemManager::Placed CGroundItemManager::Place(const GroundItemContext& ctx, const Item& item, float x, float y, CharacterId owner,
+                                                     const std::vector<CharacterId>& ownerGroup, uint64_t ownerUntilFrame, uint64_t frame)
+{
+    CGroundItem g;
+    g.groundId        = ctx.events.AllocGroundId();
+    g.item            = item;
+    _zone.ClampToWallLine(x, y);
+    g.x               = x;
+    g.y               = y;
+    g.ownerCharacterId  = owner;
+    g.ownerGroup      = ownerGroup;   // 필드 보스만 차 있다 — 일반 몬스터는 빈 목록이라 할당 없음
+    g.ownerUntilFrame = ownerUntilFrame;
+    g.expireFrame     = frame + GROUND_ITEM_LIFE_FRAMES;
+
+    // 아이템마다 자기 섹터 — 경계에 떨어지면 한 번에 떨어진 것들의 섹터가 서로 다를 수 있다
+    const CSectorManager& sectors = _zone.GetSectorManager();   // 좌표 → 칸 번호만
+    Placed at;
+    at.groundId = g.groundId;
+    at.sectorX  = sectors.CalcSectorX(g.x);
+    at.sectorY  = sectors.CalcSectorY(g.y);
+    AddAt(g, at.sectorX, at.sectorY);
+    ++_count;
+    ctx.monitor._drop._dropped.Inc();
+
+    ctx.events.OnGroundItemDrop(&_zone, g, at.sectorX, at.sectorY);   // 주변에 CREATE(DROP)
+    return at;
+}
+
+bool CGroundItemManager::Unlock(int32_t groundId, int32_t sectorX, int32_t sectorY, uint64_t frame)
+{
+    const CSectorManager& sectors = _zone.GetSectorManager();
+    if (!sectors.IsValidSector(sectorX, sectorY))
+        return false;
+    for (CGroundItem& g : _items[sectors.CellIndex(sectorX, sectorY)])
+    {
+        if (g.groundId != groundId)
+            continue;
+        g.ownerUntilFrame = frame;   // 줍기 판정(frame >= ownerUntilFrame)이 이 틱부터 참 — 누구나 줍는다
+        return true;
+    }
+    return false;
 }
 
 void CGroundItemManager::Remove(const GroundItemContext& ctx, int32_t sectorX, int32_t sectorY, size_t index,

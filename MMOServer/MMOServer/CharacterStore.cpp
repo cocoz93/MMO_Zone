@@ -724,6 +724,11 @@ void CCharacterStore::ReleasePairSide(CharacterId characterId, SessionId session
     }
 }
 
+uint32_t CCharacterStore::NextBundleNo(const CPlayer* player) const
+{
+    return player->_dbFlight.nextNo;
+}
+
 void CCharacterStore::SetInflight(int delta)
 {
     _inflightCount += delta;
@@ -1236,6 +1241,8 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
                 _mailEvents.OnMailSaved(player, done->stmt);
             }
 #endif
+            if (_saveConfirmed)
+                _saveConfirmed(player, reply.bundleNo);   // 버리기 잠금 — 이 번호가 덮는 땅 아이템을 남도 줍게. 실패 · 펜스는 안 부른다(안 풀린다)
             break;
         case DBSaveResult::FAILED:
             AbortBundle(player);   // 되살림 — 곧바로 다시 안 보낸다(다음 계기에 · 죽은 DB 를 틱마다 두드리지 않게)

@@ -92,6 +92,17 @@ public:
     void Drop(const GroundItemContext& ctx, const std::vector<Item>& loot,
               float x, float y, CharacterId ownerCharacterId, const std::vector<CharacterId>& ownerGroup, uint64_t frame);
 
+    // 버리기 — 가방에서 뺀 한 덩이를 (x, y) 에 바로 놓는다. 주인 = owner(버린 사람 · NO_CHARACTER 면 누구나 바로).
+    //   주인 시간은 끝이 없다 — Unlock 이 풀 때까지 주인만 줍는다. 버린 사람의 저장이 DB 에 확정되기 전에 남이 주워
+    //   그 사이 존이 죽으면 둘 다 갖기 때문이다(phase2-c2-discard-design.md 「저장 순서」). 푸는 때는 게임 서버가 안다(CItemHandler::OnSaveConfirmed).
+    //   돌려주는 것 = 놓인 자리(땅 번호 · 섹터) — 땅 아이템은 안 움직이므로 Unlock 이 이것으로 찾는다.
+    struct Placed { int32_t groundId = 0; int32_t sectorX = 0; int32_t sectorY = 0; };
+    Placed DropDiscarded(const GroundItemContext& ctx, const Item& item, float x, float y, CharacterId owner, uint64_t frame);
+
+    // 버리기 잠금 풀기 — 그 섹터에서 땅 번호로 찾아 frame 부터 누구나 줍게 한다. 없으면(이미 주움 · 사라짐) false.
+    //   알림이 없다 — 주인 시간은 와이어에 안 실린다(땅 CREATE 는 아이템 · 자리만)
+    bool Unlock(int32_t groundId, int32_t sectorX, int32_t sectorY, uint64_t frame);
+
     // 땅에서 빼는 한 자리 — 알림(OnGroundItemGone) · 사유별 계수 · 게이지 · 목록에서 빼기(자리 바꿔 빼기).
     //   줍기(PICKED)·사라지기(EXPIRED) 둘 다 여기로 온다. 채널 정리(CLEANED)는 알릴 사람이 없어 ForgetAll 이 센다.
     //   ★ 빼면 index 자리로 뒤엣것이 온다 — 훑으며 부르는 쪽은 index 를 올리지 말 것.
@@ -117,6 +128,12 @@ private:
 
     static constexpr uint64_t GROUND_ITEM_LIFE_FRAMES = 60 * FRAME_PER_SEC;   // 60초 — 땅에 남는 시간(플랜 ㉰)
     static constexpr uint64_t LOOT_LOCK_FRAMES        = 10 * FRAME_PER_SEC;   // 10초 — 막타 친 사람이 먼저 줍는 시간(플랜 ㉯)
+    static constexpr uint64_t LOCK_UNTIL_UNLOCKED     = UINT64_MAX;           // 버리기 — Unlock 이 풀 때까지(줍기 판정 frame >= ownerUntilFrame 이 늘 거짓)
+
+    // 한 덩이 놓기 — 벽 선 자르기 · 번호 · 주인 · 수명 · 넣기 · 알림(CREATE). Drop(여러 덩이)과 DropDiscarded(한 덩이)가 같이 쓴다.
+    //   게이지(_groundItems)는 부르는 쪽이 다 놓은 뒤 한 번 더한다.
+    Placed Place(const GroundItemContext& ctx, const Item& item, float x, float y, CharacterId owner,
+                 const std::vector<CharacterId>& ownerGroup, uint64_t ownerUntilFrame, uint64_t frame);
 
     // 한 칸에 넣기 · 한 개 빼기 — 목록을 바꾸는 자리는 이 둘뿐이다(Drop · Remove 가 부른다).
     //   빼기는 자리 바꿔 빼기(swap-and-pop)라 맨 뒤엣것이 index 자리로 온다.

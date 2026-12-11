@@ -176,8 +176,6 @@ namespace
         assert(buf->GetDataSize() == sizeof(MSG_S2C_ITEM_DISCARD_FAIL));
         return buf;
     }
-
-    const std::vector<CharacterId> NO_OWNER_GROUP;   // 버린 것은 주인이 없다 — 필드 보스 때린 사람 목록도 빈 것
 #endif // USE_DROP
 }
 
@@ -419,13 +417,64 @@ void CItemHandler::RecvDiscard(CPlayer* player, CSerialBuffer* pMsg)
         return;
     }
 
-    // 가방에서 뺀 뒤 땅에 — Drop 은 실패 길이 없어(땅 수 상한 없음) 둘 사이에 빠지는 길이 없다. 같은 틱 한 함수 안이다.
-    //   주인 없음(NO_CHARACTER) = 누구나 바로 줍는다 — 스스로 버린 것이라 우선 줍기를 줄 까닭이 없다(설계 phase2-c2 1절).
-    //   한 덩이 목록을 그때 만든다 — 버리기는 사람 손으로 드물게 오는 요청이라 할당 한 번을 아끼려고 멤버를 두지 않는다.
-    const std::vector<Item> one{ dropped };
-    zone->GetGroundItemManager().Drop(MakeGroundItemContext(), one, player->_x, player->_y, NO_CHARACTER, NO_OWNER_GROUP, _frameCount);
+    // 가방에서 뺀 뒤 땅에 — DropDiscarded 는 실패 길이 없어(땅 수 상한 없음) 둘 사이에 빠지는 길이 없다. 같은 틱 한 함수 안이다.
+    //   땅에는 바로 놓되 주인 = 버린 사람 · 그의 저장이 DB 에 확정될 때까지 남은 못 줍는다(버리기 잠금 — 설계 phase2-c2 「저장 순서」).
+    //   남이 먼저 줍고 그 저장이 먼저 확정된 채 존이 죽으면 둘 다 갖는다. 거래(짝 저장) · 우편(확정 뒤 알림)과 같은 까닭이다.
+    //   DB 를 끈 빌드 · 저장소가 안 도는 때는 확정이 오지 않으니 잠그지 않는다(주인 없음 = 누구나 바로).
+#if USE_DB_WORKER
+    const bool waitSave = _characterStore.IsRunning();
+#else
+    const bool waitSave = false;
+#endif
+    const CGroundItemManager::Placed at = zone->GetGroundItemManager().DropDiscarded(
+        MakeGroundItemContext(), dropped, player->_x, player->_y, waitSave ? player->_characterId : NO_CHARACTER, _frameCount);
+#if USE_DB_WORKER
+    if (waitSave)
+    {
+        // 지금 바뀐 칸은 다음에 만드는 묶음(이 번호 이상)이 싣는다 — 그 OK 회신이 OnSaveConfirmed 로 온다
+        CPlayer::DiscardLock lock;
+        lock.groundId = at.groundId;
+        lock.zoneId   = player->_zoneId;
+        lock.sectorX  = at.sectorX;
+        lock.sectorY  = at.sectorY;
+        lock.needNo   = _characterStore.NextBundleNo(player);
+        player->_discardLocks.push_back(lock);
+        _gameMonitor._inventory._discardLocks.Inc();
+    }
+#else
+    (void)at;
+#endif
     FlushInventory(player);   // 칸 패킷 + 그 틱 끝 저장 요청 — 성공 알림은 따로 없다(칸 패킷 + 땅 CREATE 가 결과)
 }
+
+#if USE_DB_WORKER
+void CItemHandler::OnSaveConfirmed(CPlayer* player, uint32_t bundleNo)
+{
+    std::vector<CPlayer::DiscardLock>& locks = player->_discardLocks;
+    for (size_t i = 0; i < locks.size();)
+    {
+        const CPlayer::DiscardLock& lock = locks[i];
+        if (!CCharacterStore::BundleCovers(bundleNo, lock.needNo))
+        {
+            ++i;   // 버린 뒤에 낸 묶음이 아직 안 돌아왔다
+            continue;
+        }
+        CZone* zone = _mapManager.GetZone(lock.zoneId);   // 채널이 지워졌으면 없다 — 땅도 같이 사라졌다
+        const bool released = zone != nullptr && zone->GetGroundItemManager().Unlock(lock.groundId, lock.sectorX, lock.sectorY, _frameCount);
+        _gameMonitor._inventory._discardUnlocks[static_cast<int>(released ? DiscardUnlock::RELEASED : DiscardUnlock::GONE)].Inc();
+        locks[i] = locks.back();   // 순서가 뜻이 없어 자리 바꿔 빼기 — 당겨 온 것을 아직 안 봤으니 i 를 올리지 않는다
+        locks.pop_back();
+    }
+}
+
+void CItemHandler::OnLeavingGame(CPlayer* player)
+{
+    if (player->_discardLocks.empty())
+        return;
+    _gameMonitor._inventory._discardUnlocks[static_cast<int>(DiscardUnlock::ABANDONED)].Add(static_cast<int64_t>(player->_discardLocks.size()));
+    player->_discardLocks.clear();
+}
+#endif
 #endif // USE_DROP
 
 #endif // USE_INVENTORY

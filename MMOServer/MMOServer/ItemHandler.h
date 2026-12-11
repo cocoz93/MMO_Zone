@@ -82,6 +82,14 @@ public:
     //   목록은 존과 함께 사라지고 알릴 사람이 없다(존이 비었다). 세는 몸은 존의 관리자(CGroundItemManager::ForgetAll).
     void OnErasingZone(CZone* zone);
 
+#if USE_DB_WORKER
+    // 버리기 잠금 — 그 사람의 묶음(bundleNo)이 OK 로 돌아왔다(CCharacterStore 가 부른다 · GameServer 가 잇는다).
+    //   그 번호가 덮는 잠금(needNo 이하)을 풀어 남도 줍게 한다. 땅에 이미 없으면 「없음」으로 세고 목록에서 뺀다.
+    void OnSaveConfirmed(CPlayer* player, uint32_t bundleNo);
+    // 떠나기 직전(CGameServer::OnLeavingGame) — 안 풀린 잠금을 「버려둠」으로 센다. 풀지 않는다 — 저장이 확정됐는지 모른다
+    void OnLeavingGame(CPlayer* player);
+#endif
+
     static constexpr int GROUND_ITEM_SCAN_FRAMES = FRAME_PER_SEC;   // 1초에 한 번 훑는다 — 사라지는 때가 1초 늦을 수 있다
 #endif
 
@@ -107,8 +115,9 @@ private:
     //   가방 넣기(TryAdd)가 먼저, 땅에서 빼기가 나중 — 반대면 가득 찬 가방에서 아이템이 사라진다.
     void RecvPickup(CPlayer* player, CSerialBuffer* pMsg);
 
-    // 버리기 — 가방 칸에서 count 개를 내 발밑 땅에(주인 없음 — 누구나 바로 줍는다). 판정 · 빼기 · 세기는 CItemSystem::Discard,
-    //   땅에 놓기(존의 관리자 Drop → 주변에 CREATE(DROP))와 FlushInventory 는 여기. 거절 = S2C_ITEM_DISCARD_FAIL(요청 칸, 사유).
+    // 버리기 — 가방 칸에서 count 개를 내 발밑 땅에 바로(주인 = 나 · 내 저장이 DB 에 확정될 때까지 남은 못 줍는다 — 버리기 잠금,
+    //   DB 를 끈 빌드는 누구나 바로). 판정 · 빼기 · 세기는 CItemSystem::Discard,
+    //   땅에 놓기(존의 관리자 DropDiscarded → 주변에 CREATE(DROP))와 FlushInventory 는 여기. 거절 = S2C_ITEM_DISCARD_FAIL(요청 칸, 사유).
     void RecvDiscard(CPlayer* player, CSerialBuffer* pMsg);
 
     // 땅 아이템 알림과 번호 부탁 (IGroundItemEvents) — 뜻은 GroundItemManager.h.

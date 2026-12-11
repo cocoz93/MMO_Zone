@@ -157,6 +157,10 @@ bool CGameServer::Start()
             [this]() { _channelMoveFlow.OnCharacterDown(); },
             [this](const LINK_HANDOFF_ACK& ack) { _channelMoveFlow.OnHandoffAck(ack, CEnterGate::NowMs()); });
         _characterStore.SetHandoffSaved([this](CPlayer* player, bool ok) { _channelMoveFlow.OnSaved(player, ok); });
+#if USE_INVENTORY && USE_DROP
+        // 버리기 잠금 — 저장 확정(OK 회신)마다 그 번호가 덮는 땅 아이템을 남도 줍게(CItemHandler::RecvDiscard 가 걸었다)
+        _characterStore.SetSaveConfirmed([this](CPlayer* player, uint32_t bundleNo) { _itemHandler.OnSaveConfirmed(player, bundleNo); });
+#endif
 #endif
 
         // 게임 스레드보다 먼저 — 게임 스레드가 틱마다 보는 연결 객체를 여기서 만든다. 접속이 먼저 돼도 사건은 큐에서 기다린다.
@@ -515,6 +519,11 @@ void CGameServer::OnLeavingGame(CPlayer* player)
 #if USE_TRADE
     // 신청·거래창도 같은 까닭으로 — 존에서 빠질 때 이미 지웠지만, 존을 못 찾은 분기는 그걸 건너뛴다(두 번 불러도 무해)
     _tradeSystem.Forget(player);
+#endif
+
+#if USE_INVENTORY && USE_DROP && USE_DB_WORKER
+    // 버리기 잠금 — 확정을 못 본 채 나가면 그 덩이는 안 푼다(남은 끝까지 못 줍고 수명이 다하면 사라진다). 세기만 한다
+    _itemHandler.OnLeavingGame(player);
 #endif
     (void)player;   // 전투·파티를 다 끈 빌드엔 할 일이 없다
 }

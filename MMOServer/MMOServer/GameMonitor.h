@@ -570,6 +570,28 @@ inline const char* DiscardRejectName(DiscardReject r)
     }
     return "?";
 }
+
+// 버리기 잠금이 끝난 결말 — 세는 데만 쓴다(와이어에 없다). 정하는 곳은 CItemHandler(OnSaveConfirmed · OnLeavingGame)
+enum class DiscardUnlock : uint8_t
+{
+    RELEASED,    // 버린 사람의 저장이 확정돼 풀었다 — 이제 누구나 줍는다
+    GONE,        // 풀 때 이미 땅에 없었다 — 버린 사람이 도로 주웠거나 수명(60초)이 다했다
+    ABANDONED,   // 확정을 못 보고 버린 사람이 나갔다(펜스로 끊김 포함) — 안 풀고 둔다. 수명이 다하면 사라진다
+    COUNT
+};
+
+inline const char* DiscardUnlockName(DiscardUnlock u)
+{
+    static_assert(static_cast<int>(DiscardUnlock::COUNT) == 3, "DiscardUnlock 을 늘렸으면 이름도 붙일 것");
+    switch (u)
+    {
+    case DiscardUnlock::RELEASED:  return "released";
+    case DiscardUnlock::GONE:      return "gone";
+    case DiscardUnlock::ABANDONED: return "abandoned";
+    case DiscardUnlock::COUNT:     break;
+    }
+    return "?";
+}
 #endif
 #endif
 
@@ -886,6 +908,8 @@ public:
 #if USE_DROP
         Counter _itemsDiscarded;                                              // 버린 아이템 개수(성공 — 칸 수가 아니라 개수). 땅에 놓인 덩이 수는 _drop._dropped 가 같이 센다
         Counter _discardRejected[static_cast<int>(DiscardReject::COUNT)];     // 버리기 거절, 사유별
+        Counter _discardLocks;                                                // 잠가 놓은 덩이 수 — DB 를 켰을 때 버리기 성공마다 1(끄면 잠그지 않는다)
+        Counter _discardUnlocks[static_cast<int>(DiscardUnlock::COUNT)];      // 잠금이 끝난 덩이, 결말별. 지금 잠긴 수 = _discardLocks − 셋의 합
 #endif
 
         // ── DB 불러오기 (USE_DB_WORKER) — 게임 스레드가 센다. 칸 저장은 저장 묶음 지표(_save · _db)가 센다 ──

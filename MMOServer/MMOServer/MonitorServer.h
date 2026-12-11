@@ -566,6 +566,18 @@ private:
                << "\"} " << inv._discardRejected[i] << "\n";
         }
         ss << "\n";
+        // 버리기 잠금 — 지금 잠긴 수는 둘의 차(locks − unlocks 합). abandoned 가 늘면 저장 확정 전에 나간 사람이 있다(그 덩이는 남이 못 줍고 사라진다)
+        WriteCounter(ss, "mmo_inv_discard_locks_total",
+                     "Discarded ground items locked to the discarder until their save is confirmed (DB on only)",
+                     inv._discardLocks);
+        ss << "# HELP mmo_inv_discard_unlocks_total Discard locks ended, split by result (released = save confirmed, gone = already off the ground, abandoned = discarder left first)\n";
+        ss << "# TYPE mmo_inv_discard_unlocks_total counter\n";
+        for (int i = 0; i < static_cast<int>(DiscardUnlock::COUNT); ++i)
+        {
+            ss << "mmo_inv_discard_unlocks_total{result=\"" << DiscardUnlockName(static_cast<DiscardUnlock>(i))
+               << "\"} " << inv._discardUnlocks[i] << "\n";
+        }
+        ss << "\n";
 #endif
 
         // 돈 — 금액(전) 합. 가방 토글 안 · DB 토글 밖(돈은 DB 를 끈 빌드에도 메모리에 있다). 길은 표를 돈다(늘어도 노출에서 안 빠진다)

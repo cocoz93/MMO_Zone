@@ -145,6 +145,15 @@ public:
     //   저장 없이 나갈 때 — 비행 중 묶음의 게이지만 내린다. 회신은 주인 없음으로 떨어진다. 값은 넘김 저장이 이미 확정했다
     void LeaveWithoutSave(CPlayer* player);
 
+    // ── 저장 확정 기다리기 (버리기 잠금 — CItemHandler) ──
+    //   지금 바꾼 것을 실을 첫 묶음의 번호. 번호는 묶음을 만들 때 저장 안 된 칸을 떼어 가며 함께 매기고(PrepareBundle),
+    //   실패한 묶음의 칸은 다음 묶음으로 되살아난다(AbortBundle) — 그래서 이 번호 「이상」인 묶음의 OK 회신이 오면 지금 바꾼 것은 DB 에 확정됐다.
+    uint32_t NextBundleNo(const CPlayer* player) const;
+    //   회신 번호가 기다리던 번호 이상인가 — 번호가 UINT32_MAX 뒤 1 로 돌아가도 맞게 뺄셈의 부호로 본다
+    static bool BundleCovers(uint32_t replyNo, uint32_t needNo) { return static_cast<int32_t>(replyNo - needNo) >= 0; }
+    //   살아 있는 사람의 묶음(혼자 · 짝의 한쪽 — 짝은 한 트랜잭션이다)이 OK 로 돌아올 때마다 — 메인 스레드, Start 전. 인자 = 그 사람 · 그 묶음 번호
+    void SetSaveConfirmed(std::function<void(CPlayer*, uint32_t)> saveConfirmed) { _saveConfirmed = std::move(saveConfirmed); }
+
     // DB 왕복 — 캐릭터 불러오기 (요청은 워커 큐로, 결과는 회신 큐로 돌아와 다음 틱에 꺼낸다)
     //   readRoster · readQuests = 소유 표 · 퀘스트 진행도 읽나(DBLoadJob 주석 — 둘 다 부하 더미의 DB 왕복을 그대로 두려고 가른다)
     bool RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests);   // 조회 1건 투입 + 계수. false = 거절됨(결과가 안 온다)
@@ -156,6 +165,7 @@ public:
 
 private:
     std::function<void(CPlayer*, bool)> _handoffSaved;   // 넘김 저장 회신을 받는 쪽(CChannelMoveFlow)
+    std::function<void(CPlayer*, uint32_t)> _saveConfirmed;   // 저장 확정(OK 회신)을 받는 쪽(CItemHandler — 버리기 잠금)
 
     bool ShouldSave(const CPlayer* player) const;        // 저장 대상 판정(CharRowChanged||저장 안 된 가방 칸 · 퀘스트 줄) — 주기·틱 끝
     bool CharRowChanged(const CPlayer* player) const;    // 캐릭터 행 판정(MOVING||dirty||레벨·경험치·체력·마력·돈·쿨타임 칸이 _dbSaved 와 다름 — 버프는 안 본다)

@@ -7,6 +7,7 @@
 #include <string>
 #include <random>
 #include <memory>        // 우편 대기 문장 칸(std::unique_ptr<MailDraft>)
+#include <vector>        // 버리기 잠금 목록(_discardLocks)
 
 #include "BuildConfig.h" // USE_MAIL — 간접 포함에 기대지 않는다
 #include "Character.h"   // CCharacter ← CActor · Direction · MoveState
@@ -222,6 +223,22 @@ public:
     // 아이템을 다시 쓸 수 있는 프레임(CGameServer::_frameCount 기준) — 성공했을 때만 앞으로 민다.
     //   서버가 틱 수로 잰다(클라 연타·매크로로 물약을 한꺼번에 마시지 못하게). 0 = 바로 쓸 수 있다.
     uint64_t _itemUseReadyFrame = 0;
+
+#if USE_DROP && USE_DB_WORKER
+    // 버리기 잠금 — 내가 버린 땅 아이템 중 내 저장이 아직 DB 에 확정 안 된 것. 그동안 남은 못 줍는다(나는 줍는다 · CGroundItemManager::DropDiscarded).
+    //   넣는 곳 CItemHandler::RecvDiscard · 푸는 곳 CItemHandler::OnSaveConfirmed(needNo 이상인 묶음의 OK 회신) ·
+    //   나갈 때 남은 것은 CItemHandler::OnLeavingGame 이 센다(풀지 않는다 — 확정됐는지 모른다. 60초 뒤 사라진다).
+    //   평소 비어 있다(버린 뒤 저장 왕복 동안만 — 12-11 실측 가운데 52ms) — 할당은 버릴 때만
+    struct DiscardLock
+    {
+        int32_t  groundId = 0;
+        ZoneId   zoneId   = NO_ZONE;   // 버린 존 — 그 사이 맵을 옮겨도 그 존에서 찾는다
+        int32_t  sectorX  = 0;
+        int32_t  sectorY  = 0;
+        uint32_t needNo   = 0;   // 이 번호 이상인 묶음의 OK 회신이 확정이다(CCharacterStore::NextBundleNo)
+    };
+    std::vector<DiscardLock> _discardLocks;
+#endif
 
 #if USE_EQUIP
     // 다시 끼우거나 뺄 수 있는 프레임 — 물약과 따로 센다(물약 직후에 무기를 바꿔도 안 막히게).
