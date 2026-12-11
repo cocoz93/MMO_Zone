@@ -755,7 +755,7 @@ static bool BindLoadQuests(MYSQL_STMT* st, DBWorkerSlot& slot)
 }
 #endif
 
-// ── 소유 표 불러오기 (불러오기 잡의 마지막 문장 — 정식 입장만) ──────────
+// ── 소유 표 불러오기 (불러오기 잡의 마지막 문장 — 정식 입장 · 번호를 들고 온 개발용 입장) ──────────
 static bool BindLoadRoster(MYSQL_STMT* st, DBWorkerSlot& slot)
 {
     return BindSelect(st, &slot.bRoster, &slot.bRoster.characterId, kRosterColumns, kRosterColCount);

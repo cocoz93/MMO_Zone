@@ -119,7 +119,7 @@ constexpr uint8_t SAVE_PART_ALL      = SAVE_PART_CHAR_ROW;   // 나갈 때·종�
 
 // 저장 묶음의 머리 — 실을 덩어리 + 캐릭터 행 값 + 칸 줄 수 + 주인 + 번호(save-unify-plan.md 「묶음」).
 //   칸 줄은 원소 안에 두지 않는다 — 슬롯 큐 옆 줄 벡터(DBWorkerSlot::rows)에 이어 붙이고 시작 자리만 든다.
-//   원소 안 고정 배열이면 대부분 0줄인 주기 묶음마다 칸 61줄(732B)이 붙는다.
+//   원소 안 고정 배열이면 대부분 0줄인 주기 묶음마다 칸 61줄(732B · 창고를 켜면 81줄 972B)이 붙는다.
 //   문장이 하나면(행만 · 칸 1줄만) 그 자체가 트랜잭션, 둘 이상이면 START TRANSACTION … COMMIT 으로 감싼다.
 // 저장 묶음의 주인 없음 — 저장소의 떠난 기록 · 종료 때 묶음(회신은 캐릭터 번호로 찾는다)
 inline constexpr SessionId NO_OWNER_SESSION{ 0 };
@@ -182,7 +182,7 @@ struct DBInvRowBuf
     int32_t count;
 };
 
-// 결과에 실을 수 있는 가방 줄 수 — 칸 60 의 두 배. 망가진 행이 섞여 있어도 멀쩡한 행을 잃지 않게 넉넉히 둔다.
+// 결과에 실을 수 있는 가방 줄 수 — 칸 60 의 두 배로 잡았다(창고를 켜면 칸이 81이라 여유는 39줄). 망가진 행이 섞여 있어도 멀쩡한 행을 잃지 않게 넉넉히 둔다.
 //   넘는 줄은 싣지 않고 수만 센다(DBResult::invOverflow → 게임 쪽 "too_many_rows" 카운터).
 constexpr int DB_INV_MAX_ROWS = 120;
 #endif
@@ -380,7 +380,7 @@ enum class DBStmt : uint8_t
     QUEST_UPSERT,      // character_quest 줄 UPSERT — 저장 묶음의 진행 문장(칸 문장 뒤)
     QUEST_SELECT,      // character_quest 줄 SELECT — 불러오기의 셋째 문장(가방 뒤 · 자동 번호 입장은 건너뛴다)
 #endif
-    ROSTER_SELECT,     // character_roster 이름·몸 SELECT — 불러오기의 마지막 문장(정식 입장만)
+    ROSTER_SELECT,     // character_roster 이름·몸 SELECT — 불러오기의 마지막 문장(정식 입장 · 번호를 들고 온 개발용 입장 — 자동 번호 입장은 건너뛴다)
     OWNER_SELECT,      // 주인 열 잠금 읽기(FOR UPDATE) — 불러오기·저장 묶음의 첫 문장
     OWNER_UPDATE,      // 주인 열 적기 — 불러올 때 주인이 바뀌었으면 · 행 없던 캐릭터의 첫 저장 뒤
 #if USE_MAIL
@@ -598,7 +598,7 @@ private:
     // 불러오기의 셋째 문장 — 진행 줄을 out.quests 에 채운다(readQuests 일 때만). 결말은 가방과 같다(FOUND = 성공, 줄이 0 이어도).
     LoadOutcome RunQuestLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out);
 #endif
-    // 불러오기의 마지막 문장 — 소유 표의 이름·몸을 out 에 채운다(정식 입장만). FOUND = 성공 — 행이 없어도 성공이다(rosterFound 가 가른다)
+    // 불러오기의 마지막 문장 — 소유 표의 이름·몸을 out 에 채운다(정식 입장 · 번호를 들고 온 개발용 입장 — 자동 번호 입장은 건너뛴다). FOUND = 성공 — 행이 없어도 성공이다(rosterFound 가 가른다)
     LoadOutcome RunRosterLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out);
     // 가방·소유 표 문장의 오류 분류(유실 / 그 밖). stmt 는 MYSQL_STMT* — 헤더를 mysql.h 로 더럽히지 않으려고 void*
     static LoadOutcome ClassifyStmtError(void* stmt, const char* what, CharacterId characterId);
