@@ -28,6 +28,9 @@ namespace BotTest
             _mysql = (n > 0 && n < MAX_PATH) ? std::wstring(env, n) : L"C:\\Program Files\\MySQL\\MySQL Server 8.0\\bin\\mysql.exe";
         }
 
+        // mysql.exe 경로 — 기다리지 않고 따로 띄워야 하는 시험(잠금을 쥔 채 두는 연결)이 쓴다
+        const std::wstring& Exe() const { return _mysql; }
+
         static bool IsTestDb(const std::string& db)
         {
             static const std::string tail = "_test";

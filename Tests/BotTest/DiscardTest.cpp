@@ -2,14 +2,19 @@
 //   설계 = MyDocs/claude-plans/ai-pipeline-night/phase2-c2-discard-design.md 5절. 와이어 번호 · 크기 · 사유 값은 숫자로 비교한다
 //   (이름으로 비교하면 Protocol.h 와 같이 바뀌어 못 잡는다 — 공정 정의 테스트 단계 규칙)
 //   1 버리기     : A 금창약 10 중 3 → A 칸 7 · A 와 옆의 B 가 땅 CREATE(DROP · 금창약 · 3 · A 자리) 한 장씩
-//   2 주인 없음  : B 가 곧바로 주움 → B 칸 금창약 3 · A 가 DELETE(PICKED · 주운 사람 B)
+//   2 남이 줍기  : B 가 주움(A 저장이 확정되기 전이면 NOT_OWNER — 풀릴 때까지 다시) → B 칸 금창약 3 · A 가 DELETE(PICKED · 주운 사람 B)
 //   3 그 칸 전부 : 남은 7 을 다 버림 → 칸 빔 · 땅 CREATE 7
 //   4 거절       : 빈 칸 · 범위 밖 · 착용 칸 · 개수 0 · 개수 넘침 · 거래 불가 · 거래창에 올린 칸 → 사유 · 칸 번호 · 칸 패킷 0 · 땅 CREATE 0
 //   5 복사 없음  : 거래를 그만둔 뒤 다른 칸에서 2 버리고 끊음 → 다시 들어오면 가방 · DB 가 뺀 뒤 값
 //   6 쓰러짐     : 쓰러진 뒤 버리기 → DEAD
 //   7 지표 대조  : 버린 개수 · 사유별 거절 수 · 땅에 놓인 수
+//   8 저장 순서  : 버린 사람(C)의 저장이 DB 에 확정되기 전에는 남(D)이 못 줍는다 — 확정 전에 남이 줍고 존이 죽으면 둘 다 갖는다(복사).
+//                  C 의 characters 행을 다른 DB 연결로 잠가(저장 묶음 첫 문장이 그 행 FOR UPDATE · DBWorker.cpp kOwnerSelectSql) C 저장만 붙잡는다
+//                  R1 잠근 채 C 가 1 버림 → D 줍기 NOT_OWNER · R2 C 가 1 더 버리고 본인이 줍기 → 됨 · R3 잠금이 풀리면 D 가 주움 · DB C 4 · D 1
+//                  설계 phase2-c2-discard-design.md 「저장 순서」 · 플랜 discard-lock-plan.md
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <functional>
 #include <optional>
@@ -18,6 +23,8 @@
 #include "Bot.h"
 #include "Db.h"
 #include "ServerSet.h"
+// ★ std::thread 를 쓰지 않는다 — 표준 <thread> 안의 <process.h> 가 이 폴더의 Process.h 로 잡혀(파일 이름 대소문자 무시)
+//   _beginthreadex 를 못 찾고 컴파일이 깨진다(12-11). 잠금 연결 하나만 따로 돌리면 돼서 CreateThread 로 띄운다(8 LockHolder)
 
 using namespace BotTest;
 using TestHelp::Check;
@@ -50,11 +57,16 @@ namespace
     constexpr int DEAD = 0, BAD_SLOT = 1, IN_TRADE = 2, NOT_DROPPABLE = 3, BAD_COUNT = 4;
     constexpr uint8_t APPEAR_DROP = 1;             // GroundItemAppear::DROP
     constexpr uint8_t GONE_PICKED = 1;             // GroundItemGone::PICKED
+    constexpr int PICK_NOT_OWNER = 2;              // PickupFail::NOT_OWNER
+
+    // 8 저장 순서 — C · D 는 앞 칸들이 땅에 남긴 금창약(A 자리 30,30)에서 줍기 거리(2칸) 밖에 둔다
+    constexpr int C_POTIONS = 5;
+    constexpr int LOCK_SEC = 5;                    // C 행을 쥐는 시간 — R1 · R2 가 그 안에 끝난다(둘 다 패킷 왕복 몇 번)
 
     const std::string HIDE_ROW = "3,뱀 가죽,etc,99,0,136,0,0,40,1,";
     const std::string HIDE_ROW_NO_TRADE = "3,뱀 가죽,etc,99,0,136,0,0,40,0,";
 
-    std::string g_a, g_b;
+    std::string g_a, g_b, g_c, g_d;
 
     std::string S(int64_t v) { return std::to_string(v); }
     std::string F(float v)
@@ -137,6 +149,58 @@ namespace
         return bot.SendRaw(&m, sizeof(m));
     }
 
+    // 줍기 한 번 — 그 아이템의 칸 패킷이 오면 그 칸 개수(count), 거절이 오면 사유(reason). 안 온 쪽은 -1
+    struct PickResult
+    {
+        int count = -1;
+        int reason = -1;
+    };
+    PickResult PickOnce(Bot& bot, int32_t itemId)
+    {
+        PickResult r;
+        bot.Send(MSG_C2S_PICKUP{});
+        const auto p = bot.WaitAny(WAIT_MS, [&](const Packet& q) {
+            if (q.type == MSG_S2C_PICKUP_FAIL::TYPE)
+                return q.bytes.size() == sizeof(MSG_S2C_PICKUP_FAIL);
+            if (q.type != MSG_S2C_INVENTORY_SLOT::TYPE || q.bytes.size() != sizeof(MSG_S2C_INVENTORY_SLOT))
+                return false;
+            MSG_S2C_INVENTORY_SLOT m;
+            std::memcpy(&m, q.bytes.data(), sizeof(m));
+            return m.itemId == itemId;
+        });
+        if (!p)
+            return r;
+        if (p->type == MSG_S2C_PICKUP_FAIL::TYPE)
+        {
+            MSG_S2C_PICKUP_FAIL f;
+            std::memcpy(&f, p->bytes.data(), sizeof(f));
+            r.reason = f.reason;
+        }
+        else
+        {
+            MSG_S2C_INVENTORY_SLOT m;
+            std::memcpy(&m, p->bytes.data(), sizeof(m));
+            r.count = m.count;
+        }
+        return r;
+    }
+
+    // 풀릴 때까지 줍기 — NOT_OWNER(버린 사람의 저장이 아직 확정 전)면 100ms 뒤 다시. 다른 거절이면 그대로 돌려준다
+    PickResult PickUntilUnlocked(Bot& bot, int32_t itemId, int ms, int& notOwner)
+    {
+        notOwner = 0;
+        PickResult r;
+        TestHelp::WaitUntil([&] {
+            r = PickOnce(bot, itemId);
+            if (r.reason != PICK_NOT_OWNER)
+                return true;
+            ++notOwner;
+            ::Sleep(100);
+            return false;
+        }, ms);
+        return r;
+    }
+
     // 거절 한 번 — 사유와 요청 칸 번호를 돌려주고, 그 뒤 칸 패킷(본인) · 땅 CREATE(본인 · 옆 사람)가 안 왔는지 같이 본다. 거절이 안 오면 -1
     struct Reject
     {
@@ -171,6 +235,63 @@ namespace
     }
 
     std::string Rejects(const char* reason) { return std::string("mmo_inv_discard_rejected_total{reason=\"") + reason + "\"}"; }
+    // 8 — 다른 DB 연결이 한 캐릭터의 characters 행을 sec 초 동안 쥔다(mysql.exe 가 SLEEP 동안 안 끝난다)
+    //   ★ 메인 스레드에서 띄우고 기다리지 않는다. 다른 스레드에서 RunCapture 로 띄우면, 그때 메인 스레드가 열어 둔 DB 조회의
+    //   상속되는 파이프 끝(RunCapture 의 outW)을 이 프로세스가 물려받아 그 조회가 잠금이 끝날 때까지 출력 끝을 못 본다
+    //   (12-11 — 잠금 확인 조회 한 번이 5047ms 걸려 잠금이 풀린 뒤에야 시험이 시작됐다). 여기서는 띄우는 순간 열린 파이프가 없다.
+    //   출력은 버리고 성공은 끝 코드로 본다
+    struct LockHolder
+    {
+        PROCESS_INFORMATION pi{};
+
+        bool Start(const Db& db, const std::string& characterId, int sec)
+        {
+            const std::string sql = "START TRANSACTION;\nSELECT character_id FROM characters WHERE character_id=" + characterId + " FOR UPDATE;\n"
+                                    "DO SLEEP(" + std::to_string(sec) + ");\nCOMMIT;\n";
+            SECURITY_ATTRIBUTES sa{ sizeof(sa), nullptr, TRUE };
+            HANDLE inR = nullptr, inW = nullptr;
+            if (!::CreatePipe(&inR, &inW, &sa, 0))
+                return false;
+            ::SetHandleInformation(inW, HANDLE_FLAG_INHERIT, 0);
+            HANDLE nul = ::CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+            STARTUPINFOW si{};
+            si.cb = sizeof(si);
+            si.dwFlags = STARTF_USESTDHANDLES;
+            si.hStdInput = inR;
+            si.hStdOutput = nul;
+            si.hStdError = nul;
+            const std::wstring exe = db.Exe();
+            std::wstring cmd = L"\"" + exe + L"\" --login-path=mmo_root -N -B " + Widen(GAME_DB);
+            const BOOL ok = ::CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+            ::CloseHandle(inR);
+            if (nul != INVALID_HANDLE_VALUE)
+                ::CloseHandle(nul);
+            if (ok)
+            {
+                DWORD written = 0;
+                ::WriteFile(inW, sql.data(), static_cast<DWORD>(sql.size()), &written, nullptr);
+            }
+            ::CloseHandle(inW);
+            return ok != FALSE;
+        }
+        // 끝날 때까지 기다린다 — 끝 코드 0 이면 true. 시한을 넘기면 죽이고 false
+        bool Join(DWORD timeoutMs)
+        {
+            if (!pi.hProcess)
+                return false;
+            if (::WaitForSingleObject(pi.hProcess, timeoutMs) != WAIT_OBJECT_0)
+                ::TerminateProcess(pi.hProcess, 1);
+            DWORD code = 1;
+            ::GetExitCodeProcess(pi.hProcess, &code);
+            ::CloseHandle(pi.hThread);
+            ::CloseHandle(pi.hProcess);
+            pi = {};
+            return code == 0;
+        }
+        ~LockHolder() { Join(LOCK_SEC * 1000 + 5000); }   // 중간에 빠져나가도 프로세스를 남기지 않는다
+    };
+
+    std::string Unlocks(const char* result) { return std::string("mmo_inv_discard_unlocks_total{result=\"") + result + "\"}"; }
 }
 
 int main()
@@ -189,21 +310,27 @@ int main()
     Db db;
     const int64_t idA = TestCharacterId(TEST_NO, 1);
     const int64_t idB = TestCharacterId(TEST_NO, 2);
+    const int64_t idC = TestCharacterId(TEST_NO, 3);
+    const int64_t idD = TestCharacterId(TEST_NO, 4);
     g_a = std::to_string(idA);
     g_b = std::to_string(idB);
+    g_c = std::to_string(idC);
+    g_d = std::to_string(idD);
+    const std::string all = g_a + "," + g_b + "," + g_c + "," + g_d;
     std::string err;
     const bool seeded = db.Exec(GAME_DB,
-        "DELETE FROM inventory WHERE character_id IN (" + g_a + "," + g_b + ");\n"
-        "DELETE FROM characters WHERE character_id IN (" + g_a + "," + g_b + ");\n"
+        "DELETE FROM inventory WHERE character_id IN (" + all + ");\n"
+        "DELETE FROM characters WHERE character_id IN (" + all + ");\n"
         "INSERT INTO characters (character_id, x, y, map_id, level, exp, job, money) VALUES "
-        "(" + g_a + ",30,30,1,1,0,1,0),(" + g_b + ",31,30,1,1,0,1,0);\n"
+        "(" + g_a + ",30,30,1,1,0,1,0),(" + g_b + ",31,30,1,1,0,1,0),(" + g_c + ",30,36,1,1,0,1,0),(" + g_d + ",31,36,1,1,0,1,0);\n"
         "INSERT INTO inventory (character_id, slot, item_id, count) VALUES "
         "(" + g_a + "," + S(SLOT_A) + "," + S(POTION) + "," + S(A_POTIONS) + "),"
         "(" + g_a + "," + S(SLOT_B) + "," + S(POTION) + "," + S(B_POTIONS) + "),"
         "(" + g_a + "," + S(SLOT_HIDE) + "," + S(HIDE) + "," + S(HIDES) + "),"
-        "(" + g_a + "," + S(SLOT_WORN) + "," + S(DAGGER) + ",1);\n",
+        "(" + g_a + "," + S(SLOT_WORN) + "," + S(DAGGER) + ",1),"
+        "(" + g_c + "," + S(SLOT_A) + "," + S(POTION) + "," + S(C_POTIONS) + ");\n",
         &err);
-    Check(seeded, "시험 캐릭터 둘 심기 — A (30,30) 금창약 10 · 5 · 뱀 가죽 5 · 착용 단검 / B (31,30) 빈 가방 " + err);
+    Check(seeded, "시험 캐릭터 넷 심기 — A (30,30) 금창약 10 · 5 · 뱀 가죽 5 · 착용 단검 / B (31,30) 빈 가방 / C (30,36) 금창약 5 / D (31,36) 빈 가방 " + err);
 
     ServerSet set(sb);
     const int port = sb.P().zone;
@@ -250,11 +377,11 @@ int main()
         Check(a.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0).empty() && b.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0).empty(),
               "1 땅 CREATE 는 한 장씩 (더 없음)");
 
-        // ── 2 주인 없음 — B 가 곧바로 줍는다 ──
-        b.Send(MSG_C2S_PICKUP{});
-        const auto picked = b.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.itemId == POTION; });
-        const auto pickFail = b.WaitFor<MSG_S2C_PICKUP_FAIL>(0);
-        Check(picked && picked->count == 3 && !pickFail, "2 B 가 곧바로 주움 → B 칸 금창약 " + S(picked ? picked->count : -1) + " (기대 3 · 거절 없음)");
+        // ── 2 남이 줍기 — A 저장이 확정되기 전이면 NOT_OWNER(그 틈은 8 이 본다) · 풀릴 때까지 다시 ──
+        int notOwner2 = 0;
+        const PickResult picked = PickUntilUnlocked(b, POTION, WAIT_MS, notOwner2);
+        Check(picked.count == 3, "2 B 가 주움 → B 칸 금창약 " + S(picked.count) + " (기대 3) · 다른 거절 " + S(picked.reason) +
+                                 " · 그 전 NOT_OWNER " + S(notOwner2) + "번(0 도 된다 — A 저장이 먼저 확정됨)");
         const auto gone = a.WaitFor<MSG_S2C_GROUND_ITEM_DELETE>(WAIT_MS);
         Check(gone && gA && gone->groundId == gA->groundId && gone->reason == GONE_PICKED && gone->pickerId == inB->me.playerId,
               "2 A 가 DELETE(PICKED · 주운 사람 B) 를 봄");
@@ -363,6 +490,72 @@ int main()
         const double d = set.Metric(mon, Rejects(REASONS[i]), 0) - rejected0[i];
         Check(d == wantRejected[i], std::string("7 거절 지표 ") + REASONS[i] + " +" + S(static_cast<int64_t>(d)) + " (기대 " + S(wantRejected[i]) + ")");
     }
+
+    // ── 8 저장 순서 — 버린 사람(C)의 저장이 DB 에 확정되기 전에는 남(D)이 못 줍는다 ──
+    {
+        const double locks0 = set.Metric(mon, "mmo_inv_discard_locks_total", 0);
+        const double released0 = set.Metric(mon, Unlocks("released"), 0);
+        const double gone0 = set.Metric(mon, Unlocks("gone"), 0);
+        Bot c, d;
+        const auto inD = Enter(d, port, idD);
+        const auto inC = Enter(c, port, idC);
+        Check(inC && inD && inC->slotA == C_POTIONS, "8 C · D 입장 — C 칸 " + S(inC ? inC->slotA : -1) + " (기대 " + S(C_POTIONS) + ")");
+        if (!inC || !inD)
+            return Fail(sb, set);
+        Idle(c, 300);
+        Idle(d, 300);
+        c.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0);
+        d.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0);
+
+        // C 행을 다른 DB 연결이 LOCK_SEC 동안 쥔다 — C 의 저장 묶음은 첫 문장(그 행 FOR UPDATE)에서 기다린다. 게임 루프는 안 멈춘다
+        const char* const kHeldSql = "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_query LIKE 'DO SLEEP%';";
+        const ULONGLONG tLock = ::GetTickCount64();
+        LockHolder holder;
+        const bool started = holder.Start(db, g_c, LOCK_SEC);
+        const bool held = started && WaitDb([&] { return DbInt(db, kHeldSql) == 1; }, 3000);
+        Check(held, "8 C 행 잠금 잡음 (다른 DB 연결 · " + S(LOCK_SEC) + "초) · " + S(static_cast<int64_t>(::GetTickCount64() - tLock)) + "ms");
+
+        // R1 — C 가 1 버린다. C 저장은 붙잡혀 있다. D 가 주우면 확정 전에 C(DB) · D 둘 다 갖는 틈이다
+        Discard(c, SLOT_A, 1);
+        const auto r1s = c.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
+        const auto r1g = d.WaitFor<MSG_S2C_GROUND_ITEM_CREATE>(WAIT_MS);
+        Idle(d, 300);   // 저장이 안 붙잡혔다면 이 사이(왕복 수십 ms)에 확정돼 풀린다 — 그래도 NOT_OWNER 면 잠금이 저장 확정을 기다린 것
+        const PickResult r1 = PickOnce(d, POTION);
+        // 붙잡혔다는 증거 — 잠금이 아직 있고 DB 의 C 는 버리기 전 그대로(5). 둘 중 하나라도 아니면 이 판의 R1 은 저장 순서를 못 본 것
+        const int64_t stillHeld = DbInt(db, kHeldSql);
+        const int64_t dbC = DbItem(db, g_c, POTION);
+        const double inflight = set.MetricSum(mon, "mmo_db_save_inflight", -1);
+        Check(r1s && r1s->count == C_POTIONS - 1 && r1g && stillHeld == 1 && dbC == C_POTIONS && r1.reason == PICK_NOT_OWNER && r1.count == -1,
+              "8 R1 C 저장이 붙잡힌 동안 D 줍기 → 사유 " + S(r1.reason) + " (기대 NOT_OWNER " + S(PICK_NOT_OWNER) + ") · D 칸 " + S(r1.count) +
+              " (기대 -1) · C 칸 " + S(r1s ? r1s->count : -1) + " · 땅 CREATE " + (r1g ? "봄" : "없음") + " · 붙잡힘 증거: 잠금 " + S(stillHeld) +
+              " (기대 1) · DB C " + S(dbC) + " (기대 " + S(C_POTIONS) + ") · 비행 중 저장 " + S(static_cast<int64_t>(inflight)) + " · 잠금 뒤 " +
+              S(static_cast<int64_t>(::GetTickCount64() - tLock)) + "ms");
+
+        // R2 — 1 더 버리고 C 본인이 줍는다. 버린 사람은 언제든 다시 줍는다(그 아이템은 C 의 DB 에도 아직 있다)
+        Discard(c, SLOT_A, 1);
+        const auto r2s = c.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
+        c.WaitFor<MSG_S2C_GROUND_ITEM_CREATE>(WAIT_MS);
+        const PickResult r2 = PickOnce(c, POTION);
+        Check(r2s && r2s->count == C_POTIONS - 2 && r2.count == C_POTIONS - 1,
+              "8 R2 붙잡힌 동안 C 본인 줍기 → C 칸 " + S(r2s ? r2s->count : -1) + " → " + S(r2.count) + " (기대 3 → 4) · 거절 " + S(r2.reason));
+
+        // R3 — 잠금이 풀리면 C 저장이 확정되고 남은 하나가 풀린다
+        Check(holder.Join(LOCK_SEC * 1000 + 5000), "8 잠금 연결이 끝남 (끝 코드 0)");
+        int notOwner3 = 0;
+        const PickResult r3 = PickUntilUnlocked(d, POTION, WAIT_MS, notOwner3);
+        Check(r3.count == 1, "8 R3 잠금이 풀린 뒤 D 줍기 → D 칸 " + S(r3.count) + " (기대 1) · 다른 거절 " + S(r3.reason) + " · 그 전 NOT_OWNER " + S(notOwner3) + "번");
+        const double dl = set.Metric(mon, "mmo_inv_discard_locks_total", 0) - locks0;
+        const double dr = set.Metric(mon, Unlocks("released"), 0) - released0;
+        const double dg = set.Metric(mon, Unlocks("gone"), 0) - gone0;
+        Check(dl == 2 && dr == 1 && dg == 1, "8 잠금 지표 — 건 것 +" + S(static_cast<int64_t>(dl)) + " · 풀림 +" + S(static_cast<int64_t>(dr)) +
+                                           " · 풀 때 이미 없음 +" + S(static_cast<int64_t>(dg)) + " (기대 2 · 1 · 1 — 하나는 C 가 도로 주웠다)");
+        Check(c.SizeMismatch() == 0 && d.SizeMismatch() == 0, "8 크기가 어긋난 패킷 0 " + c.MismatchNote() + d.MismatchNote());
+        c.Close();
+        d.Close();
+    }
+    Check(WaitDb([&] { return set.MetricSum(mon, "mmo_db_save_pending_leave") == 0 && DbItem(db, g_c, POTION) == C_POTIONS - 1 &&
+                              DbItem(db, g_d, POTION) == 1; }, DB_WAIT_MS),
+          "8 나간 뒤 DB C 금창약 " + S(DbItem(db, g_c, POTION)) + " · D " + S(DbItem(db, g_d, POTION)) + " (기대 4 · 1 — 하나는 땅에서 D 로 옮겨 갔다)");
 
     Check(set.MetricSum(mon, "mmo_db_failed_total") == 0, "DB 저장 실패 0");
     Check(set.Alive(ZONE), "서버가 끝까지 살아 있음");
