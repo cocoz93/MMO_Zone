@@ -353,6 +353,7 @@ int main()
 
     const double discarded0 = set.Metric(mon, "mmo_inv_items_discarded_total", 0);
     const double dropped0 = set.Metric(mon, "mmo_ground_items_dropped_total", 0);
+    const double ground0 = set.Metric(mon, "mmo_ground_items", 0);   // 지금 땅에 있는 수(게이지) — 7 에서 놓인 셋 − 주운 하나
     const char* REASONS[] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count" };   // DiscardFail 순서
     double rejected0[5] = {};
     for (int i = 0; i < 5; ++i)
@@ -495,6 +496,9 @@ int main()
           "7 버린 개수 지표 +" + S(static_cast<int64_t>(set.Metric(mon, "mmo_inv_items_discarded_total", 0) - discarded0)) + " (기대 11)");
     Check(set.Metric(mon, "mmo_ground_items_dropped_total", 0) - dropped0 == 3,
           "7 땅에 놓인 수 +" + S(static_cast<int64_t>(set.Metric(mon, "mmo_ground_items_dropped_total", 0) - dropped0)) + " (기대 3 — 성공한 버리기 셋)");
+    // 게이지 — 일부러 틀리기(12-11)에서 버리기의 게이지 +1 을 +2 로 바꿔도 아무 칸이 안 걸려 더함. 60초 사라짐 전이다(여기까지 몇 초)
+    Check(set.Metric(mon, "mmo_ground_items", 0) - ground0 == 3 - 1,
+          "7 지금 땅에 있는 수 +" + S(static_cast<int64_t>(set.Metric(mon, "mmo_ground_items", 0) - ground0)) + " (기대 2 — 놓인 셋 − B 가 주운 하나)");
     for (int i = 0; i < 5; ++i)
     {
         const double d = set.Metric(mon, Rejects(REASONS[i]), 0) - rejected0[i];
