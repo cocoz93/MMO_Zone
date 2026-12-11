@@ -12,6 +12,8 @@
 //                  C 의 characters 행을 다른 DB 연결로 잠가(저장 묶음 첫 문장이 그 행 FOR UPDATE · DBWorker.cpp kOwnerSelectSql) C 저장만 붙잡는다
 //                  R1 잠근 채 C 가 1 버림 → D 줍기 NOT_OWNER · R2 C 가 1 더 버리고 본인이 줍기 → 됨 · R3 잠금이 풀리면 D 가 주움 · DB C 4 · D 1
 //                  설계 phase2-c2-discard-design.md 「저장 순서」 · 플랜 discard-lock-plan.md
+//   9 복사 재현  : (R4) 존을 DB 일꾼 둘로 다시 띄우고 E 행을 잠근 채 E 가 1 버림 → F 줍기 시도 → (주웠다면 F 저장 확정까지 기다려) 존 강제 종료
+//                  → DB E + F = 5 (6 이면 버린 하나가 둘에 있다 — 고치기 전 코드)
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -24,7 +26,7 @@
 #include "Db.h"
 #include "ServerSet.h"
 // ★ std::thread 를 쓰지 않는다 — 표준 <thread> 안의 <process.h> 가 이 폴더의 Process.h 로 잡혀(파일 이름 대소문자 무시)
-//   _beginthreadex 를 못 찾고 컴파일이 깨진다(12-11). 잠금 연결 하나만 따로 돌리면 돼서 CreateThread 로 띄운다(8 LockHolder)
+//   _beginthreadex 를 못 찾고 컴파일이 깨진다(12-11). 잠금 연결은 스레드 없이 메인 스레드에서 mysql.exe 프로세스로 띄운다(8 LockHolder)
 
 using namespace BotTest;
 using TestHelp::Check;
@@ -62,11 +64,13 @@ namespace
     // 8 저장 순서 — C · D 는 앞 칸들이 땅에 남긴 금창약(A 자리 30,30)에서 줍기 거리(2칸) 밖에 둔다
     constexpr int C_POTIONS = 5;
     constexpr int LOCK_SEC = 5;                    // C 행을 쥐는 시간 — R1 · R2 가 그 안에 끝난다(둘 다 패킷 왕복 몇 번)
+    // 다른 연결이 행을 쥐고 SLEEP 중인가 — 잠금 연결의 트랜잭션은 SLEEP 동안 이 문장이 보인다
+    constexpr const char* HELD_SQL = "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_query LIKE 'DO SLEEP%';";
 
     const std::string HIDE_ROW = "3,뱀 가죽,etc,99,0,136,0,0,40,1,";
     const std::string HIDE_ROW_NO_TRADE = "3,뱀 가죽,etc,99,0,136,0,0,40,0,";
 
-    std::string g_a, g_b, g_c, g_d;
+    std::string g_a, g_b, g_c, g_d, g_e, g_f;
 
     std::string S(int64_t v) { return std::to_string(v); }
     std::string F(float v)
@@ -316,21 +320,27 @@ int main()
     g_b = std::to_string(idB);
     g_c = std::to_string(idC);
     g_d = std::to_string(idD);
-    const std::string all = g_a + "," + g_b + "," + g_c + "," + g_d;
+    const int64_t idE = TestCharacterId(TEST_NO, 5);   // 9 — 존을 다시 띄운 뒤라 C · D 와 같은 자리여도 땅이 비어 있다
+    const int64_t idF = TestCharacterId(TEST_NO, 6);
+    g_e = std::to_string(idE);
+    g_f = std::to_string(idF);
+    const std::string all = g_a + "," + g_b + "," + g_c + "," + g_d + "," + g_e + "," + g_f;
     std::string err;
     const bool seeded = db.Exec(GAME_DB,
         "DELETE FROM inventory WHERE character_id IN (" + all + ");\n"
         "DELETE FROM characters WHERE character_id IN (" + all + ");\n"
         "INSERT INTO characters (character_id, x, y, map_id, level, exp, job, money) VALUES "
-        "(" + g_a + ",30,30,1,1,0,1,0),(" + g_b + ",31,30,1,1,0,1,0),(" + g_c + ",30,36,1,1,0,1,0),(" + g_d + ",31,36,1,1,0,1,0);\n"
+        "(" + g_a + ",30,30,1,1,0,1,0),(" + g_b + ",31,30,1,1,0,1,0),(" + g_c + ",30,36,1,1,0,1,0),(" + g_d + ",31,36,1,1,0,1,0),"
+        "(" + g_e + ",30,36,1,1,0,1,0),(" + g_f + ",31,36,1,1,0,1,0);\n"
         "INSERT INTO inventory (character_id, slot, item_id, count) VALUES "
         "(" + g_a + "," + S(SLOT_A) + "," + S(POTION) + "," + S(A_POTIONS) + "),"
         "(" + g_a + "," + S(SLOT_B) + "," + S(POTION) + "," + S(B_POTIONS) + "),"
         "(" + g_a + "," + S(SLOT_HIDE) + "," + S(HIDE) + "," + S(HIDES) + "),"
         "(" + g_a + "," + S(SLOT_WORN) + "," + S(DAGGER) + ",1),"
-        "(" + g_c + "," + S(SLOT_A) + "," + S(POTION) + "," + S(C_POTIONS) + ");\n",
+        "(" + g_c + "," + S(SLOT_A) + "," + S(POTION) + "," + S(C_POTIONS) + "),"
+        "(" + g_e + "," + S(SLOT_A) + "," + S(POTION) + "," + S(C_POTIONS) + ");\n",
         &err);
-    Check(seeded, "시험 캐릭터 넷 심기 — A (30,30) 금창약 10 · 5 · 뱀 가죽 5 · 착용 단검 / B (31,30) 빈 가방 / C (30,36) 금창약 5 / D (31,36) 빈 가방 " + err);
+    Check(seeded, "시험 캐릭터 여섯 심기 — A (30,30) 금창약 10 · 5 · 뱀 가죽 5 · 착용 단검 / B (31,30) 빈 가방 / C · E (30,36) 금창약 5 / D · F (31,36) 빈 가방 " + err);
 
     ServerSet set(sb);
     const int port = sb.P().zone;
@@ -508,11 +518,10 @@ int main()
         d.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0);
 
         // C 행을 다른 DB 연결이 LOCK_SEC 동안 쥔다 — C 의 저장 묶음은 첫 문장(그 행 FOR UPDATE)에서 기다린다. 게임 루프는 안 멈춘다
-        const char* const kHeldSql = "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_query LIKE 'DO SLEEP%';";
         const ULONGLONG tLock = ::GetTickCount64();
         LockHolder holder;
         const bool started = holder.Start(db, g_c, LOCK_SEC);
-        const bool held = started && WaitDb([&] { return DbInt(db, kHeldSql) == 1; }, 3000);
+        const bool held = started && WaitDb([&] { return DbInt(db, HELD_SQL) == 1; }, 3000);
         Check(held, "8 C 행 잠금 잡음 (다른 DB 연결 · " + S(LOCK_SEC) + "초) · " + S(static_cast<int64_t>(::GetTickCount64() - tLock)) + "ms");
 
         // R1 — C 가 1 버린다. C 저장은 붙잡혀 있다. D 가 주우면 확정 전에 C(DB) · D 둘 다 갖는 틈이다
@@ -522,7 +531,7 @@ int main()
         Idle(d, 300);   // 저장이 안 붙잡혔다면 이 사이(왕복 수십 ms)에 확정돼 풀린다 — 그래도 NOT_OWNER 면 잠금이 저장 확정을 기다린 것
         const PickResult r1 = PickOnce(d, POTION);
         // 붙잡혔다는 증거 — 잠금이 아직 있고 DB 의 C 는 버리기 전 그대로(5). 둘 중 하나라도 아니면 이 판의 R1 은 저장 순서를 못 본 것
-        const int64_t stillHeld = DbInt(db, kHeldSql);
+        const int64_t stillHeld = DbInt(db, HELD_SQL);
         const int64_t dbC = DbItem(db, g_c, POTION);
         const double inflight = set.MetricSum(mon, "mmo_db_save_inflight", -1);
         Check(r1s && r1s->count == C_POTIONS - 1 && r1g && stillHeld == 1 && dbC == C_POTIONS && r1.reason == PICK_NOT_OWNER && r1.count == -1,
@@ -558,7 +567,60 @@ int main()
           "8 나간 뒤 DB C 금창약 " + S(DbItem(db, g_c, POTION)) + " · D " + S(DbItem(db, g_d, POTION)) + " (기대 4 · 1 — 하나는 땅에서 D 로 옮겨 갔다)");
 
     Check(set.MetricSum(mon, "mmo_db_failed_total") == 0, "DB 저장 실패 0");
-    Check(set.Alive(ZONE), "서버가 끝까지 살아 있음");
+    Check(set.Alive(ZONE), "1~8 동안 서버가 살아 있음");
+
+    // ── 9 복사 재현(R4) — 버린 사람(E)의 저장이 붙잡힌 채 남(F)이 줍고, F 저장이 먼저 확정된 뒤 존이 죽으면 둘 다 갖는가 ──
+    //   존을 DB 일꾼 둘로 다시 띄운다 — 저장 묶음은 캐릭터 번호 % 일꾼 수로 일꾼을 고르고(DBWorker.h) E · F 는 번호가 이웃이라 다른 일꾼이다.
+    //   일꾼 하나면 F 저장이 붙잡힌 E 저장 뒤에 줄 서서 「F 가 먼저 확정」을 못 만든다. 일꾼 하나에서도 E 의 앞 묶음이 비행 중이면
+    //   E 의 다음 묶음이 그 회신 뒤로 밀려 F 가 먼저 확정될 수 있지만, 그 틈은 DB 왕복 한 번이라 시험으로 붙잡지 못한다 — 순서만 일꾼 둘로 만든다
+    {
+        Check(idE % 2 != idF % 2, "9 E · F 가 다른 DB 일꾼 (번호 % 2 = " + S(idE % 2) + " · " + S(idF % 2) + ")");
+        Check(set.Kill(ZONE), "9 존 끔 — DB 일꾼 둘로 다시 띄우려고 (앞 칸 저장은 위에서 DB 로 확인함)");
+        if (!sb.Ini("MMOServerConfig.ini", "DB", "Workers", 2) || !set.Start(ZONE, mon, 30000))
+        {
+            Check(false, "9 존 다시 띄움 (DB 일꾼 2)");
+            return Fail(sb, set);
+        }
+        Bot e, f;
+        const auto inF = Enter(f, port, idF);
+        const auto inE = Enter(e, port, idE);
+        Check(inE && inF && inE->slotA == C_POTIONS, "9 E · F 입장 — E 칸 " + S(inE ? inE->slotA : -1) + " (기대 " + S(C_POTIONS) + ")");
+        if (!inE || !inF)
+            return Fail(sb, set);
+        Idle(e, 300);
+        Idle(f, 300);
+        e.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0);
+        f.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0);
+
+        LockHolder holder;
+        const bool held = holder.Start(db, g_e, LOCK_SEC) && WaitDb([&] { return DbInt(db, HELD_SQL) == 1; }, 3000);
+        Check(held, "9 E 행 잠금 잡음 (다른 DB 연결 · " + S(LOCK_SEC) + "초)");
+
+        Discard(e, SLOT_A, 1);
+        const auto s9 = e.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
+        const auto g9 = f.WaitFor<MSG_S2C_GROUND_ITEM_CREATE>(WAIT_MS);
+        Idle(f, 300);
+        const PickResult r4 = PickOnce(f, POTION);
+        // 주웠다면 F 저장이 DB 에 확정될 때까지 기다린다(F 의 일꾼은 안 붙잡혔다). 못 주웠으면 DB F 는 0 그대로라 1초만 본다(잠금 5초 안)
+        const bool fSaved = WaitDb([&] { return DbItem(db, g_f, POTION) == 1; }, r4.count == 1 ? DB_WAIT_MS : 1000);
+        const int64_t stillHeld = DbInt(db, HELD_SQL);
+        const int64_t dbE = DbItem(db, g_e, POTION);
+        Check(s9 && s9->count == C_POTIONS - 1 && g9 && stillHeld == 1 && dbE == C_POTIONS,
+              "9 죽이기 전 — E 칸 " + S(s9 ? s9->count : -1) + " (기대 4) · F 가 땅 CREATE " + (g9 ? "봄" : "못 봄") +
+              " · 붙잡힘 증거: 잠금 " + S(stillHeld) + " (기대 1) · DB E " + S(dbE) + " (기대 " + S(C_POTIONS) + ")");
+        Check(set.Kill(ZONE), "9 존 강제 종료 — 그 직전 F 줍기: 칸 " + S(r4.count) + " · 거절 " + S(r4.reason) + " · DB F 확정 " + (fSaved ? "됨" : "안 됨"));
+        Check(holder.Join(LOCK_SEC * 1000 + 5000), "9 잠금 연결이 끝남 (끝 코드 0)");
+        // 죽은 존의 E 묶음은 잠금을 얻어도 COMMIT 을 못 보내 되감긴다 — 그 트랜잭션이 사라진 뒤에 DB 를 읽는다
+        const bool settled = WaitDb([&] {
+            return DbInt(db, "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_mysql_thread_id <> CONNECTION_ID();") == 0;
+        }, 10000);
+        const int64_t e9 = DbItem(db, g_e, POTION);
+        const int64_t f9 = DbItem(db, g_f, POTION);
+        Check(settled && e9 + f9 == C_POTIONS,
+              "9 R4 복사 없음 — DB E " + S(e9) + " + F " + S(f9) + " = " + S(e9 + f9) + " (기대 " + S(C_POTIONS) +
+              " — 6 이면 버린 하나가 E(DB) · F 둘에 있다) · 남은 트랜잭션 " + (settled ? "0" : "있음"));
+        Check(e.SizeMismatch() == 0 && f.SizeMismatch() == 0, "9 크기가 어긋난 패킷 0 " + e.MismatchNote() + f.MismatchNote());
+    }
 
     const int rc = TestHelp::Finish("bot_item_discard");
     if (rc != 0)
