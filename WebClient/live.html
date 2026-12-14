@@ -307,7 +307,7 @@ function fmtMoney(n){ return n===null ? '—' : Number(n).toLocaleString('ko-KR'
 // 가방 (USE_INVENTORY) — 본인 것만 온다. self 밖에 두는 이유는 me 와 같다(존을 넘을 때 self 가 새로 만들어진다).
 //   slots: 칸 번호 -> {id, c}. 서버가 보낸 칸의 "최종값"을 그대로 담는다 — 넣고 빼는 규칙은 클라가 모른다(판정은 서버).
 //   fold = 제목 줄만 남기고 접었다(제목 줄 오른쪽 단추 — 게임 화면을 덜 가리게). 키로 다시 열면 펼친 채로 연다(접힌 채 열리면 연 것 같지 않다)
-const bag = { slots:new Map(), open:false, fold:false, tab:1, hover:null,
+const bag = { slots:new Map(), open:false, fold:false, tab:1, hover:null, sorts:0,   // sorts = 보낸 정리 요청 수
   pickups:new Map(), lastPickup:null, hintUntil:0 };
 let bagTip = null;   // 이번 프레임에 그릴 가방 칸 설명 — drawBag 이 정하고 창들을 다 그린 뒤 그린다
 const INV_TAB_NAMES = ['장비','소비','기타'];                           // P.INV_TAB_RANGES 순서
@@ -506,7 +506,7 @@ const TRADE_FAIL_TEXT = {
   NOT_IN_TRADE:'거래 중이 아닙니다', CLOSED:'교환하기를 누른 뒤에는 더 올릴 수 없습니다',
   BAD_SLOT:'올릴 수 없는 칸입니다 — 끼운 장비는 벗고 올리세요', ALREADY_OFFERED:'이미 올린 칸입니다', NOT_TRADABLE:'거래할 수 없는 물건입니다',
   BAD_COUNT:'개수가 맞지 않습니다', ITEMS_FULL:'더 올릴 수 없습니다('+P.TRADE_MAX_ITEMS+'칸)', NOT_ENOUGH_MONEY:'돈이 모자랍니다',
-  NOT_HERE:'여기서는 거래할 수 없습니다 — 마을·사냥터에서만',
+  NOT_HERE:'여기서는 거래할 수 없습니다 — 마을·사냥터에서만', ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
 };
 // 끝난 사유(P.TRADE_END 이름) → 문구. w = 끝낸 사람(성사면 상대)
 function tradeEndText(why, actorId){
@@ -558,7 +558,9 @@ const mailPending = m => !m.claiming && (!m.read || mailHasAttach(m));
 function mailRecount(tab){ mail.counts[tab]={ known:1, count:mail.lists[tab].filter(mailPending).length }; }
 function mailBadge(){ return [0,1].reduce((s,t)=>s+(mail.counts[t].known ? mail.counts[t].count : 0), 0); }
 function mailSelLine(){ return mail.sel===null ? null : (mail.lists[mail.tab].find(m=>m.mailId===mail.sel) || null); }
-function mailAttached(slot){ return mail.open && mail.mode==='send' && mail.attach.some(a=>a.slot===slot); }
+//   올린 뒤 그 칸에 다른 아이템이 들어왔으면(정리 답이 늦게 옴 · 줍기) 표시하지 않는다 — 보내면 서버가 BAG_CHANGED 로 거절하는 첨부다
+function mailStillHeld(a){ return bag.slots.get(a.slot)?.id===a.itemId; }
+function mailAttached(slot){ return mail.open && mail.mode==='send' && mail.attach.some(a=>a.slot===slot && mailStillHeld(a)); }
 // 헤드리스 검증용 — 우편 요약(data-trade 와 같은 자리)
 function mailChanged(){
   const line=m=>[m.mailId, m.title, m.read?1:0, m.money, m.items.length];
@@ -607,6 +609,7 @@ function mailCompose(){
 // 보내기 화면에서 가방 칸을 눌렀다 — 그 칸 전부, Shift 면 1개(거래 tradeOffer 와 같다). 올린 칸을 다시 누르면 뺀다. 보낼 수 있는지(trade=0 · 끼운 장비)는 서버가 본다
 function mailAttachSlot(slot, one){
   const e=bag.slots.get(slot); if(!e) return;
+  const old=mail.attach.findIndex(a=>a.slot===slot && !mailStillHeld(a)); if(old>=0) mail.attach.splice(old,1);   // 다른 아이템이 들어온 칸 — 옛 첨부를 빼고 지금 것을 새로 올린다(「우편」 표시가 없는 칸이라 누르면 올라가야 한다)
   const i=mail.attach.findIndex(a=>a.slot===slot);
   if(i>=0) mail.attach.splice(i,1);
   else if(mail.attach.length>=P.MAIL_MAX_ITEMS){ sysMsg('첨부는 '+P.MAIL_MAX_ITEMS+'칸까지입니다'); return; }
@@ -622,7 +625,7 @@ function mailOpenConfirm(){
   if(MAIL_INPUTS.includes(document.activeElement)) document.activeElement.blur();
 }
 function mailSendNow(){
-  const items=mail.attach.map(a=>({ slot:a.slot, count:a.count }));
+  const items=mail.attach.map(a=>({ slot:a.slot, count:a.count, itemId:a.itemId }));   // 번호는 첨부할 때 적어 둔 것 — 여기서 칸을 다시 읽으면 바뀐 아이템을 그대로 보낸다
   if(mailAsk('SEND', P.enc.mailSend(mailToEl.value, mailTitleEl.value, mailBodyEl.value, mailMoneyValue(), items))) mail.confirm=false;
 }
 function mailDropLine(tab, mailId){
@@ -657,6 +660,8 @@ function onMailResult(p){
   } else {
     if(p.actionName==='LIST') mail.listFail=mail.tab;   // 목록 요청은 지금 탭으로 낸다(답을 기다리는 동안 탭 · 보내기 단추를 안 받는다). 닫았다 다시 열면 탭이 계정(1)으로 바뀌어 어긋날 수 있지만, 그때는 미룬 계정 탭 목록이 곧 나가고 그 답이 화면을 다시 정한다
     sysMsg(resume ? '지난 접속에서 받다 만 계정 우편 — '+mailResultText(p) : mailResultText(p));
+    // 가방이 바뀌어 못 보냈다 — 지금 칸과 안 맞는 첨부를 뺀다. 그대로 두면 다시 눌러도 같은 거절이고, 「우편」 표시가 없어 무엇을 뺄지도 안 보인다
+    if(p.actionName==='SEND' && p.resultName==='BAG_CHANGED') mail.attach=mail.attach.filter(a=>mailStillHeld(a) && bag.slots.get(a.slot).c>=a.count);
     // 그 사이 받았거나 기한이 지났다 — 목록에서도 뺀다
     if(p.resultName==='GONE' && (p.actionName==='READ' || p.actionName==='TAKE' || p.actionName==='ACC_TAKE' || resume)) mailDropLine(tab, p.mailId);
   }
@@ -679,13 +684,14 @@ const SHOP_FAIL_TEXT = {
   NOT_SOLD_HERE:'이 상점에서 팔지 않는 물건입니다', NOT_BOUGHT_HERE:'이 상점에서 사들이지 않는 물건입니다',
   BAD_SLOT:'팔 수 없는 칸입니다 — 끼운 장비는 벗고 파세요', BAD_COUNT:'개수가 맞지 않습니다',
   NOT_ENOUGH_MONEY:'돈이 모자랍니다', BAG_FULL:'가방에 자리가 없습니다', MONEY_FULL:'들 수 있는 돈(1억 전)을 넘습니다',
-  IN_TRADE:'거래창에 올린 물건은 팔 수 없습니다',
+  IN_TRADE:'거래창에 올린 물건은 팔 수 없습니다', ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
 };
 // 창고 거절 사유(P.STORAGE_FAIL 이름) → 채팅 칸 [System] 문구. 거절이면 가방 · 창고가 그대로다(일부만 옮기기는 없다 — 설계 4절)
 const STORAGE_FAIL_TEXT = {
   DEAD:'쓰러진 동안에는 창고를 쓸 수 없습니다', NO_NPC:'창고를 맡아 줄 사람이 없습니다', NOT_IN_REACH:'창고지기에게 더 가까이 가세요',
   NOT_STORAGE:'창고를 맡지 않는 사람입니다', BAD_SLOT:'옮길 아이템이 없는 칸입니다', IN_TRADE:'거래창에 올린 물건은 맡길 수 없습니다',
   BAD_COUNT:'개수가 맞지 않습니다', STORAGE_FULL:'창고에 자리가 없습니다', BAG_FULL:'가방에 자리가 없습니다',
+  ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
 };
 function isStorageSlot(slot){ return slot>=P.STORAGE_SLOT_FIRST && slot<P.STORAGE_SLOT_FIRST+P.STORAGE_SLOTS; }
 // 헤드리스 검증용 — 창고 요약(data-shop 과 같은 자리)
@@ -772,15 +778,27 @@ function onQuestState(p){
   if(quest.confirm===p.questId) quest.confirm=0;
   questChanged();
 }
-// 가방이 바뀌었다 — 진행 중 COLLECT 목표의 아이템이 늘었으면 알림. before = 바뀌기 전 그 아이템 수(같은 칸 갱신 한 장의 앞뒤)
-function questBagNote(itemId, before){
-  if(!itemId){ questChanged(); return; }   // 칸이 비었다(팔기 · 버리기) — 무엇이 빠졌는지 안 실려 온다. 알림은 없고 표시 요약만 다시
-  const after=questBagCount(itemId);
-  if(after>before) for(const id of questActiveIds()){ const q=questOf(id); if(!q) continue;
-    for(const g of q.goals){ if(g.kind!=='COLLECT' || g.id!==itemId || before>=g.count) continue;
-      questNote(questGoalName(g)+' '+Math.min(after,g.count)+'/'+g.count);
-      if(after>=g.count && questGoalsMet(q)){ const t=questDoneWord(q)+' — '+questTurnInName(q)+'에게'; questNote(t); sysMsg(t); } } }
-  questChanged();
+// 가방이 바뀌었다 — 진행 중 COLLECT 목표의 아이템이 늘었으면 알림. 칸 패킷이 잠잠해진 뒤(QUEST_BAG_QUIET_MS) 묶음의 앞뒤를 한 번 비교한다.
+//   ★ 칸 패킷 한 장의 앞뒤로 비교하지 말 것 — 정리로 8 + 4 개가 합쳐지면 앞 칸이 12 가 되는 첫 장에서 합이 잠깐 16 이 되어, 10개 목표에 「다 모았습니다」가 거짓으로 뜬다
+const QUEST_BAG_QUIET_MS = 100;        // 서버는 한 틱의 바뀐 칸을 이어서 보낸다 — 틱(40ms)보다 길고 사람이 늦다고 느끼지 않는 값
+const questBagBefore = new Map();      // 아이템 번호 → 이번 묶음 전 개수
+let questBagTimer = 0;
+function questBagReset(){ clearTimeout(questBagTimer); questBagTimer=0; questBagBefore.clear(); }   // 입장 목록이 왔거나 새로 접속한다 — 판이 통째로 바뀌어 앞 개수가 뜻이 없다
+// 칸에 쓰기 전에 부른다 — 그 칸의 있던 아이템과 새 아이템 둘 다 적어 둔다(이미 적혀 있으면 묶음의 첫 값을 지킨다)
+function questBagWatch(slot, itemId){
+  for(const id of [bag.slots.get(slot)?.id, itemId]) if(id && !questBagBefore.has(id)) questBagBefore.set(id, questBagCount(id));
+  clearTimeout(questBagTimer); questBagTimer=setTimeout(questBagNote, QUEST_BAG_QUIET_MS);
+}
+function questBagNote(){
+  const told=new Set();   // 「다 모았습니다」를 낸 퀘스트 — 한 묶음에서 목표 둘이 같이 차도 한 번만
+  for(const [itemId, before] of questBagBefore){
+    const after=questBagCount(itemId);
+    if(after>before) for(const id of questActiveIds()){ const q=questOf(id); if(!q) continue;
+      for(const g of q.goals){ if(g.kind!=='COLLECT' || g.id!==itemId || before>=g.count) continue;
+        if(!told.has(id)) questNote(questGoalName(g)+' '+Math.min(after,g.count)+'/'+g.count);
+        if(after>=g.count && questGoalsMet(q) && !told.has(id)){ told.add(id); const t=questDoneWord(q)+' — '+questTurnInName(q)+'에게'; questNote(t); sysMsg(t); } } }
+  }
+  questBagReset(); questChanged();
 }
 // 받기 · 완료 — 보내기만. 되는지(쓰러짐 · 거리 · 레벨 · 선행 · 목표)는 서버가 가르고 안 되면 S2C_QUEST_FAIL(클라가 미리 거르지 않는다 — 상점과 같은 까닭)
 function questSend(kind){
@@ -820,7 +838,7 @@ function rememberPickup(itemId,count){
 function bagChanged(){
   let n=0, total=0, worn=0;   // 개수 합 — 물약을 쓰면 칸 수는 그대로이고 이것만 준다
   bag.slots.forEach((e,slot)=>{ if(slot>=P.EQUIP_SLOT.WEAPON) worn++; else { n++; total+=e.c; } });
-  document.documentElement.setAttribute('data-bag', JSON.stringify({ open:bag.open, fold:bag.fold, tab:bag.tab, n, total, worn, items:ITEMS.size, sheet:!!ITEM_SHEET }));
+  document.documentElement.setAttribute('data-bag', JSON.stringify({ open:bag.open, fold:bag.fold, tab:bag.tab, n, total, worn, items:ITEMS.size, sheet:!!ITEM_SHEET, sorts:bag.sorts }));
   statsChanged();   // 무기 칸이 바뀌면 상태창 요약도 바뀐다
 }
 // 상태창 (USE_COMBAT · USE_EQUIP) — C 키로 열고 닫는다. 값은 me(레벨·공격·방어) · self(체력·마력) · bag.slots 900(무기 칸).
@@ -835,13 +853,13 @@ function statsChanged(){
 const USE_FAIL_TEXT = {
   BAD_SLOT:'없는 칸입니다', EMPTY:'빈 칸입니다', NOT_USABLE:'쓸 수 없는 아이템입니다',
   DEAD:'쓰러진 동안에는 쓸 수 없습니다', COOLDOWN:'아직 쓸 수 없습니다 — 잠시 뒤에 다시', FULL_HP:'체력이 가득 찼습니다',
-  FULL_MP:'마력이 가득 찼습니다', IN_TRADE:'거래창에 올린 물건은 쓸 수 없습니다',
+  FULL_MP:'마력이 가득 찼습니다', IN_TRADE:'거래창에 올린 물건은 쓸 수 없습니다', ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
 };
 // 끼우기·빼기 거절 사유(P.EQUIP_FAIL 이름) → 채팅 칸 [System] 문구
 const EQUIP_FAIL_TEXT = {
   BAD_SLOT:'없는 칸입니다', EMPTY:'빈 칸입니다', NOT_EQUIPPABLE:'장비가 아닙니다',
   DEAD:'쓰러진 동안에는 바꿀 수 없습니다', COOLDOWN:'아직 바꿀 수 없습니다 — 잠시 뒤에 다시', TAB_FULL:'장비 가방이 가득 차 벗을 수 없습니다',
-  IN_TRADE:'거래창에 올린 장비는 끼울 수 없습니다',
+  IN_TRADE:'거래창에 올린 장비는 끼울 수 없습니다', ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
 };
 // 파티 (USE_PARTY) — 서버가 보낸 것만 담는다. 누가 무엇을 할 수 있나(초대·신청·추천 가르기, 파티장만, 인원)는 서버가 정한다.
 //   info = S2C_PARTY_INFO 그대로(파티 없으면 null) — {partyId, leaderId(캐릭터 번호 문자열), members:[{characterId, actorId, displayChar, colorIndex, level, name, hp, maxHp, mapId, visibleChannel, online}]}(가입 순서)
@@ -937,7 +955,7 @@ const PICKUP_FAIL_TEXT = {
 const DISCARD_FAIL_TEXT = {
   DEAD:'쓰러진 동안에는 버릴 수 없습니다', BAD_SLOT:'버릴 아이템이 없는 칸입니다',
   IN_TRADE:'거래창에 올린 아이템은 버릴 수 없습니다', NOT_DROPPABLE:'거래할 수 없는 물건은 버릴 수 없습니다',
-  BAD_COUNT:'버릴 개수가 맞지 않습니다',
+  BAD_COUNT:'버릴 개수가 맞지 않습니다', ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
 };
 // 전투 필드 기본값 — CREATE 와 부활 양쪽에서 같은 모양으로 만들려고 한 곳에 둔다
 //   mp·maxMp(USE_SKILL) — S2C_ACTOR_MP 가 채운다. 본인 것만 오므로 남의 액터는 null 그대로다(남의 마력은 안 그린다). null = 아직 한 장도 못 받음
@@ -1329,14 +1347,14 @@ function onPacket(p){
     // ---- 인벤토리 (USE_INVENTORY) ----
     // 전체 목록은 입장 때 한 번(빈 가방이어도 온다) — 판을 통째로 갈아 끼운다. 칸 갱신은 그 칸의 최종값이다.
     case P.MSG.S2C_INVENTORY:
-      bag.slots.clear(); p.entries.forEach(e=>bag.slots.set(e.slot,{id:e.itemId,c:e.count})); bagChanged(); questChanged(); break;   // 판을 통째로 — 모으기 알림은 없다(입장)
+      bag.slots.clear(); p.entries.forEach(e=>bag.slots.set(e.slot,{id:e.itemId,c:e.count})); questBagReset(); bagChanged(); questChanged(); break;   // 판을 통째로 — 모으기 알림은 없다(입장)
     case P.MSG.S2C_INVENTORY_SLOT: {
       if(isStorageSlot(p.slot)){   // 창고 칸(500~ · 맡기기 · 찾기의 결과) — 창고 창으로. 가방에 담지 않는다(위 storage 주석)
         if(p.itemId===0) storage.slots.delete(p.slot); else storage.slots.set(p.slot,{id:p.itemId,c:p.count});
         storageChanged(); break; }
-      const qb=questBagCount(p.itemId);   // 모으기 알림용 — 바뀌기 전 그 아이템 수
+      questBagWatch(p.slot, p.itemId);    // 모으기 알림용 — 칸에 쓰기 전에 지금 개수를 적어 둔다
       if(p.itemId===0) bag.slots.delete(p.slot); else bag.slots.set(p.slot,{id:p.itemId,c:p.count});
-      bagChanged(); questBagNote(p.itemId, qb); break; }
+      bagChanged(); questChanged(); break; }
     // 서버 알림 — 지금은 채팅 명령의 답뿐이다(이름은 ERROR 지만 거절 사유 안내가 대부분)
     case P.MSG.S2C_ERROR: {
       const text=p.message||'';
@@ -1802,7 +1820,14 @@ function tradeAnswer(accept){
 // 거래창이 열린 동안 가방 칸을 눌렀다 — 그 칸 전부, Shift 를 누른 채면 1개(같은 칸은 한 번만 올라가서 — 팔기와 반대)
 function tradeOffer(slot, one){
   const e=bag.slots.get(slot); if(!e || !trade.win) return;
-  tradeSend(P.enc.tradeOffer(slot, one ? 1 : e.c));
+  tradeSend(P.enc.tradeOffer(slot, one ? 1 : e.c, e.id));
+}
+// 가방 정리 — 「정리」 단추. 요청만 보내고 바뀐 칸(S2C_INVENTORY_SLOT)을 받아 그린다. 합치기 · 순서는 서버가 정한다(탭 셋을 한 번에 · 거래로 잠긴 칸은 그대로 둔다)
+//   우편에 올린 것이 있으면 안 보낸다 — 첨부는 칸 번호로 기억하는데 서버 가방은 안 잠겨 있어, 정리하면 첨부가 통째로 어긋난다
+function bagSort(){
+  if(!self || !ws || ws.readyState!==1) return;
+  if(mail.attach.length>0){ sysMsg('우편에 올린 아이템이 있어 정리할 수 없습니다'); return; }
+  ws.send(P.enc.inventorySort()); bag.sorts++; bagChanged();
 }
 // 줍기 — 쓰러져 있어도 보낸다(서버가 DEAD 로 답해 [System] 한 줄이 뜬다 — 왜 안 되는지 보이게)
 function sendPickup(){
@@ -1843,7 +1868,7 @@ function shopBuy(itemId, count){
 // 팔기 모드에서 가방 칸을 눌렀다 — 1개, Shift 를 누른 채면 그 칸 전부
 function shopSell(slot, all){
   const e=bag.slots.get(slot); if(!e || !ws || ws.readyState!==1 || !shop.npc) return;
-  ws.send(P.enc.shopSell(shop.npc, slot, all ? e.c : 1)); shop.sent++; shopChanged();
+  ws.send(P.enc.shopSell(shop.npc, slot, all ? e.c : 1, e.id)); shop.sent++; shopChanged();
 }
 // 창고 — 메뉴 「창고」 줄 = 열기(목록을 새로 받는다) · 창고 모드에서 가방 칸 = 맡기기 · 창고 칸 = 찾기. 1개, Shift 를 누른 채면 그 칸 전부(팔기와 같은 짝)
 //   들어갈 자리(어느 창고 칸 · 어느 가방 칸)는 서버가 고른다 — 결과는 바뀐 두 칸의 칸 패킷. 되는지(NPC · 거리 · 자리)도 서버가 가른다
@@ -1854,11 +1879,11 @@ function storageOpen(){
 }
 function storagePut(slot, all){
   const e=bag.slots.get(slot); if(!e || !ws || ws.readyState!==1 || !shop.npc) return;
-  ws.send(P.enc.storagePut(shop.npc, slot, all ? e.c : 1)); storage.sent++; storageChanged();
+  ws.send(P.enc.storagePut(shop.npc, slot, all ? e.c : 1, e.id)); storage.sent++; storageChanged();
 }
 function storageTake(slot, all){
   const e=storage.slots.get(slot); if(!e || !ws || ws.readyState!==1 || !shop.npc) return;
-  ws.send(P.enc.storageTake(shop.npc, slot, all ? e.c : 1)); storage.sent++; storageChanged();
+  ws.send(P.enc.storageTake(shop.npc, slot, all ? e.c : 1, e.id)); storage.sent++; storageChanged();
 }
 if(!SNAP && !WARRIOR_STUDY){
   const worldMap=document.getElementById('worldMap');
@@ -2110,7 +2135,8 @@ if(!SNAP && !WARRIOR_STUDY){
     if(fk){ toggleFold(fk); return; }
     if(pu){ partyClick(pu); return; }
     if(bag.open){ const h=bagHit(x,y);
-      if(h){ if(trade.win && h.slot!==undefined && bag.slots.has(h.slot)) tradeOffer(h.slot, e.shiftKey);       // 거래창이 열렸으면 누르기가 올리기
+      if(h){ if(h.sort) bagSort();                                                                             // 「정리」 단추 — 거래 · 팔기 · 창고 모드에서도 같다
+             else if(trade.win && h.slot!==undefined && bag.slots.has(h.slot)) tradeOffer(h.slot, e.shiftKey);       // 거래창이 열렸으면 누르기가 올리기
              else if(mail.open && mail.mode==='send' && !mail.confirm && h.slot!==undefined && bag.slots.has(h.slot)) mailAttachSlot(h.slot, e.shiftKey);   // 우편 보내기 화면이면 첨부
              else if(shop.mode==='sell' && h.slot!==undefined && bag.slots.has(h.slot)) shopSell(h.slot, e.shiftKey);
              else if(shop.mode==='storage' && h.slot!==undefined && bag.slots.has(h.slot)) storagePut(h.slot, e.shiftKey); return; } }   // 창고 모드면 맡기기
@@ -2141,7 +2167,8 @@ if(!SNAP && !WARRIOR_STUDY){
       return; }
     if(!bag.open || shop.mode==='sell' || shop.mode==='storage' || trade.win || (mail.open && mail.mode==='send')) return;   // 팔기 모드·거래창·우편 보내기에선 칸 누르기가 팔기·올리기·첨부다 — 두 번 누르기로 물약을 써 버리지 않게 (창고 모드 = 맡기기도 같다)
     const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
-    ws.send(isEquipTabSlot(h.slot) ? P.enc.equip(h.slot) : P.enc.useItem(h.slot)); });
+    const id=bag.slots.get(h.slot).id;   // 누른 순간 화면이 알던 아이템 — 칸이 바뀌었으면 서버가 ITEM_CHANGED 로 거절한다
+    ws.send(isEquipTabSlot(h.slot) ? P.enc.equip(h.slot, id) : P.enc.useItem(h.slot, id)); });
   // 오른쪽 클릭 = 가방 칸 버리기 — 1개, Shift 를 누른 채면 그 칸 전부(팔기와 같은 짝). 내 발밑 땅에 놓이고 누구나 줍는다(설계 phase2-c2).
   //   캔버스 위 브라우저 메뉴는 늘 막는다 — 오른쪽 클릭을 쓰는 다른 자리가 없다. 되는지(거래 중 · 거래 불가 · 쓰러짐)는 서버가 가른다
   cv.addEventListener('contextmenu',e=>{ e.preventDefault();
@@ -2149,7 +2176,7 @@ if(!SNAP && !WARRIOR_STUDY){
     if(shop.mode==='sell' || shop.mode==='storage' || trade.win || (mail.open && mail.mode==='send')) return;   // 칸 누르기가 팔기·올리기·첨부·맡기기인 화면에선 안 버린다
     const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
     const it=bag.slots.get(h.slot);
-    ws.send(P.enc.itemDiscard(h.slot, e.shiftKey ? it.c : 1)); });
+    ws.send(P.enc.itemDiscard(h.slot, e.shiftKey ? it.c : 1, it.id)); });
 }
 function sendChat(text){
   if(!ws || ws.readyState!==1 || !self) return;
@@ -3500,12 +3527,13 @@ function bagLayout(){
   const tabs=INV_TAB_NAMES.map((_,i)=>({x:px+12+i*(tw+4), y:py+34, w:tw, h:22}));
   const gx=px+(pw-gridW)/2, gy=py+66, cells=[];
   for(let i=0;i<tab.n;i++) cells.push({x:gx+(i%BAG_COLS)*(BAG_CELL+BAG_GAP), y:gy+Math.floor(i/BAG_COLS)*(BAG_CELL+BAG_GAP), slot:tab.first+i});
-  return {px,py,pw,ph,tabs,cells};
+  return {px,py,pw,ph,tabs,cells,sort:{x:px+46, y:py+7, w:38, h:18}};   // sort = 「정리」 단추 — 제목과 「I 키로 닫기」 사이
 }
-// 마우스가 가방 창 위면 {tab} · {slot} · {}(창 안 빈 곳), 밖이면 null
+// 마우스가 가방 창 위면 {sort} · {tab} · {slot} · {}(창 안 빈 곳), 밖이면 null
 function bagHit(x,y){
   const L=bagLayout();
   if(x<L.px || x>L.px+L.pw || y<L.py || y>L.py+L.ph) return null;
+  if(L.sort && inRect(x,y,L.sort)) return {sort:true};   // 접힌 창에는 없다
   for(let i=0;i<L.tabs.length;i++){ const t=L.tabs[i]; if(x>=t.x && x<=t.x+t.w && y>=t.y && y<=t.y+t.h) return {tab:i}; }
   for(const c of L.cells){ if(x>=c.x && x<=c.x+BAG_CELL && y>=c.y && y<=c.y+BAG_CELL) return {slot:c.slot}; }
   return {};
@@ -3546,6 +3574,10 @@ function drawBag(){
   if(bag.fold) return;   // 접힘 — 제목 줄뿐
   // 안쪽 부품(구분선·탭·칸)도 바깥 테두리(panel)와 같은 금색 계열 — 모서리는 바깥(8)보다 각지게(3)
   ctx.strokeStyle='rgba(214,182,112,.28)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+30.5); ctx.lineTo(px+pw-12,py+30.5); ctx.stroke();
+  const sb=L.sort;   // 「정리」 — 안 고른 탭과 같은 금색 테두리에 글자만 밝게(늘 누를 수 있다)
+  ctx.fillStyle='rgba(214,182,112,.12)'; rrq(sb.x+.5,sb.y+.5,sb.w-1,sb.h-1,3); ctx.fill();
+  ctx.strokeStyle='rgba(214,182,112,.50)'; ctx.lineWidth=1; ctx.stroke();
+  ctx.textAlign='center'; ctx.fillStyle='#ffe9b8'; ctx.font=uiFont(11,600); ctx.fillText('정리', sb.x+sb.w/2, sb.y+13); ctx.textAlign='left';
   if(bag.lastPickup && !bag.hintUntil) bag.hintUntil=performance.now()+3500;
   bag.pickups.delete(bag.tab);
   L.tabs.forEach((t,i)=>{ const on=i===bag.tab;
@@ -4888,7 +4920,7 @@ function connect(){
   setMapGmMode(false);
   chan.open=false; chan.rows=[]; chan.zone=0; chan.hover=null; channelChanged();   // 번호는 새 접속의 답으로 다시 안다
   bag.pickups.clear(); bag.lastPickup=null; bag.hintUntil=0; skillTipId=null;
-  bag.slots.clear(); adminSent=false; me.money=null; me.moneyT=0; bagChanged();   // 가방·돈은 입장 때 전체가 다시 온다 · 운영자 켜기도 새 접속마다
+  questBagReset(); bag.slots.clear(); adminSent=false; me.money=null; me.moneyT=0; bagChanged();   // 가방·돈은 입장 때 전체가 다시 온다 · 운영자 켜기도 새 접속마다
   myJob=null; jobHover=null; jobChanged();   // 끊기면 새 접속의 MY_JOB 을 기다린다(그때까지 공용 기술만)
   party.info=null; party.ask=null; party.menu=null; partyChanged();   // 끊겨도 월드 서버의 파티에는 오프라인으로 남는다 — 화면은 비우고 새 접속의 명단을 다시 받는다
   trade.ask=null; trade.win=null; tradeChanged();                       // 거래도 끊기면 서버가 끝냈다
