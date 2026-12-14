@@ -909,7 +909,7 @@ public:
         Counter _itemsDiscarded;                                              // 버린 아이템 개수(성공 — 칸 수가 아니라 개수). 땅에 놓인 덩이 수는 _drop._dropped 가 같이 센다
         Counter _discardRejected[static_cast<int>(DiscardReject::COUNT)];     // 버리기 거절, 사유별
         Counter _discardLocks;                                                // 잠가 놓은 덩이 수 — DB 를 켰을 때 버리기 성공마다 1(끄면 잠그지 않는다)
-        Counter _discardUnlocks[static_cast<int>(DiscardUnlock::COUNT)];      // 잠금이 끝난 덩이, 결말별. 지금 잠긴 수 = _discardLocks − 셋의 합
+        Counter _discardUnlocks[static_cast<int>(DiscardUnlock::COUNT)];      // 잠금이 끝난 덩이, 결말별. 저장 회신을 기다리는 수 = _discardLocks − 셋의 합
 #endif
 
         // ── DB 불러오기 (USE_DB_WORKER) — 게임 스레드가 센다. 칸 저장은 저장 묶음 지표(_save · _db)가 센다 ──

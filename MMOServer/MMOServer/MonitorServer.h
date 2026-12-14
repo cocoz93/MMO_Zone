@@ -566,7 +566,7 @@ private:
                << "\"} " << inv._discardRejected[i] << "\n";
         }
         ss << "\n";
-        // 버리기 잠금 — 지금 잠긴 수는 둘의 차(locks − unlocks 합). abandoned 가 늘면 저장 확정 전에 나간 사람이 있다(그 덩이는 남이 못 줍고 사라진다)
+        // 버리기 잠금 — 둘의 차(locks − unlocks 합) = 저장 회신을 기다리는 수. 땅에 잠긴 수가 아니다(abandoned 는 60초 뒤 사라질 때까지 잠긴 채 땅에 있다). abandoned 가 늘면 저장 확정 전에 나간 사람이 있다(그 덩이는 남이 못 줍고 사라진다)
         WriteCounter(ss, "mmo_inv_discard_locks_total",
                      "Discarded ground items locked to the discarder until their save is confirmed (DB on only)",
                      inv._discardLocks);
