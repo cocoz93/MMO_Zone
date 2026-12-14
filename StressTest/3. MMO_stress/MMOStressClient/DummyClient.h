@@ -4,10 +4,11 @@
 #include <string>
 #include <random>
 #include <map>
+#include <set>
 #include "../../../ServerCore/Base/RingBuffer.h"
 #include "../../../Shared/Protocol/Protocol.h"
+#include "MMOStats.h"   // StatsLocal · DummyItemView(가방 · 창고 칸 장부)
 
-struct StatsLocal;
 struct MMOStressConfig;
 
 enum class ClientState { DISCONNECTED, CONNECTING, CONNECTED };
@@ -42,6 +43,8 @@ public:
     void SetIdentity(int index, int64_t devCharacterId) { _index = index; _devCharacterId = devCharacterId; }
     // 매니저가 만들 때 한 번 — 창고꾼(더미 QA). 창고꾼은 걷지 · 말하지 · 맵을 옮기지 않고 주모 앞에서 창고만 쓴다(귓속말 굴림은 그대로)
     void SetStorageWorker(bool on) { _storageWorker = on; }
+    // 매니저가 만들 때 한 번 — 버리기꾼(더미 QA). 제자리에서 버리고 줍기만 한다(귓속말 굴림은 그대로)
+    void SetDiscardWorker(bool on) { _discardWorker = on; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -82,14 +85,29 @@ private:
     enum class StorageOp : uint8_t { OPEN = 0, PUT = 1, TAKE = 2, NONE = 3 };   // 앞 셋 = 지표 op 칸 순서(MMOStats::STORAGE_OPS)
     void HandleCreateEntry(StatsLocal& stats, const CreatePlayerEntry& e);
     void HandleCreateBatch(StatsLocal& stats, const char* packet);
-    void HandleInventory(const char* packet);
+    void HandleInventory(StatsLocal& stats, const char* packet);
     void HandleInventorySlot(StatsLocal& stats, const char* packet);
     void HandleStorageList(StatsLocal& stats, const char* packet);
     void HandleStorageFail(StatsLocal& stats, const char* packet);
     void StorageTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
     void SendStorage(StatsLocal& stats, StorageOp op, int32_t npc, uint16_t slot, int32_t count, int expect, int64_t nowMs);
     void ClearStorageSession();
-    static int64_t SumCounts(const std::map<uint16_t, int32_t>& view);
+    static int64_t SumCounts(const DummyItemView& view);                  // 개수 합
+    static int64_t SumItem(const DummyItemView& view, int32_t itemId);    // 그 아이템만
+    void PublishView(StatsLocal& stats);                                  // 내가 아는 가방 + 창고 칸을 지표로(시험이 DB 줄과 견준다)
+
+    // 버리기 · 줍기 — 버리기꾼만. 창고와 같이 한 번에 요청 하나 · 답을 받은 뒤 다음
+    enum class GroundOp : uint8_t { DISCARD = 0, PICKUP = 1, NONE = 2 };   // 앞 둘 = 지표 op 칸 순서(MMOStats::GROUND_OPS)
+    void HandleGroundCreate(const char* packet);
+    void HandleGroundDelete(StatsLocal& stats, const char* packet);
+    void HandleDiscardSlot(StatsLocal& stats, const char* packet);
+    void HandleDiscardFail(StatsLocal& stats, const char* packet);
+    void HandlePickupFail(StatsLocal& stats, const char* packet);
+    void FinishGround(StatsLocal& stats);
+    void DiscardTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    void SendDiscard(StatsLocal& stats, uint16_t slot, int32_t count, int expect, int64_t nowMs);
+    void SendPickup(StatsLocal& stats, int64_t nowMs);
+    void ClearDiscardSession();
 
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
@@ -136,6 +154,9 @@ private:
     int         _index           = 0;
     int64_t     _devCharacterId  = 0;
     int64_t     _whisperUntilMs  = 0;  // 첫 틱에 정한다(0 = 아직)
+    int         _whisperSeq      = 0;  // 말 끝의 순번 — 보낼 때마다 +1
+    std::set<uint64_t> _whisperRecvSeen;   // 받은 귓속말(보낸 번호 · 순번) — 두 번 오면 겹침
+    std::set<uint64_t> _whisperEchoSeen;   // 내 보냄 확인(나 · 순번)
 
     // 창고 — 더미 QA 용. 앞 셋은 다시 붙어도 이어진다(ResetState 가 안 건드린다) · 나머지는 접속마다 새로(ClearStorageSession)
     bool        _storageWorker   = false;
@@ -143,20 +164,40 @@ private:
     int64_t     _storageUntilMs  = 0;      // 첫 틱에 정한다(0 = 아직)
     int32_t     _keeperId        = 0;      // 주모의 액터 번호(등장 엔트리의 playerId) — 0 = 아직 못 봄
     bool        _storageKnown    = false;  // 이번 접속에서 목록을 받았다 — 그 전엔 열기만 보낸다
-    std::map<uint16_t, int32_t> _bagView;    // 가방 칸(창고 칸 번호 밑) → 개수 · 빈 칸은 없다
-    std::map<uint16_t, int32_t> _storeView;  // 창고 칸(STORAGE_SLOT_FIRST~) → 개수
+    DummyItemView _bagView;                  // 가방 칸(창고 칸 번호 밑) · 빈 칸은 없다 — 버리기꾼도 쓴다
+    DummyItemView _storeView;                // 창고 칸(STORAGE_SLOT_FIRST~)
     struct StoragePending
     {
         StorageOp op          = StorageOp::NONE;   // NONE = 기다리는 답 없음
         int       expect      = -1;                // -1 = 성공 기대 · 0 이상 = 그 StorageFail 로 거절 기대
         uint16_t  slot        = 0;                 // 거절 패킷이 돌려줄 칸(열기 0)
         int32_t   count       = 0;
+        int32_t   itemId      = 0;                 // 옮기는 아이템 — 아래 합을 전부와 이 아이템만 둘로 본다(다른 아이템으로 바뀌면 개수가 맞아도 걸린다)
         int64_t   bagBefore   = 0;                 // 성공 판정 — 칸 패킷 두 장을 받은 뒤 가방 · 창고 합이 count 만큼 옮겨졌나
         int64_t   storeBefore = 0;
+        int64_t   bagItemBefore   = 0;
+        int64_t   storeItemBefore = 0;
         bool      gotBag      = false;
         bool      gotStore    = false;
         int64_t   sentMs      = 0;
     } _stPending;
+
+    // 버리기 · 줍기 — 더미 QA 용. 앞 둘은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearDiscardSession)
+    bool        _discardWorker   = false;
+    int64_t     _discardUntilMs  = 0;      // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 줍기만
+    bool        _groundClean     = false;  // 멈춘 뒤 「2칸 안에 없음」을 들었다 — 더 안 줍는다
+    std::map<int32_t, DummyItemCell> _ground;   // 보이는 땅 아이템 groundId → 무엇 몇 개(주우면 몇 개가 가방에 들어와야 하나)
+    struct GroundPending
+    {
+        GroundOp  op     = GroundOp::NONE;     // NONE = 기다리는 답 없음
+        int       expect = -1;                 // 버리기 — -1 = 성공 기대 · 0 이상 = 그 DiscardFail 로 거절 기대. 줍기는 늘 -1(답이 셋 다 정상이다)
+        uint16_t  slot   = 0;
+        DummyItemCell item;                    // 버리기 = 버릴 것 · 줍기 = 땅에서 사라진 것
+        DummyItemView before;                  // 보내기 전 가방
+        bool      gotSlot   = false;           // 내 칸 패킷
+        bool      gotGround = false;           // 줍기 — 내가 주웠다고 땅에서 사라짐
+        int64_t   sentMs    = 0;
+    } _gdPending;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

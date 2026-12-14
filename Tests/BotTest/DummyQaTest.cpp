@@ -5,18 +5,25 @@
 //   크기: BOTTEST_QA_CLIENTS(기본 300) · BOTTEST_QA_SEC(기본 120) — 실측(부하 한계)이 아니라 「돌려도 깨지는 게 없나」를 보는 크기다
 //   ── 위는 바닥 판정이다. 그 위에 **이번에 만든 기능**을 더미가 섞어 쓰고, 그 기능의 지표를 서로 대조한다(12-11 · 설계 phase2-qa-design.md)
 //   귓속말: 더미마다 이름 행을 시험 DB 에 심고(개발용 번호 2^31 + i · 이름 QA0000~) 월드 서버를 같이 띄운다 → 더미는 틱마다 따로 굴려
-//     아무 번호에게(없는 이름 · 나 포함) 귓속말 → 창 끝 15초 전에 멈춘 뒤 대조: 보냄 = 확인 + 실패 · 존 → 월드 → 존 · 사유별 · 잘못 배달 0
+//     아무 번호에게(없는 이름 · 나 포함) 귓속말 → 창 끝 15초 전에 멈춘 뒤 대조: 보냄 = 확인 + 실패 · 존 → 월드 → 존 · 사유별 · 잘못 배달 0 · 겹침 0(말 끝의 순번)
 //     없이 돌던 12-10 판은 더미 코드에 귓속말이 0곳이라 귓속말 파일럿의 QA 13/13 이 새 기능을 한 번도 안 지난 통과였다
 //   창고(12-11 · 설계 phase2-c3-storage-design.md 8절): 더미 열에 하나 꼴(번호 % STORAGE_EVERY_N == 0)이 「창고꾼」이다. 시험이 창고꾼의 캐릭터 행을
 //     주모(NPC 2 · 맵 0 (68,38) · 반경 10) 곁에 심고 가방 쓰는 탭 100 에 금창약 10 을 심는다 → 창고꾼은 걷지 않고 열기 · 맡기기 · 찾기를
 //     한 번에 하나씩(답을 받은 뒤 다음) 아무 순서로 섞고, 몇 %는 일부러 틀린다(NPC 번호 0 · 개수 0 · 빈 창고 칸) → 창 끝 15초 전에 멈춘 뒤 대조:
 //     S1 전제(주모를 찾음) · S2 보냄 = 성공 + 거절 · S3 더미 = 존(개수 · 사유별) · S4 지나간 양 · S5 더미를 내보낸 뒤 DB 합 10 · S6 DB 실패 0
+//   버리기(12-14 · 설계 phase2-c2-discard-design.md): 더미 열에 하나 꼴(번호 % DISCARD_EVERY_N == N / 2)이 「버리기꾼」이다. 시험이 둘씩 같은 자리에 심고
+//     가방에 금창약 10 씩 준다 → 제자리에서 버리고 줍는다(짝이 버린 것도 · 저장 확정 전이면 NOT_OWNER) · 몇 %는 일부러 틀린다(개수 밖 · 빈 칸)
+//     → 멈춘 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라져 개수가 샌다) → 대조: D1 전제 · D2 보냄 = 성공 + 거절 · D3 더미 = 존 · D4 지나간 양 · D5 땅이 빔 · D6 DB 합
+//   칸 장부(12-14): 창고꾼 · 버리기꾼은 자기가 아는 가방 · 창고 칸을 지표로 낸다 → 내보낸 뒤 DB 줄과 캐릭터 · 칸 · 아이템 · 개수를 하나씩 견준다(C1).
+//     합만 보면 두 사람의 창고가 서로 바뀌어도, 아이템 번호가 바뀌어도 맞아떨어진다
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Db.h"
@@ -49,6 +56,18 @@ namespace
     const char* const STORAGE_REASONS[STORAGE_REASON_COUNT] = { "dead", "no_npc", "not_in_reach", "not_storage", "bad_slot", "in_trade", "bad_count", "storage_full", "bag_full" };   // StorageFail 0~8 순서
     constexpr bool STORAGE_MIXED[STORAGE_REASON_COUNT] = { false, true, false, false, true, false, true, false, false };   // 더미가 일부러 섞는 셋(no_npc · bad_slot · bad_count)
     const char* const STORAGE_OPS[3] = { "open", "put", "take" };
+    // 버리기 — 300명이면 버리기꾼 30명 = 짝 15. 몫은 창고와 같은 10%(한 명이 초당 2번쯤)
+    constexpr int DISCARD_EVERY_N = 10;
+    constexpr int DISCARD_PROB = 10;
+    //   짝마다 한 자리 — 마을(맵 0)의 막히지 않은 칸(둘레 한 칸도 · BlockTable.csv). 서로 7칸 넘게 떨어져 줍기 반경(2칸)이 안 겹친다
+    constexpr int DISCARD_SPOTS[][2] = { { 20, 20 }, { 34, 20 }, { 41, 20 }, { 76, 20 }, { 20, 27 }, { 34, 27 }, { 41, 27 }, { 62, 27 },
+                                         { 76, 27 }, { 20, 34 }, { 41, 34 }, { 20, 41 }, { 34, 41 }, { 48, 41 }, { 20, 55 }, { 41, 55 } };
+    constexpr int DISCARD_SPOT_COUNT = static_cast<int>(sizeof(DISCARD_SPOTS) / sizeof(DISCARD_SPOTS[0]));
+    constexpr int GROUND_REASON_COUNT = 5;
+    const char* const DISCARD_REASONS[GROUND_REASON_COUNT] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count" };   // DiscardFail 0~4 순서
+    constexpr bool DISCARD_MIXED[GROUND_REASON_COUNT] = { false, true, false, false, true };                                   // 일부러 섞는 둘
+    const char* const PICKUP_REASONS[GROUND_REASON_COUNT] = { "dead", "no_item", "not_owner", "tab_full", "money_full" };        // PickupFail 0~4 순서
+    constexpr bool PICKUP_MIXED[GROUND_REASON_COUNT] = { false, true, true, false, false };                                    // 정상 사용에서 나오는 둘
     constexpr int SAMPLE_MS = 10000;
     // 틱 판정 — 틱 일 시간(mmo_tick_duration_seconds)이 틱 주기 40ms(MMOStressConfig TickIntervalMs · 서버 틱)를 넘으면 다음 틱이 밀린다.
     //   0.1% = 120초 창(틱 약 2,930)에 2번까지 · 30초 창(약 730)이면 0번. 200ms(히스토그램 맨 위 경계 · 5틱)를 넘는 틱은 사람이 끊김으로 느껴 하나도 안 된다
@@ -133,14 +152,17 @@ namespace
         return s;
     }
 
-    // 창고꾼 — 캐릭터 행을 주모 곁(맵 0)에 두고 가방 · 창고 줄을 지운 뒤 쓰는 탭 100 = 금창약 10 하나만. 개발용 입장도 캐릭터 행과 가방 줄을 읽는다
+    // 창고꾼 · 버리기꾼 — 캐릭터 행을 정한 자리(맵 0)에 두고 가방 · 창고 줄을 지운 뒤 쓰는 탭 100 = 금창약 10 하나만. 개발용 입장도 캐릭터 행과 가방 줄을 읽는다
     //   (DBWorker.cpp 캐릭터 행 → 가방 줄 · 조건 없음). 지난 실행이 남긴 창고 줄을 지워야 S5 의 「창고 금창약 = 맡김 − 찾음」이 0 에서 시작한다
-    bool SeedStorage(const Db& db, const std::vector<long long>& ids, std::string& err)
+    //   perSpot = 한 자리에 연달아 몇 명(창고꾼 1 · 버리기꾼 2)
+    bool SeedWorkers(const Db& db, const std::vector<long long>& ids, const int (*spots)[2], int spotCount, int perSpot, std::string& err)
     {
+        if (ids.empty())
+            return true;
         std::string chars, inv;
         for (size_t k = 0; k < ids.size(); ++k)
         {
-            const int* spot = KEEPER_SPOTS[k % 3];
+            const int* spot = spots[(k / perSpot) % spotCount];
             chars += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(spot[0]) + "," + std::to_string(spot[1]) + ",0,-1)";
             inv += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(SEED_SLOT) + "," + std::to_string(POTION) + "," + std::to_string(POTIONS) + ")";
         }
@@ -167,6 +189,65 @@ namespace
             ::Sleep(200);
             return false;
         }, ms);
+    }
+
+    // ── 칸 장부 — (캐릭터 번호, 칸) → (아이템, 개수). 빈 칸은 없다 ──
+    using Ledger = std::map<std::pair<long long, int>, std::pair<int, long long>>;
+
+    // 더미가 아는 칸 — mmo_dummy_item_cell{character="…",slot="…",item="…"} 개수
+    Ledger DummyLedger(const Metrics& m)
+    {
+        Ledger l;
+        for (const auto& [k, v] : m)
+        {
+            long long who = 0;
+            int slot = 0, item = 0;
+            if (::sscanf_s(k.c_str(), "mmo_dummy_item_cell{character=\"%lld\",slot=\"%d\",item=\"%d\"}", &who, &slot, &item) == 3)
+                l[{ who, slot }] = { item, static_cast<long long>(v) };
+        }
+        return l;
+    }
+
+    // DB 의 칸 — 같은 사람들의 가방 · 창고 줄 전부(착용 칸은 이 더미들이 안 쓴다 — 있으면 다른 줄로 드러난다)
+    bool DbLedger(const Db& db, const std::string& ids, Ledger& out)
+    {
+        bool ok = false;
+        const std::string text = db.Run(GAME_DB, "SELECT character_id,slot,item_id,count FROM inventory WHERE character_id IN (" + ids + ") AND item_id<>0 AND count>0;", ok);
+        out.clear();
+        size_t pos = 0;
+        while (ok && pos < text.size())
+        {
+            size_t end = text.find('\n', pos);
+            if (end == std::string::npos)
+                end = text.size();
+            long long who = 0, count = 0;
+            int slot = 0, item = 0;
+            if (::sscanf_s(text.substr(pos, end - pos).c_str(), "%lld\t%d\t%d\t%lld", &who, &slot, &item, &count) != 4)
+                return false;
+            out[{ who, slot }] = { item, count };
+            pos = end + 1;
+        }
+        return ok;
+    }
+
+    // 다른 칸 수와 앞 셋(더미 / DB)
+    int LedgerDiff(const Ledger& a, const Ledger& b, std::string& note)
+    {
+        Ledger keys = a;
+        keys.insert(b.begin(), b.end());
+        int diff = 0;
+        for (const auto& [key, ignored] : keys)
+        {
+            const auto ia = a.find(key), ib = b.find(key);
+            const std::pair<int, long long> va = ia == a.end() ? std::pair<int, long long>{} : ia->second;
+            const std::pair<int, long long> vb = ib == b.end() ? std::pair<int, long long>{} : ib->second;
+            if (va == vb)
+                continue;
+            if (++diff <= 3)
+                note += " · " + std::to_string(key.first) + " 칸 " + std::to_string(key.second) + " 더미 " + std::to_string(va.first) + "x" + std::to_string(va.second) +
+                        " / DB " + std::to_string(vb.first) + "x" + std::to_string(vb.second);
+        }
+        return diff;
     }
 
     int CountLines(const std::string& s)
@@ -197,6 +278,9 @@ int main()
     sb.Ini("MMOStressConfig.ini", "Scenario", "StorageEveryN", STORAGE_EVERY_N);
     sb.Ini("MMOStressConfig.ini", "Scenario", "StorageProbability", STORAGE_PCT);
     sb.Ini("MMOStressConfig.ini", "Test", "StorageForSec", whisperSec);   // 귓속말과 같은 까닭 · 같은 값 — 창 끝 15초 전에 멈춰 대조를 읽을 때 길 위에 하나도 없게
+    sb.Ini("MMOStressConfig.ini", "Scenario", "DiscardEveryN", DISCARD_EVERY_N);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "DiscardProbability", DISCARD_PROB);
+    sb.Ini("MMOStressConfig.ini", "Test", "DiscardForSec", whisperSec);   // 같은 값 — 남은 15초 동안 줍기만 해 땅을 비운다
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
     Check(sb.Errors().empty(), "격리 폴더 준비 — 더미 " + std::to_string(clients) + "명 · " + std::to_string(seconds) + "초");
@@ -212,12 +296,24 @@ int main()
     const int workers = static_cast<int>(workerIds.size());
     const std::string workerList = IdList(workerIds);
     std::string storageErr;
-    const bool storageSeeded = SeedStorage(db, workerIds, storageErr);
+    const bool storageSeeded = SeedWorkers(db, workerIds, KEEPER_SPOTS, 3, 1, storageErr);
     const int64_t seededSum = DbInt(db, "SELECT COALESCE(SUM(count),0) FROM inventory WHERE character_id IN (" + workerList + ") AND item_id=" + std::to_string(POTION) + ";");
     const int64_t seededRows = DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id IN (" + workerList + ");");
     Check(storageSeeded && seededSum == static_cast<int64_t>(workers) * POTIONS && seededRows == workers,
           "창고꾼 " + std::to_string(workers) + "명 심기 — 주모 곁 자리 · 가방 금창약 합 " + S(static_cast<double>(seededSum)) + " · 줄 " + S(static_cast<double>(seededRows)) +
           " (기대 " + std::to_string(workers * POTIONS) + " · " + std::to_string(workers) + ") " + storageErr);
+
+    // 버리기꾼 = 더미 번호 N/2 · N + N/2 … — 앞에서부터 둘씩 짝(같은 자리)
+    std::vector<long long> discardIds;
+    for (int i = DISCARD_EVERY_N / 2; i < clients; i += DISCARD_EVERY_N)
+        discardIds.push_back(DEV_BASE + i);
+    const int discarders = static_cast<int>(discardIds.size());
+    const std::string discardList = IdList(discardIds);
+    std::string discardErr;
+    const bool discardSeeded = discarders >= 2 && SeedWorkers(db, discardIds, DISCARD_SPOTS, DISCARD_SPOT_COUNT, 2, discardErr);
+    const int64_t discardSum = discardSeeded ? DbInt(db, "SELECT COALESCE(SUM(count),0) FROM inventory WHERE character_id IN (" + discardList + ") AND item_id=" + std::to_string(POTION) + ";") : -1;
+    Check(discardSeeded && discardSum == static_cast<int64_t>(discarders) * POTIONS,
+          "버리기꾼 " + std::to_string(discarders) + "명 심기 — 둘씩 같은 자리 · 가방 금창약 합 " + S(static_cast<double>(discardSum)) + " (기대 " + std::to_string(discarders * POTIONS) + ") " + discardErr);
 
     ServerSet set(sb);
     const int mon = sb.P().zoneMon;
@@ -249,6 +345,10 @@ int main()
           "S1 전제 — 더미가 센 창고꾼 " + S(dWorkers) + " · 주모를 찾은 창고꾼 " + S(set.Metric(dmon, "mmo_dummy_storage_keeper_seen_total")) +
           " (기대 " + std::to_string(workers) + " · " + std::to_string(workers) + ")");
 
+    // D1 전제 — 더미가 센 버리기꾼 수(설정 키를 못 읽으면 0 — 아래 버리기 칸이 「0 = 0」으로 헛통과한다)
+    const double dDiscarders = set.Metric(dmon, "mmo_dummy_discard_workers");
+    Check(dDiscarders == discarders, "D1 전제 — 더미가 센 버리기꾼 " + S(dDiscarders) + " (기대 " + std::to_string(discarders) + ")");
+
     const Ticks t0 = ReadTicks(set, mon);
     const double moves0 = set.Metric(dmon, "mmo_dummy_move_start_total", 0);
     bool zoneAlive = true, dummyAlive = true;
@@ -262,9 +362,10 @@ int main()
             break;
         const double q = set.MetricSum(mon, "mmo_db_queue_depth", 0);
         queueMax = q > queueMax ? q : queueMax;
-        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s\n", (elapsed + SAMPLE_MS) / 1000,
+        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 땅 %s\n", (elapsed + SAMPLE_MS) / 1000,
                     S(set.Metric(mon, "mmo_players_ingame")).c_str(), S(set.Metric(dmon, "mmo_dummy_disconnect_from_server_total")).c_str(), S(q).c_str(),
-                    S(set.Metric(dmon, "mmo_dummy_whisper_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_storage_sent_total")).c_str());
+                    S(set.Metric(dmon, "mmo_dummy_whisper_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_storage_sent_total")).c_str(),
+                    S(set.MetricSum(dmon, "mmo_dummy_ground_sent_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str());
     }
     const Ticks t1 = ReadTicks(set, mon);
 
@@ -307,7 +408,8 @@ int main()
     const double ticks = t1.all - t0.all;
     const double over40 = (t1.all - t1.upTo40) - (t0.all - t0.upTo40);
     const double over200 = (t1.all - t1.upTo200) - (t0.all - t0.upTo200);
-    const bool tickRead = t0.all >= 0 && t1.upTo40 >= 0 && t1.upTo200 >= 0;
+    // 여섯 값이 다 읽혔고 차이가 음수가 아닐 때만 판정한다 — 시작 값 하나가 -1 이면 차이가 1 커지거나 줄어 조용히 틀린다
+    const bool tickRead = t0.all >= 0 && t0.upTo40 >= 0 && t0.upTo200 >= 0 && t1.all >= 0 && t1.upTo40 >= 0 && t1.upTo200 >= 0 && over40 >= 0 && over200 >= 0;
     Check(tickRead && ticks > 0 && over40 <= ticks * OVER_PERIOD_SHARE_MAX && over200 == 0,
           "틱 지연 — 40ms 넘음 " + S(over40) + " · 200ms 넘음 " + S(over200) + " / 창 안 틱 " + S(ticks) + " (기대 " + S(std::floor(ticks * OVER_PERIOD_SHARE_MAX)) + "번(0.1%) 이하 · 0)");
 
@@ -322,6 +424,7 @@ int main()
         const auto W = [&](const std::string& k) { return set.Metric(wmon, k); };
         const double dSent = D("mmo_dummy_whisper_sent_total"), dEcho = D("mmo_dummy_whisper_echo_total");
         const double dRecv = D("mmo_dummy_whisper_recv_total"), dWrong = D("mmo_dummy_whisper_misdelivered_total");
+        const double dTwice = D("mmo_dummy_whisper_duplicate_total");
         double dFail[4], zFail[4], dFailSum = 0, zFailSum = 0;
         for (int r = 0; r < 4; ++r)
         {
@@ -356,6 +459,8 @@ int main()
         }
         Check(reasonsMatch, "W5 실패 사유별 더미 = 존 (" + reasonNote + ") · 없음 = 월드 없음 (" + S(wNone) + ")");
         Check(dWrong == 0 && dRecv > 0, "W6 잘못 배달 0 (" + S(dWrong) + " / 받은 귓속말 " + S(dRecv) + ") — 말 속 받는 번호가 나인가");
+        // 총량 대조(W2 · W4)는 하나 빠지고 하나 겹치면 서로 가린다 — 겹침이 0 이면 총량이 맞을 때 빠진 것도 0 이다
+        Check(dTwice == 0 && dRecv > 0 && dEcho > 0, "W8 겹친 귓속말 0 (" + S(dTwice) + " / 받음 " + S(dRecv) + " · 확인 " + S(dEcho) + ") — 같은 보낸 번호 · 순번이 두 번 왔나");
         Check(dSent >= clients && dRecv > 0 && dFail[0] > 0 && dFail[1] > 0 && dFail[2] == 0 && dFail[3] == 0,
               "W7 지나간 양 — 보냄 " + S(dSent) + "(기대 " + std::to_string(clients) + " 이상) · 받음 " + S(dRecv) + " · 없음 " + S(dFail[0]) + " · 나 " + S(dFail[1]) +
               " (기대 > 0) · 빈 말 " + S(dFail[2]) + " · 월드 끊김 " + S(dFail[3]) + " (기대 0)");
@@ -424,6 +529,65 @@ int main()
         stTaken = dTakeN;
     }
 
+    // ── 버리기 대조 — 버리기꾼은 whisperSec 초 뒤 줍기만 하다가 「2칸 안에 없음」을 듣고 멈췄다. 이 서버의 땅 아이템은 전부 버리기꾼의 것이다(더미는 공격을 안 한다) ──
+    {
+        bool read = true;
+        const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
+        const auto Z = [&](const std::string& k) { const double v = set.Metric(mon, k); read = read && v >= 0; return v; };
+        const double sentD = D("mmo_dummy_ground_sent_total{op=\"discard\"}"), sentP = D("mmo_dummy_ground_sent_total{op=\"pickup\"}");
+        const double okD = D("mmo_dummy_ground_ok_total{op=\"discard\"}"), okP = D("mmo_dummy_ground_ok_total{op=\"pickup\"}");
+        const double itemsD = D("mmo_dummy_ground_items_total{op=\"discard\"}"), itemsP = D("mmo_dummy_ground_items_total{op=\"pickup\"}");
+        const double noAnswer = D("mmo_dummy_ground_no_answer_total"), odd = D("mmo_dummy_ground_unexpected_total");
+        double rejD = 0, rejP = 0;
+        bool reasonsMatch = true, mixedSeen = true, otherZero = true;
+        std::string note, mixedNote, otherNote;
+        const auto Reasons = [&](const char* what, const char* dummy, const char* zone, const char* const* names, const bool* mixed, double& sum) {
+            for (int r = 0; r < GROUND_REASON_COUNT; ++r)
+            {
+                const std::string label = std::string("{reason=\"") + names[r] + "\"}";
+                const double d = D(dummy + label), z = Z(zone + label);
+                sum += d;
+                reasonsMatch = reasonsMatch && d == z;
+                if (mixed[r])
+                    mixedSeen = mixedSeen && d > 0;
+                else
+                    otherZero = otherZero && d == 0;
+                const std::string one = std::string(what) + " " + names[r] + " " + S(d);
+                note += std::string(note.empty() ? "" : " · ") + one + "/" + S(z);
+                std::string& n = mixed[r] ? mixedNote : otherNote;
+                n += std::string(n.empty() ? "" : " · ") + one;
+            }
+        };
+        Reasons("버리기", "mmo_dummy_discard_rejected_total", "mmo_inv_discard_rejected_total", DISCARD_REASONS, DISCARD_MIXED, rejD);
+        Reasons("줍기", "mmo_dummy_pickup_rejected_total", "mmo_pickup_rejected_total", PICKUP_REASONS, PICKUP_MIXED, rejP);
+        const double zItemsD = Z("mmo_inv_items_discarded_total"), zItemsP = Z("mmo_inv_items_added_total");
+        const double zDropped = Z("mmo_ground_items_dropped_total"), zPicked = Z("mmo_ground_items_removed_total{reason=\"picked\"}");
+        const double zExpired = Z("mmo_ground_items_removed_total{reason=\"expired\"}"), zGround = Z("mmo_ground_items");
+        const double locks = Z("mmo_inv_discard_locks_total"), released = Z("mmo_inv_discard_unlocks_total{result=\"released\"}");
+        const double gone = Z("mmo_inv_discard_unlocks_total{result=\"gone\"}"), abandoned = Z("mmo_inv_discard_unlocks_total{result=\"abandoned\"}");
+        std::printf("  [버리기] 더미 버리기 %s(성공 %s · %s개) · 줍기 %s(성공 %s · %s개) · 거절 더미/존 %s · 잠금 %s = 풀림 %s + 이미 주움 %s\n",
+                    S(sentD).c_str(), S(okD).c_str(), S(itemsD).c_str(), S(sentP).c_str(), S(okP).c_str(), S(itemsP).c_str(), note.c_str(),
+                    S(locks).c_str(), S(released).c_str(), S(gone).c_str());
+
+        Check(read && sentD == okD + rejD && sentP == okP + rejP && noAnswer == 0 && odd == 0,
+              "D2 더미 요청 = 성공 + 거절 — 버리기 " + S(sentD) + " = " + S(okD) + " + " + S(rejD) + " · 줍기 " + S(sentP) + " = " + S(okP) + " + " + S(rejP) +
+              " · 답 없음 " + S(noAnswer) + " · 예상 밖 답 " + S(odd) + " (기대 0 · 0)");
+        Check(read && okD == zDropped && okP == zPicked && itemsD == zItemsD && itemsP == zItemsP && reasonsMatch,
+              "D3 더미 = 존 — 버린 수 " + S(okD) + "/" + S(zDropped) + "(" + S(itemsD) + "/" + S(zItemsD) + "개) · 주운 수 " + S(okP) + "/" + S(zPicked) + "(" + S(itemsP) + "/" + S(zItemsP) +
+              "개) · 사유별 거절 " + (reasonsMatch ? "같음" : "다름 (" + note + ")"));
+        Check(okD >= discarders && okP > 0 && itemsD > 0 && mixedSeen && otherZero,
+              "D4 지나간 양 — 버림 " + S(okD) + "(기대 " + std::to_string(discarders) + " 이상) · 주움 " + S(okP) + " · 나와야 하는 사유 " + mixedNote + " (기대 > 0) · 안 나와야 하는 사유 " + otherNote + " (기대 0)");
+        Check(read && zGround == 0 && zExpired == 0 && itemsD == itemsP && locks == okD && locks == released + gone && abandoned == 0,
+              "D5 땅이 빔 — 남은 땅 아이템 " + S(zGround) + " · 시간이 지나 사라짐 " + S(zExpired) + " (기대 0 · 0) · 버린 개수 " + S(itemsD) + " = 주운 개수 " + S(itemsP) +
+              " · 잠금 " + S(locks) + " = 풀림 " + S(released) + " + 이미 주움 " + S(gone) + " · 잠긴 채 나감 " + S(abandoned) + " (기대 0)");
+    }
+
+    // 칸 장부 — 더미를 내보내기 전에 읽는다(내보내면 지표도 사라진다). 장부를 낸 사람 수가 맞아야 「없는 칸 = 안 낸 사람」이 아니다
+    const Metrics dummyLast = set.Read(dmon);
+    const Ledger dummyCells = DummyLedger(dummyLast);
+    const auto viewsAt = dummyLast.find("mmo_dummy_item_views");
+    const double views = viewsAt == dummyLast.end() ? -1 : viewsAt->second;
+
     // ── 창고 S5 · S6 — 더미를 내보낸다(나갈 때 저장) → 존이 비고 남은 저장이 0 이 된 뒤 DB 를 읽는다. 위 칸은 전부 더미 지표를 다 읽은 뒤다 ──
     {
         const bool killed = set.Kill(DUMMY);
@@ -457,6 +621,23 @@ int main()
               S(static_cast<double>(stored)) + " = 맡김 − 찾음 " + S(stPut - stTaken) + (settled ? "" : " · ★ 존이 안 비었거나 나갈 때 저장이 안 끝남"));
         const double failed = set.MetricSum(mon, "mmo_db_failed_total"), lost = set.MetricSum(mon, "mmo_db_save_lost_total");
         Check(failed == 0 && lost == 0, "S6 DB 실패 " + S(failed) + " · 유실 " + S(lost) + " — 나갈 때 저장까지 (기대 0 · 0)");
+
+        // D6 — 짝끼리 주고받아 한 사람의 개수는 달라져도 모두의 합은 처음 그대로(땅은 D5 에서 비었다)
+        const int64_t after = DbInt(db, "SELECT COALESCE(SUM(count),0) FROM inventory WHERE character_id IN (" + discardList + ") AND item_id=" + std::to_string(POTION) + ";");
+        const int64_t moved = DbInt(db, "SELECT COUNT(*) FROM (SELECT character_id, SUM(count) s FROM inventory WHERE character_id IN (" + discardList + ") AND item_id=" +
+                                        std::to_string(POTION) + " GROUP BY character_id) t WHERE t.s<>" + std::to_string(POTIONS) + ";");
+        Check(settled && after == static_cast<int64_t>(discarders) * POTIONS && moved > 0,
+              "D6 복사 없음(DB) — 버리기꾼 금창약 합 " + S(static_cast<double>(after)) + " (기대 " + std::to_string(discarders * POTIONS) + ") · 처음과 개수가 달라진 사람 " +
+              S(static_cast<double>(moved)) + " (기대 1 이상 — 짝의 것을 주웠다)");
+
+        // C1 — 사람 · 칸 · 아이템 · 개수를 하나씩
+        Ledger dbCells;
+        const bool dbRead = DbLedger(db, workerList + "," + discardList, dbCells);
+        std::string diffNote;
+        const int diff = LedgerDiff(dummyCells, dbCells, diffNote);
+        Check(settled && dbRead && views == workers + discarders && !dummyCells.empty() && diff == 0,
+              "C1 칸 대조 — 장부를 낸 더미 " + S(views) + " (기대 " + std::to_string(workers + discarders) + ") · 더미가 아는 칸 " + std::to_string(dummyCells.size()) + " = DB 줄 " +
+              std::to_string(dbCells.size()) + " · 다른 칸 " + std::to_string(diff) + " (기대 0)" + diffNote);
     }
 
     const int rc = TestHelp::Finish("bot_dummy_qa");

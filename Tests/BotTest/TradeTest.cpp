@@ -203,7 +203,11 @@ int main()
         one.slot = USE_FIRST_SLOT;
         one.count = 1;
         a.Send(one);
-        b.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS, [](const MSG_S2C_TRADE_STATE& m) { return m.theirs.count == 1; });
+        // 개수까지 본다 — 1 에서 둘이 교환하기를 누를 때 온 거래창(금창약 2)이 아직 안 읽힌 채 남아 있다(12-14 — 줄 수만 보다 그걸 집었다)
+        const auto offered = b.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS, [](const MSG_S2C_TRADE_STATE& m) { return m.theirs.count == 1 && m.theirs.items[0].count == 1; });
+        Check(offered && offered->theirs.items[0].itemId == POTION && offered->theirs.items[0].count == 1,
+              "2 전제 — A 가 올린 금창약 1 이 B 의 거래창에 보임 (줄 " + S(offered ? offered->theirs.count : -1) + " · 아이템 " +
+              S(offered ? offered->theirs.items[0].itemId : -1) + " · 개수 " + S(offered ? offered->theirs.items[0].count : -1) + ")");
         b.Send(MSG_C2S_TRADE_CANCEL{});
         const auto cA = a.WaitFor<MSG_S2C_TRADE_END>(WAIT_MS);
         Check(cA && cA->reason == static_cast<uint8_t>(TradeEnd::CANCELLED) && cA->actorId == inB->me.playerId,

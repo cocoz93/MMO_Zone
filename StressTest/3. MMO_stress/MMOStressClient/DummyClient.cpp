@@ -12,7 +12,15 @@ namespace
     constexpr uint16_t KEEPER_NPC_ID     = 2;      // 주막 주모 — NpcTable.csv storage 1 · 맵 0 (68,38) 반경 10. 시험이 창고꾼의 캐릭터 행을 그 곁에 심는다
     constexpr int      STORAGE_WRONG_PCT = 10;     // 일부러 틀리는 몫(%) — NPC 번호 0(no_npc) · 개수 밖(bad_count) · 빈 창고 칸(bad_slot) 셋을 고루
     constexpr int64_t  STORAGE_ANSWER_MS = 5000;   // 답을 이만큼 못 받으면 「답 없음」으로 세고 다음 요청으로(마을 한 곳 왕복은 수 ms)
+    // 버리기꾼(더미 QA)
+    constexpr int      DISCARD_WRONG_PCT  = 10;    // 일부러 틀리는 몫(%) — 개수 밖(bad_count) · 빈 가방 칸(bad_slot) 둘을 고루
+    constexpr int      DISCARD_PCT        = 45;    // 버리기 몫(%) · 나머지는 줍기 — 줍기가 더 많아야 땅에 안 쌓인다(60초 남으면 사라져 개수가 샌다)
+    constexpr uint16_t DISCARD_EMPTY_SLOT = 119;   // 쓰는 탭 마지막 칸 — 버리기꾼의 금창약은 늘 첫 칸이라 빈 칸이다
+    constexpr int64_t  GROUND_ANSWER_MS   = 5000;
+    constexpr int64_t  GROUND_SETTLE_MS   = 2000;  // 멈춘 뒤 이만큼 지나 들은 「없음」만 믿는다 — 짝은 램프업 차이(수백 ms)만큼 늦게까지 버린다
 }
+static_assert(MMOStats::DISCARD_FAIL_SLOTS == static_cast<int>(DiscardFail::COUNT) && MMOStats::PICKUP_FAIL_SLOTS == static_cast<int>(PickupFail::COUNT),
+              "버리기 · 줍기 거절 사유를 늘렸으면 더미 지표 칸(MMOStats) · 사유 이름(StressMonitorServer) · 시험도");
 static_assert(MMOStats::STORAGE_FAIL_SLOTS == static_cast<int>(StorageFail::COUNT), "창고 거절 사유를 늘렸으면 더미 지표 칸(MMOStats) · 사유 이름(StressMonitorServer) · 시험도");
 
 // ─────────────────────────────────────────────────────────────────
@@ -60,6 +68,14 @@ void DummyClient::ResetState()
     _recvBuf.Clear();
     _sendBuf.Clear();
     ClearStorageSession();
+    ClearDiscardSession();
+}
+
+void DummyClient::ClearDiscardSession()
+{
+    _ground.clear();
+    _groundClean = false;
+    _gdPending   = GroundPending{};
 }
 
 void DummyClient::ClearStorageSession()
@@ -81,6 +97,8 @@ void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
     }
     if (_stPending.op != StorageOp::NONE)
         stats.storageNoAnswer += 1;   // 끊겨서 답을 못 받은 창고 요청 — ResetState 가 지우기 전에 센다
+    if (_gdPending.op != GroundOp::NONE)
+        stats.groundNoAnswer += 1;
 
     CloseSocket();
     _state          = ClientState::DISCONNECTED;
@@ -269,10 +287,11 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
     case MsgType::S2C_USE_ITEM_FAIL:      return sizeof(MSG_S2C_USE_ITEM_FAIL);   // 더미는 아이템을 안 쓰지만 등록은 해 둔다
     // USE_DROP: 땅의 아이템 — 위와 같은 이유로 크기만 등록한다.
     //   ★ 더미는 공격을 안 해서 스스로 드랍을 만들지 않지만, 옆에서 사람이 뱀을 잡으면 CREATE·DELETE 가 온다.
-    //     빠뜨리면 그 순간 근처 더미가 전부 떨어진다. 줍기는 안 하니 PICKUP_FAIL 은 올 일이 없지만 등록은 해 둔다.
+    //     빠뜨리면 그 순간 근처 더미가 전부 떨어진다. 버리기 · 줍기는 버리기꾼만 하니(DiscardEveryN > 0) 거절 둘은 그때만 온다.
     case MsgType::S2C_GROUND_ITEM_CREATE: return sizeof(MSG_S2C_GROUND_ITEM_CREATE);
     case MsgType::S2C_GROUND_ITEM_DELETE: return sizeof(MSG_S2C_GROUND_ITEM_DELETE);
     case MsgType::S2C_PICKUP_FAIL:        return sizeof(MSG_S2C_PICKUP_FAIL);
+    case MsgType::S2C_ITEM_DISCARD_FAIL:  return sizeof(MSG_S2C_ITEM_DISCARD_FAIL);
     // USE_COMBAT · USE_EQUIP: 스탯·장착 — 위와 같은 이유로 크기만 등록한다.
     //   ★ S2C_MY_STATS 는 더미도 반드시 받는다 — 입장 때 본인에게 한 장 간다(S2C_EXP 와 같은 함정).
     //     빠뜨리면 더미 전원이 접속하자마자 떨어진다. 끼우기는 안 하니 EQUIP_FAIL 은 올 일이 없지만 등록은 해 둔다.
@@ -428,15 +447,27 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             HandleZoneInfo(packet);
             break;
         case MsgType::S2C_WHISPER:             HandleWhisper(stats, packet);    break;
-        // 창고 — 가방 · 칸 패킷은 창고꾼만 읽는다(나머지 더미는 예전처럼 버린다)
+        // 창고 · 버리기 — 가방 · 칸 · 땅 패킷은 창고꾼 · 버리기꾼만 읽는다(나머지 더미는 예전처럼 버린다)
         case MsgType::S2C_INVENTORY:
-            if (_storageWorker)
-                HandleInventory(packet);
+            if (_storageWorker || _discardWorker)
+                HandleInventory(stats, packet);
             break;
         case MsgType::S2C_INVENTORY_SLOT:
             if (_storageWorker)
                 HandleInventorySlot(stats, packet);
+            else if (_discardWorker)
+                HandleDiscardSlot(stats, packet);
             break;
+        case MsgType::S2C_GROUND_ITEM_CREATE:
+            if (_discardWorker)
+                HandleGroundCreate(packet);
+            break;
+        case MsgType::S2C_GROUND_ITEM_DELETE:
+            if (_discardWorker)
+                HandleGroundDelete(stats, packet);
+            break;
+        case MsgType::S2C_ITEM_DISCARD_FAIL:   HandleDiscardFail(stats, packet); break;
+        case MsgType::S2C_PICKUP_FAIL:         HandlePickupFail(stats, packet);  break;
         case MsgType::S2C_STORAGE_LIST:        HandleStorageList(stats, packet); break;
         case MsgType::S2C_STORAGE_FAIL:        HandleStorageFail(stats, packet); break;
         case MsgType::S2C_WHISPER_FAIL:
@@ -524,25 +555,32 @@ void DummyClient::HandleChat(const char* packet)
     }
 }
 
-// 귓속말 한 줄 — 보냄 확인이면 세기만, 받음이면 말 「보낸번호>받는번호」의 받는 번호가 나인지 본다
+// 귓속말 한 줄 — 말 「보낸번호>받는번호#순번」. 받음이면 받는 번호가 나인지, 둘 다 같은 것(보낸번호 · 순번)이 두 번 왔는지 본다
+//   총량만 맞추면 하나 빠지고 하나 겹친 것이 서로 가린다 — 겹침 0 이고 총량이 맞으면 빠진 것도 0 이다
 void DummyClient::HandleWhisper(StatsLocal& stats, const char* packet)
 {
     auto* msg = reinterpret_cast<const MSG_S2C_WHISPER*>(packet);
+    int part[3] = { -1, -1, -1 };   // 보낸 번호 · 받는 번호 · 순번
+    int k = 0;
+    for (int i = 0; i < WHISPER_MAX_LEN && msg->message[i] != 0 && k < 3; ++i)
+    {
+        const ChatChar c = msg->message[i];
+        if (c == u'>' || c == u'#') { ++k; continue; }
+        if (c >= u'0' && c <= u'9') part[k] = (part[k] < 0 ? 0 : part[k]) * 10 + (c - u'0');
+    }
+    const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(part[0])) << 32) | static_cast<uint32_t>(part[2]);
+
     if (msg->dir == static_cast<uint8_t>(WhisperDir::SENT))
     {
         stats.whisperEcho += 1;
+        if (!_whisperEchoSeen.insert(key).second)
+            stats.whisperDuplicate += 1;
         return;
     }
     stats.whisperRecv += 1;
-    int to = -1;
-    bool afterMark = false;
-    for (int i = 0; i < WHISPER_MAX_LEN && msg->message[i] != 0; ++i)
-    {
-        const ChatChar c = msg->message[i];
-        if (c == u'>') { afterMark = true; to = 0; continue; }
-        if (afterMark && c >= u'0' && c <= u'9') to = to * 10 + (c - u'0');
-    }
-    if (to != _index)
+    if (!_whisperRecvSeen.insert(key).second)
+        stats.whisperDuplicate += 1;
+    if (part[1] != _index)
         stats.whisperMisdelivered += 1;
 }
 
@@ -574,7 +612,7 @@ void DummyClient::HandleCreateBatch(StatsLocal& stats, const char* packet)
 }
 
 // 가방 전체(입장 때 한 장) — 가방 칸만 본다(착용 칸 900~ 은 창고와 상관없다)
-void DummyClient::HandleInventory(const char* packet)
+void DummyClient::HandleInventory(StatsLocal& stats, const char* packet)
 {
     auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY*>(packet);
     uint16_t count = msg->count;
@@ -587,20 +625,37 @@ void DummyClient::HandleInventory(const char* packet)
     {
         const InventoryEntry& e = msg->entries[i];
         if (e.itemId != 0 && e.count > 0 && e.slot < STORAGE_SLOT_FIRST)
-            _bagView[e.slot] = e.count;
+            _bagView[e.slot] = { e.itemId, e.count };
     }
+    PublishView(stats);
 }
 
-int64_t DummyClient::SumCounts(const std::map<uint16_t, int32_t>& view)
+int64_t DummyClient::SumCounts(const DummyItemView& view)
 {
     int64_t sum = 0;
     for (const auto& kv : view)
-        sum += kv.second;
+        sum += kv.second.count;
     return sum;
 }
 
+int64_t DummyClient::SumItem(const DummyItemView& view, int32_t itemId)
+{
+    int64_t sum = 0;
+    for (const auto& kv : view)
+        if (kv.second.itemId == itemId)
+            sum += kv.second.count;
+    return sum;
+}
+
+void DummyClient::PublishView(StatsLocal& stats)
+{
+    DummyItemView all = _bagView;
+    all.insert(_storeView.begin(), _storeView.end());   // 칸 번호가 안 겹친다(가방 < 500 <= 창고)
+    stats.views[_devCharacterId] = std::move(all);
+}
+
 // 칸 하나의 최종값 — 맡기기 · 찾기 성공은 이것 두 장(가방 칸 하나 · 창고 칸 하나)이 답이다(성공 알림은 따로 없다).
-//   두 장을 다 받으면 성공으로 세고, 가방 합 · 창고 합이 정확히 count 만큼 옮겨졌는지 본다(아니면 예상 밖)
+//   두 장을 다 받으면 성공으로 세고, 가방 합 · 창고 합이(그 아이템만의 합도) 정확히 count 만큼 옮겨졌는지 본다(아니면 예상 밖)
 void DummyClient::HandleInventorySlot(StatsLocal& stats, const char* packet)
 {
     auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY_SLOT*>(packet);
@@ -608,11 +663,12 @@ void DummyClient::HandleInventorySlot(StatsLocal& stats, const char* packet)
     const bool isBag = msg->slot < STORAGE_SLOT_FIRST;
     if (!isStore && !isBag)
         return;   // 착용 칸 — 창고꾼은 안 낀다
-    std::map<uint16_t, int32_t>& view = isStore ? _storeView : _bagView;
+    DummyItemView& view = isStore ? _storeView : _bagView;
     if (msg->itemId == 0 || msg->count <= 0)
         view.erase(msg->slot);
     else
-        view[msg->slot] = msg->count;
+        view[msg->slot] = { msg->itemId, msg->count };
+    PublishView(stats);
 
     StoragePending& p = _stPending;
     if ((p.op != StorageOp::PUT && p.op != StorageOp::TAKE) || p.expect != -1)
@@ -625,33 +681,38 @@ void DummyClient::HandleInventorySlot(StatsLocal& stats, const char* packet)
         return;
 
     const int64_t moved = p.op == StorageOp::PUT ? p.count : -static_cast<int64_t>(p.count);   // 가방 → 창고로 옮겨진 개수
-    if (SumCounts(_bagView) != p.bagBefore - moved || SumCounts(_storeView) != p.storeBefore + moved)
+    if (SumCounts(_bagView) != p.bagBefore - moved || SumCounts(_storeView) != p.storeBefore + moved ||
+        SumItem(_bagView, p.itemId) != p.bagItemBefore - moved || SumItem(_storeView, p.itemId) != p.storeItemBefore + moved)
         stats.storageUnexpected += 1;
     stats.storageOk[static_cast<int>(p.op)] += 1;
     (p.op == StorageOp::PUT ? stats.storagePutItems : stats.storageTakenItems) += p.count;
     p = StoragePending{};
 }
 
-// 내 창고 전체 — 열기의 답. 이미 아는 창고(칸 패킷으로 따라온 것)와 다르면 예상 밖
+// 내 창고 전체 — 열기의 답. 꼴이 틀리거나(크기 = 머리 + 칸 x 개수 · 칸 번호 500~519 · 안 겹침 · 빈 칸 없음),
+//   이미 아는 창고(칸 패킷으로 따라온 것)와 아이템 번호 · 개수가 하나라도 다르면 예상 밖
 void DummyClient::HandleStorageList(StatsLocal& stats, const char* packet)
 {
     auto* msg = reinterpret_cast<const MSG_S2C_STORAGE_LIST*>(packet);
     uint16_t count = msg->count;
     const uint16_t avail = static_cast<uint16_t>(
         (msg->header.size - offsetof(MSG_S2C_STORAGE_LIST, entries)) / sizeof(InventoryEntry));
+    bool wellFormed = count <= STORAGE_SLOTS && msg->header.size == offsetof(MSG_S2C_STORAGE_LIST, entries) + count * sizeof(InventoryEntry);
     if (count > avail)
         count = avail;
-    std::map<uint16_t, int32_t> list;
+    DummyItemView list;
     for (uint16_t i = 0; i < count; ++i)
     {
         const InventoryEntry& e = msg->entries[i];
-        if (e.itemId != 0 && e.count > 0)
-            list[e.slot] = e.count;
+        const bool inRange = e.slot >= STORAGE_SLOT_FIRST && e.slot < STORAGE_SLOT_FIRST + STORAGE_SLOTS;
+        if (!inRange || e.itemId == 0 || e.count <= 0 || !list.emplace(e.slot, DummyItemCell{ e.itemId, e.count }).second)
+            wellFormed = false;
     }
-    if (_storageKnown && list != _storeView)
+    if (!wellFormed || (_storageKnown && list != _storeView))
         stats.storageUnexpected += 1;
     _storeView = std::move(list);
     _storageKnown = true;
+    PublishView(stats);
 
     StoragePending& p = _stPending;
     if (p.op != StorageOp::OPEN)
@@ -727,6 +788,11 @@ void DummyClient::SendStorage(StatsLocal& stats, StorageOp op, int32_t npc, uint
     _stPending.count       = count;
     _stPending.bagBefore   = SumCounts(_bagView);
     _stPending.storeBefore = SumCounts(_storeView);
+    const DummyItemView& from = op == StorageOp::PUT ? _bagView : _storeView;
+    const auto cell = from.find(slot);
+    _stPending.itemId          = cell == from.end() ? 0 : cell->second.itemId;   // 일부러 틀린 요청은 빈 칸일 수 있다(성공 판정에 안 쓴다)
+    _stPending.bagItemBefore   = SumItem(_bagView, _stPending.itemId);
+    _stPending.storeItemBefore = SumItem(_storeView, _stPending.itemId);
     _stPending.sentMs      = nowMs;
 }
 
@@ -759,7 +825,7 @@ void DummyClient::StorageTick(StatsLocal& stats, const MMOStressConfig& config, 
     }
 
     // 찬 칸 하나를 고른다(호출 쪽이 비지 않았음을 본다)
-    const auto pick = [this](const std::map<uint16_t, int32_t>& view) {
+    const auto pick = [this](const DummyItemView& view) {
         std::uniform_int_distribution<size_t> d(0, view.size() - 1);
         auto it = view.begin();
         std::advance(it, static_cast<std::ptrdiff_t>(d(_rng)));
@@ -784,7 +850,7 @@ void DummyClient::StorageTick(StatsLocal& stats, const MMOStressConfig& config, 
         {
             const bool put = !_bagView.empty() && (_storeView.empty() || coin(_rng) == 0);
             const auto s = pick(put ? _bagView : _storeView);
-            SendStorage(stats, put ? StorageOp::PUT : StorageOp::TAKE, _keeperId, s.first, coin(_rng) == 0 ? 0 : s.second + 1,
+            SendStorage(stats, put ? StorageOp::PUT : StorageOp::TAKE, _keeperId, s.first, coin(_rng) == 0 ? 0 : s.second.count + 1,
                         static_cast<int>(StorageFail::BAD_COUNT), nowMs);
             break;
         }
@@ -820,8 +886,209 @@ void DummyClient::StorageTick(StatsLocal& stats, const MMOStressConfig& config, 
         return;
     }
     const auto s = pick(op == StorageOp::PUT ? _bagView : _storeView);
-    std::uniform_int_distribution<int32_t> count(1, s.second);
+    std::uniform_int_distribution<int32_t> count(1, s.second.count);
     SendStorage(stats, op, _keeperId, s.first, count(_rng), -1, nowMs);
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 버리기 · 줍기 — 버리기꾼만(더미 QA). 시험이 둘씩 같은 자리에 심어 서로의 것을 줍게 한다.
+//   서버 판정은 MMOServer ItemHandler.cpp RecvDiscard · RecvPickup
+// ─────────────────────────────────────────────────────────────────
+void DummyClient::HandleGroundCreate(const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_GROUND_ITEM_CREATE*>(packet);
+    _ground[msg->groundId] = { msg->itemId, msg->count };
+}
+
+void DummyClient::HandleGroundDelete(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_GROUND_ITEM_DELETE*>(packet);
+    const auto it = _ground.find(msg->groundId);
+    if (msg->reason == static_cast<uint8_t>(GroundItemGone::PICKED) && msg->pickerId == _playerId)
+    {
+        GroundPending& p = _gdPending;
+        if (p.op != GroundOp::PICKUP || p.gotGround || it == _ground.end())
+        {
+            stats.groundUnexpected += 1;   // 줍기를 안 기다리는데 · 두 번 · 모르는 것을 내가 주웠다고 한다
+        }
+        else
+        {
+            p.gotGround = true;
+            p.item      = it->second;
+        }
+    }
+    if (it != _ground.end())
+        _ground.erase(it);
+    FinishGround(stats);
+}
+
+// 칸 하나의 최종값 — 버리기는 이것이 답이고, 줍기는 이것과 땅에서 사라짐 둘이 답이다(성공 알림은 따로 없다)
+void DummyClient::HandleDiscardSlot(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY_SLOT*>(packet);
+    if (msg->slot >= STORAGE_SLOT_FIRST)
+        return;   // 창고 · 착용 칸 — 버리기꾼은 안 쓴다
+    if (msg->itemId == 0 || msg->count <= 0)
+        _bagView.erase(msg->slot);
+    else
+        _bagView[msg->slot] = { msg->itemId, msg->count };
+    PublishView(stats);
+
+    GroundPending& p = _gdPending;
+    if (p.op == GroundOp::NONE || p.expect != -1 || p.gotSlot)
+    {
+        stats.groundUnexpected += 1;   // 안 기다리는데 · 거절을 기다리는데 · 두 번째로 칸이 바뀌었다
+        return;
+    }
+    p.gotSlot = true;
+    FinishGround(stats);
+}
+
+// 답이 다 왔으면 성공 — 가방이 정확히 그만큼 바뀌었는지 본다(아니면 예상 밖).
+//   버리기의 「땅에 생김」은 안 기다린다: 짝과 같은 자리라 누구 것인지 못 가른다(주인은 와이어에 없다). 생긴 수는 시험이 존 지표와 견준다
+void DummyClient::FinishGround(StatsLocal& stats)
+{
+    GroundPending& p = _gdPending;
+    if (p.op == GroundOp::NONE || !p.gotSlot || (p.op == GroundOp::PICKUP && !p.gotGround))
+        return;
+    bool right = false;
+    if (p.op == GroundOp::DISCARD)
+    {
+        DummyItemView want = p.before;
+        DummyItemCell& cell = want[p.slot];
+        cell.count -= p.item.count;
+        if (cell.count <= 0)
+            want.erase(p.slot);
+        right = _bagView == want;
+    }
+    else
+    {
+        right = SumCounts(_bagView) == SumCounts(p.before) + p.item.count &&
+                SumItem(_bagView, p.item.itemId) == SumItem(p.before, p.item.itemId) + p.item.count;
+    }
+    if (!right)
+        stats.groundUnexpected += 1;
+    stats.groundOk[static_cast<int>(p.op)] += 1;
+    stats.groundItems[static_cast<int>(p.op)] += p.item.count;
+    p = GroundPending{};
+}
+
+void DummyClient::HandleDiscardFail(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_ITEM_DISCARD_FAIL*>(packet);
+    if (msg->reason < MMOStats::DISCARD_FAIL_SLOTS)
+        stats.discardRejected[msg->reason] += 1;
+    GroundPending& p = _gdPending;
+    if (p.op != GroundOp::DISCARD || p.expect != static_cast<int>(msg->reason) || p.slot != msg->slot)
+        stats.groundUnexpected += 1;   // 안 기다리는데 · 바른 버리기가 거절됐거나 · 틀린 사유 · 다른 칸
+    if (p.op == GroundOp::DISCARD)
+        p = GroundPending{};
+}
+
+void DummyClient::HandlePickupFail(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_PICKUP_FAIL*>(packet);
+    if (msg->reason < MMOStats::PICKUP_FAIL_SLOTS)
+        stats.pickupRejected[msg->reason] += 1;
+    const bool none   = msg->reason == static_cast<uint8_t>(PickupFail::NO_ITEM);
+    const bool locked = msg->reason == static_cast<uint8_t>(PickupFail::NOT_OWNER);
+    GroundPending& p = _gdPending;
+    if (p.op != GroundOp::PICKUP || (!none && !locked))
+        stats.groundUnexpected += 1;   // 정상인 거절은 둘뿐 — 2칸 안에 없음 · 짝이 버린 것의 저장이 아직 확정 전
+    if (p.op == GroundOp::PICKUP)
+        p = GroundPending{};
+    if (none && NowMs() >= _discardUntilMs + GROUND_SETTLE_MS)
+        _groundClean = true;
+}
+
+void DummyClient::SendDiscard(StatsLocal& stats, uint16_t slot, int32_t count, int expect, int64_t nowMs)
+{
+    MSG_C2S_ITEM_DISCARD msg;
+    msg.slot  = slot;
+    msg.count = count;
+    if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
+    {
+        stats.sendBufferFull += 1;
+        return;
+    }
+    stats.sendPackets += 1;
+    stats.groundSent[static_cast<int>(GroundOp::DISCARD)] += 1;
+
+    const auto cell = _bagView.find(slot);
+    _gdPending = GroundPending{};
+    _gdPending.op     = GroundOp::DISCARD;
+    _gdPending.expect = expect;
+    _gdPending.slot   = slot;
+    _gdPending.item   = { cell == _bagView.end() ? 0 : cell->second.itemId, count };
+    _gdPending.before = _bagView;
+    _gdPending.sentMs = nowMs;
+}
+
+void DummyClient::SendPickup(StatsLocal& stats, int64_t nowMs)
+{
+    MSG_C2S_PICKUP msg{};
+    msg.header.size = sizeof(msg);
+    msg.header.type = MSG_C2S_PICKUP::TYPE;
+    if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
+    {
+        stats.sendBufferFull += 1;
+        return;
+    }
+    stats.sendPackets += 1;
+    stats.groundSent[static_cast<int>(GroundOp::PICKUP)] += 1;
+
+    _gdPending = GroundPending{};
+    _gdPending.op     = GroundOp::PICKUP;
+    _gdPending.before = _bagView;
+    _gdPending.sentMs = nowMs;
+}
+
+// 버리기꾼의 틱 — 창고꾼과 같이 한 번에 하나. 정한 초가 지나면 줍기만 하다가 「2칸 안에 없음」을 듣고 멈춘다
+void DummyClient::DiscardTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_discardUntilMs == 0)
+        _discardUntilMs = config.discardForSec > 0 ? nowMs + static_cast<int64_t>(config.discardForSec) * 1000 : INT64_MAX - GROUND_SETTLE_MS;
+
+    if (_gdPending.op != GroundOp::NONE)
+    {
+        if (nowMs - _gdPending.sentMs > GROUND_ANSWER_MS)
+        {
+            stats.groundNoAnswer += 1;
+            _gdPending = GroundPending{};
+        }
+        return;
+    }
+    if (config.discardProbability <= 0 || _groundClean)
+        return;
+    std::uniform_int_distribution<int> roll(1, 100);
+    if (roll(_rng) > config.discardProbability)
+        return;
+    if (nowMs >= _discardUntilMs)
+    {
+        SendPickup(stats, nowMs);
+        return;
+    }
+
+    if (roll(_rng) <= DISCARD_WRONG_PCT)
+    {
+        std::uniform_int_distribution<int> coin(0, 1);
+        if (_bagView.empty() || coin(_rng) == 0)
+        {
+            SendDiscard(stats, DISCARD_EMPTY_SLOT, 1, static_cast<int>(DiscardFail::BAD_SLOT), nowMs);
+            return;
+        }
+        const auto& s = *_bagView.begin();
+        SendDiscard(stats, s.first, coin(_rng) == 0 ? 0 : s.second.count + 1, static_cast<int>(DiscardFail::BAD_COUNT), nowMs);
+        return;
+    }
+    if (_bagView.empty() || roll(_rng) > DISCARD_PCT)
+    {
+        SendPickup(stats, nowMs);
+        return;
+    }
+    const auto& s = *_bagView.begin();   // 금창약은 늘 쓰는 탭 첫 칸 하나에 쌓인다(짝 둘을 더해도 20 — 한도 99)
+    std::uniform_int_distribution<int32_t> count(1, s.second.count);
+    SendDiscard(stats, s.first, count(_rng), -1, nowMs);
 }
 
 void DummyClient::HandleSectorUpdates(const char* packet)
@@ -1069,7 +1336,7 @@ void DummyClient::SendChat(StatsLocal& stats, int64_t nowMs)
 }
 
 // 귓속말 — 받는 번호 j 를 [0, N + N/10) 에서 고른다: 열에 하나쯤은 없는 이름(이름 행 없음), 가끔은 나.
-//   이름 = QA + 번호 네 자리(시험이 character_roster 에 심은 것) · 말 = 「i>j」(받는 쪽이 잘못 배달을 센다)
+//   이름 = QA + 번호 네 자리(시험이 character_roster 에 심은 것) · 말 = 「i>j#순번」(받는 쪽이 잘못 배달과 겹침을 센다)
 void DummyClient::SendWhisper(StatsLocal& stats, int clientCount)
 {
     std::uniform_int_distribution<int> pick(0, clientCount + clientCount / 10 - 1);
@@ -1081,7 +1348,7 @@ void DummyClient::SendWhisper(StatsLocal& stats, int clientCount)
     for (int i = 0; i < CHAR_NAME_MAX_LEN && name[i] != 0; ++i)
         msg.toName[i] = static_cast<ChatChar>(name[i]);
     char text[32];
-    const int len = std::snprintf(text, sizeof(text), "%d>%d", _index, to);
+    const int len = std::snprintf(text, sizeof(text), "%d>%d#%d", _index, to, _whisperSeq);
     for (int i = 0; i < len && i < WHISPER_MAX_LEN; ++i)
         msg.message[i] = static_cast<ChatChar>(text[i]);
 
@@ -1090,6 +1357,7 @@ void DummyClient::SendWhisper(StatsLocal& stats, int clientCount)
         stats.sendBufferFull += 1;
         return;
     }
+    ++_whisperSeq;
     stats.sendPackets += 1;
     stats.whisperSent += 1;
 }
@@ -1140,6 +1408,12 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_storageWorker)
     {
         StorageTick(stats, config, nowMs);
+        return;
+    }
+    // 버리기꾼 — 짝과 같은 자리에 머물러야 해서 창고꾼과 같다
+    if (_discardWorker)
+    {
+        DiscardTick(stats, config, nowMs);
         return;
     }
 

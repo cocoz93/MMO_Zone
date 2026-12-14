@@ -3,16 +3,18 @@
 //   (이름으로 비교하면 Protocol.h 와 같이 바뀌어 못 잡는다 — 공정 정의 테스트 단계 규칙)
 //   창고지기 = 주막 주모(NpcTable.csv 2 · 맵 0 (68,38) · 반경 10) · 창고 아님 = 대장장이(3 · (42,16)). NPC 칸은 상점과 같은 액터 번호(npcActorId)
 //   서버 넷(계정 · 캐릭터 · 월드 · 존) — A 만 정식 입장(Login.h): 우편은 개발용 입장이면 NO_CHARACTER 가 칸 검사보다 먼저라(MailSystem.cpp CheckReadDoor)
-//     6의 「우편 첨부」가 칸 검사까지 못 간다. 나머지 넷(B~E)은 개발용 입장
+//     6의 「우편 첨부」가 칸 검사까지 못 간다. 나머지 다섯(B~F)은 개발용 입장
 //   1 불러오기   : DB 창고 칸 500 = 뱀 가죽 3 → 입장 목록(S2C_INVENTORY)에 500~ 없음 · 열기 → 목록에 그 한 칸
 //   2 맡기기     : 금창약 10 중 4 → 가방 6 · 창고 501 = 4 (칸 패킷 둘)
 //   3 쌓기       : 나머지 6 → 501 에 쌓여 10 · 가방 칸 빔
 //   4 찾기       : 501 에서 3 → 쓰는 탭에 3 · 501 = 7
+//   4b 나눠 담기 : F — 덜 찬 칸을 99 까지 채우고 나머지는 새 칸으로. 맡기기 90 뒤 51 → 99 · 42 · 찾기 99 → 9 였던 칸 99 · 새 칸 9 (칸 패킷 셋씩)
 //   5 거절       : 사유 아홉(열기 · 맡기기 · 찾기) — 사유 · 칸 번호(열기는 0) · 칸 패킷 0 · 목록 0
 //                  B = 반경 밖(손 안 닿음 → 쓰러짐) · C = 창고 20칸 다 참(마지막 칸만 1 남음) · D = 기타 탭 다 참(마지막 칸만 1 남음) · E = 대장장이 앞
+//   5b 짧은 요청 : 열기 · 맡기기 · 찾기를 1바이트 짧게 → 답 없음 · 칸 그대로 · 오류 수 +3
 //   6 다른 기능  : 쓰기 · 끼우기 · 팔기 · 버리기 · 거래 올리기 · 우편 첨부에 창고 칸 501 → 여섯 다 BAD_SLOT · 창고 그대로
 //   7 복사 없음  : 나갔다 다시 들어옴 — DB 가방 3 · 창고 7 · 합 10 · 입장 목록에 500~ 없음 · 열면 500 · 501 그대로
-//   8 지표 대조  : 맡긴 개수 10 · 찾은 개수 3 · 연 횟수 = 받은 목록 수 · 사유별 거절 = 받은 거절 = 기대 · 불러온 줄 = DB 줄 · 건너뜀 0 · DB 실패 0
+//   8 지표 대조  : 맡긴 개수 151 · 찾은 개수 102 · 연 횟수 = 받은 목록 수 · 사유별 거절 = 받은 거절 = 기대 · 불러온 줄 = DB 줄 · 건너뜀 0 · DB 실패 0
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -47,7 +49,7 @@ static_assert(STORAGE_SLOT_FIRST == 500 && STORAGE_SLOTS == 20, "창고 칸 500~
 
 namespace
 {
-    constexpr int TEST_NO = 12;                    // 캐릭터 번호 대역 900,000,012,000 ~ (B~E · A 는 캐릭터 서버가 매긴다)
+    constexpr int TEST_NO = 12;                    // 캐릭터 번호 대역 900,000,012,000 ~ (B~F · A 는 캐릭터 서버가 매긴다)
     constexpr const char* GAME_DB = "gamedb_test";
     constexpr const char* ACCOUNT = "AccountServer.exe";
     constexpr const char* CHARACTER = "CharacterServer.exe";
@@ -82,13 +84,18 @@ namespace
 
     constexpr int A_POTIONS = 10, A_HIDES = 3;
     constexpr int PUT1 = 4, TAKE1 = 3;
+    //   F — 한 칸 한도(금창약 99 — ItemTable.csv)를 넘겨 담는 양. 90 을 맡기면 가방에 9 가 남아, 찾을 때 그 칸부터 채운다
+    constexpr uint16_t SLOT_F2 = 101;              // F 의 둘째 금창약 칸
+    constexpr int STACK = 99, F_BAG1 = 99, F_BAG2 = 51, F_PUT1 = 90;
+    constexpr int F_BAG_LEFT = F_BAG1 - F_PUT1;               // 9
+    constexpr int F_STORE_LEFT = F_PUT1 + F_BAG2 - STACK;     // 42
 
     // 와이어 값 — 설계서 4절 StorageFail(숫자로)
     constexpr int DEAD = 0, NO_NPC = 1, NOT_IN_REACH = 2, NOT_STORAGE = 3, BAD_SLOT = 4, IN_TRADE = 5, BAD_COUNT = 6, STORAGE_FULL = 7, BAG_FULL = 8;
     constexpr int REASONS = 9;
     const char* const REASON_LABEL[REASONS] = { "dead", "no_npc", "not_in_reach", "not_storage", "bad_slot", "in_trade", "bad_count", "storage_full", "bag_full" };
     //   5절 사례 표에서 센 기대 — 아래 사례를 고치면 여기도 고친다
-    constexpr int WANT_REJECTED[REASONS] = { 2, 4, 2, 2, 6, 1, 4, 1, 1 };
+    constexpr int WANT_REJECTED[REASONS] = { 2, 4, 2, 2, 6, 1, 6, 1, 1 };
 
     // 다른 기능의 「칸이 아니다」 와이어 값(Protocol.h — 숫자로)
     constexpr int USE_BAD_SLOT = 0;                // UseItemFail::BAD_SLOT
@@ -164,6 +171,28 @@ namespace
         for (const auto& [slot, cell] : c)
             s += (s.empty() ? "" : " · ") + S(slot) + "=" + S(cell.itemId) + "x" + S(cell.count);
         return s.empty() ? "(없음)" : s;
+    }
+
+    // ms 동안 온 칸 패킷 — 칸 번호로 모은 마지막 값과 장 수(같은 칸이 두 번 오면 장 수가 칸 수보다 많다)
+    Cells CellsFor(Bot& bot, int ms, int& packets)
+    {
+        Cells c;
+        packets = 0;
+        for (const auto& p : bot.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, ms))
+        {
+            ++packets;
+            MSG_S2C_INVENTORY_SLOT m{};
+            if (p.bytes.size() != sizeof(m))
+                continue;
+            std::memcpy(&m, p.bytes.data(), sizeof(m));
+            c[m.slot] = { m.itemId, m.count };
+        }
+        return c;
+    }
+    bool Is(const Cells& c, uint16_t slot, int32_t item, int32_t count)
+    {
+        const auto it = c.find(slot);
+        return it != c.end() && it->second.itemId == item && it->second.count == count;
     }
 
     // ── 입장 ──
@@ -465,7 +494,7 @@ namespace
 int main()
 {
     Sandbox sb("storage");
-    sb.Ini("MMOServerConfig.ini", "Zone", "AllowDevEnter", 1);   // B~E
+    sb.Ini("MMOServerConfig.ini", "Zone", "AllowDevEnter", 1);   // B~F
     sb.Ini("MMOServerConfig.ini", "Zone", "AllowDevAdmin", 1);   // B 의 /die
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
@@ -492,10 +521,12 @@ int main()
     //   C (69,40) A 옆(거래 상대) · 금창약 5 · 창고 500~518 = 뱀 가죽 99 · 519 = 금창약 98 (금창약 1개만 더 들어간다)
     //   D (66,40) 기타 탭 200~218 = 뱀 가죽 99 · 219 = 뱀 가죽 98 (뱀 가죽 1개만 더 들어간다) · 창고 500 = 뱀 가죽 3
     //   E (42,18) 대장장이에서 2칸 · 금창약 1
+    //   F (68,41) 주모에서 3칸 · 금창약 99(100) · 51(101) · 창고 빔
     const int64_t idA = a.id;
     const int64_t idB = TestCharacterId(TEST_NO, 2), idC = TestCharacterId(TEST_NO, 3);
     const int64_t idD = TestCharacterId(TEST_NO, 4), idE = TestCharacterId(TEST_NO, 5);
-    const std::string devIds = S(idB) + "," + S(idC) + "," + S(idD) + "," + S(idE);
+    const int64_t idF = TestCharacterId(TEST_NO, 6);
+    const std::string devIds = S(idB) + "," + S(idC) + "," + S(idD) + "," + S(idE) + "," + S(idF);
     const std::string allIds = S(idA) + "," + devIds;
     std::string rows =
         "(" + S(idA) + "," + S(SLOT_A) + "," + S(POTION) + "," + S(A_POTIONS) + "),"
@@ -507,6 +538,8 @@ int main()
         "(" + S(idD) + "," + S(ETC_LAST) + "," + S(HIDE) + ",98),"
         "(" + S(idD) + "," + S(ST_HIDE) + "," + S(HIDE) + ",3),"
         "(" + S(idE) + "," + S(SLOT_A) + "," + S(POTION) + ",1),"
+        "(" + S(idF) + "," + S(SLOT_A) + "," + S(POTION) + "," + S(F_BAG1) + "),"
+        "(" + S(idF) + "," + S(SLOT_F2) + "," + S(POTION) + "," + S(F_BAG2) + "),"
         // 창고 구간 바로 뒤(520) — 불러오기가 칸 번호 오류(bad_slot)로 건너뛰어야 한다. 창고 칸 찾기가 구간 밖을 「찾았다」고 하면
         //   색인 없이 넣으려다 다른 사유로 걸리거나 배열 밖을 쓴다 — 와이어로는 안 보여 사유 라벨로 본다(일부러 틀리기 12-11 에서 살아남은 줄)
         "(" + S(idE) + "," + S(ST_BEGIN + 20) + "," + S(POTION) + ",1)";
@@ -524,11 +557,12 @@ int main()
         "DELETE FROM inventory WHERE character_id IN (" + allIds + ");\n"
         "DELETE FROM characters WHERE character_id IN (" + devIds + ");\n"
         "INSERT INTO characters (character_id, x, y, map_id, level, exp, job, money) VALUES "
-        "(" + S(idB) + ",60,31,0,1,0,1,0),(" + S(idC) + ",69,40,0,1,0,1,0),(" + S(idD) + ",66,40,0,1,0,1,0),(" + S(idE) + ",42,18,0,1,0,1,0);\n"
+        "(" + S(idB) + ",60,31,0,1,0,1,0),(" + S(idC) + ",69,40,0,1,0,1,0),(" + S(idD) + ",66,40,0,1,0,1,0),(" + S(idE) + ",42,18,0,1,0,1,0),"
+        "(" + S(idF) + ",68,41,0,1,0,1,0);\n"
         "INSERT INTO inventory (character_id, slot, item_id, count) VALUES " + rows + ";\n",
         &err);
     const int64_t rows0 = DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id IN (" + allIds + ");");
-    Check(seeded && rows0 == 3 + 1 + 21 + 21 + 2, "심기 — 다섯 캐릭터 · 가방/창고 줄 " + S(rows0) + " (기대 48 — E 의 520 줄 포함) " + err);
+    Check(seeded && rows0 == 3 + 1 + 21 + 21 + 2 + 2, "심기 — 여섯 캐릭터 · 가방/창고 줄 " + S(rows0) + " (기대 50 — E 의 520 줄 포함) " + err);
     if (!seeded)
         return Finish(sb, set);
 
@@ -616,6 +650,37 @@ int main()
             Check(za.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 300).empty() && !za.WaitFor<MSG_S2C_STORAGE_FAIL>(0), "4 칸 패킷은 둘뿐 · 거절 없음");
         }
 
+        // ── 4b 나눠 담기 — 한 번에 담을 양이 덜 찬 칸을 넘칠 때(F) ──
+        //   넘친 만큼을 새 칸에 안 놓으면 그만큼 사라진다 — 위 2~4 는 한 칸에 다 들어가는 양이라 못 잡는다
+        {
+            Bot zf;
+            const auto inF = EnterDev(zf, port, idF);
+            Check(inF && Is(inF->bag, SLOT_A, POTION, F_BAG1) && Is(inF->bag, SLOT_F2, POTION, F_BAG2),
+                  "4b F 개발용 입장 " + (inF ? Where(inF->me) + " · 가방 " + Show(inF->bag) : std::string("못 함")) + " (기대 (68,41) · 100=1x99 · 101=1x51)");
+            Idle(zf, 300);
+            Open(zf, keeper);
+            const Listed l = ReadList(zf, WAIT_MS);
+            Check(l.got && l.ok && l.count == 0 && l.bytes == 6, "4b 빈 창고 열기 → 목록 " + S(l.bytes) + "B · " + S(l.count) + "칸 (기대 6B · 0칸)");
+            zf.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 0);
+            int n = 0;
+            Put(zf, keeper, SLOT_A, F_PUT1);
+            Cells c = CellsFor(zf, QUIET_MS, n);
+            Check(n == 2 && Is(c, SLOT_A, POTION, F_BAG_LEFT) && Is(c, ST_HIDE, POTION, F_PUT1),
+                  "4b 99 중 90 맡김 → 칸 패킷 " + S(n) + " · " + Show(c) + " (기대 2 · 100=1x9 · 500=1x90)");
+            Put(zf, keeper, SLOT_F2, F_BAG2);
+            c = CellsFor(zf, QUIET_MS, n);
+            Check(n == 3 && Is(c, SLOT_F2, 0, 0) && Is(c, ST_HIDE, POTION, STACK) && Is(c, ST_POTION, POTION, F_STORE_LEFT),
+                  "4b 51 맡김 → 칸 패킷 " + S(n) + " · " + Show(c) + " (기대 3 · 101 빔 · 500=1x99 · 501=1x42 — 99 까지 채우고 나머지는 새 칸)");
+            Take(zf, keeper, ST_HIDE, STACK);
+            c = CellsFor(zf, QUIET_MS, n);
+            Check(n == 3 && Is(c, ST_HIDE, 0, 0) && Is(c, SLOT_A, POTION, STACK) && Is(c, SLOT_F2, POTION, F_BAG_LEFT),
+                  "4b 99 찾음 → 칸 패킷 " + S(n) + " · " + Show(c) + " (기대 3 · 500 빔 · 100=1x99 · 101=1x9 — 9 였던 칸부터 채우고 나머지는 새 칸)");
+            Check(!zf.WaitFor<MSG_S2C_STORAGE_FAIL>(0) && zf.SizeMismatch() == 0, "4b 거절 없음 · 크기가 어긋난 패킷 0 " + zf.MismatchNote());
+            lists += zf.Count(MsgType::S2C_STORAGE_LIST);
+            fails += zf.Count(MsgType::S2C_STORAGE_FAIL);
+            zf.Close();
+        }
+
         // ── 5 거절 — 아무것도 안 바뀐다 ──
         Idle(zb, 100);
         Idle(zc, 100);
@@ -647,8 +712,10 @@ int main()
             { &za, Op::TAKE, keeper,              ST_PAST,    1, BAD_SLOT,     "창고 구간 바로 뒤 520" },
             // 개수
             { &za, Op::PUT,  keeper,              bagSlot,    0, BAD_COUNT,    "개수 0" },
+            { &za, Op::PUT,  keeper,              bagSlot,    -1, BAD_COUNT,   "개수 −1" },
             { &za, Op::PUT,  keeper,              bagSlot,    TAKE1 + 1, BAD_COUNT, "개수가 칸(3)보다 많음" },
             { &za, Op::TAKE, keeper,              ST_POTION,  0, BAD_COUNT,    "개수 0" },
+            { &za, Op::TAKE, keeper,              ST_POTION,  -1, BAD_COUNT,   "개수 −1" },
             { &za, Op::TAKE, keeper,              ST_POTION,  A_POTIONS - TAKE1 + 1, BAD_COUNT, "개수가 창고 칸(7)보다 많음" },
             // 자리 — 다 들어갈 때만(일부만 옮기기 없음)
             { &zc, Op::PUT,  keeper,              SLOT_A,     5, STORAGE_FULL, "C 창고 20칸 참 · 519 에 1개 자리뿐(5개)" },
@@ -656,6 +723,31 @@ int main()
         };
         for (const auto& c : cases)
             RunCase(c);
+
+        // ── 5b 짧은 요청 — 서버가 처리기에 안 넘기고 버린다 ──
+        {
+            const double errors0 = set.MetricSum(mon, "mmo_packet_errors_total");
+            MSG_C2S_STORAGE_OPEN o{};
+            o.npcActorId = keeper;
+            MSG_C2S_STORAGE_PUT p{};
+            p.npcActorId = keeper;
+            p.slot = bagSlot;
+            p.count = 1;
+            MSG_C2S_STORAGE_TAKE t{};
+            t.npcActorId = keeper;
+            t.slot = ST_POTION;
+            t.count = 1;
+            Beat();
+            za.SendShort(o);
+            za.SendShort(p);
+            za.SendShort(t);
+            const bool quiet = za.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, QUIET_MS).empty() & za.Collect(MSG_S2C_STORAGE_LIST::TYPE, 0).empty() &
+                               za.Collect(MSG_S2C_STORAGE_FAIL::TYPE, 0).empty();
+            const double errors = set.MetricSum(mon, "mmo_packet_errors_total");
+            Check(quiet && errors0 >= 0 && errors == errors0 + 3,
+                  std::string("5b 1바이트 짧은 열기 · 맡기기 · 찾기 → 칸 · 목록 · 거절 패킷 ") + (quiet ? "없음" : "옴") + " · 존 오류 수 " +
+                  S(static_cast<int64_t>(errors0)) + " → " + S(static_cast<int64_t>(errors)) + " (기대 +3)");
+        }
 
         // C 의 창고가 그대로인지 — 목록 스무 칸(206B) · 519 는 98 그대로
         Open(zc, keeper);
@@ -807,6 +899,10 @@ int main()
           "7 DB A 금창약 합(가방 + 창고) " + S(DbSum(db, idA, "item_id=" + S(POTION))) + " (기대 처음 10 — 두 벌도 사라짐도 없음)");
     Check(DbSlot(db, idA, ST_HIDE, HIDE) == A_HIDES && DbSlot(db, idA, SLOT_WORN, DAGGER) == 1,
           "7 DB A 창고 500 뱀 가죽 " + S(DbSlot(db, idA, ST_HIDE, HIDE)) + " · 착용 단검 " + S(DbSlot(db, idA, SLOT_WORN, DAGGER)) + " (기대 3 · 1)");
+    Check(DbSlot(db, idF, SLOT_A, POTION) == STACK && DbSlot(db, idF, SLOT_F2, POTION) == F_BAG_LEFT && DbSlot(db, idF, ST_POTION, POTION) == F_STORE_LEFT &&
+          DbSum(db, idF, Bag(POTION)) == STACK + F_BAG_LEFT && DbSum(db, idF, Store(POTION)) == F_STORE_LEFT,
+          "7 DB F 가방 " + S(DbSum(db, idF, Bag(POTION))) + " · 창고 " + S(DbSum(db, idF, Store(POTION))) + " · 합 " + S(DbSum(db, idF, "item_id=" + S(POTION))) +
+          " (기대 108 · 42 · 처음 150 — 나눠 담다 사라짐도 두 벌도 없음)");
     Check(DbSlot(db, idC, ST_LAST, POTION) == 98 && DbSum(db, idC, Store(HIDE)) == 19 * 99 && DbSlot(db, idC, SLOT_A, POTION) == 5,
           "7 DB C 창고 519 = " + S(DbSlot(db, idC, ST_LAST, POTION)) + " · 뱀 가죽 " + S(DbSum(db, idC, Store(HIDE))) + " · 가방 " +
           S(DbSlot(db, idC, SLOT_A, POTION)) + " (기대 98 · 1881 · 5 — STORAGE_FULL 은 아무것도 안 옮김)");
@@ -840,12 +936,13 @@ int main()
     const double put = set.Metric(mon, "mmo_storage_put_total", 0) - put0;
     const double taken = set.Metric(mon, "mmo_storage_taken_total", 0) - taken0;
     const double openedN = set.Metric(mon, "mmo_storage_opened_total", 0) - opened0;
-    Check(put == A_POTIONS, "8 맡긴 개수 지표 +" + S(static_cast<int64_t>(put)) + " (기대 10 = 4 + 6)");
-    Check(taken == TAKE1, "8 찾은 개수 지표 +" + S(static_cast<int64_t>(taken)) + " (기대 3)");
-    Check(put - taken == static_cast<double>(DbSum(db, idA, Store(POTION))),
-          "8 맡김 − 찾음 = " + S(static_cast<int64_t>(put - taken)) + " · DB 창고 금창약 " + S(DbSum(db, idA, Store(POTION))) + " (같아야 한다)");
-    Check(openedN == 4 && openedN == lists,
-          "8 연 횟수 지표 +" + S(static_cast<int64_t>(openedN)) + " · 봇이 받은 목록 " + S(lists) + " (기대 4 = A 셋 + C 하나)");
+    Check(put == A_POTIONS + F_PUT1 + F_BAG2, "8 맡긴 개수 지표 +" + S(static_cast<int64_t>(put)) + " (기대 151 = A 4 + 6 · F 90 + 51)");
+    Check(taken == TAKE1 + STACK, "8 찾은 개수 지표 +" + S(static_cast<int64_t>(taken)) + " (기대 102 = A 3 · F 99)");
+    const int64_t storedAF = DbSum(db, idA, Store(POTION)) + DbSum(db, idF, Store(POTION));
+    Check(put - taken == static_cast<double>(storedAF),
+          "8 맡김 − 찾음 = " + S(static_cast<int64_t>(put - taken)) + " · DB A · F 창고 금창약 " + S(storedAF) + " (같아야 한다)");
+    Check(openedN == 5 && openedN == lists,
+          "8 연 횟수 지표 +" + S(static_cast<int64_t>(openedN)) + " · 봇이 받은 목록 " + S(lists) + " (기대 5 = A 셋 + C 하나 + F 하나)");
     int wantTotal = 0, seenTotal = 0;
     for (int i = 0; i < REASONS; ++i)
     {

@@ -115,7 +115,9 @@ namespace
     // /item 으로 금창약 n 개 — 그 칸의 갱신(최종값)을 기다려 칸의 개수를 돌려준다. 못 받으면 -1
     int GivePotions(Bot& bot, int n)
     {
-        bot.Chat(u"/item 1 " + std::u16string(std::to_string(n).begin(), std::to_string(n).end()));
+        const std::string count = std::to_string(n);
+        if (!bot.Chat(u"/item 1 " + std::u16string(count.begin(), count.end())))
+            return -1;
         const auto slot = bot.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) {
             return m.itemId == POTION;
         });

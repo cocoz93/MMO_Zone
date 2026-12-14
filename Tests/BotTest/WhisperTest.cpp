@@ -2,18 +2,21 @@
 //   설계 = MyDocs/claude-plans/ai-pipeline-night/phase2-c1-whisper-design.md 5절 검사표
 //   서버 다섯 = 계정 · 캐릭터 · 월드 · 존 1 · 존 2(ZoneMoveTest 와 같은 짜임)
 //   1 같은 존    : A → B — B 에 「받음 · A · 말」 한 장, A 에 「보냄 확인 · B · 말」 한 장
-//   2 새지 않음  : A 옆에 선 C 는 귓속말 0장 · 채팅 0장 · A 는 「받음」 0장 · B 는 「보냄 확인」 0장
-//   3 실패       : 없는 이름 → NO_TARGET · 나에게 → SELF · 빈 말 → EMPTY — 아무도 못 받음
+//   2 새지 않음  : A 옆에 선 C 는 귓속말 0장 · 채팅 0장 · A 는 「받음」 0장 · B 는 「보냄 확인」 0장 · A 와 B 는 딱 한 장씩
+//   3 실패       : 없는 이름 → NO_TARGET · 나에게 → SELF · 빈 말 → EMPTY — 사유와 함께 내가 적은 이름이 돌아온다 · 아무도 못 받음
+//   3b 짧은 요청 : 1바이트 짧게 → 답 없음 · 아무도 못 받음 · 존 오류 수 +1
 //   4 칸 끝      : 6글자 이름(C) · 꽉 찬 100글자 말이 그대로 도착
-//   5 다른 존    : B 를 존 2 로 옮긴 뒤 A → B 도착 · B → A 도착
+//   5 다른 존    : B 를 존 2 로 옮긴 뒤(존 1 이 옛 연결을 닫음) A → B 도착 · B → A 도착 — 보낸 말마다 한 장
 //   6 나간 사람  : B 가 끊은 뒤 A → B → NO_TARGET
-//   7 끝         : 크기 어긋난 패킷 0 · 서버 다섯 생존 · 월드 대조(받음 = 넘김 + 없음 + 보내기 실패) · 존 대조(보낸 쪽 · 받는 쪽)
-//   와이어 값(방향 0 · 1 · 실패 사유 1 · 2 · 3)은 숫자로 본다 — 일부러 틀리기 1회차에서 enum 값 바꾸기가 살아남아 더함(12-10)
+//   7 끝         : 서버 다섯 생존 · 월드 대조(받음 = 넘김 + 없음 + 보내기 실패) · 존 대조(보낸 쪽 · 받는 쪽)
+//   8 월드 없음  : 월드 서버를 끈 뒤 A → C → NO_WORLD · C 는 못 받음 · 존 1 은 그대로 · 크기 어긋난 패킷 0(전 구간)
+//   와이어 값(방향 0 · 1 · 실패 사유 1 · 2 · 3 · 4)은 숫자로 본다 — 일부러 틀리기 1회차에서 enum 값 바꾸기가 살아남아 더함(12-10)
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -43,6 +46,7 @@ namespace
     constexpr int FAIL_NO_TARGET = 1;
     constexpr int FAIL_SELF = 2;
     constexpr int FAIL_EMPTY = 3;
+    constexpr int FAIL_NO_WORLD = 4;
 
     std::string S(int64_t v) { return std::to_string(v); }
     std::string Tail(const std::string& s, size_t n = 1500) { return s.size() > n ? s.substr(s.size() - n) : s; }
@@ -138,10 +142,20 @@ namespace
         return bot.WaitFor<MSG_S2C_WHISPER>(ms, [&](const MSG_S2C_WHISPER& w) { return w.dir == dir; });
     }
 
-    int FailOf(Bot& bot, int ms = WAIT_MS)
+    // 실패 한 장 — 사유와 이름. 이름은 내가 적은 받는 사람이어야 한다(화면이 「○○ 님을 찾을 수 없습니다」에 쓴다). 안 오면 사유 -1
+    struct Failed
+    {
+        int reason = -1;
+        std::u16string name;
+    };
+    Failed FailOf(Bot& bot, int ms = WAIT_MS)
     {
         const auto f = bot.WaitFor<MSG_S2C_WHISPER_FAIL>(ms);
-        return f ? f->reason : -1;
+        return f ? Failed{ f->reason, Text(f->toName) } : Failed{};
+    }
+    void CheckFail(const Failed& f, int want, const std::u16string& to, const std::string& what)
+    {
+        Check(f.reason == want && f.name == to, what + "(" + S(want) + ") · 이름 " + Utf8(to) + " (온 것: 사유 " + S(f.reason) + " · 이름 「" + Utf8(f.name) + "」)");
     }
 
     std::string Seen(const std::optional<MSG_S2C_WHISPER>& w)
@@ -223,18 +237,36 @@ int main()
     Check(mc.Count(MsgType::S2C_WHISPER) == 0 && mc.Count(MsgType::S2C_CHAT) == 0,
           "2 옆에 선 C 는 귓속말 " + S(mc.Count(MsgType::S2C_WHISPER)) + "장 · 채팅 " + S(mc.Count(MsgType::S2C_CHAT)) + "장 (기대 0 · 0)");
     Check(!Got(ma, RECEIVED, QUIET_MS) && !Got(mb, SENT, QUIET_MS), "2 A 는 「받음」 0 · B 는 「보냄 확인」 0");
+    Check(ma.Count(MsgType::S2C_WHISPER) == 1 && mb.Count(MsgType::S2C_WHISPER) == 1,
+          "2 한 번 보낸 말은 한 장씩 — B 가 받은 귓속말 " + S(mb.Count(MsgType::S2C_WHISPER)) + " · A 의 확인 " + S(ma.Count(MsgType::S2C_WHISPER)) + " (기대 1 · 1)");
 
     // ── 3 실패 ──
     const int before = mb.Count(MsgType::S2C_WHISPER) + mc.Count(MsgType::S2C_WHISPER);
     Whisper(ma, u"없는사람", u"여보세요");
-    Check(FailOf(ma) == FAIL_NO_TARGET, "3 없는 이름 → NO_TARGET(1)");
+    CheckFail(FailOf(ma), FAIL_NO_TARGET, u"없는사람", "3 없는 이름 → NO_TARGET");
     Whisper(ma, a.Name(), u"나에게");
-    Check(FailOf(ma) == FAIL_SELF, "3 나에게 → SELF(2)");
+    CheckFail(FailOf(ma), FAIL_SELF, a.Name(), "3 나에게 → SELF");
     Whisper(ma, b.Name(), u"");
-    Check(FailOf(ma) == FAIL_EMPTY, "3 빈 말 → EMPTY(3)");
+    CheckFail(FailOf(ma), FAIL_EMPTY, b.Name(), "3 빈 말 → EMPTY");
     Idle(mb, QUIET_MS); Idle(mc, 200);
     Check(mb.Count(MsgType::S2C_WHISPER) + mc.Count(MsgType::S2C_WHISPER) == before, "3 실패한 귓속말은 아무도 못 받음");
     Check(!Got(ma, SENT, 200), "3 실패한 귓속말에 보냄 확인 없음");
+
+    // ── 3b 짧은 요청 — 서버가 처리기에 안 넘기고 버린다 ──
+    {
+        const double errors0 = set.MetricSum(mon1, "mmo_packet_errors_total");
+        MSG_C2S_WHISPER m{};
+        Put(m.toName, b.Name());
+        Put(m.message, u"한 바이트 모자람");
+        ma.SendShort(m);
+        const bool noAnswer = ma.Collect(MsgType::S2C_WHISPER, QUIET_MS).empty() & ma.Collect(MsgType::S2C_WHISPER_FAIL, 0).empty();
+        Idle(mb, 200);
+        const int seen = mb.Count(MsgType::S2C_WHISPER) + mc.Count(MsgType::S2C_WHISPER) - before;
+        const double errors = set.MetricSum(mon1, "mmo_packet_errors_total");
+        Check(noAnswer && seen == 0 && errors0 >= 0 && errors == errors0 + 1,
+              std::string("3b 1바이트 짧은 요청 → 답 ") + (noAnswer ? "없음" : "옴") + " · 받은 사람 " + S(seen) + " · 존 오류 수 " +
+              S(static_cast<int64_t>(errors0)) + " → " + S(static_cast<int64_t>(errors)) + " (기대 +1)");
+    }
 
     // ── 4 칸 끝 — 6글자 이름 · 꽉 찬 말 ──
     {
@@ -247,6 +279,8 @@ int main()
               "4 6글자 이름 C 가 꽉 찬 " + S(WHISPER_MAX_LEN) + "글자를 그대로 받음 " + Seen(inC));
         const auto echo = Got(ma, SENT);
         Check(echo && Text(echo->name) == c.Name() && Text(echo->message) == full, "4 A 에 보냄 확인 — 6글자 이름 · 꽉 찬 말 " + Seen(echo));
+        Idle(mc, 500);
+        Check(mc.Count(MsgType::S2C_WHISPER) == 1, "4 C 가 받은 귓속말 " + S(mc.Count(MsgType::S2C_WHISPER)) + "장 (기대 1)");
     }
 
     // ── 5 다른 존 ──
@@ -255,48 +289,72 @@ int main()
         req.visibleNo = TO_ZONE2;
         mb.Send(req);
         const auto mv = mb.WaitFor<MSG_S2C_CHANNEL_MOVE>(MOVE_WAIT_MS);
+        mb.WaitAny(4000, [](const Packet&) { return false; });   // 끊기면 바로 돌아온다
+        Check(mv && mb.Closed(), "5 전제 — 존 1 이 B 의 옛 연결을 닫음 (아래에서 받는 것은 존 2 연결의 것뿐)");
         const bool moved = mv && mb.Connect(PortOf(mv->wsAddr)) && mb.EnterTicket(mv->enterCode) && mb.WaitFor<MSG_S2C_CREATE_MY_PLAYER>(WAIT_MS);
         Check(moved, "5 B 를 존 2 로 옮김");
         if (!moved)
             return Finish(sb, set);
         Idle(mb, 300);
         const std::u16string crossText = u"존 너머로";
-        // 월드 장부가 B 의 새 존을 아는 데 잠깐 걸릴 수 있다 — 보냄 확인이 올 때까지 몇 번
+        // 월드 장부가 B 의 새 존을 아는 데 잠깐 걸릴 수 있다 — 올 때까지 몇 번. 말 끝의 순번으로 몇 번째 것이 왔는지 · 두 장 왔는지 가른다
+        std::map<std::u16string, int> copies, echoes;
         std::optional<MSG_S2C_WHISPER> inB;
-        for (int i = 0; i < 5 && !inB; ++i)
+        int sent = 0;
+        while (sent < 5 && !inB)
         {
-            Whisper(ma, b.Name(), crossText);
+            Whisper(ma, b.Name(), crossText + static_cast<char16_t>(u'1' + sent++));
             inB = Got(mb, RECEIVED, 1000);
         }
-        Check(inB && Text(inB->name) == a.Name() && Text(inB->message) == crossText, "5 존 2 의 B 가 존 1 A 의 귓속말을 받음 " + Seen(inB));
+        Check(inB && Text(inB->name) == a.Name() && Text(inB->message).substr(0, crossText.size()) == crossText, "5 존 2 의 B 가 존 1 A 의 귓속말을 받음 " + Seen(inB));
+        const auto tally = [](std::vector<Packet> packets, std::map<std::u16string, int>& out) {
+            for (const auto& p : packets)
+                if (p.bytes.size() == sizeof(MSG_S2C_WHISPER))
+                    ++out[Text(reinterpret_cast<const MSG_S2C_WHISPER*>(p.bytes.data())->message)];
+        };
+        if (inB)
+            ++copies[Text(inB->message)];
+        tally(mb.Collect(MsgType::S2C_WHISPER, QUIET_MS), copies);
+        tally(ma.Collect(MsgType::S2C_WHISPER, 300), echoes);   // A 는 위에서 소켓을 안 읽었다 — 0ms 는 이미 읽은 것만 본다
+        const int refused = static_cast<int>(ma.Collect(MsgType::S2C_WHISPER_FAIL, 0).size());
+        bool single = !copies.empty() && copies == echoes;
+        for (const auto& [text, n] : copies)
+            single = single && n == 1;
+        Check(single && static_cast<int>(copies.size()) + refused == sent,
+              "5 보낸 말마다 한 장 — 보냄 " + S(sent) + " = B 가 받은 서로 다른 말 " + S(static_cast<int64_t>(copies.size())) + " + 실패 " + S(refused) +
+              " · 겹친 말 없음 · A 의 확인도 같은 말들 " + (single ? "" : "(★ 다름)"));
         Whisper(mb, a.Name(), u"돌아가는 말");
         const auto inA = Got(ma, RECEIVED);
-        Check(inA && Text(inA->name) == b.Name() && Text(inA->message) == u"돌아가는 말", "5 존 1 의 A 가 존 2 B 의 귓속말을 받음 " + Seen(inA));
+        const bool twice = Got(ma, RECEIVED, 500).has_value();
+        Check(inA && Text(inA->name) == b.Name() && Text(inA->message) == u"돌아가는 말" && !twice,
+              "5 존 1 의 A 가 존 2 B 의 귓속말을 한 장 받음 " + Seen(inA) + (twice ? " ★ 두 장" : ""));
     }
 
     // ── 6 나간 사람 ──
     mb.Close();
-    // 5 에서 A 가 받은 「보냄 확인」(존 너머로 — 다시 보낸 만큼)과 실패는 안 집었다 → 먼저 비운다. 안 비우면 아래 돌기의
+    // 앞에서 A 가 받고 안 집은 귓속말 · 실패가 있으면 먼저 비운다(12-14 부터 5 가 다 집지만 이 줄은 남긴다). 안 비우면 아래 돌기의
     //   첫 회가 그 묵은 답을 집어 귓속말을 하나 더 보낸 채 끝나고, 그 마지막 것이 월드에 닿기 전에 7 이 지표를 읽어
     //   「넘김 = 월드 받음」이 어긋난다(d3 채점 회귀에서 한 번 — 넘김 7 · 받음 6). 300ms = 입장 뒤 흘려보내기와 같은 여유
     ma.Collect(MsgType::S2C_WHISPER, 300);
     ma.Collect(MsgType::S2C_WHISPER_FAIL, 0);
     {
-        int r = -1;
-        for (int i = 0; i < 10 && r != FAIL_NO_TARGET; ++i)   // 월드 장부에서 빠지기를 기다린다
+        Failed r;
+        for (int i = 0; i < 10 && r.reason != FAIL_NO_TARGET; ++i)   // 월드 장부에서 빠지기를 기다린다
         {
             Idle(ma, 300);
             Whisper(ma, b.Name(), u"아직 있니");
             const auto any = ma.WaitAny(WAIT_MS, [](const Packet& p) { return p.type == MsgType::S2C_WHISPER_FAIL || p.type == MsgType::S2C_WHISPER; });
-            r = any && any->type == MsgType::S2C_WHISPER_FAIL && any->bytes.size() == sizeof(MSG_S2C_WHISPER_FAIL)
-                    ? reinterpret_cast<const MSG_S2C_WHISPER_FAIL*>(any->bytes.data())->reason : -1;
+            r = Failed{};
+            if (any && any->type == MsgType::S2C_WHISPER_FAIL && any->bytes.size() == sizeof(MSG_S2C_WHISPER_FAIL))
+            {
+                const auto* f = reinterpret_cast<const MSG_S2C_WHISPER_FAIL*>(any->bytes.data());
+                r = Failed{ f->reason, Text(f->toName) };
+            }
         }
-        Check(r == FAIL_NO_TARGET, "6 B 가 나간 뒤 → NO_TARGET(1)");
+        CheckFail(r, FAIL_NO_TARGET, b.Name(), "6 B 가 나간 뒤 → NO_TARGET");
     }
 
     // ── 7 끝 ──
-    Check(ma.SizeMismatch() == 0 && mb.SizeMismatch() == 0 && mc.SizeMismatch() == 0,
-          "크기가 어긋난 패킷 0 " + ma.MismatchNote() + mb.MismatchNote() + mc.MismatchNote());
     const double got = set.Metric(worldMon, "mmo_world_whisper_received_total");
     const double fwd = set.Metric(worldMon, "mmo_world_whisper_forwarded_total");
     const double none = set.Metric(worldMon, "mmo_world_whisper_no_target_total");
@@ -323,6 +381,24 @@ int main()
               "존 대조(보낸 쪽) — 넘김 " + I(sent) + " = 월드 받음 " + I(got) + " = 보냄 확인 " + I(echoed) + " + 없음 " + I(noTarget) + " + 그새 나감 " + I(goneSender));
         Check(fwd == delivered + goneReceiver, "존 대조(받는 쪽) — 월드 넘김 " + I(fwd) + " = 받음 표시 " + I(delivered) + " + 그새 나감 " + I(goneReceiver));
     }
-    Check(set.Alive(ACCOUNT) && set.Alive(CHARACTER) && set.Alive(WORLD) && set.Alive(ZONE) && set.Alive(ZONE2), "서버 다섯이 끝까지 살아 있음");
+    Check(set.Alive(ACCOUNT) && set.Alive(CHARACTER) && set.Alive(WORLD) && set.Alive(ZONE) && set.Alive(ZONE2), "서버 다섯이 1~7 동안 살아 있음");
+
+    // ── 8 월드 없음 — 사람을 찾을 곳이 없다 ──
+    {
+        const std::string noWorld = "mmo_whisper_fail_total{reason=\"no_world\"}";
+        const double failed0 = set.Metric(mon1, noWorld);
+        const int seenC = mc.Count(MsgType::S2C_WHISPER);
+        const bool down = set.Kill(WORLD) && WaitMetric(set, mon1, "mmo_link_up{peer=\"world\"}", 0, 8000);
+        Check(down, "8 전제 — 월드 서버를 내리면 존 1 의 연결 표시 0");
+        ma.Collect(MsgType::S2C_WHISPER_FAIL, 0);
+        Whisper(ma, c.Name(), u"월드가 없을 때");
+        CheckFail(FailOf(ma), FAIL_NO_WORLD, c.Name(), "8 월드 서버 없음 → NO_WORLD");
+        Idle(mc, QUIET_MS);
+        const double failed = set.Metric(mon1, noWorld);
+        Check(mc.Count(MsgType::S2C_WHISPER) == seenC && failed0 == 0 && failed == 1 && set.Alive(ZONE) && !ma.Closed(),
+              "8 C 는 못 받음 · 존 1 지표 no_world " + S(static_cast<int64_t>(failed)) + " (기대 1) · 존 1 과 A 는 그대로");
+    }
+    Check(ma.SizeMismatch() == 0 && mb.SizeMismatch() == 0 && mc.SizeMismatch() == 0,
+          "크기가 어긋난 패킷 0 " + ma.MismatchNote() + mb.MismatchNote() + mc.MismatchNote());
     return Finish(sb, set);
 }

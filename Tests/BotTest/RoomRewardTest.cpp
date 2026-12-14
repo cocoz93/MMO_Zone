@@ -606,7 +606,8 @@ int main()
 
     int bad = A.bad + B.bad + C.bad + A.bot.SizeMismatch() + B.bot.SizeMismatch() + C.bot.SizeMismatch() + b2.SizeMismatch();
     Check(bad == 0, "크기가 어긋난 패킷 0 " + A.bot.MismatchNote() + B.bot.MismatchNote() + C.bot.MismatchNote());
-    Check(set.MetricSum(mon, "mmo_db_failed_total", 0) == 0, "DB 저장 실패 0");
+    const double dbFailed = set.MetricSum(mon, "mmo_db_failed_total");
+    Check(dbFailed == 0, "DB 저장 실패 0 (" + S(static_cast<int64_t>(dbFailed)) + " · -1 = 못 읽음)");
     Check(set.Alive(ZONE) && set.Alive(WORLD), "존 · 월드 서버가 끝까지 살아 있음");
     b2.Close();
     for (Person* p : all)

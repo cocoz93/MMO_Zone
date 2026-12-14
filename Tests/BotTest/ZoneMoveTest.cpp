@@ -2,6 +2,7 @@
 //   JS world/w6_move.js 의 정상 판을 옮겼다(W6_FAULT 저장 실패 주입 판 · W6_DUMMY 더미 판 · 목적 채널 고르기 · 목적지 정원은 뺐다).
 //   서버 다섯 = 계정 · 캐릭터 · 월드 · 존 1 · 존 2(MMOServerConfig.zone2.ini — ZoneServerId 2). 보이는 채널 번호 101 = 존 2(ChannelBlock 100)
 //   1 넘김     : 서 있는 사람 — 존 2 주소 · 존 1 이 세션을 닫음 · 퇴장 저장 안 냄 · 주인 존 2 · 순번 +1 · 돈 · 자리 · 가방 · 잠금 그대로 · 되돌아가기
+//   1b 창고    : 맡기자마자 넘겨도 창고 칸이 같은 저장에 실린다 — DB 세 칸 · 존 2 에서 연 목록
 //   2 걷는 중  : 걷다가 넘겨도 걸은 자리가 저장되고 그 자리에 나타남
 //   3 거절     : 같은 존 서버 · 모르는 번호 · 거래 신청 중 · 쓰러짐 · 개발용 입장 → 사유 · 지표 · 거절 뒤 입력이 풀림
 //   4 목적지 없음: 존 2 가 내려감 → ZONE_DOWN · 캐릭터 서버가 내려감 → ZONE_DOWN · 그대로 게임 중
@@ -39,6 +40,10 @@ namespace
     constexpr int32_t POTION = 1;
     constexpr int USE_FIRST_SLOT = 100;          // Protocol.h INV_TAB_RANGES — 쓰는 탭 첫 칸
     constexpr int POTIONS = 10;
+    constexpr int32_t HIDE = 3;                  // 뱀 가죽 — 1b 에서 창고에 미리 넣어 둔 것
+    constexpr int HIDES = 3, PUT = 4;
+    constexpr int STORE_FIRST_SLOT = 500;        // 창고 첫 칸(Protocol.h STORAGE_SLOT_FIRST)
+    constexpr int32_t KEEPER = 2;                // NpcTable.csv 2 주막 주모(창고지기) — 마을 (68,38) · 반경 10
     constexpr int32_t ROOM_MAP = 3;              // 잠금 칸의 맵(MapTable.csv instance) — 넘김이 그대로 나르는지만 본다
     constexpr uint8_t RIGHT = 4;                 // Direction — Actor.h
     // 거절 사유 — Protocol.h MSG_S2C_ZONE_CHANGE_FAIL 주석 · ChannelMoveFlow.cpp ToWire
@@ -228,6 +233,44 @@ namespace
         return bot.WaitRaw(MSG_S2C_CHANNEL_LIST::TYPE, WAIT_MS).has_value();
     }
 
+    // 등장 엔트리에서 그 NPC 표 번호의 액터 번호(StorageTest.cpp 와 같은 찾기). 없으면 0
+    int32_t FindNpc(Bot& bot, int32_t defId)
+    {
+        int32_t found = 0;
+        bot.WaitAny(WAIT_MS, [&](const Packet& p) {
+            for (const auto& e : CreateEntries(p))
+                if (e.displayChar == DISPLAY_NPC && e.defId == defId)
+                {
+                    found = e.playerId;
+                    return true;
+                }
+            return false;
+        });
+        return found;
+    }
+
+    // 창고를 열어 받은 목록 — 「칸:아이템:개수,…」(Bag() 과 같은 꼴). 못 받으면 까닭
+    std::string OpenStore(Bot& bot)
+    {
+        const int32_t keeper = FindNpc(bot, KEEPER);
+        if (keeper == 0)
+            return "주모가 안 보임";
+        MSG_C2S_STORAGE_OPEN m{};
+        m.npcActorId = keeper;
+        bot.Send(m);
+        const auto p = bot.WaitRaw(MSG_S2C_STORAGE_LIST::TYPE, WAIT_MS);
+        if (!p)
+            return "목록이 안 옴";
+        bool ok = false;
+        const auto entries = CountedEntries<MSG_S2C_STORAGE_LIST, InventoryEntry>(*p, ok);
+        if (!ok)
+            return "목록 크기가 칸 수와 다름";
+        std::string s;
+        for (const auto& e : entries)
+            s += (s.empty() ? "" : ",") + S(e.slot) + ":" + S(e.itemId) + ":" + S(e.count);
+        return s;
+    }
+
     // 잠금 한 칸(판 1 · 칸 1 · 맵 3 · 30분 뒤 끝남) — RoomLockoutBlob.h 형식. 지난 칸은 불러올 때 빠지므로 앞날로
     std::string LockHex()
     {
@@ -345,11 +388,45 @@ int main()
         n.Close();
         Check(WaitMetric(set, mon1, "mmo_db_save_pending_leave", 0, 4000), "M12c 나간 뒤 남은 저장 0");
         ::Sleep(500);
-        const double fenced = set.Metric(mon1, "mmo_db_save_fenced_total", 0) + set.Metric(mon2, "mmo_db_save_fenced_total", 0);
-        Check(fenced == 0, "M12b 옛 존 서버가 나중에 저장하지 않음 (펜스 " + S(static_cast<int64_t>(fenced)) + ")");
+        const double fenced1 = set.Metric(mon1, "mmo_db_save_fenced_total"), fenced2 = set.Metric(mon2, "mmo_db_save_fenced_total");
+        Check(fenced1 == 0 && fenced2 == 0, "M12b 옛 존 서버가 나중에 저장하지 않음 (펜스 존 1 " + S(static_cast<int64_t>(fenced1)) + " · 존 2 " + S(static_cast<int64_t>(fenced2)) + " · -1 = 못 읽음)");
         WaitMetric(set, sb.P().chrMon, "mmo_char_online", 0, 4000);
         const std::string lockAfter = Lockouts(db, a.id);
         Check(lockAfter == lock, "M13 잠금이 왕복해도 그대로 (" + lockAfter + ")");
+    }
+
+    // ── 1b 맡기자마자 넘김 — 넘김 저장이 창고 칸을 빠뜨리면 존 2 에서 그만큼 사라진다(가방에서는 이미 빠졌다) ──
+    {
+        Person s;
+        const bool made = Make(s, sb) && Seed(db, s.id, "", err) &&
+                          db.Exec(GAME_DB,
+                              "UPDATE characters SET x=67,y=40 WHERE character_id=" + S(s.id) + ";\n"
+                              "INSERT INTO inventory (character_id,slot,item_id,count) VALUES (" + S(s.id) + "," + S(STORE_FIRST_SLOT) + "," + S(HIDE) + "," + S(HIDES) + ");\n",
+                              &err);
+        Check(made, "1b 캐릭터 만들기 · 심기 (주모 앞 67,40 · 금창약 10 · 창고 뱀 가죽 3) " + s.note + err);
+        Bot m;
+        std::string addr;
+        const auto me = made ? Enter(m, s, addr, why) : std::nullopt;
+        const int32_t keeper = me ? FindNpc(m, KEEPER) : 0;
+        Check(me && addr == addr1 && keeper != 0, "1b 존 1 에 입장 · 주모가 보임 (액터 " + S(keeper) + ") " + why);
+        MSG_C2S_STORAGE_PUT put{};
+        put.npcActorId = keeper;
+        put.slot = USE_FIRST_SLOT;
+        put.count = PUT;
+        m.Send(put);
+        const auto mv = Move(m, TO_ZONE2);   // 맡기기 답을 안 기다린다 — 저장 안 된 창고 칸이 있는 채로 넘어가게
+        Check(mv && PortOf(mv->wsAddr) == sb.P().zone2 && m.Count(MsgType::S2C_STORAGE_FAIL) == 0,
+              "1b 4개 맡기고 바로 넘김 → 존 2 주소 (" + std::string(mv ? mv->wsAddr : "답 없음") + " · 맡기기 거절 " + S(m.Count(MsgType::S2C_STORAGE_FAIL)) + ")");
+        WaitClosed(m, 4000);
+        const std::string rows = Bag(db, s.id);
+        Check(rows == "100:1:6,500:3:3,501:1:4", "1b DB 가방 · 창고 (" + rows + " · 기대 100:1:6,500:3:3,501:1:4)");
+        Bot n;
+        const auto there = mv ? Reconnect(n, *mv) : std::nullopt;
+        const std::string opened = there ? OpenStore(n) : std::string("존 2 입장 못 함");
+        Check(opened == "500:3:3,501:1:4", "1b 존 2 에서 연 창고 목록 (" + opened + " · 기대 500:3:3,501:1:4)");
+        Check(m.SizeMismatch() == 0 && n.SizeMismatch() == 0, "1b 크기가 어긋난 패킷 0 " + m.MismatchNote() + n.MismatchNote());
+        n.Close();
+        WaitMetric(set, sb.P().chrMon, "mmo_char_online", 0, 4000);
     }
 
     // ── 2 걷는 중 ──
@@ -465,7 +542,8 @@ int main()
         Check(m.SizeMismatch() == 0, "4 크기가 어긋난 패킷 0 " + m.MismatchNote());
     }
 
-    Check(set.MetricSum(mon1, "mmo_db_failed_total", 0) == 0, "존 1 DB 저장 실패 0");
+    const double dbFailed = set.MetricSum(mon1, "mmo_db_failed_total");
+    Check(dbFailed == 0, "존 1 DB 저장 실패 0 (" + S(static_cast<int64_t>(dbFailed)) + " · -1 = 못 읽음)");
     Check(set.Alive(ACCOUNT) && set.Alive(WORLD) && set.Alive(ZONE), "계정 · 월드 · 존 1 이 끝까지 살아 있음");
     return Finish(sb, set);
 }

@@ -22,6 +22,12 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
             _clients.back()->SetStorageWorker(true);
             _stats.storageWorkers.fetch_add(1, std::memory_order_relaxed);
         }
+        // 버리기꾼 — 같은 시험이 같은 규칙(번호 % N == N / 2)으로 둘씩 같은 자리에 심는다. 창고꾼과 겹치면 창고꾼이다
+        else if (config.discardEveryN > 0 && i % config.discardEveryN == config.discardEveryN / 2)
+        {
+            _clients.back()->SetDiscardWorker(true);
+            _stats.discardWorkers.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 }
 

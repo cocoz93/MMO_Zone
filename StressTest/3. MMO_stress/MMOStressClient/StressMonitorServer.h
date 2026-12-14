@@ -133,6 +133,8 @@ private:
                      "Total whispers received", _stats.whisperRecv);
         WriteCounter(ss, "mmo_dummy_whisper_misdelivered_total",
                      "Total received whispers addressed to someone else", _stats.whisperMisdelivered);
+        WriteCounter(ss, "mmo_dummy_whisper_duplicate_total",
+                     "Total whispers or sent-confirmations received twice", _stats.whisperDuplicate);
         {
             static constexpr const char* REASONS[MMOStats::WHISPER_FAIL_SLOTS] = { "", "no_target", "self", "empty", "no_world" };   // WhisperFail 순서
             ss << "# HELP mmo_dummy_whisper_fail_total Total whisper failures received, by reason\n";
@@ -178,6 +180,46 @@ private:
                      "Storage requests with no answer in time or cut by a disconnect", _stats.storageNoAnswer);
         WriteCounter(ss, "mmo_dummy_storage_unexpected_total",
                      "Storage answers that differ from what was expected", _stats.storageUnexpected);
+
+        // ── 버리기 · 줍기 — 존 mmo_inv_discard* · mmo_ground_items* 와 대조하는 더미 쪽 장부(버리기꾼만 센다) ──
+        ss << "# HELP mmo_dummy_discard_workers Dummies acting as discard workers\n";
+        ss << "# TYPE mmo_dummy_discard_workers gauge\n";
+        ss << "mmo_dummy_discard_workers " << _stats.discardWorkers.load(std::memory_order_relaxed) << "\n\n";
+        {
+            static constexpr const char* OPS[MMOStats::GROUND_OPS] = { "discard", "pickup" };   // DummyClient::GroundOp 순서
+            static constexpr const char* DISCARD_REASONS[MMOStats::DISCARD_FAIL_SLOTS] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count" };   // DiscardFail 순서 · 존과 같은 이름
+            static constexpr const char* PICKUP_REASONS[MMOStats::PICKUP_FAIL_SLOTS] = { "dead", "no_item", "not_owner", "tab_full", "money_full" };          // PickupFail 순서 · 존과 같은 이름
+            const auto WriteAll = [&](const char* name, const char* help, const char* label, const char* const* values, const std::atomic<int64_t>* v, int n) {
+                ss << "# HELP " << name << " " << help << "\n";
+                ss << "# TYPE " << name << " counter\n";
+                for (int i = 0; i < n; ++i)
+                    ss << name << "{" << label << "=\"" << values[i] << "\"} " << v[i].load(std::memory_order_relaxed) << "\n";
+                ss << "\n";
+            };
+            WriteAll("mmo_dummy_ground_sent_total", "Total discard and pickup requests sent, by op", "op", OPS, _stats.groundSent, MMOStats::GROUND_OPS);
+            WriteAll("mmo_dummy_ground_ok_total", "Total discard and pickup requests answered with success, by op", "op", OPS, _stats.groundOk, MMOStats::GROUND_OPS);
+            WriteAll("mmo_dummy_ground_items_total", "Total items discarded or picked up (successful requests), by op", "op", OPS, _stats.groundItems, MMOStats::GROUND_OPS);
+            WriteAll("mmo_dummy_discard_rejected_total", "Total discard rejections received, by reason", "reason", DISCARD_REASONS, _stats.discardRejected, MMOStats::DISCARD_FAIL_SLOTS);
+            WriteAll("mmo_dummy_pickup_rejected_total", "Total pickup rejections received, by reason", "reason", PICKUP_REASONS, _stats.pickupRejected, MMOStats::PICKUP_FAIL_SLOTS);
+        }
+        WriteCounter(ss, "mmo_dummy_ground_no_answer_total",
+                     "Discard or pickup requests with no answer in time or cut by a disconnect", _stats.groundNoAnswer);
+        WriteCounter(ss, "mmo_dummy_ground_unexpected_total",
+                     "Discard or pickup answers that differ from what was expected", _stats.groundUnexpected);
+
+        // ── 칸 장부 — 창고꾼 · 버리기꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(둘을 안 켜면 사람 수 0 · 줄 없음) ──
+        {
+            std::lock_guard<std::mutex> lock(_stats.viewLock);
+            ss << "# HELP mmo_dummy_item_views Dummies that reported their bag and storage cells\n";
+            ss << "# TYPE mmo_dummy_item_views gauge\n";
+            ss << "mmo_dummy_item_views " << _stats.views.size() << "\n\n";
+            ss << "# HELP mmo_dummy_item_cell Items in one bag or storage cell as the dummy knows it\n";
+            ss << "# TYPE mmo_dummy_item_cell gauge\n";
+            for (const auto& v : _stats.views)
+                for (const auto& c : v.second)
+                    ss << "mmo_dummy_item_cell{character=\"" << v.first << "\",slot=\"" << c.first << "\",item=\"" << c.second.itemId << "\"} " << c.second.count << "\n";
+            ss << "\n";
+        }
 
         // ── 수신 오버플로 진단 ──
         // 아래 3개를 recv_buffer_overflow_total로 나누면 오버플로 사건만의 평균이 된다.

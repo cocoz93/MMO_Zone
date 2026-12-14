@@ -12,6 +12,8 @@
 
 #include "Protocol/Protocol.h"
 #include "TestHelp.h"
+#include "WireReasons.h"
+#include "WireSize.h"
 
 namespace BotTest
 {
@@ -79,8 +81,13 @@ namespace BotTest
         Bot(const Bot&) = delete;
         Bot& operator=(const Bot&) = delete;
 
+        // 새로 붙는다 — 앞 연결이 있으면 닫고 덜 읽은 것도 버린다. 안 비우면 옛 존의 패킷이 새 존의 답으로 잡힌다(채널 이동처럼 같은 봇으로 다시 붙을 때)
+        //   크기 오류 수와 받은 수는 이어서 센다
         bool Connect(int port)
         {
+            Close();
+            _buf.clear();
+            _queue.clear();
             _s = TestHelp::ConnectRaw("127.0.0.1", port);
             _closed = (_s == INVALID_SOCKET);
             return !_closed;
@@ -122,6 +129,15 @@ namespace BotTest
             msg.header.size = static_cast<uint16_t>(sizeof(T));
             msg.header.type = static_cast<MsgType>(T::TYPE);
             return SendRaw(&msg, sizeof(T));
+        }
+
+        // 1바이트 짧은 요청 — 머리의 크기도 같이 줄여 다음 패킷의 시작이 안 어긋난다. 서버는 답 없이 버리고 오류로 센다(GameServer.cpp 최소 크기)
+        template <typename T>
+        bool SendShort(T msg)
+        {
+            msg.header.size = static_cast<uint16_t>(sizeof(T) - 1);
+            msg.header.type = static_cast<MsgType>(T::TYPE);
+            return SendRaw(&msg, sizeof(T) - 1);
         }
 
         // TYPE 이 없는 C2S 구조체 — 종류를 같이 준다
@@ -246,9 +262,11 @@ namespace BotTest
                     return false;
                 if (p.bytes.size() != sizeof(T))
                 {
-                    ++_sizeMismatch;
-                    _mismatchNote = "종류 " + std::to_string(static_cast<int>(p.type)) + " 받은 " +
-                                    std::to_string(p.bytes.size()) + "B · 구조체 " + std::to_string(sizeof(T)) + "B";
+                    // 존 서버 종류는 받는 순간(Pump) 이미 셌다 — 두 번 세지 않는다. 여기서 세는 것은 계정 · 캐릭터 서버 종류
+                    std::string note;
+                    if (CheckWireSize(p.type, p.bytes, note) == WireSize::NOT_ZONE)
+                        Mismatch("종류 " + std::to_string(static_cast<int>(p.type)) + " 받은 " +
+                                 std::to_string(p.bytes.size()) + "B · 구조체 " + std::to_string(sizeof(T)) + "B");
                     return true;   // 버린다
                 }
                 T v{};
@@ -261,6 +279,7 @@ namespace BotTest
             return found;
         }
 
+        // 크기가 틀린 채 받은 패킷 수 — 꺼냈든 안 꺼냈든 받은 것 전부(Received)에 대해
         int SizeMismatch() const { return _sizeMismatch; }
         const std::string& MismatchNote() const { return _mismatchNote; }
         int Count(MsgType type) const
@@ -271,6 +290,12 @@ namespace BotTest
         size_t Received() const { return _received; }
 
     private:
+        void Mismatch(const std::string& note)
+        {
+            ++_sizeMismatch;
+            _mismatchNote = note;
+        }
+
         // ms 까지 읽을 게 오면 읽어서 끊어 대기열에 넣는다
         void Pump(int ms)
         {
@@ -305,6 +330,9 @@ namespace BotTest
                 _buf.erase(0, h.size);
                 ++_counts[static_cast<uint16_t>(p.type)];
                 ++_received;
+                std::string note;
+                if (CheckWireSize(p.type, p.bytes, note) == WireSize::BAD)
+                    Mismatch(note);
                 _queue.push_back(std::move(p));
             }
         }

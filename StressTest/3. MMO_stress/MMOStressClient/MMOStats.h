@@ -3,6 +3,18 @@
 #include <cstdint>
 #include <cstring>
 #include <climits>
+#include <map>
+#include <mutex>
+
+// 가방 · 창고 칸 하나 — 더미가 패킷으로 따라온 값(빈 칸은 장부에 없다)
+struct DummyItemCell
+{
+    int32_t itemId = 0;
+    int32_t count  = 0;
+    bool operator==(const DummyItemCell& o) const { return itemId == o.itemId && count == o.count; }
+    bool operator!=(const DummyItemCell& o) const { return !(*this == o); }
+};
+using DummyItemView = std::map<uint16_t, DummyItemCell>;   // 칸 번호 → 칸
 
 struct MMOStats
 {
@@ -41,6 +53,7 @@ struct MMOStats
     std::atomic<int64_t> whisperEcho          {0};   // 보냄 확인(dir = SENT)
     std::atomic<int64_t> whisperRecv          {0};   // 받음(dir = RECEIVED)
     std::atomic<int64_t> whisperMisdelivered  {0};   // 받은 말 속 받는 번호가 내가 아님
+    std::atomic<int64_t> whisperDuplicate     {0};   // 같은 말(보낸 번호 · 순번)이 두 번 옴 — 받음 · 보냄 확인 둘 다
     std::atomic<int64_t> whisperFail[WHISPER_FAIL_SLOTS] = {};
 
     // ── 창고 (누적) — 더미 QA 가 존 mmo_storage_* 와 대조한다: 보냄 = 성공 + 거절 · 맡긴/찾은 개수 · 사유별 거절 ──
@@ -55,6 +68,24 @@ struct MMOStats
     std::atomic<int64_t> storageRejected[STORAGE_FAIL_SLOTS] = {};
     std::atomic<int64_t> storageNoAnswer      {0};   // 5초 안에 답이 없었거나 답 전에 끊긴 요청
     std::atomic<int64_t> storageUnexpected    {0};   // 기대와 다른 답(사유 · 칸 · 옮겨진 개수 · 목록 내용) · 안 기다리는 답
+
+    // ── 버리기 · 줍기 (누적) — 더미 QA 가 존 mmo_inv_discard* · mmo_ground_items* · mmo_pickup_rejected_total 과 대조한다 ──
+    static constexpr int GROUND_OPS         = 2;   // 버리기 · 줍기(DummyClient::GroundOp 순서)
+    static constexpr int DISCARD_FAIL_SLOTS = 5;   // DiscardFail 0~4 · 아래와 함께 DummyClient.cpp 가 와이어 값과 맞는지 본다
+    static constexpr int PICKUP_FAIL_SLOTS  = 5;   // PickupFail 0~4
+    std::atomic<int64_t> discardWorkers       {0};   // 버리기꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> groundSent[GROUND_OPS]  = {};
+    std::atomic<int64_t> groundOk[GROUND_OPS]    = {};   // 버리기 = 칸 패킷 · 줍기 = 칸 패킷 + 땅에서 사라짐(주운 사람 = 나)
+    std::atomic<int64_t> groundItems[GROUND_OPS] = {};   // 성공한 버리기 · 줍기의 개수 합
+    std::atomic<int64_t> discardRejected[DISCARD_FAIL_SLOTS] = {};
+    std::atomic<int64_t> pickupRejected[PICKUP_FAIL_SLOTS]   = {};
+    std::atomic<int64_t> groundNoAnswer       {0};   // 5초 안에 답이 없었거나 답 전에 끊긴 요청
+    std::atomic<int64_t> groundUnexpected     {0};   // 기대와 다른 답(사유 · 칸 · 개수) · 안 기다리는 답
+
+    // ── 칸 장부 — 창고꾼 · 버리기꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
+    //   바뀐 바퀴에만 적으므로 둘을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
+    mutable std::mutex               viewLock;
+    std::map<int64_t, DummyItemView> views;          // 캐릭터 번호 → 칸
 
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
@@ -127,6 +158,7 @@ struct StatsLocal
     int64_t whisperEcho          = 0;
     int64_t whisperRecv          = 0;
     int64_t whisperMisdelivered  = 0;
+    int64_t whisperDuplicate     = 0;
     int64_t whisperFail[MMOStats::WHISPER_FAIL_SLOTS] = {};
 
     // 창고
@@ -138,6 +170,18 @@ struct StatsLocal
     int64_t storageRejected[MMOStats::STORAGE_FAIL_SLOTS] = {};
     int64_t storageNoAnswer      = 0;
     int64_t storageUnexpected    = 0;
+
+    // 버리기 · 줍기
+    int64_t groundSent[MMOStats::GROUND_OPS]  = {};
+    int64_t groundOk[MMOStats::GROUND_OPS]    = {};
+    int64_t groundItems[MMOStats::GROUND_OPS] = {};
+    int64_t discardRejected[MMOStats::DISCARD_FAIL_SLOTS] = {};
+    int64_t pickupRejected[MMOStats::PICKUP_FAIL_SLOTS]   = {};
+    int64_t groundNoAnswer       = 0;
+    int64_t groundUnexpected     = 0;
+
+    // 칸 장부 — 이번 바퀴에 바뀐 사람만
+    std::map<int64_t, DummyItemView> views;
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -228,6 +272,7 @@ struct StatsLocal
         if (whisperEcho != 0)         g.whisperEcho.fetch_add(whisperEcho, std::memory_order_relaxed);
         if (whisperRecv != 0)         g.whisperRecv.fetch_add(whisperRecv, std::memory_order_relaxed);
         if (whisperMisdelivered != 0) g.whisperMisdelivered.fetch_add(whisperMisdelivered, std::memory_order_relaxed);
+        if (whisperDuplicate != 0)    g.whisperDuplicate.fetch_add(whisperDuplicate, std::memory_order_relaxed);
         for (int i = 0; i < MMOStats::WHISPER_FAIL_SLOTS; ++i)
             if (whisperFail[i] != 0)  g.whisperFail[i].fetch_add(whisperFail[i], std::memory_order_relaxed);
         if (storageKeeperSeen != 0)   g.storageKeeperSeen.fetch_add(storageKeeperSeen, std::memory_order_relaxed);
@@ -242,6 +287,24 @@ struct StatsLocal
             if (storageRejected[i] != 0) g.storageRejected[i].fetch_add(storageRejected[i], std::memory_order_relaxed);
         if (storageNoAnswer != 0)     g.storageNoAnswer.fetch_add(storageNoAnswer, std::memory_order_relaxed);
         if (storageUnexpected != 0)   g.storageUnexpected.fetch_add(storageUnexpected, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::GROUND_OPS; ++i)
+        {
+            if (groundSent[i] != 0)   g.groundSent[i].fetch_add(groundSent[i], std::memory_order_relaxed);
+            if (groundOk[i] != 0)     g.groundOk[i].fetch_add(groundOk[i], std::memory_order_relaxed);
+            if (groundItems[i] != 0)  g.groundItems[i].fetch_add(groundItems[i], std::memory_order_relaxed);
+        }
+        for (int i = 0; i < MMOStats::DISCARD_FAIL_SLOTS; ++i)
+            if (discardRejected[i] != 0) g.discardRejected[i].fetch_add(discardRejected[i], std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::PICKUP_FAIL_SLOTS; ++i)
+            if (pickupRejected[i] != 0) g.pickupRejected[i].fetch_add(pickupRejected[i], std::memory_order_relaxed);
+        if (groundNoAnswer != 0)      g.groundNoAnswer.fetch_add(groundNoAnswer, std::memory_order_relaxed);
+        if (groundUnexpected != 0)    g.groundUnexpected.fetch_add(groundUnexpected, std::memory_order_relaxed);
+        if (!views.empty())
+        {
+            std::lock_guard<std::mutex> lock(g.viewLock);
+            for (auto& v : views)
+                g.views[v.first] = std::move(v.second);
+        }
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
         if (rttSamples != 0)  g.rttSamples.fetch_add(rttSamples, std::memory_order_relaxed);
@@ -322,6 +385,7 @@ struct StatsLocal
         whisperEcho = 0;
         whisperRecv = 0;
         whisperMisdelivered = 0;
+        whisperDuplicate = 0;
         std::memset(whisperFail, 0, sizeof(whisperFail));
         storageKeeperSeen = 0;
         std::memset(storageSent, 0, sizeof(storageSent));
@@ -331,6 +395,14 @@ struct StatsLocal
         std::memset(storageRejected, 0, sizeof(storageRejected));
         storageNoAnswer = 0;
         storageUnexpected = 0;
+        std::memset(groundSent, 0, sizeof(groundSent));
+        std::memset(groundOk, 0, sizeof(groundOk));
+        std::memset(groundItems, 0, sizeof(groundItems));
+        std::memset(discardRejected, 0, sizeof(discardRejected));
+        std::memset(pickupRejected, 0, sizeof(pickupRejected));
+        groundNoAnswer = 0;
+        groundUnexpected = 0;
+        views.clear();
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;
