@@ -31,6 +31,8 @@ struct MMOStressConfig
     int         storageProbability      = 0;   // 창고꾼이 답을 받은 뒤 틱마다 다음 창고 요청을 굴리는 몫(%)
     int         discardEveryN           = 0;   // 더미 번호 % N == N / 2 가 버리기꾼(제자리에서 버리고 줍기만 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
     int         discardProbability      = 0;   // 버리기꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
+    int         sortEveryN              = 0;   // 더미 번호 % N == N / 4 가 정리꾼(제자리에서 가방을 정리 · 흩뜨리기 · 거래 올리기 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
+    int         sortProbability         = 0;   // 정리꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -42,6 +44,7 @@ struct MMOStressConfig
     int         whisperForSec       = 0;   // 입장 뒤 이 초 동안만 귓속말(0 = 끝없이) — 끝나기 전에 멈춰 길 위의 귓속말을 비우려고
     int         storageForSec       = 0;   // 입장 뒤 이 초 동안만 창고 요청(0 = 끝없이) — 귓속말과 같은 까닭
     int         discardForSec       = 0;   // 입장 뒤 이 초 동안만 버린다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라진다)
+    int         sortForSec          = 0;   // 입장 뒤 이 초 동안만 정리한다(0 = 끝없이) — 그 뒤엔 열린 거래를 취소하고 땅에 둔 것을 줍고 쉰다
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -106,6 +109,8 @@ struct MMOStressConfig
         storageProbability      = GetPrivateProfileIntW(L"Scenario", L"StorageProbability", storageProbability, path);
         discardEveryN           = GetPrivateProfileIntW(L"Scenario", L"DiscardEveryN", discardEveryN, path);
         discardProbability      = GetPrivateProfileIntW(L"Scenario", L"DiscardProbability", discardProbability, path);
+        sortEveryN              = GetPrivateProfileIntW(L"Scenario", L"SortEveryN", sortEveryN, path);
+        sortProbability         = GetPrivateProfileIntW(L"Scenario", L"SortProbability", sortProbability, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -120,6 +125,7 @@ struct MMOStressConfig
         whisperForSec       = GetPrivateProfileIntW(L"Test", L"WhisperForSec", whisperForSec, path);
         storageForSec       = GetPrivateProfileIntW(L"Test", L"StorageForSec", storageForSec, path);
         discardForSec       = GetPrivateProfileIntW(L"Test", L"DiscardForSec", discardForSec, path);
+        sortForSec          = GetPrivateProfileIntW(L"Test", L"SortForSec", sortForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -171,6 +177,8 @@ private:
         wprintf(L"  StorageProbab     : %d\n", storageProbability);
         wprintf(L"  DiscardEveryN     : %d\n", discardEveryN);
         wprintf(L"  DiscardProbab     : %d\n", discardProbability);
+        wprintf(L"  SortEveryN        : %d\n", sortEveryN);
+        wprintf(L"  SortProbab        : %d\n", sortProbability);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -180,5 +188,6 @@ private:
         wprintf(L"  WhisperForSec     : %d\n", whisperForSec);
         wprintf(L"  StorageForSec     : %d\n", storageForSec);
         wprintf(L"  DiscardForSec     : %d\n", discardForSec);
+        wprintf(L"  SortForSec        : %d\n", sortForSec);
     }
 };

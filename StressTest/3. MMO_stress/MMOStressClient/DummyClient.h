@@ -45,6 +45,10 @@ public:
     void SetStorageWorker(bool on) { _storageWorker = on; }
     // 매니저가 만들 때 한 번 — 버리기꾼(더미 QA). 제자리에서 버리고 줍기만 한다(귓속말 굴림은 그대로)
     void SetDiscardWorker(bool on) { _discardWorker = on; }
+    // 매니저가 만들 때 한 번 — 정리꾼(더미 QA). 제자리에서 가방을 정리하고 흩뜨린다(귓속말 굴림은 그대로)
+    void SetSortWorker(bool on) { _sortWorker = on; }
+    // 정리꾼의 거래 짝 — asks = 내가 신청하는 쪽. 같은 매니저(스레드 하나)의 더미라 짝의 액터 번호를 그냥 읽는다
+    void SetSortPartner(const DummyClient* partner, bool asks) { _sortPartner = partner; _sortAsks = asks; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -90,7 +94,7 @@ private:
     void HandleStorageList(StatsLocal& stats, const char* packet);
     void HandleStorageFail(StatsLocal& stats, const char* packet);
     void StorageTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
-    void SendStorage(StatsLocal& stats, StorageOp op, int32_t npc, uint16_t slot, int32_t count, int expect, int64_t nowMs);
+    void SendStorage(StatsLocal& stats, StorageOp op, int32_t npc, uint16_t slot, int32_t count, int expect, int64_t nowMs, int32_t wrongItemId = 0);   // wrongItemId 0 = 내가 아는 그 칸의 번호 그대로
     void ClearStorageSession();
     static int64_t SumCounts(const DummyItemView& view);                  // 개수 합
     static int64_t SumItem(const DummyItemView& view, int32_t itemId);    // 그 아이템만
@@ -105,9 +109,37 @@ private:
     void HandlePickupFail(StatsLocal& stats, const char* packet);
     void FinishGround(StatsLocal& stats);
     void DiscardTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
-    void SendDiscard(StatsLocal& stats, uint16_t slot, int32_t count, int expect, int64_t nowMs);
+    void SendDiscard(StatsLocal& stats, uint16_t slot, int32_t count, int expect, int64_t nowMs, int32_t wrongItemId = 0);
     void SendPickup(StatsLocal& stats, int64_t nowMs);
     void ClearDiscardSession();
+
+    // 가방 정리 — 정리꾼만. 한 번에 하나(정리 · 버리기 · 줍기 · 거래 한 걸음) · 답을 받은 뒤 다음
+    enum class SortOp : uint8_t { NONE, SORT, DISCARD, PICKUP, TRADE_ASK, TRADE_OFFER, TRADE_CANCEL };
+    enum class SortTrade : uint8_t { NONE, OPENED, OFFERED, SORTED };   // 내가 신청한 거래의 걸음 — 열림 → 칸 올림 → 정리함 → (취소) 없음
+    static DummyItemView SortedBag(const DummyItemView& bag, int lockedSlot);   // 정리하면 이렇게 돼야 한다(서버와 따로 계산) · lockedSlot -1 = 잠긴 칸 없음
+    static DummyItemCell CellOf(const DummyItemView& view, uint16_t slot);      // 빈 칸이면 0 · 0
+    void HandleSortSlot(StatsLocal& stats, const char* packet);
+    void HandleSortGroundDelete(StatsLocal& stats, const char* packet);
+    void HandleSortDiscardFail(StatsLocal& stats, const char* packet);
+    void HandleSortPickupFail(StatsLocal& stats, const char* packet);
+    void HandleTradeAsk(StatsLocal& stats, const char* packet);
+    void HandleTradeState(StatsLocal& stats, const char* packet);
+    void HandleTradeEnd(StatsLocal& stats, const char* packet);
+    void HandleTradeFail(StatsLocal& stats);
+    void FinishSort(StatsLocal& stats);
+    void FinishSortDiscard(StatsLocal& stats, uint16_t slot);
+    void FinishSortPickup(StatsLocal& stats);
+    void SortTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    void BeginSortOp(SortOp op, int64_t nowMs);
+    bool SendMark(StatsLocal& stats, uint16_t slot, int32_t itemId, DiscardFail expect);
+    void SendSort(StatsLocal& stats, bool again, int64_t nowMs);
+    void SendSortDiscard(StatsLocal& stats, int64_t nowMs);
+    void SendSortPickup(StatsLocal& stats, int64_t nowMs);
+    bool PickOffer();
+    void SendTradeStep(StatsLocal& stats, SortOp op, int64_t nowMs);
+    bool Queue(StatsLocal& stats, const void* msg, size_t size);
+    void CountSortNoAnswer(StatsLocal& stats) const;
+    void ClearSortSession();
 
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
@@ -198,6 +230,35 @@ private:
         bool      gotGround = false;           // 줍기 — 내가 주웠다고 땅에서 사라짐
         int64_t   sentMs    = 0;
     } _gdPending;
+
+    // 가방 정리 — 더미 QA 용. 앞 넷은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearSortSession)
+    bool               _sortWorker   = false;
+    const DummyClient* _sortPartner  = nullptr;   // 거래 짝(없으면 거래를 안 한다)
+    bool               _sortAsks     = false;     // 내가 신청하는 쪽
+    int64_t            _sortUntilMs  = 0;         // 첫 틱에 정한다(0 = 아직)
+    bool               _sortDirty    = false;     // 마지막 정리 뒤로 가방이 바뀌었다(입장 직후 포함) — 다음은 정리
+    bool               _sortAgain    = false;     // 곧바로 한 번 더 — 바뀐 칸이 0 이어야 한다
+    DummyItemCell      _dropped;                  // 내가 땅에 둔 것(한 번에 하나) · 개수 0 = 없음
+    int64_t            _droppedMs    = 0;
+    SortTrade          _trade        = SortTrade::NONE;
+    uint16_t           _offerSlot    = 0;         // 올릴 칸 — 신청 전에 고른다(그 사이 가방이 안 바뀐다)
+    DummyItemCell      _offer;                    // 올릴 아이템 · 개수
+    int                _lockedSlot   = -1;        // 올려서 잠긴 내 칸 · -1 = 없음
+    struct SortPending
+    {
+        SortOp             op        = SortOp::NONE;         // NONE = 기다리는 답 없음
+        bool               again     = false;                // 정리 — 곧바로 한 번 더 보낸 것
+        uint16_t           slot      = 0;                    // 정리 · 줍기 = 끝 표시의 칸 · 버리기 = 버린 칸
+        DiscardFail        mark      = DiscardFail::COUNT;   // 끝 표시가 받아야 할 거절 사유
+        DummyItemView      before;                           // 보내기 전 가방
+        DummyItemView      want;                             // 답 뒤에 돼 있어야 할 가방(정리 · 버리기)
+        std::set<uint16_t> touched;                          // 칸 패킷이 온 칸
+        int                packets   = 0;                    // 칸 패킷 수 — touched 보다 많으면 같은 칸이 두 번 왔다
+        bool               gotMark   = false;
+        bool               markRight = false;
+        bool               gotGround = false;                // 줍기 — 내가 주웠다고 땅에서 사라짐
+        int64_t            sentMs    = 0;
+    } _srPending;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

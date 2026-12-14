@@ -12,6 +12,7 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
     , _clientCount(clientCount)
 {
     _clients.reserve(clientCount);
+    DummyClient* sorterAlone = nullptr;   // 짝을 기다리는 정리꾼
     for (int i = 0; i < clientCount; ++i)
     {
         _clients.push_back(std::make_unique<DummyClient>());
@@ -27,6 +28,24 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
         {
             _clients.back()->SetDiscardWorker(true);
             _stats.discardWorkers.fetch_add(1, std::memory_order_relaxed);
+        }
+        // 정리꾼 — 같은 시험이 같은 규칙(번호 % N == N / 4)으로 둘씩 손 닿는 자리에 심는다. 앞에서부터 둘씩 짝 — 앞 사람이 거래를 신청한다.
+        //   짝은 늘 이 매니저(네트워크 스레드 하나)의 더미라 서로 읽어도 잠금이 없다. 홀로 남은 마지막 정리꾼은 거래만 안 한다
+        else if (config.sortEveryN > 0 && i % config.sortEveryN == config.sortEveryN / 4)
+        {
+            DummyClient* me = _clients.back().get();
+            me->SetSortWorker(true);
+            _stats.sortWorkers.fetch_add(1, std::memory_order_relaxed);
+            if (sorterAlone == nullptr)
+            {
+                sorterAlone = me;
+            }
+            else
+            {
+                sorterAlone->SetSortPartner(me, true);
+                me->SetSortPartner(sorterAlone, false);
+                sorterAlone = nullptr;
+            }
         }
     }
 }

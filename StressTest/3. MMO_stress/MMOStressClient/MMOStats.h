@@ -70,6 +70,7 @@ struct MMOStats
     std::atomic<int64_t> storageUnexpected    {0};   // 기대와 다른 답(사유 · 칸 · 옮겨진 개수 · 목록 내용) · 안 기다리는 답
 
     // ── 버리기 · 줍기 (누적) — 더미 QA 가 존 mmo_inv_discard* · mmo_ground_items* · mmo_pickup_rejected_total 과 대조한다 ──
+    //   정리꾼이 흩뜨리며 버리고 줍는 것 · 정리 끝 표시(일부러 틀린 버리기)도 여기에 같이 센다 — 존 지표가 사람을 안 가르기 때문이다
     static constexpr int GROUND_OPS         = 2;   // 버리기 · 줍기(DummyClient::GroundOp 순서)
     static constexpr int DISCARD_FAIL_SLOTS = 6;   // DiscardFail 0~5 · 아래와 함께 DummyClient.cpp 가 와이어 값과 맞는지 본다
     static constexpr int PICKUP_FAIL_SLOTS  = 5;   // PickupFail 0~4
@@ -82,8 +83,24 @@ struct MMOStats
     std::atomic<int64_t> groundNoAnswer       {0};   // 5초 안에 답이 없었거나 답 전에 끊긴 요청
     std::atomic<int64_t> groundUnexpected     {0};   // 기대와 다른 답(사유 · 칸 · 개수) · 안 기다리는 답
 
-    // ── 칸 장부 — 창고꾼 · 버리기꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
-    //   바뀐 바퀴에만 적으므로 둘을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
+    // ── 가방 정리 (누적) — 더미 QA 가 존 mmo_inv_sort* · mmo_trade_* 와 대조한다: 보냄 = 맞음 · 바뀐 칸 = 존이 보낸 칸 ──
+    static constexpr int SORT_TABS = 3;              // 장비 · 소비 · 기타(INV_TAB_RANGES 순서)
+    std::atomic<int64_t> sortWorkers          {0};   // 정리꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> sortSent             {0};
+    std::atomic<int64_t> sortOk               {0};   // 가방이 더미가 따로 계산한 배치와 통째로 같고 · 바뀐 칸만 한 번씩 왔다
+    std::atomic<int64_t> sortWrong            {0};   // 하나라도 다름 · 안 기다리는 칸 패킷
+    std::atomic<int64_t> sortNoAnswer         {0};   // 끝 표시(또는 거래 답)가 5초 안에 없었거나 답 전에 끊김
+    std::atomic<int64_t> sortSlotsChanged     {0};   // 정리 답으로 받은 칸 패킷 수
+    std::atomic<int64_t> sortTabChanged[SORT_TABS] = {};   // 그 탭의 칸이 하나라도 바뀐 정리
+    std::atomic<int64_t> sortMerged           {0};   // 찬 칸 수가 준 정리(합쳐짐)
+    std::atomic<int64_t> sortNoChange         {0};   // 바뀐 칸이 없던 정리
+    std::atomic<int64_t> sortLocked           {0};   // 거래에 올려 잠근 칸을 실제로 건너뛴 정리(안 잠갔으면 바뀌었을 칸)
+    std::atomic<int64_t> sortTradesOpened     {0};   // 신청한 쪽만 센다 — 존 mmo_trade_opened_total 과 같은 수
+    std::atomic<int64_t> sortTradesCancelled  {0};
+    std::atomic<int64_t> sortTradeUnexpected  {0};   // 기대와 다른 거래 패킷 — 거절 · 짝이 아닌 신청 · 취소 아닌 끝
+
+    // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
+    //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
     std::map<int64_t, DummyItemView> views;          // 캐릭터 번호 → 칸
 
@@ -179,6 +196,20 @@ struct StatsLocal
     int64_t pickupRejected[MMOStats::PICKUP_FAIL_SLOTS]   = {};
     int64_t groundNoAnswer       = 0;
     int64_t groundUnexpected     = 0;
+
+    // 가방 정리
+    int64_t sortSent             = 0;
+    int64_t sortOk               = 0;
+    int64_t sortWrong            = 0;
+    int64_t sortNoAnswer         = 0;
+    int64_t sortSlotsChanged     = 0;
+    int64_t sortTabChanged[MMOStats::SORT_TABS] = {};
+    int64_t sortMerged           = 0;
+    int64_t sortNoChange         = 0;
+    int64_t sortLocked           = 0;
+    int64_t sortTradesOpened     = 0;
+    int64_t sortTradesCancelled  = 0;
+    int64_t sortTradeUnexpected  = 0;
 
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
@@ -299,6 +330,19 @@ struct StatsLocal
             if (pickupRejected[i] != 0) g.pickupRejected[i].fetch_add(pickupRejected[i], std::memory_order_relaxed);
         if (groundNoAnswer != 0)      g.groundNoAnswer.fetch_add(groundNoAnswer, std::memory_order_relaxed);
         if (groundUnexpected != 0)    g.groundUnexpected.fetch_add(groundUnexpected, std::memory_order_relaxed);
+        if (sortSent != 0)            g.sortSent.fetch_add(sortSent, std::memory_order_relaxed);
+        if (sortOk != 0)              g.sortOk.fetch_add(sortOk, std::memory_order_relaxed);
+        if (sortWrong != 0)           g.sortWrong.fetch_add(sortWrong, std::memory_order_relaxed);
+        if (sortNoAnswer != 0)        g.sortNoAnswer.fetch_add(sortNoAnswer, std::memory_order_relaxed);
+        if (sortSlotsChanged != 0)    g.sortSlotsChanged.fetch_add(sortSlotsChanged, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::SORT_TABS; ++i)
+            if (sortTabChanged[i] != 0) g.sortTabChanged[i].fetch_add(sortTabChanged[i], std::memory_order_relaxed);
+        if (sortMerged != 0)          g.sortMerged.fetch_add(sortMerged, std::memory_order_relaxed);
+        if (sortNoChange != 0)        g.sortNoChange.fetch_add(sortNoChange, std::memory_order_relaxed);
+        if (sortLocked != 0)          g.sortLocked.fetch_add(sortLocked, std::memory_order_relaxed);
+        if (sortTradesOpened != 0)    g.sortTradesOpened.fetch_add(sortTradesOpened, std::memory_order_relaxed);
+        if (sortTradesCancelled != 0) g.sortTradesCancelled.fetch_add(sortTradesCancelled, std::memory_order_relaxed);
+        if (sortTradeUnexpected != 0) g.sortTradeUnexpected.fetch_add(sortTradeUnexpected, std::memory_order_relaxed);
         if (!views.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
@@ -402,6 +446,18 @@ struct StatsLocal
         std::memset(pickupRejected, 0, sizeof(pickupRejected));
         groundNoAnswer = 0;
         groundUnexpected = 0;
+        sortSent = 0;
+        sortOk = 0;
+        sortWrong = 0;
+        sortNoAnswer = 0;
+        sortSlotsChanged = 0;
+        std::memset(sortTabChanged, 0, sizeof(sortTabChanged));
+        sortMerged = 0;
+        sortNoChange = 0;
+        sortLocked = 0;
+        sortTradesOpened = 0;
+        sortTradesCancelled = 0;
+        sortTradeUnexpected = 0;
         views.clear();
         rttSumMs = 0;
         rttSamples = 0;

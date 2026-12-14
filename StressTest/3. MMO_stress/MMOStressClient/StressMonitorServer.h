@@ -181,7 +181,7 @@ private:
         WriteCounter(ss, "mmo_dummy_storage_unexpected_total",
                      "Storage answers that differ from what was expected", _stats.storageUnexpected);
 
-        // ── 버리기 · 줍기 — 존 mmo_inv_discard* · mmo_ground_items* 와 대조하는 더미 쪽 장부(버리기꾼만 센다) ──
+        // ── 버리기 · 줍기 — 존 mmo_inv_discard* · mmo_ground_items* 와 대조하는 더미 쪽 장부(버리기꾼 · 정리꾼이 센다) ──
         ss << "# HELP mmo_dummy_discard_workers Dummies acting as discard workers\n";
         ss << "# TYPE mmo_dummy_discard_workers gauge\n";
         ss << "mmo_dummy_discard_workers " << _stats.discardWorkers.load(std::memory_order_relaxed) << "\n\n";
@@ -207,7 +207,33 @@ private:
         WriteCounter(ss, "mmo_dummy_ground_unexpected_total",
                      "Discard or pickup answers that differ from what was expected", _stats.groundUnexpected);
 
-        // ── 칸 장부 — 창고꾼 · 버리기꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(둘을 안 켜면 사람 수 0 · 줄 없음) ──
+        // ── 가방 정리 — 존 mmo_inv_sort* · mmo_trade_* 와 대조하는 더미 쪽 장부(정리꾼만 센다) ──
+        ss << "# HELP mmo_dummy_sort_workers Dummies acting as bag sort workers\n";
+        ss << "# TYPE mmo_dummy_sort_workers gauge\n";
+        ss << "mmo_dummy_sort_workers " << _stats.sortWorkers.load(std::memory_order_relaxed) << "\n\n";
+        WriteCounter(ss, "mmo_dummy_sort_sent_total", "Total bag sort requests sent", _stats.sortSent);
+        WriteCounter(ss, "mmo_dummy_sort_ok_total", "Bag sorts whose result matched the layout the dummy computed", _stats.sortOk);
+        WriteCounter(ss, "mmo_dummy_sort_wrong_total", "Bag sorts whose result differed, and slot packets nobody waited for", _stats.sortWrong);
+        WriteCounter(ss, "mmo_dummy_sort_no_answer_total", "Bag sorts or trade steps with no answer in time or cut by a disconnect", _stats.sortNoAnswer);
+        WriteCounter(ss, "mmo_dummy_sort_slots_changed_total", "Total slot packets received as bag sort answers", _stats.sortSlotsChanged);
+        {
+            static constexpr const char* TABS[MMOStats::SORT_TABS] = { "equip", "use", "etc" };   // INV_TAB_RANGES 순서
+            ss << "# HELP mmo_dummy_sort_tab_changed_total Bag sorts that changed at least one slot of the tab\n";
+            ss << "# TYPE mmo_dummy_sort_tab_changed_total counter\n";
+            for (int i = 0; i < MMOStats::SORT_TABS; ++i)
+                ss << "mmo_dummy_sort_tab_changed_total{tab=\"" << TABS[i] << "\"} " << _stats.sortTabChanged[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+        }
+        WriteCounter(ss, "mmo_dummy_sort_merged_total", "Bag sorts that left fewer filled slots", _stats.sortMerged);
+        WriteCounter(ss, "mmo_dummy_sort_no_change_total", "Bag sorts that changed no slot", _stats.sortNoChange);
+        WriteCounter(ss, "mmo_dummy_sort_locked_total", "Bag sorts that skipped a trade-locked slot which would have changed", _stats.sortLocked);
+        ss << "# HELP mmo_dummy_sort_trades_total Trade windows the sort workers opened and cancelled, counted by the asking side\n";
+        ss << "# TYPE mmo_dummy_sort_trades_total counter\n";
+        ss << "mmo_dummy_sort_trades_total{step=\"opened\"} " << _stats.sortTradesOpened.load(std::memory_order_relaxed) << "\n";
+        ss << "mmo_dummy_sort_trades_total{step=\"cancelled\"} " << _stats.sortTradesCancelled.load(std::memory_order_relaxed) << "\n\n";
+        WriteCounter(ss, "mmo_dummy_sort_trade_unexpected_total", "Trade packets that differ from what the sort workers expected", _stats.sortTradeUnexpected);
+
+        // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(셋을 안 켜면 사람 수 0 · 줄 없음) ──
         {
             std::lock_guard<std::mutex> lock(_stats.viewLock);
             ss << "# HELP mmo_dummy_item_views Dummies that reported their bag and storage cells\n";
