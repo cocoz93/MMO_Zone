@@ -2155,6 +2155,8 @@ function sendChat(text){
   if(!ws || ws.readyState!==1 || !self) return;
   // 귓속말 「/w 이름 할말」 · 「/귓 이름 할말」 — 서버로 「/」 채팅을 보내면 명령 처리로 가므로 웹이 먼저 잡는다. 「보냄」 줄은 서버 확인(S2C_WHISPER 보냄)이 오면 그린다
   const wh=/^\/(?:w|귓)\s+(\S+)(?:\s+([\s\S]*))?$/i.exec(text);
+  // 이름이 6글자(Protocol.h CHAR_NAME_MAX_LEN)를 넘으면 안 보낸다 — 이름 칸이 앞 6글자만 실어, 보내면 그 6글자 이름의 다른 사람에게 간다
+  if(wh && wh[1].length>6){ sysMsg('이름은 6글자까지입니다 — 「'+wh[1]+'」 님에게 보내지 않았습니다'); return; }
   if(wh){ ws.send(P.enc.whisper(wh[1], (wh[2]||'').trim())); return; }
   ws.send(P.enc.chat(text));
   // '/' 로 시작하면 명령이다 — 서버가 방송하지 않으므로 말풍선도 안 띄운다. 채팅 칸에만 흐리게 남긴다(답이 그 아래 붙는다)
