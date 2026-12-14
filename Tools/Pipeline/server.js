@@ -1,102 +1,228 @@
 'use strict';
-// AI 공정 툴 — 러프판(12-10 밤). 요청 한 줄 → 단계 카드 → 단계마다 실행 · 사람 승인 → 결과 표 · 걸린 시간 · 바퀴 수
+// AI 공정 툴 — 요청 한 줄 → 단계 카드 → 단계마다 실행 · 사람 승인 → 결과 표 · 걸린 시간 · 바퀴 수
 //   쓰는 법(리포 뿌리에서): node Tools/Pipeline/server.js   → 브라우저로 http://127.0.0.1:8770
 //   127.0.0.1 에만 연다 — 모든 주소에 열면 윈도 방화벽이 node 허용 창을 띄운다(내 PC 에서만 쓰는 툴이라 열 까닭이 없다)
 //   AI 단계는 기본이 「미리보기」(보낼 명령만 보여 줌). 화면의 「AI 실제 호출」을 켜야 claude -p 를 부른다
 //   단계 정의 = pipeline.json · 실행 기록 = build-vs/pipeline-runs/<번호>.json(빌드 폴더라 git 에 안 들어간다)
+//
+//   통과를 정하는 규칙 넷(12-14 — 초안은 시험 이름 없이도 통과하고, 앞 단계를 다시 해도 뒤 승인이 남았다)
+//     ① 통과는 실행기(run-bot-tests.js)가 낸 결과 파일로만 — 그 실행이 화면 끝줄에 적은 파일만 읽는다(가장 새 파일을 시각으로 고르지 않는다)
+//     ② 단계를 다시 돌리거나 시험 이름 · 칸을 바꾸면 그 뒤 단계의 결과와 승인이 다 풀린다
+//     ③ 구현 뒤 단계는 구현 단계와 같은 소스(소스 지문)여야 통과하고, 승인할 때도 지금 소스와 같아야 한다
+//     ④ 필수 검사 넷(pipeline.json checks)은 첫 단계에서 「필요」·「해당 없음 + 까닭」을 정하고, 필요한 것은 결과 파일 없이 승인되지 않는다
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { sourceHash, WEB_FILES } = require('../../Tests/BotTest/bot-tool-common.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const DEF = JSON.parse(fs.readFileSync(path.join(__dirname, 'pipeline.json'), 'utf8'));
 const RUNS = path.join(ROOT, 'build-vs', 'pipeline-runs');
-const LATEST = path.join(ROOT, 'build-vs', 'bot-results', 'latest.json');
 const PORT = Number(process.env.PIPELINE_PORT || 8770);
+const TEST_DIRS = ['Tests/BotTest', 'CMakeLists.txt'];
 fs.mkdirSync(RUNS, { recursive: true });
+
+// 사용자가 고칠 수 있는 잘못 — 화면에 그대로 띄운다
+class Refuse extends Error {}
 
 const runs = new Map();
 for (const f of fs.readdirSync(RUNS).filter(f => f.endsWith('.json'))) {
-  try { const r = JSON.parse(fs.readFileSync(path.join(RUNS, f), 'utf8')); runs.set(r.id, r); } catch (e) { /* 깨진 기록은 건너뛴다 */ }
+  try {
+    const r = JSON.parse(fs.readFileSync(path.join(RUNS, f), 'utf8'));
+    for (const s of r.stages) if (s.status === 'running') { s.status = 'fail'; s.log += '\n(툴이 꺼져 중단됨)\n'; }
+    r.cell = r.cell || '';
+    r.checks = r.checks || emptyChecks();
+    runs.set(r.id, r);
+  } catch (e) { /* 깨진 기록은 건너뛴다 */ }
 }
 const save = r => fs.writeFileSync(path.join(RUNS, r.id + '.json'), JSON.stringify(r, null, 2));
 
-function newRun(line, request, testName) {
-  if (!DEF.lines[line]) throw new Error('없는 줄기 ' + line);
+function emptyChecks() {
+  return Object.fromEntries(Object.keys(DEF.checks).map(k => [k, { need: null, why: '', file: '' }]));
+}
+
+function newRun(line, request, testName, cell) {
+  if (!DEF.lines[line]) throw new Refuse('없는 줄기 ' + line);
   const now = new Date();
   const p2 = n => String(n).padStart(2, '0');
   const id = `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}-${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}-${Math.random().toString(36).slice(2, 6)}`; // 이름 = 내 PC 시각(회귀 실행기 기록과 같은 꼴)
   const r = {
-    id, line, request, testName: testName || '', created: now.toISOString(),
-    stages: DEF.lines[line].stages.map(key => ({ key, status: 'waiting', attempts: 0, totalMs: 0, log: '', result: null, approved: false })),
+    id, line, request, testName: '', cell: '', checks: emptyChecks(), created: now.toISOString(),
+    stages: DEF.lines[line].stages.map(key => Object.assign({ key, attempts: 0, totalMs: 0 }, blank())),
   };
   r.stages[0].status = 'ready';
+  if (testName || cell) setTest(r, testName, cell);
   runs.set(id, r);
   save(r);
   return r;
 }
 
-const fill = (s, r) => s.replace(/\{request\}/g, r.request).replace(/\{testName\}/g, r.testName);
+// 결과를 비운 단계 — 몇 번 돌았나 · 걸린 시간은 남긴다
+const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, sourceHash: '', testHash: '', plan: '', note: '' });
+// i 단계부터 뒤를 전부 푼다. why = 화면에 남길 까닭
+function resetFrom(r, i, why) {
+  for (const s of r.stages.slice(i)) {
+    const had = s.attempts && s.status !== 'waiting';
+    Object.assign(s, blank());
+    if (had) s.log = `(무효 — ${why})\n`;
+  }
+}
 
-// 명령 하나 — 출력은 단계 기록에 붙인다(끝 64KB 만)
+function setTest(r, testName, cell) {
+  testName = String(testName || '').trim();
+  cell = String(cell || '').trim();
+  if (!/^bot_[a-z0-9_]+$/.test(testName)) throw new Refuse('시험 이름은 bot_ 로 시작하는 ctest 이름');
+  if (!cell) throw new Refuse('실패해야 할 칸의 글자를 적을 것 — 없으면 무엇 때문에 실패했는지 확인할 수 없다');
+  if (testName === r.testName && cell === r.cell) return;
+  if (r.stages.some(s => s.status === 'running')) throw new Refuse('도는 중에는 시험을 못 바꾼다');
+  r.testName = testName;
+  r.cell = cell;
+  const first = r.stages.findIndex(s => DEF.stages[s.key].check);
+  const wasOpen = first === 0 || r.stages[first - 1].approved;
+  resetFrom(r, first, '시험을 바꿈');
+  if (wasOpen) r.stages[first].status = 'ready';
+  save(r);
+}
+
+function setChecks(r, checks) {
+  for (const k of Object.keys(DEF.checks)) {
+    const c = checks && checks[k];
+    if (!c) continue;
+    r.checks[k] = { need: c.need === true ? true : c.need === false ? false : null, why: String(c.why || '').trim(), file: String(c.file || '').trim() };
+  }
+  save(r);
+}
+
+const fill = (s, r) => {
+  const plan = (r.stages.find(x => DEF.stages[x.key].plan) || {}).plan || '';
+  return s.replace(/\{(request|testName|cell|plan)\}/g, (m, k) => ({ request: r.request, testName: r.testName, cell: r.cell, plan }[k]));
+};
+
+// 명령 하나 — 출력은 단계 기록에 붙인다(끝 64KB 만). 돌려주는 값 = 끝 코드 + 이 명령이 낸 출력
 function exec(argv, st, r) {
   return new Promise(res => {
     st.log += `\n$ ${argv.map(a => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}\n`;
     const p = spawn(argv[0], argv.slice(1), { cwd: ROOT, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); // 입력을 닫는다 — 안 닫으면 claude -p 가 입력을 3초 기다린다(12-10 확인)
-    const add = d => { st.log = (st.log + d.toString('utf8')).slice(-65536); };
+    let out = '';
+    const add = d => { const s = d.toString('utf8'); out = (out + s).slice(-262144); st.log = (st.log + s).slice(-65536); };
     p.stdout.on('data', add);
     p.stderr.on('data', add);
-    p.on('error', e => { add('실행 못 함: ' + e.message + '\n'); res(-1); });
-    p.on('close', code => { save(r); res(code); });
+    p.on('error', e => { add('실행 못 함: ' + e.message + '\n'); res({ code: -1, out }); });
+    p.on('close', code => { save(r); res({ code, out }); });
   });
 }
+
+// 실행기 한 번 — 이 실행이 낸 결과 파일만 읽는다. 돌려주는 값 = 문제 목록(비었으면 통과)
+async function runTests(argv, st, r, want) {
+  const { code, out } = await exec(argv, st, r);
+  const m = [...out.matchAll(/^결과 파일: (\S+)\s*$/gm)].pop();
+  if (!m) return [code === 6 ? '다른 봇 테스트가 도는 중' : `실행기가 결과 파일을 못 냄(끝 코드 ${code})`];
+  try { st.result = JSON.parse(fs.readFileSync(path.join(ROOT, m[1]), 'utf8')); } catch (e) { return ['결과 파일을 못 읽음: ' + m[1]]; }
+  const x = st.result;
+  const bad = x.problems.slice();
+  if (code !== 0 && !bad.length) bad.push(`끝 코드 ${code}`);
+  if (!x.ok && !bad.length) bad.push('실행기 판정이 실패');
+  if (!x.built) bad.push('빌드를 건너뛴 결과');
+  if (!x.tests) bad.push('돌린 시험이 0개');
+  for (const [k, v] of Object.entries(want)) if (x[k] !== v) bad.push(`결과의 ${k} 가 다름: ${x[k]} (기대 ${v})`);
+  return bad;
+}
+
+// 구현(수정) 단계 — 그 뒤 단계가 같은 소스인지 견줄 기준
+const baseOf = r => r.stages.find(s => DEF.stages[s.key].base);
 
 async function runStage(r, i, liveAi) {
   const st = r.stages[i];
   const def = DEF.stages[st.key];
-  if (st.status === 'running') return;
+  if (st.status === 'waiting') throw new Refuse('앞 단계 승인 전');
+  for (const x of runs.values()) if (x.stages.some(s => s.status === 'running')) throw new Refuse('다른 단계가 도는 중 — 봇 테스트는 한 번에 하나만');
+  if (def.check && (!r.testName || !r.cell)) throw new Refuse('시험 이름과 실패해야 할 칸을 먼저 적을 것 — 없이는 이 단계를 확인할 수 없다');
+  const plan = st.plan;
+  resetFrom(r, i, '앞 단계를 다시 함');
+  st.plan = plan;
   st.status = 'running';
   st.attempts += 1;
-  st.approved = false;
   st.log = `── ${st.attempts}번째 ${new Date().toLocaleString('ko-KR')}\n`;
-  st.result = null;
   const t0 = Date.now();
   save(r);
-  let ok = true;
+  let bad = [];
   let manual = false; // 미리보기로 AI 를 안 불렀고 기계 확인도 없음 → 「사람이 직접」(통과로 세지 않는다)
-  if (def.who === 'ai') {
-    const prompt = fill(def.prompt, r);
-    const argv = DEF.aiCommand.map(a => (a === '{prompt}' ? prompt : a));
-    if (liveAi) ok = (await exec(argv, st, r)) === 0;
-    else { st.log += `[미리보기] AI 를 부르지 않았다. 보낼 명령: ${argv.filter(a => a !== prompt).join(' ')} <아래 글>\n${prompt}\n(사람이 직접 했으면 「승인」 · AI 에 시키려면 「AI 실제 호출」을 켜고 「다시」)\n`; manual = !def.check; }
-    if (ok && def.check) {
-      if (!r.testName) { st.log += '\n시험 이름(ctest 이름)이 없어 확인을 건너뜀\n'; }
-      else {
-        const built = (await exec(def.check.build.map(a => fill(a, r)), st, r)) === 0;
-        const code = built ? await exec(def.check.cmd.map(a => fill(a, r)), st, r) : -1;
-        const passed = code === 0;
-        ok = built && (def.check.expect === 'pass' ? passed : !passed);
-        st.log += `\n확인: 시험 ${passed ? '통과' : '실패'} · 기대 ${def.check.expect === 'pass' ? '통과' : '실패'} → ${ok ? '맞음' : '어긋남'}${built ? '' : ' (빌드 실패)'}\n`;
+  try {
+    if (def.who === 'ai') {
+      const prompt = fill(def.prompt, r);
+      const argv = DEF.aiCommand.map(a => (a === '{prompt}' ? prompt : a));
+      if (liveAi) {
+        const a = await exec(argv, st, r);
+        if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
+        else if (def.plan) st.plan = a.out.trim().slice(-20000);
+      } else {
+        st.log += `[미리보기] AI 를 부르지 않았다. 보낼 명령: ${argv.filter(a => a !== prompt).join(' ')} <아래 글>\n${prompt}\n(사람이 직접 했으면 「승인」 · AI 에 시키려면 「AI 실제 호출」을 켜고 「다시」)\n`;
+        manual = !def.check;
       }
+      if (!bad.length && def.check) {
+        bad = await runTests(['node', 'Tests/BotTest/run-bot-tests.js', '--test', r.testName, '--cell', r.cell, '--expect', def.check, '--no-clients'], st, r,
+          { test: r.testName, cell: r.cell, expect: def.check });
+      }
+    } else {
+      bad = await runTests(def.cmd, st, r, {});
+      const b = baseOf(r);
+      if (st.result && b && st.result.sourceHash !== b.sourceHash) bad.push(`구현 단계와 소스가 다름(${b.sourceHash} → ${st.result.sourceHash}) — 구현 단계부터 다시`);
     }
-  } else {
-    const before = fs.existsSync(LATEST) ? fs.statSync(LATEST).mtimeMs : 0;
-    const code = await exec(def.cmd.map(a => fill(a, r)), st, r);
-    ok = code === 0;
-    if (fs.existsSync(LATEST) && fs.statSync(LATEST).mtimeMs > before) {
-      try { st.result = JSON.parse(fs.readFileSync(LATEST, 'utf8')); } catch (e) { st.result = null; }
-    }
-  }
+    st.sourceHash = st.result ? st.result.sourceHash : '';
+    st.testHash = def.check ? sourceHash(ROOT, TEST_DIRS) : '';
+  } catch (e) { bad.push(e.message); }
+  if (bad.length) st.log += '\n통과 안 됨:\n  ' + bad.join('\n  ') + '\n';
   st.totalMs += Date.now() - t0;
   st.lastMs = Date.now() - t0;
-  st.status = manual ? 'manual' : ok ? 'pass' : 'fail';
+  st.status = bad.length ? 'fail' : manual ? 'manual' : 'pass';
   save(r);
 }
 
-function approve(r, i) {
-  const st = r.stages[i];
-  if (st.status !== 'pass' && st.status !== 'manual') throw new Error('통과했거나 사람이 직접 한 단계만 승인한다');
+// 필수 검사 하나의 결과 파일이 쓸 만한가 — 비었으면 null, 아니면 막는 까닭
+function checkProblem(r, key) {
+  const c = r.checks[key], title = DEF.checks[key].title;
+  if (c.need === false) return c.why ? null : `${title}: 「해당 없음」의 까닭이 없음`;
+  if (c.need !== true) return `${title}: 필요한지 안 정함`;
+  if (!c.file) return `${title}: 결과 파일이 없음`;
+  const abs = path.resolve(ROOT, c.file);
+  if (!abs.startsWith(path.join(ROOT, 'build-vs') + path.sep)) return `${title}: 결과 파일은 build-vs 안의 것만`;
+  let x;
+  try { x = JSON.parse(fs.readFileSync(abs, 'utf8')); } catch (e) { return `${title}: 결과 파일을 못 읽음 ${c.file}`; }
+  if (x.sourceHash !== sourceHash(ROOT)) return `${title}: 지금 소스의 결과가 아님(${x.sourceHash || '지문 없음'})`;
+  if (key === 'mutation' || key === 'qaMutation') {
+    const t = key === 'mutation' ? r.testName : 'bot_dummy_qa';
+    if (!(x.tests || []).includes(t)) return `${title}: ${t} 로 잰 결과가 아님`;
+    if (!x.enough || !x.rebuildOk) return `${title}: 미검증 결과(센 결함 ${x.counted})`;
+    if (x.survived && !c.why) return `${title}: 못 잡은 결함 ${x.survived}개 — 결과가 같은 결함이면 까닭을 적고, 아니면 테스트 단계로`;
+    return null;
+  }
+  if (x.kind !== key) return `${title}: 다른 검사의 결과(${x.kind})`;
+  if (!x.ok) return `${title}: 실패한 결과(끝 코드 ${x.exit})`;
+  if (key === 'web' && x.webHash !== sourceHash(ROOT, WEB_FILES)) return `${title}: 그 뒤에 웹 파일이 바뀜`;
+  return null;
+}
+
+function approve(r, i, body) {
+  const st = r.stages[i], def = DEF.stages[st.key];
+  if (st.status !== 'pass' && st.status !== 'manual') throw new Refuse('통과했거나 사람이 직접 한 단계만 승인한다');
+  const bad = [];
+  if (def.plan) {
+    if (typeof body.plan === 'string' && body.plan.trim()) st.plan = body.plan.trim();
+    if (!st.plan) bad.push('설계 · 재현 내용이나 문서 경로를 적을 것 — 다음 단계의 AI 에 그대로 넘어간다');
+    for (const k of Object.keys(DEF.checks)) {
+      const c = r.checks[k];
+      if (c.need === null || (c.need === false && !c.why)) bad.push(`${DEF.checks[k].title}: 「필요」 또는 「해당 없음 + 까닭」을 정할 것`);
+    }
+  }
+  if (st.sourceHash && st.sourceHash !== sourceHash(ROOT)) bad.push('이 단계를 돌린 뒤 소스가 바뀜 — 다시 실행할 것');
+  if (typeof body.note === 'string' && body.note.trim()) st.note = body.note.trim();
+  if (def.base) {
+    const t = r.stages.find(s => s.key === 'test');
+    if (t.testHash !== st.testHash && !st.note) bad.push('테스트 단계 뒤에 시험 파일이 바뀜 — 시험을 보강한 것이면 무엇을 왜 바꿨는지 메모에 적을 것');
+  }
+  for (const [k, c] of Object.entries(DEF.checks)) if (c.stages.includes(st.key)) { const p = checkProblem(r, k); if (p) bad.push(p); }
+  if (bad.length) { save(r); throw new Refuse('승인 못 함 — ' + bad.join(' / ')); }
   st.approved = true;
   if (r.stages[i + 1] && r.stages[i + 1].status === 'waiting') r.stages[i + 1].status = 'ready';
   save(r);
@@ -119,28 +245,29 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts.length === 2) {
         const b = await readBody(req);
         if (!b.request) return send(res, 400, { error: '요청 한 줄을 넣을 것' });
-        return send(res, 200, newRun(b.line || 'main', String(b.request), String(b.testName || '')));
+        return send(res, 200, newRun(b.line || 'main', String(b.request), b.testName, b.cell));
       }
       const r = runs.get(parts[2]);
       if (!r) return send(res, 404, { error: '없는 실행' });
       if (req.method === 'GET' && parts.length === 3) return send(res, 200, r);
-      if (req.method === 'POST' && parts[3] === 'test-name') { r.testName = String((await readBody(req)).testName || ''); save(r); return send(res, 200, r); }
+      if (req.method === 'POST' && parts[3] === 'test-name') { const b = await readBody(req); setTest(r, b.testName, b.cell); return send(res, 200, r); }
+      if (req.method === 'POST' && parts[3] === 'checks') { setChecks(r, await readBody(req)); return send(res, 200, r); }
       const i = Number(parts[4]);
       if (parts[3] === 'stages' && r.stages[i]) {
         if (req.method === 'POST' && parts[5] === 'run') {
-          if (r.stages[i].status === 'waiting') return send(res, 400, { error: '앞 단계 승인 전' });
           const b = await readBody(req);
-          runStage(r, i, !!b.liveAi);
+          const p = runStage(r, i, !!b.liveAi);
+          // 시작 전에 거절된 것은 바로 알리고, 시작했으면 기다리지 않는다(화면이 1.5초마다 다시 읽는다)
+          const early = await Promise.race([p.then(() => null, e => e), new Promise(z => setTimeout(z, 50, null))]);
+          if (early) throw early;
           return send(res, 200, r);
         }
-        if (req.method === 'POST' && parts[5] === 'approve') { approve(r, i); return send(res, 200, r); }
+        if (req.method === 'POST' && parts[5] === 'approve') { approve(r, i, await readBody(req)); return send(res, 200, r); }
       }
     }
     send(res, 404, { error: '없는 길' });
   } catch (e) {
-    send(res, 500, { error: e.message });
+    send(res, e instanceof Refuse ? 409 : 500, { error: e.message });
   }
 });
-// 직접 실행하면 화면을 연다 · require 하면 단계 함수만 쓴다(시험·명령줄용 — 승인 순서를 거치지 않으니 화면에서는 안 쓴다)
-if (require.main === module) server.listen(PORT, '127.0.0.1', () => console.log(`AI 공정 툴 — http://127.0.0.1:${PORT}`));
-module.exports = { newRun, runStage, approve, runs, DEF };
+server.listen(PORT, '127.0.0.1', () => console.log(`AI 공정 툴 — http://127.0.0.1:${PORT}`));

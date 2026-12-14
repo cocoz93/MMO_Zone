@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<title>AI 공정 — 러프판</title>
+<title>AI 공정</title>
 <style>
   body { font-family: "Malgun Gothic", sans-serif; margin: 0; background: #f4f5f7; color: #222; }
   header { background: #2b3440; color: #fff; padding: 12px 20px; font-size: 18px; }
@@ -33,17 +33,18 @@
   td, th { border: 1px solid #dde1e6; padding: 3px 8px; text-align: left; }
   .fail { color: #d23c3c; } .pass { color: #2e9d58; }
   .muted { color: #777; font-size: 12px; }
+  .error { color: #d23c3c; font-size: 13px; margin: 6px 0; white-space: pre-wrap; }
+  #form label { display: block; font-size: 13px; color: #555; } #form table { width: 100%; } #form td input, #form td select { margin: 0; }
 </style>
 </head>
 <body>
-<header>AI 공정 <small>요청 → 단계마다 AI · 기계가 하고 → 단계 사이에 사람이 승인 (러프판 · 12-10)</small></header>
+<header>AI 공정 <small>요청 → 단계마다 AI · 기계가 하고 → 단계 사이에 사람이 승인</small></header>
 <main>
   <div>
     <section>
       <h2>새 요청</h2>
       <select id="line"></select>
       <textarea id="request" rows="3" placeholder="요청 한 줄 또는 버그 신고"></textarea>
-      <input id="testName" placeholder="시험 이름 (ctest 이름 · 테스트 단계에서 정해도 됨)">
       <button class="primary" id="create">시작</button>
     </section>
     <section style="margin-top:12px">
@@ -60,6 +61,11 @@
       <h2 id="title">실행을 고르거나 새로 시작</h2>
       <div class="muted" id="summary"></div>
       <div class="flow" id="flow"></div>
+      <div class="error" id="error"></div>
+    </section>
+    <section style="margin-top:12px">
+      <h2>이 요청에 적어 둘 것</h2>
+      <div id="form" class="muted">실행을 고르면 나온다</div>
     </section>
     <section style="margin-top:12px">
       <h2 id="detailTitle">단계 내용</h2>
@@ -71,8 +77,16 @@
 let DEF = null, current = null, selected = 0, timer = null;
 const $ = id => document.getElementById(id);
 const api = async (url, body) => (await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+// 거절되면 까닭을 화면에 띄우고 지금 실행은 그대로 둔다
+async function act(url, body) {
+  const x = await api(url, body);
+  $('error').textContent = x.error || '';
+  if (!x.error) current = x;
+  render();
+  return !x.error;
+}
 const sec = ms => (ms / 1000).toFixed(1) + '초';
-const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const STATUS = { waiting: '대기', ready: '할 차례', running: '도는 중', pass: '통과', fail: '실패', manual: '사람이 직접' };
 const WHO = { ai: 'AI', machine: '기계' };
 
@@ -92,7 +106,9 @@ async function open(id) {
   if (!current.stages) { current = null; return; }
   history.replaceState(null, '', '#' + id);
   selected = Math.max(0, current.stages.map(s => s.attempts > 0).lastIndexOf(true)); // 연 실행은 마지막으로 돈 단계를 보여 준다
+  $('error').textContent = '';
   render();
+  renderForm();
   listRuns();
   clearInterval(timer);
   timer = setInterval(async () => { if (current) { current = await api('/api/runs/' + current.id); render(); } }, 1500);
@@ -103,7 +119,7 @@ function render() {
   const total = r.stages.reduce((a, s) => a + s.totalMs, 0);
   const laps = r.stages.reduce((a, s) => a + s.attempts, 0);
   const passed = r.stages.filter(s => s.approved).length;
-  $('summary').textContent = `승인까지 끝난 단계 ${passed}/${r.stages.length} · 걸린 시간 합 ${sec(total)} · 단계 실행 ${laps}번 · 시험 이름 ${r.testName || '(없음)'}`;
+  $('summary').textContent = `승인까지 끝난 단계 ${passed}/${r.stages.length} · 걸린 시간 합 ${sec(total)} · 단계 실행 ${laps}번 · 시험 ${r.testName ? `${r.testName} 「${r.cell}」` : '(아직 안 적음)'}`;
   $('flow').innerHTML = r.stages.map((s, i) => {
     const d = DEF.stages[s.key];
     return (i ? '<span class="arrow">▶</span>' : '') +
@@ -115,19 +131,36 @@ function render() {
         <button data-ok="${i}" ${(s.status === 'pass' || s.status === 'manual') && !s.approved ? '' : 'disabled'}>승인</button></div></div>`;
   }).join('');
   for (const c of $('flow').querySelectorAll('.card')) c.onclick = e => { if (e.target.tagName !== 'BUTTON') { selected = Number(c.dataset.i); render(); } };
-  for (const b of $('flow').querySelectorAll('[data-run]')) b.onclick = async () => {
+  for (const b of $('flow').querySelectorAll('[data-run]')) b.onclick = () => {
     const i = Number(b.dataset.run);
-    const d = DEF.stages[r.stages[i].key];
-    if (d.check && !r.testName) {
-      const n = prompt('시험 이름(ctest 이름 — 예: bot_mail)');
-      if (n) current = await api(`/api/runs/${r.id}/test-name`, { testName: n });
-    }
+    if (DEF.stages[r.stages[i].key].check && (!r.testName || !r.cell)) { $('error').textContent = '아래 「이 요청에 적어 둘 것」에 시험 이름과 실패해야 할 칸을 적고 저장할 것 — 요청을 보내지 않았다'; return; }
     selected = i;
-    current = await api(`/api/runs/${r.id}/stages/${i}/run`, { liveAi: $('liveAi').checked });
-    render();
+    act(`/api/runs/${r.id}/stages/${i}/run`, { liveAi: $('liveAi').checked });
   };
-  for (const b of $('flow').querySelectorAll('[data-ok]')) b.onclick = async () => { current = await api(`/api/runs/${r.id}/stages/${b.dataset.ok}/approve`, {}); render(); };
+  for (const b of $('flow').querySelectorAll('[data-ok]')) b.onclick = () => {
+    const i = Number(b.dataset.ok);
+    act(`/api/runs/${r.id}/stages/${i}/approve`, { plan: DEF.stages[r.stages[i].key].plan ? $('plan').value : '', note: $('note').value });
+  };
   renderDetail();
+}
+// 적어 둘 것 — 1.5초마다 다시 그리는 카드와 따로 둔다(치는 중에 지워지지 않게). 실행을 열거나 저장했을 때만 다시 그린다
+function renderForm() {
+  const r = current, first = r.stages[0];
+  $('form').innerHTML = `<label>설계 · 재현 내용 또는 문서 경로 (첫 단계를 승인할 때 들어가고, 뒤 단계 AI 에 그대로 넘어간다)</label><textarea id="plan" rows="3">${esc(first.plan || '')}</textarea>
+    <label>시험 이름 (ctest 이름 — 예: bot_mail)</label><input id="testName" value="${esc(r.testName)}">
+    <label>구현 전에 실패해야 할 칸의 글자 (구현 뒤에는 같은 칸이 통과해야 한다)</label><input id="cell" value="${esc(r.cell)}">
+    <table><tr><th>필수 검사</th><th>필요한가</th><th>까닭 (해당 없음 · 못 잡은 결함이 결과가 같을 때)</th><th>결과 파일</th></tr>` +
+    Object.entries(DEF.checks).map(([k, d]) => { const c = r.checks[k]; return `<tr data-k="${k}"><td title="${esc(d.how)}">${esc(d.title)}</td>
+      <td><select><option value="">안 정함</option><option value="1" ${c.need === true ? 'selected' : ''}>필요</option><option value="0" ${c.need === false ? 'selected' : ''}>해당 없음</option></select></td>
+      <td><input class="why" value="${esc(c.why)}"></td><td><input class="file" placeholder="build-vs/…/result-….json" value="${esc(c.file)}"></td></tr>`; }).join('') + `</table>
+    <label>승인 메모 (시험을 보강했으면 무엇을 왜 — 구현 단계 승인 때 쓰인다)</label><input id="note">
+    <button class="primary" id="saveForm">저장</button>`;
+  $('saveForm').onclick = async () => {
+    const checks = {};
+    for (const tr of $('form').querySelectorAll('tr[data-k]')) { const v = tr.querySelector('select').value; checks[tr.dataset.k] = { need: v === '' ? null : v === '1', why: tr.querySelector('.why').value, file: tr.querySelector('.file').value }; }
+    if (!await act(`/api/runs/${r.id}/checks`, checks)) return;
+    if ($('testName').value.trim() || $('cell').value.trim()) await act(`/api/runs/${r.id}/test-name`, { testName: $('testName').value, cell: $('cell').value });
+  };
 }
 function renderDetail() {
   const s = current.stages[selected];
@@ -136,7 +169,8 @@ function renderDetail() {
   let html = '';
   const res = s.result;
   if (res && res.cases) {
-    html += `<div>통과 ${res.passed}/${res.tests} · 빌드 ${res.buildSec}초 · 테스트 ${res.testSec}초 · 소스 ${res.source ? esc(res.source.head) + (res.source.dirty ? ` + 안 커밋 ${res.source.dirty}` : '') : '-'}${res.mixed && res.mixed.length ? ' · <b class="fail">exe 섞임</b>' : ''}</div>`;
+    html += `<div>통과 ${res.passed}/${res.tests} · 빌드 ${res.buildSec}초 · 테스트 ${res.testSec}초 · 소스 ${res.source ? esc(res.source.head) + (res.source.dirty ? ` + 안 커밋 ${res.source.dirty}` : '') : '-'}${res.sourceHash ? ' · 소스 지문 ' + esc(res.sourceHash) : ''}${res.mixed && res.mixed.length ? ' · <b class="fail">도중에 바뀜</b>' : ''}</div>`;
+    if (res.problems && res.problems.length) html += `<div class="error">${res.problems.map(esc).join('\n')}</div>`;
     html += '<table><tr><th>테스트</th><th>결과</th><th>칸</th><th>초</th></tr>' + res.cases.map(c =>
       `<tr><td>${esc(c.name)}</td><td class="${c.pass ? 'pass' : 'fail'}">${c.pass ? '통과' : '실패'}</td><td>${esc(c.checks)}</td><td>${c.sec}</td></tr>` +
       c.fails.map(f => `<tr><td colspan="4" class="fail">　[FAIL] ${esc(f)}</td></tr>`).join('')).join('') + '</table>';
@@ -147,7 +181,8 @@ function renderDetail() {
 $('create').onclick = async () => {
   const request = $('request').value.trim();
   if (!request) return;
-  const r = await api('/api/runs', { line: $('line').value, request, testName: $('testName').value.trim() });
+  const r = await api('/api/runs', { line: $('line').value, request });
+  if (r.error) { $('error').textContent = r.error; return; }
   selected = 0;
   await open(r.id);
 };

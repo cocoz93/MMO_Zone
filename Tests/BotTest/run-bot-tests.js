@@ -5,24 +5,32 @@
 //     node Tests/BotTest/run-bot-tests.js --only critical   주요 테스트만(저장·재접속 · 줍기 · 상점 · 거래 · 우편 · 캐릭터 만들기·지우기)
 //     node Tests/BotTest/run-bot-tests.js --only qa    더미 QA(몇 분 · 다른 이름표에서는 빠진다)
 //     node Tests/BotTest/run-bot-tests.js --except critical   주변 회귀 — 주요 테스트를 뺀 나머지(공정에서 주요 테스트는 따로 매번 돈다)
+//     node Tests/BotTest/run-bot-tests.js --test bot_mail   테스트 하나만(공정의 「테스트」·「재현」·「구현」 단계)
+//        --cell "<칸 글자>" --expect fail   구현 전 — 그 칸이 [FAIL] 로 나와야 성공(끝 코드 0). 기동 실패 · 시간 초과 · 다른 칸 실패는 인정 안 함
+//        --cell "<칸 글자>"                구현 뒤 — 같은 칸이 [ok] 이고 나머지도 다 통과해야 성공
 //     node Tests/BotTest/run-bot-tests.js --no-build   빌드를 건너뛴다(방금 빌드했을 때)
 //     node Tests/BotTest/run-bot-tests.js --no-clients   서버 · 테스트만 짓고 클라 솔루션은 건너뛴다
 //   빌드는 서버 · 테스트(CMake)에 더해 Shared/Protocol 을 include 하는 클라 솔루션 셋(CLIENT_SLNS)도 짓는다 — CMake 밖이라
 //     서버만 지으면 공유 헤더 한 줄이 클라를 깨뜨려도 모른다(리포 함정: 헤더 교체가 클라 3곳을 3주 빌드 불가로 둠 ·
 //     12-10 귓속말 파일럿에서 공정에 이 관문이 없음을 확인). 셋 중 하나라도 오류면 테스트를 안 돌린다
-//   결과 = 화면 표 + build-vs/bot-results/latest.json(툴 화면이 읽는다) + 시각별 사본. 종료 값 = 실패가 있으면 1
+//   결과 = 화면 표 + build-vs/bot-results/result-<시각>.json(화면 끝줄 「결과 파일:」이 그 경로 — 공정 화면은 이것만 읽는다) + latest.json 사본
+//   판정 = bot-tool-common.js 의 judge — 이름마다 성공 한 번 · 빠지거나 남는 것 0 · ctest 끝 코드 0 · required-tests.json 과 일치 · 도중에 소스와 exe 가 안 바뀜
+//   종료 값 = 0 통과 · 1 실패 · 2 쓰는 법 · 6 다른 봇 테스트가 도는 중
 //   exe 지문: 실행 앞뒤로 Run/bin 서버 exe 의 SHA-256 앞 12자를 남긴다 — 도중에 다시 빌드됐으면 「섞임」으로 표시(어느 판으로 돌렸는지 가린다)
 //     같은 소스를 다시 빌드해도 지문이 바뀐다(12-10 실측: 변이 복구 뒤 04d02bdf1fb8 → 1c8b6e725066) — 소스 판은 커밋 번호 + 안 커밋한 파일 수로 따로 남긴다
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
+const { acquireLock, sourceHash, judge } = require('./bot-tool-common.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const BUILD = path.join(ROOT, 'build-vs');
 const BIN = path.join(ROOT, 'Run', 'bin');
 const OUT = path.join(BUILD, 'bot-results');
 const SERVERS = ['MMOServer', 'AccountServer', 'CharacterServer', 'WorldServer'];
+const DUMMY = 'MMOStressClient';   // 더미 QA 가 띄우는 부하 클라 — CMake 밖(클라 솔루션)이라 따로 짓고 지문도 따로 남긴다
+const DUMMY_SLN = 'StressTest/3. MMO_stress/MMOStressClient.sln';
 // Shared/Protocol/Protocol.h 를 include 하는 클라 솔루션(12-10 grep: GameClient 셋 파일 · 두 부하 클라 DummyClient.h).
 //   AcceptStressTest 는 안 쓴다 — 넣지 않는다. 새 소비자가 생기면 여기에 더한다
 const CLIENT_SLNS = ['GameClient/GameClient.sln', 'StressTest/2. Custom_echo_stress/EchoStressClient.sln', 'StressTest/3. MMO_stress/MMOStressClient.sln'];
@@ -32,13 +40,21 @@ const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : 'bot';
 const except = args.includes('--except') ? args[args.indexOf('--except') + 1] : '';
 const noBuild = args.includes('--no-build');
 const noClients = args.includes('--no-clients');
+const oneTest = args.includes('--test') ? args[args.indexOf('--test') + 1] || '' : null;
+const cell = args.includes('--cell') ? args[args.indexOf('--cell') + 1] || '' : '';
+const expect = args.includes('--expect') ? args[args.indexOf('--expect') + 1] : 'pass';
 if (!/^[a-z_]+$/.test(only || '') || !/^[a-z_]*$/.test(except || '')) {
   console.error('--only · --except 뒤에는 이름표 하나(bot · critical · smoke · qa)');
   process.exit(2);
 }
+if ((oneTest !== null && !/^bot_[a-z0-9_]+$/.test(oneTest)) || !['pass', 'fail'].includes(expect)
+    || (args.includes('--cell') && !cell.trim()) || (expect === 'fail' && (oneTest === null || !cell))) {
+  console.error('--test <bot_이름> · --expect pass|fail · --cell "<칸 글자>" — fail 은 --test 와 --cell 이 둘 다 있어야 한다');
+  process.exit(2);
+}
 
 // 더미 QA(이름표 qa)는 몇 분 걸려 회귀 바퀴에서 뺀다 — 따로 --only qa 로
-const labelArgs = label => label === 'qa' ? ['-L', 'qa'] : ['-L', label, '-LE', except ? `qa|${except}` : 'qa'];
+const labelArgs = label => oneTest !== null ? ['-R', `^${oneTest}$`] : label === 'qa' ? ['-L', 'qa'] : ['-L', label, '-LE', except ? `qa|${except}` : 'qa'];
 const run = (cmd, argv, opt = {}) => spawnSync(cmd, argv, Object.assign({ cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 }, opt));
 const seconds = ms => Math.round(ms / 100) / 10;
 
@@ -51,7 +67,7 @@ function sourceState() {
 
 function fingerprint() {
   const out = {};
-  for (const s of SERVERS) {
+  for (const s of [...SERVERS, DUMMY]) {
     const f = path.join(BIN, s + '.exe');
     out[s] = fs.existsSync(f) ? crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex').slice(0, 12) : '없음';
   }
@@ -93,6 +109,7 @@ function parseJunit(file) {
       sec: Math.round((Number(attr('time')) || 0) * 10) / 10,
       checks: tally ? `${tally[1]}/${tally[2]}` : '-',
       fails: output.split(/\r?\n/).filter(l => l.startsWith('[FAIL]')).map(l => l.slice(7).trim()),
+      oks: output.split(/\r?\n/).filter(l => l.startsWith('[ok]')).map(l => l.slice(4).trim()),
     });
   }
   return cases;
@@ -104,37 +121,71 @@ const two = n => String(n).padStart(2, '0');
 const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;   // 현지 시각
 fs.mkdirSync(OUT, { recursive: true });
 
-const tests = listTests(only);
-if (!tests.length) {
-  console.error(`이름표 「${only}」 테스트가 없다 — cmake -S . -B build-vs 를 먼저`);
+const owner = acquireLock('run-bot-tests ' + args.join(' '));
+if (owner) {
+  console.error(`다른 봇 테스트가 도는 중이라 시작 안 함 — pid ${owner.pid} · ${owner.what}`);
+  process.exit(6);
+}
+
+// 변이 도구가 도중에 죽으면 소스에 심은 결함이 남는다 — 그걸로 지은 결과를 우리 소스의 결과로 남기지 않는다
+if (fs.existsSync(path.join(BUILD, 'mutate-results', 'pending.json'))) {
+  console.error('변이 도구가 심은 결함이 소스에 남아 있다 — node Tests/BotTest/mutate.js --restore 를 먼저');
   process.exit(2);
 }
+
+// 있어야 할 목록 — 하나만 돌릴 때는 안 본다
+function requiredTests() {
+  if (oneTest !== null) return null;
+  const r = JSON.parse(fs.readFileSync(path.join(__dirname, 'required-tests.json'), 'utf8'));
+  const groups = only === 'bot' ? ['smoke', 'critical', 'other'] : [only];
+  if (!groups.every(g => Array.isArray(r[g]))) return null;   // 이름표를 새로 만든 경우
+  return groups.filter(g => g !== except).flatMap(g => r[g]);
+}
+
+const what = oneTest !== null ? `테스트 「${oneTest}」` : `이름표 「${only}」 테스트`;
+let tests = listTests(only);
+if (!tests.length) {
+  console.error(`${what}가 없다 — cmake -S . -B build-vs 를 먼저`);
+  process.exit(2);
+}
+const usesDummy = tests.includes('bot_dummy_qa');
+const hashBefore = sourceHash(ROOT);
 
 let buildSec = 0;
 if (!noBuild) {
   const t0 = Date.now();
-  console.log(`빌드 (Release) — 서버 ${SERVERS.length} + 테스트 ${tests.length}`);
-  const b = run('cmake', ['--build', BUILD, '--config', 'Release', '--parallel', '--target', ...SERVERS, ...tests]);
-  buildSec = seconds(Date.now() - t0);
-  if (b.status !== 0) {
-    const lines = (b.stdout + b.stderr).split(/\r?\n/).filter(l => /error|warning C/.test(l)).slice(0, 20);
-    console.log(lines.join('\n'));
-    console.log(`빌드 실패 (${buildSec}초) — 테스트는 안 돌림`);
-    process.exit(1);
+  // 빌드가 CMake 구성을 다시 해 목록이 바뀔 수 있다(방금 등록한 테스트) — 바뀌었으면 새 목록으로 한 번 더 짓는다
+  for (let round = 0; round < 2; round++) {
+    console.log(`빌드 (Release) — 서버 ${SERVERS.length} + 테스트 ${tests.length}`);
+    const b = run('cmake', ['--build', BUILD, '--config', 'Release', '--parallel', '--target', ...SERVERS, ...tests]);
+    buildSec = seconds(Date.now() - t0);
+    if (b.status !== 0) {
+      const lines = (b.stdout + b.stderr).split(/\r?\n/).filter(l => /error|warning C/.test(l)).slice(0, 20);
+      console.log(lines.join('\n'));
+      console.log(`빌드 실패 (${buildSec}초) — 테스트는 안 돌림`);
+      process.exit(1);
+    }
+    const now2 = listTests(only);
+    const same = now2.length === tests.length && now2.every(t => tests.includes(t));
+    tests = now2;
+    if (same) break;
+    console.log('  빌드하면서 테스트 목록이 바뀌어 다시 짓는다');
   }
 }
 
 let clientSec = 0;
 const clientBuilt = [];
-if (!noBuild && !noClients) {
+// --no-clients 라도 더미 QA 를 돌리면 더미는 짓는다 — 옛 더미로 돈 QA 가 새 소스의 결과로 남지 않게
+const slns = noClients ? (usesDummy ? [DUMMY_SLN] : []) : CLIENT_SLNS;
+if (!noBuild && slns.length) {
   const t0 = Date.now();
   const msbuild = findMsbuild();
   if (!msbuild) {
     console.log('클라 솔루션 빌드 실패 — MSBuild 를 못 찾음(vswhere) · 클라를 안 지으려면 --no-clients');
     process.exit(1);
   }
-  console.log(`빌드 (Release x64) — 클라 솔루션 ${CLIENT_SLNS.length}(공유 헤더 소비자)`);
-  for (const sln of CLIENT_SLNS) {
+  console.log(`빌드 (Release x64) — 클라 솔루션 ${slns.length}(공유 헤더 소비자)`);
+  for (const sln of slns) {
     const b = run(msbuild, [path.join(ROOT, sln), '-p:Configuration=Release', '-p:Platform=x64', '-m', '-nologo', '-v:minimal']);
     const lines = (b.stdout + b.stderr).split(/\r?\n/);
     const errors = lines.filter(l => /\berror\b/.test(l));
@@ -152,18 +203,21 @@ if (!noBuild && !noClients) {
 
 const before = fingerprint();
 const junit = path.join(OUT, `junit-${stamp}.xml`);
-console.log(`실행 — 이름표 ${only}${except ? ' (' + except + ' 뺌)' : ''} · ${tests.length}개 (차례대로)`);
+console.log(`실행 — ${oneTest !== null ? oneTest : '이름표 ' + only}${except ? ' (' + except + ' 뺌)' : ''} · ${tests.length}개 (차례대로)` + (expect === 'fail' ? ` · 「${cell}」 칸이 실패해야 함` : ''));
 const t1 = Date.now();
-run('ctest', ['--test-dir', BUILD, '-C', 'Release', ...labelArgs(only), '--output-junit', junit,
+const ran = run('ctest', ['--test-dir', BUILD, '-C', 'Release', ...labelArgs(only), '--no-tests=error', '--output-junit', junit,
   // 통과한 테스트 출력은 기본 1KB 에서 잘린다 — 끝줄(== 이름 n/m)이 안 실려 칸 수를 못 읽었다(12-10 첫 바퀴)
   '--test-output-size-passed', '262144', '--test-output-size-failed', '262144'], { stdio: ['ignore', 'pipe', 'pipe'] });
 const testSec = seconds(Date.now() - t1);
 const after = fingerprint();
-const mixed = SERVERS.filter(s => before[s] !== after[s]);
+const hashAfter = sourceHash(ROOT);
+const mixed = [...SERVERS, DUMMY].filter(s => before[s] !== after[s]);
+if (hashBefore !== hashAfter) mixed.push('소스');
 
 const cases = fs.existsSync(junit) ? parseJunit(junit) : [];
 const missing = tests.filter(t => !cases.some(c => c.name === t));
-const passed = cases.filter(c => c.pass).length;
+const passed = tests.filter(t => cases.some(c => c.name === t) && cases.every(c => c.name !== t || c.pass)).length;   // 이름으로 센다
+const problems = judge({ expected: tests, required: requiredTests(), cases, ctestExit: ran.status, mixed, cell, expect });
 
 const pad = (s, n) => { s = String(s); let w = 0; for (const ch of s) w += ch.charCodeAt(0) > 0x2e80 ? 2 : 1; return s + ' '.repeat(Math.max(0, n - w)); };
 console.log('');
@@ -178,12 +232,17 @@ console.log('');
 console.log(`통과 ${passed}/${tests.length} · 빌드 ${buildSec}초${clientBuilt.length ? ` + 클라 ${clientBuilt.length}개 ${clientSec}초` : ''} · 테스트 ${testSec}초 · 한 바퀴 ${total}초`);
 const src = sourceState();
 console.log(`소스 ${src.head}` + (src.dirty ? ` + 안 커밋한 서버 쪽 파일 ${src.dirty}개` : ' (서버 쪽 안 커밋한 것 없음)'));
-console.log('exe 지문 ' + SERVERS.map(s => `${s} ${after[s]}`).join(' · ') + (mixed.length ? ` — ★ 도중에 바뀜(섞임): ${mixed.join(', ')}` : ''));
+console.log(`소스 지문 ${hashAfter}${noBuild ? ' — ★ 빌드를 건너뜀: exe 가 이 소스로 지은 것인지 모른다' : ''}`);
+console.log('exe 지문 ' + [...SERVERS, ...(usesDummy ? [DUMMY] : [])].map(s => `${s} ${after[s]}`).join(' · ') + (mixed.length ? ` — ★ 도중에 바뀜(섞임): ${mixed.join(', ')}` : ''));
+console.log(problems.length ? `판정 — 실패 ${problems.length}건\n  ` + problems.join('\n  ') : `판정 — ${expect === 'fail' ? '적어 둔 칸에서 실패함(구현 전으로 맞다)' : '통과'}`);
 
 const result = {
-  stamp, label: only, except, tests: tests.length, passed, buildSec, clientSec, clientBuilt, testSec, totalSec: total,
+  stamp, label: only, except, test: oneTest, cell, expect, tests: tests.length, testNames: tests, passed, buildSec, clientSec, clientBuilt, testSec, totalSec: total,
+  ok: !problems.length, problems, ctestExit: ran.status, built: !noBuild, sourceHash: hashAfter,
   source: src, fingerprint: after, mixed, missing, cases, junit: path.relative(ROOT, junit),
 };
-fs.writeFileSync(path.join(OUT, `result-${stamp}.json`), JSON.stringify(result, null, 2));
+const resultFile = path.join(OUT, `result-${stamp}.json`);
+fs.writeFileSync(resultFile, JSON.stringify(result, null, 2));
 fs.writeFileSync(path.join(OUT, 'latest.json'), JSON.stringify(result, null, 2));
-process.exit(passed === tests.length && !missing.length && !mixed.length ? 0 : 1);
+console.log('결과 파일: ' + path.relative(ROOT, resultFile).replace(/\\/g, '/'));
+process.exit(problems.length ? 1 : 0);

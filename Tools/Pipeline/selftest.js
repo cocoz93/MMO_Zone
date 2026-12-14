@@ -1,0 +1,240 @@
+'use strict';
+// 공정 화면 도구 자체 시험 — 가짜 빌드 · 가짜 시험 결과로 화면 서버를 실제로 띄우고 주소로 눌러 본다. 승인되면 안 되는 것이 승인되지 않는지를 본다
+//   쓰는 법: node Tools/Pipeline/selftest.js      일이십 초 · 진짜 서버와 DB 를 안 건드린다
+//            --tools <폴더>   다른 판으로(그 안의 run-bot-tests.js 와 Pipeline/ 을 쓴다 — 고치기 전 판과 견줄 때)
+//   종료 값 = 안 맞는 칸이 있으면 1
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, spawnSync } = require('child_process');
+
+const args = process.argv.slice(2);
+const REPO = path.resolve(__dirname, '..', '..');
+const OLD = args.includes('--tools') ? path.resolve(args[args.indexOf('--tools') + 1]) : null;
+const BOT_FROM = OLD || path.join(REPO, 'Tests', 'BotTest'), PIPE_FROM = OLD ? path.join(OLD, 'Pipeline') : __dirname;
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-selftest-'));
+const PORT = 18770, PLAN = path.join(ROOT, 'plan.json');
+const REQ = JSON.parse(fs.readFileSync(path.join(REPO, 'Tests', 'BotTest', 'required-tests.json'), 'utf8'));
+const put = (f, text) => { const p = path.join(ROOT, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
+const copy = (from, to, names) => { for (const f of names) if (fs.existsSync(path.join(from, f))) put(path.join(to, f), fs.readFileSync(path.join(from, f))); };
+let total = 0, bad = 0;
+const check = (ok, text, note) => { total++; if (!ok) bad++; console.log((ok ? '[ok]   ' : '[FAIL] ') + text + (note ? ` (${note})` : '')); };
+
+copy(BOT_FROM, 'Tests/BotTest', ['run-bot-tests.js', 'bot-tool-common.js', 'required-tests.json']);
+copy(PIPE_FROM, 'Tools/Pipeline', ['server.js', 'pipeline.json', 'index.html', 'record-check.js']);
+put('MMOServer/a.cpp', 'int A;\r\n');
+put('WebClient/live.html', '<p>a</p>\n');
+put('WebClient/proto.js', '// a\n');
+put('msbuild.exe', '');
+put('.gitignore', 'build-vs/\ntmp/\nplan.json*\nmsbuild.exe\n');
+fs.mkdirSync(path.join(ROOT, 'tmp'));
+for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 't']]) spawnSync('git', a, { cwd: ROOT });
+
+const env = Object.assign({}, process.env, {
+  FAKE_PLAN: PLAN, TEMP: path.join(ROOT, 'tmp'), TMP: path.join(ROOT, 'tmp'), PIPELINE_PORT: String(PORT),
+  NODE_OPTIONS: '-r ' + path.join(__dirname, 'selftest-fake.js').replace(/\\/g, '/'),
+});
+function plan(p) {
+  fs.writeFileSync(PLAN, JSON.stringify(Object.assign({ root: ROOT, lists: [['bot_mail']], targets: ['bot_mail'], cases: [] }, p)));
+  if (fs.existsSync(PLAN + '.state')) fs.unlinkSync(PLAN + '.state');
+}
+let server = null;
+async function up() {
+  server = spawn(process.execPath, [path.join(ROOT, 'Tools', 'Pipeline', 'server.js')], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((ok, no) => { server.stdout.once('data', ok); server.once('exit', c => no(new Error('화면 서버가 안 뜸 ' + c))); });
+}
+const down = () => new Promise(ok => { server.once('exit', ok); server.kill(); });
+async function call(url, body) {
+  const r = await fetch(`http://127.0.0.1:${PORT}/api/${url}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) });
+  return { ok: r.status === 200, status: r.status, body: await r.json() };
+}
+const stageOf = (r, key) => r.stages.findIndex(s => s.key === key);
+
+// ── 화면에서 누르는 것 하나씩
+class Flow {
+  constructor(r) { this.id = r.id; this.r = r; }
+  static async make(line = 'main') { return new Flow((await call('runs', { line, request: '창고' })).body); }
+  async refresh() { return (this.r = (await call('runs/' + this.id)).body); }
+  st(key) { return this.r.stages[stageOf(this.r, key)]; }
+  async run(key, p, liveAi = false) {
+    if (p) plan(p);
+    const c = await call(`runs/${this.id}/stages/${stageOf(this.r, key)}/run`, { liveAi });
+    if (c.ok) do { await new Promise(z => setTimeout(z, 60)); await this.refresh(); } while (this.st(key).status === 'running');
+    return c;
+  }
+  async approve(key, body = {}) {
+    const c = await call(`runs/${this.id}/stages/${stageOf(this.r, key)}/approve`, body);
+    await this.refresh();
+    return c;
+  }
+  name(testName, cell) { return call(`runs/${this.id}/test-name`, { testName, cell }); }
+  checks(c) { return call(`runs/${this.id}/checks`, c); }
+}
+const CELL = '창고에 넣기';
+const ok = n => ({ name: n, out: `[ok]   ${CELL}\n== ${n} 1/1` });
+const FAIL_CELL = { cases: [{ name: 'bot_mail', fail: true, out: `[FAIL] ${CELL} — 답 없음\n== bot_mail 0/1` }] };
+const PASS_CELL = { cases: [ok('bot_mail')] };
+const group = names => ({ lists: [names], targets: names, cases: names.map(ok) });
+const QA = group(REQ.qa), AROUND = group([...REQ.smoke, ...REQ.other]), CRIT = group(REQ.critical);
+const NONE = Object.fromEntries(['mutation', 'web', 'featureOff', 'qaMutation'].map(k => [k, { need: false, why: '자체 시험' }]));
+// 그 단계 앞까지 정상으로 — 어느 하나가 안 되면 거기서 멈추고 까닭을 돌려준다
+async function upTo(key, checks = NONE) {
+  const f = await Flow.make();
+  await f.name('bot_mail', CELL);
+  await f.checks(checks);
+  for (const [k, p] of [['design'], ['test', FAIL_CELL], ['implement', PASS_CELL], ['qa', QA], ['regression', AROUND], ['critical', CRIT]]) {
+    if (k === key) return f;
+    const a = await f.run(k, p), b = await f.approve(k, { plan: '설계 본문 가나다' });
+    if (!a.ok || !b.ok) { f.stuck = `${k}: ${(a.ok ? b : a).body.error}\n${f.st(k).log.slice(-400)}`; return f; }
+  }
+  return f;
+}
+const approvedCount = f => f.r.stages.filter(s => s.approved).length;
+const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.error : ''}`.slice(0, 160);
+
+(async () => {
+  plan({});
+  await up();
+
+  // ── 정상 길
+  let f = await upTo('끝');
+  check(!f.stuck && approvedCount(f) === 6, '정상 — 여섯 단계를 차례로 승인', f.stuck || `승인 ${approvedCount(f)}/6`);
+
+  // ── 앞 단계를 다시 하면 뒤가 풀린다
+  await f.run('implement', PASS_CELL);
+  check(['qa', 'regression', 'critical'].every(k => f.st(k).status === 'waiting' && !f.st(k).approved), '여섯 다 승인한 뒤 구현을 다시 → QA · 회귀 · 주요가 대기로', ['qa', 'regression', 'critical'].map(k => f.st(k).status).join(' · '));
+  let c = await f.run('qa', QA);
+  check(!c.ok, '다시 한 구현을 승인하기 전 → QA 를 못 돌림', String(c.status));
+  f = await upTo('qa');
+  await f.name('bot_trade', CELL);
+  await f.refresh();
+  check(!f.st('test').approved && !f.st('implement').approved && f.st('qa').status === 'waiting', '시험 이름을 바꿈 → 테스트부터 다시', f.r.stages.map(s => s.status).join(' · '));
+  f = await upTo('qa');
+  put('MMOServer/a.cpp', 'int A2;\r\n');
+  await f.run('qa', QA);
+  c = await f.approve('qa');
+  check(!c.ok, '구현 뒤 소스가 바뀐 채 QA → 승인 못 함', why(f, 'qa', c));
+  f = await upTo('implement');
+  await f.run('implement', PASS_CELL);
+  put('MMOServer/a.cpp', 'int A3;\r\n');
+  c = await f.approve('implement');
+  check(!c.ok, '구현을 돌린 뒤 소스가 바뀜 → 승인 못 함', why(f, 'implement', c));
+
+  // ── 시험 이름 · 칸
+  for (const [label, name, cell] of [['빈 이름', '', CELL], ['이름만 있고 칸이 없음', 'bot_mail', ''], ['ctest 이름이 아님', 'bot_x|.*', CELL]]) {
+    f = await Flow.make();
+    c = await f.name(name, cell);
+    await f.checks(NONE);
+    await f.run('design'); await f.approve('design', { plan: 'x' });
+    await f.run('test', FAIL_CELL);
+    const a = await f.approve('test');
+    check(!c.ok && !a.ok, `${label} → 거절 · 테스트 단계 승인 못 함`, why(f, 'test', a));
+  }
+  f = await upTo('test');
+  await f.name('bot_nope', CELL);
+  await f.run('test', { lists: [[]], targets: [], cases: [] });
+  c = await f.approve('test');
+  check(!c.ok, '없는 시험 이름 → 승인 못 함', why(f, 'test', c));
+  f = await upTo('implement');
+  await f.run('implement', { lists: [[]], cases: [] });
+  c = await f.approve('implement');
+  check(!c.ok, '구현 — 돌린 시험이 0개(대상은 있는데 등록이 없음) → 승인 못 함', why(f, 'implement', c));
+
+  // ── 구현 전 실패로 인정하면 안 되는 것
+  for (const [label, kase] of [
+    ['서버 기동 실패', { name: 'bot_mail', fail: true, out: '[FAIL] 서버 기동\n== bot_mail 0/1' }],
+    ['다른 칸 실패', { name: 'bot_mail', fail: true, out: `[ok]   ${CELL}\n[FAIL] 딴 칸\n== bot_mail 1/2` }],
+    ['끝줄 없이 끝남(시간 초과)', { name: 'bot_mail', fail: true, out: `[FAIL] ${CELL}` }],
+    ['이미 통과함', ok('bot_mail')],
+  ]) {
+    f = await upTo('test');
+    await f.run('test', { cases: [kase] });
+    c = await f.approve('test');
+    check(!c.ok, `테스트 단계 · ${label} → 승인 못 함`, why(f, 'test', c));
+  }
+
+  // ── 필수 검사 넷
+  f = await Flow.make();
+  await f.name('bot_mail', CELL);
+  await f.run('design');
+  c = await f.approve('design', { plan: 'x' });
+  check(!c.ok, '필수 검사를 안 정함 → 설계 승인 못 함', why(f, 'design', c));
+  const need = (k, file, w = '') => Object.assign({}, NONE, { [k]: { need: true, why: w, file } });
+  const hashNow = () => { try { return require(path.join(REPO, 'Tests', 'BotTest', 'bot-tool-common.js')).sourceHash(ROOT); } catch (e) { return ''; } };
+  const mutation = extra => { put('build-vs/mutate-results/m.json', JSON.stringify(Object.assign({ tests: ['bot_mail'], enough: true, rebuildOk: true, counted: 5, survived: 0, sourceHash: hashNow() }, extra))); return 'build-vs/mutate-results/m.json'; };
+  f = await upTo('implement', need('mutation', ''));
+  await f.run('implement', PASS_CELL);
+  c = await f.approve('implement');
+  check(!c.ok, '구현 변이가 「필요」인데 결과가 없음 → 승인 못 함', why(f, 'implement', c));
+  for (const [label, x] of [['미검증 결과', { enough: false, counted: 1 }], ['못 잡은 결함이 있고 까닭이 없음', { survived: 2 }], ['다른 소스의 결과', { sourceHash: 'aaaaaaaaaaaa' }], ['다른 시험의 결과', { tests: ['bot_trade'] }]]) {
+    await f.checks(need('mutation', mutation(x)));
+    c = await f.approve('implement');
+    check(!c.ok, `구현 변이 · ${label} → 승인 못 함`, why(f, 'implement', c));
+  }
+  await f.checks(need('mutation', mutation({})));
+  c = await f.approve('implement');
+  check(c.ok, '구현 변이 · 지금 소스의 쓸 만한 결과 → 승인', why(f, 'implement', c));
+
+  // 웹 왕복 — 기록 도구가 낸 파일을 그대로 쓴다
+  const record = (...cmd) => {
+    const r = spawnSync(process.execPath, [path.join(ROOT, 'Tools', 'Pipeline', 'record-check.js'), ...cmd], { cwd: ROOT, env: Object.assign({}, env, { NODE_OPTIONS: '' }), encoding: 'utf8' });
+    return { exit: r.status, file: ((r.stdout || '').match(/^결과 파일: (\S+)/m) || [])[1] || '' };
+  };
+  f = await upTo('implement', need('web', ''));
+  await f.run('implement', PASS_CELL);
+  let w = record('web', '--', process.execPath, '-e', 'process.exit(3)');
+  await f.checks(need('web', w.file));
+  c = await f.approve('implement');
+  check(w.exit === 3 && !!w.file && !c.ok, '웹 왕복 · 실패한 기록 → 승인 못 함', why(f, 'implement', c));
+  await new Promise(z => setTimeout(z, 1100));   // 파일 이름이 초 단위
+  w = record('web', '--', process.execPath, '-e', '0');
+  await f.checks(need('web', w.file));
+  put('WebClient/live.html', '<p>b</p>\n');
+  c = await f.approve('implement');
+  check(!!w.file && !c.ok, '웹 왕복 · 기록한 뒤 웹 파일이 바뀜 → 승인 못 함', why(f, 'implement', c));
+  put('WebClient/live.html', '<p>a</p>\n');
+  c = await f.approve('implement');
+  check(!!w.file && c.ok, '웹 왕복 · 성공한 기록 → 승인', why(f, 'implement', c));
+
+  // ── 승인한 설계가 다음 단계로
+  f = await upTo('test');
+  await f.run('test', FAIL_CELL);
+  check(f.st('test').log.includes('설계 본문 가나다'), '승인한 설계가 테스트 단계 지시에 들어감');
+  f = await Flow.make();
+  await f.run('design', { claudeOut: 'AI 가 쓴 설계 라마바' }, true);
+  check(f.st('design').plan === 'AI 가 쓴 설계 라마바', 'AI 가 낸 설계가 그대로 저장됨', f.st('design').status);
+  f = await Flow.make();
+  await f.run('design', { claudeOut: 'x', claudeExit: 1 }, true);
+  c = await f.approve('design', { plan: 'x' });
+  check(!c.ok, 'AI 호출 실패 → 승인 못 함', why(f, 'design', c));
+
+  // ── 버그 가지 · 잠금 · 서버가 꺼졌다 켜짐
+  f = await Flow.make('bug');
+  await f.name('bot_mail', CELL);
+  await f.checks(NONE);
+  await f.run('reproduce', PASS_CELL);
+  c = await f.approve('reproduce', { plan: '재현 절차' });
+  check(!c.ok, '버그 가지 · 증상이 안 났는데 재현 → 승인 못 함', why(f, 'reproduce', c));
+  f = await upTo('qa');
+  const hold = spawn(process.execPath, ['-e', 'setTimeout(()=>{},60000)'], { stdio: 'ignore' });
+  put('tmp/mmo-bot-run.lock', JSON.stringify({ pid: hold.pid, what: '딴 실행' }));
+  await f.run('qa', QA);
+  c = await f.approve('qa');
+  check(!c.ok, '다른 봇 테스트가 도는 중 → QA 승인 못 함', why(f, 'qa', c));
+  hold.kill();
+  await new Promise(z => hold.once('exit', z));
+  await f.run('qa', QA);
+  check(f.st('qa').status === 'pass', '그 실행이 끝난 뒤 → QA 통과', f.st('qa').status);
+  await down();
+  const rec = path.join(ROOT, 'build-vs', 'pipeline-runs', f.id + '.json');
+  const saved = JSON.parse(fs.readFileSync(rec, 'utf8'));
+  saved.stages[stageOf(saved, 'regression')].status = 'running';
+  fs.writeFileSync(rec, JSON.stringify(saved));
+  await up();
+  await f.refresh();
+  check(f.st('implement').approved && f.st('regression').status === 'fail', '도는 중에 꺼졌다 켜짐 → 승인은 남고 그 단계는 실패로', f.st('regression').status);
+
+  await down();
+  console.log(`== pipeline_selftest ${total - bad}/${total}`);
+  process.exit(bad ? 1 : 0);
+})().catch(e => { console.error(e); if (server) server.kill(); process.exit(1); });
