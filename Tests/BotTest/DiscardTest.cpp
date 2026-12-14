@@ -148,13 +148,15 @@ namespace
         return e;
     }
 
-    bool Discard(Bot& bot, uint16_t slot, int32_t count)
+    // itemId = 그 칸에 있다고 보는 아이템 — 다르면 서버가 ITEM_CHANGED 로 거절한다(그 거절은 BagSortTest 가 본다)
+    bool Discard(Bot& bot, uint16_t slot, int32_t count, int32_t itemId)
     {
         MSG_C2S_ITEM_DISCARD m{};
         m.header.size = sizeof(m);
         m.header.type = MSG_C2S_ITEM_DISCARD::TYPE;
         m.slot = slot;
         m.count = count;
+        m.itemId = itemId;
         return bot.SendRaw(&m, sizeof(m));
     }
 
@@ -379,7 +381,7 @@ int main()
         b.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0);
 
         // ── 1 버리기 ──
-        Discard(a, SLOT_A, 3);
+        Discard(a, SLOT_A, 3, POTION);
         const auto s1 = a.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
         Check(s1 && s1->itemId == POTION && s1->count == A_POTIONS - 3, "1 3개 버림 → A 칸 " + S(s1 ? s1->count : -1) + " (기대 7)");
         const auto gA = a.WaitFor<MSG_S2C_GROUND_ITEM_CREATE>(WAIT_MS);
@@ -403,7 +405,7 @@ int main()
               "2 A 가 DELETE(PICKED · 주운 사람 B) 를 봄");
 
         // ── 3 그 칸 전부 ──
-        Discard(a, SLOT_A, A_POTIONS - 3);
+        Discard(a, SLOT_A, A_POTIONS - 3, POTION);
         const auto s3 = a.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
         Check(s3 && s3->itemId == 0 && s3->count == 0, "3 남은 7 다 버림 → 칸 빔 (아이템 " + S(s3 ? s3->itemId : -1) + " · 개수 " + S(s3 ? s3->count : -1) + ")");
         const auto g3 = b.WaitFor<MSG_S2C_GROUND_ITEM_CREATE>(WAIT_MS);
@@ -413,19 +415,19 @@ int main()
         b.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0);
 
         // ── 4 거절 — 아무것도 안 바뀐다 ──
-        struct Case { uint16_t slot; int32_t count; int want; const char* what; };
+        struct Case { uint16_t slot; int32_t count; int32_t itemId; int want; const char* what; };
         const Case cases[] = {
-            { SLOT_A,    1,              BAD_SLOT,      "빈 칸" },
-            { SLOT_OUT,  1,              BAD_SLOT,      "범위 밖 칸 99" },
-            { SLOT_WORN, 1,              BAD_SLOT,      "착용 칸 900" },
-            { SLOT_B,    0,              BAD_COUNT,     "개수 0" },
-            { SLOT_B,    -1,             BAD_COUNT,     "개수 −1" },
-            { SLOT_B,    B_POTIONS + 1,  BAD_COUNT,     "개수가 칸보다 많음" },
-            { SLOT_HIDE, 1,              NOT_DROPPABLE, "거래 불가 아이템" },
+            { SLOT_A,    1,              POTION, BAD_SLOT,      "빈 칸" },
+            { SLOT_OUT,  1,              POTION, BAD_SLOT,      "범위 밖 칸 99" },
+            { SLOT_WORN, 1,              DAGGER, BAD_SLOT,      "착용 칸 900" },
+            { SLOT_B,    0,              POTION, BAD_COUNT,     "개수 0" },
+            { SLOT_B,    -1,             POTION, BAD_COUNT,     "개수 −1" },
+            { SLOT_B,    B_POTIONS + 1,  POTION, BAD_COUNT,     "개수가 칸보다 많음" },
+            { SLOT_HIDE, 1,              HIDE,   NOT_DROPPABLE, "거래 불가 아이템" },
         };
         for (const auto& c : cases)
         {
-            Discard(a, c.slot, c.count);
+            Discard(a, c.slot, c.count, c.itemId);
             const Reject r = Rejected(a, b);
             Check(r.reason == c.want && r.slot == c.slot && !r.changed,
                   std::string("4 ") + c.what + " → 사유 " + S(r.reason) + " (기대 " + S(c.want) + ") · 칸 " + S(r.slot) + " · 칸/땅 패킷 " + (r.changed ? "옴" : "없음"));
@@ -437,6 +439,7 @@ int main()
             MSG_C2S_ITEM_DISCARD m{};
             m.slot = SLOT_B;
             m.count = 1;
+            m.itemId = POTION;
             a.SendShort(m);
             const bool quiet = a.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, QUIET_MS).empty() & a.Collect(MSG_S2C_ITEM_DISCARD_FAIL::TYPE, 0).empty() &
                                a.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0).empty() & b.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 100).empty();
@@ -462,11 +465,12 @@ int main()
         MSG_C2S_TRADE_OFFER offer{};
         offer.slot = SLOT_B;
         offer.count = 1;
+        offer.itemId = POTION;
         a.Send(offer);
         const bool offered = a.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS, [](const MSG_S2C_TRADE_STATE& m) { return m.mine.count == 1; }).has_value();
         Check(opened && offered, "4 거래창 열고 둘째 칸 1개 올림");
         a.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 300);   // 올리기가 칸 패킷을 낸다면 여기서 비운다 — 아래 거절 판정과 섞이지 않게
-        Discard(a, SLOT_B, 1);
+        Discard(a, SLOT_B, 1, POTION);
         const Reject rt = Rejected(a, b);
         Check(rt.reason == IN_TRADE && rt.slot == SLOT_B && !rt.changed,
               "4 거래창에 올린 칸 → 사유 " + S(rt.reason) + " (기대 " + S(IN_TRADE) + ") · 칸 " + S(rt.slot) + " · 칸/땅 패킷 " + (rt.changed ? "옴" : "없음"));
@@ -477,7 +481,7 @@ int main()
         // ── 5 복사 없음 — 그만둔 뒤(잠금 풀림) 둘째 칸에서 딱 1 버리고 곧바로 끊는다 ──
         //   1 = 개수 아래 끝(웹 오른쪽 클릭의 기본값). 1 · 3 에서 「3개」 · 「칸 전부」는 이미 본다 — 일부러 틀리기에서 `count < 1` → `<= 1` 을 못 잡아 더함
         a.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 0);
-        Discard(a, SLOT_B, 1);
+        Discard(a, SLOT_B, 1, POTION);
         const auto s5 = a.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_B; });
         Check(s5 && s5->count == B_POTIONS - 1, "5 거래를 그만둔 뒤 1 버림 → 칸 " + S(s5 ? s5->count : -1) + " (기대 4 · 잠금 풀림)");
         Check(a.SizeMismatch() == 0 && b.SizeMismatch() == 0, "크기가 어긋난 패킷 0 " + a.MismatchNote() + b.MismatchNote());
@@ -503,7 +507,7 @@ int main()
         Idle(a2, 500);
         a2.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 0);
         a2.Collect(MSG_S2C_GROUND_ITEM_CREATE::TYPE, 0);   // 다시 들어올 때 본 땅 아이템(1~5 가 남긴 것)
-        Discard(a2, SLOT_B, 1);
+        Discard(a2, SLOT_B, 1, POTION);
         int deadReason = -1, deadSlot = -1;
         if (const auto f = a2.WaitFor<MSG_S2C_ITEM_DISCARD_FAIL>(WAIT_MS))
         {
@@ -555,7 +559,7 @@ int main()
         Check(held, "8 C 행 잠금 잡음 (다른 DB 연결 · " + S(LOCK_SEC) + "초) · " + S(static_cast<int64_t>(::GetTickCount64() - tLock)) + "ms");
 
         // R1 — C 가 1 버린다. C 저장은 붙잡혀 있다. D 가 주우면 확정 전에 C(DB) · D 둘 다 갖는 틈이다
-        Discard(c, SLOT_A, 1);
+        Discard(c, SLOT_A, 1, POTION);
         const auto r1s = c.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
         const auto r1g = d.WaitFor<MSG_S2C_GROUND_ITEM_CREATE>(WAIT_MS);
         Idle(d, 300);   // 저장이 안 붙잡혔다면 이 사이(왕복 수십 ms)에 확정돼 풀린다 — 그래도 NOT_OWNER 면 잠금이 저장 확정을 기다린 것
@@ -571,7 +575,7 @@ int main()
               S(static_cast<int64_t>(::GetTickCount64() - tLock)) + "ms");
 
         // R2 — 1 더 버리고 C 본인이 줍는다. 버린 사람은 언제든 다시 줍는다(그 아이템은 C 의 DB 에도 아직 있다)
-        Discard(c, SLOT_A, 1);
+        Discard(c, SLOT_A, 1, POTION);
         const auto r2s = c.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
         c.WaitFor<MSG_S2C_GROUND_ITEM_CREATE>(WAIT_MS);
         const PickResult r2 = PickOnce(c, POTION);
@@ -597,10 +601,10 @@ int main()
             const double rel5 = set.Metric(mon, Unlocks("released"), 0);
             LockHolder first, second;
             const bool held1 = first.Start(db, g_c, R5_LOCK_SEC) && WaitDb([&] { return DbInt(db, HELD_SQL) == 1; }, 3000);
-            Discard(c, SLOT_A, 1);
+            Discard(c, SLOT_A, 1, POTION);
             const auto s1 = c.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
             const bool queued1 = WaitDb([&] { return DbInt(db, QUEUED_SQL) == 1; }, 2000);   // 첫 묶음이 이미 떠났다 — 다음 버리기는 둘째 묶음이 싣는다
-            Discard(c, SLOT_A, 2);
+            Discard(c, SLOT_A, 2, POTION);
             const auto s2 = c.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
             const bool queued2 = second.Start(db, g_c, R5_LOCK_SEC) && WaitDb([&] { return DbInt(db, QUEUED_SQL) == 2; }, 2000);
             const int64_t heldStill = DbInt(db, HELD_SQL);
@@ -664,7 +668,7 @@ int main()
         const bool held = holder.Start(db, g_e, LOCK_SEC) && WaitDb([&] { return DbInt(db, HELD_SQL) == 1; }, 3000);
         Check(held, "9 E 행 잠금 잡음 (다른 DB 연결 · " + S(LOCK_SEC) + "초)");
 
-        Discard(e, SLOT_A, 1);
+        Discard(e, SLOT_A, 1, POTION);
         const auto s9 = e.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
         const auto g9 = f.WaitFor<MSG_S2C_GROUND_ITEM_CREATE>(WAIT_MS);
         Idle(f, 300);

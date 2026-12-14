@@ -333,6 +333,7 @@ int main()
             m.itemCount = 1;
             m.items[0].slot = USE_FIRST_SLOT;
             m.items[0].count = SEND_POTIONS;
+            m.items[0].itemId = POTION;
             za.Send(m);
             const auto r = Result(za, MailAction::SEND, SEND_WAIT_MS);
             Check(Is(r, MailResult::OK), "2 보내기 OK (사유 " + S(R(r)) + ")");

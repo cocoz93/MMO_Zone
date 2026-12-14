@@ -413,6 +413,7 @@ int main()
         put.npcActorId = keeper;
         put.slot = USE_FIRST_SLOT;
         put.count = PUT;
+        put.itemId = POTION;
         m.Send(put);
         const auto mv = Move(m, TO_ZONE2);   // 맡기기 답을 안 기다린다 — 저장 안 된 창고 칸이 있는 채로 넘어가게
         Check(mv && PortOf(mv->wsAddr) == sb.P().zone2 && m.Count(MsgType::S2C_STORAGE_FAIL) == 0,

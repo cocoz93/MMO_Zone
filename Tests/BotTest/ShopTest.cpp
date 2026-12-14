@@ -79,7 +79,7 @@ namespace
         return bot.SendRaw(&m, sizeof(m));
     }
 
-    bool Sell(Bot& bot, int32_t npc, uint16_t slot, int32_t count)
+    bool Sell(Bot& bot, int32_t npc, uint16_t slot, int32_t count, int32_t itemId)
     {
         MSG_C2S_SHOP_SELL m{};
         m.header.size = sizeof(m);
@@ -87,6 +87,7 @@ namespace
         m.npcActorId = npc;
         m.slot = slot;
         m.count = count;
+        m.itemId = itemId;   // 그 칸에 있다고 보는 아이템
         return bot.SendRaw(&m, sizeof(m));
     }
 
@@ -181,7 +182,7 @@ int main()
         Check(r == static_cast<int>(ShopFail::NOT_SOLD_HERE) && !changed, "2 안 파는 물건 → NOT_SOLD_HERE · 칸·돈 안 바뀜 (사유 " + S(r) + ")");
 
         // ── 3 팔기 ──
-        Sell(a, npc, slot, 2);
+        Sell(a, npc, slot, 2, POTION);
         const auto sold = a.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [&](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == slot; });
         const auto got = a.WaitFor<MSG_S2C_MONEY>(WAIT_MS);
         Check(sold && sold->count == 1, "3 2개 팖 → 칸 " + S(sold ? sold->count : -1) + " (기대 1)");
@@ -190,10 +191,10 @@ int main()
               "3 DB 금창약 " + S(DbPotions(db)) + " · 돈 " + S(DbMoney(db)) + " (기대 1 · 920)");
 
         // ── 4 거절은 그대로 ──
-        Sell(a, npc, slot, 5);
+        Sell(a, npc, slot, 5, POTION);
         r = Rejected(a, changed);
         Check(r == static_cast<int>(ShopFail::BAD_COUNT) && !changed, "4 가진 것보다 많이 팔기 → BAD_COUNT · 칸·돈 안 바뀜 (사유 " + S(r) + ")");
-        Sell(a, npc, static_cast<uint16_t>(slot + 1), 1);
+        Sell(a, npc, static_cast<uint16_t>(slot + 1), 1, POTION);
         r = Rejected(a, changed);
         Check(r == static_cast<int>(ShopFail::BAD_SLOT) && !changed, "4 빈 칸 팔기 → BAD_SLOT · 칸·돈 안 바뀜 (사유 " + S(r) + ")");
         Check(a.SizeMismatch() == 0, "크기가 어긋난 패킷 0 " + a.MismatchNote());

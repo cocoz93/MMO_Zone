@@ -164,6 +164,7 @@ int main()
         MSG_C2S_TRADE_OFFER offer{};
         offer.slot = USE_FIRST_SLOT;
         offer.count = GIVE_POTIONS;
+        offer.itemId = POTION;
         a.Send(offer);
         MSG_C2S_TRADE_MONEY money{};
         money.amount = GIVE_MONEY;
@@ -202,6 +203,7 @@ int main()
         MSG_C2S_TRADE_OFFER one{};
         one.slot = USE_FIRST_SLOT;
         one.count = 1;
+        one.itemId = POTION;
         a.Send(one);
         // 개수까지 본다 — 1 에서 둘이 교환하기를 누를 때 온 거래창(금창약 2)이 아직 안 읽힌 채 남아 있다(12-14 — 줄 수만 보다 그걸 집었다)
         const auto offered = b.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS, [](const MSG_S2C_TRADE_STATE& m) { return m.theirs.count == 1 && m.theirs.items[0].count == 1; });

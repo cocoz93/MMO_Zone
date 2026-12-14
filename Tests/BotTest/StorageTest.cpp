@@ -92,10 +92,10 @@ namespace
 
     // 와이어 값 — 설계서 4절 StorageFail(숫자로)
     constexpr int DEAD = 0, NO_NPC = 1, NOT_IN_REACH = 2, NOT_STORAGE = 3, BAD_SLOT = 4, IN_TRADE = 5, BAD_COUNT = 6, STORAGE_FULL = 7, BAG_FULL = 8;
-    constexpr int REASONS = 9;
-    const char* const REASON_LABEL[REASONS] = { "dead", "no_npc", "not_in_reach", "not_storage", "bad_slot", "in_trade", "bad_count", "storage_full", "bag_full" };
+    constexpr int REASONS = 10;                    // 맨 끝 = ITEM_CHANGED(9 · 가방 정리 설계) — 이 시험은 늘 맞는 번호를 보내 0 이어야 한다(그 거절은 BagSortTest 가 본다)
+    const char* const REASON_LABEL[REASONS] = { "dead", "no_npc", "not_in_reach", "not_storage", "bad_slot", "in_trade", "bad_count", "storage_full", "bag_full", "item_changed" };
     //   5절 사례 표에서 센 기대 — 아래 사례를 고치면 여기도 고친다
-    constexpr int WANT_REJECTED[REASONS] = { 2, 4, 2, 2, 6, 1, 6, 1, 1 };
+    constexpr int WANT_REJECTED[REASONS] = { 2, 4, 2, 2, 6, 1, 6, 1, 1, 0 };
 
     // 다른 기능의 「칸이 아니다」 와이어 값(Protocol.h — 숫자로)
     constexpr int USE_BAD_SLOT = 0;                // UseItemFail::BAD_SLOT
@@ -106,7 +106,7 @@ namespace
     constexpr int MAIL_SEND = 2, MAIL_BAD_SLOT = 9;   // MailAction::SEND · MailResult::BAD_SLOT
 
     int g_failSeen[REASONS] = {};                  // 봇이 받은 거절(사유별)
-    int g_failStray = 0;                           // 사유 값이 0..8 밖인 거절
+    int g_failStray = 0;                           // 사유 값이 0..9 밖인 거절
 
     std::string S(int64_t v) { return std::to_string(v); }
     // 입장 자리 — 심은 자리로 들어갔나(막힌 칸이면 시작 구역으로 밀린다 — EntryHandler.cpp)
@@ -342,22 +342,25 @@ namespace
         m.npcActorId = npc;
         return bot.Send(m);
     }
-    bool Put(Bot& bot, int32_t npc, uint16_t slot, int32_t count)
+    // itemId = 그 칸에 있다고 보는 아이템(찾기도 같다) — 다르면 서버가 ITEM_CHANGED 로 거절한다
+    bool Put(Bot& bot, int32_t npc, uint16_t slot, int32_t count, int32_t itemId)
     {
         Beat();
         MSG_C2S_STORAGE_PUT m{};
         m.npcActorId = npc;
         m.slot = slot;
         m.count = count;
+        m.itemId = itemId;
         return bot.Send(m);
     }
-    bool Take(Bot& bot, int32_t npc, uint16_t slot, int32_t count)
+    bool Take(Bot& bot, int32_t npc, uint16_t slot, int32_t count, int32_t itemId)
     {
         Beat();
         MSG_C2S_STORAGE_TAKE m{};
         m.npcActorId = npc;
         m.slot = slot;
         m.count = count;
+        m.itemId = itemId;
         return bot.Send(m);
     }
 
@@ -419,6 +422,7 @@ namespace
         int32_t npc;
         uint16_t slot;    // 열기는 안 쓴다
         int32_t count;    // 열기는 안 쓴다
+        int32_t itemId;   // 열기는 안 쓴다
         int want;
         const char* what;
     };
@@ -434,12 +438,12 @@ namespace
             op = "열기";
             break;
         case Op::PUT:
-            Put(*c.bot, c.npc, c.slot, c.count);
+            Put(*c.bot, c.npc, c.slot, c.count, c.itemId);
             wantSlot = c.slot;
             op = "맡기기";
             break;
         case Op::TAKE:
-            Take(*c.bot, c.npc, c.slot, c.count);
+            Take(*c.bot, c.npc, c.slot, c.count, c.itemId);
             wantSlot = c.slot;
             op = "찾기";
             break;
@@ -617,7 +621,7 @@ int main()
 
         // ── 2 맡기기 ──
         za.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 0);
-        Put(za, keeper, SLOT_A, PUT1);
+        Put(za, keeper, SLOT_A, PUT1, POTION);
         {
             const auto bag = za.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
             const auto st = za.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == ST_POTION; });
@@ -628,7 +632,7 @@ int main()
         }
 
         // ── 3 쌓기 ──
-        Put(za, keeper, SLOT_A, A_POTIONS - PUT1);
+        Put(za, keeper, SLOT_A, A_POTIONS - PUT1, POTION);
         {
             const auto bag = za.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == SLOT_A; });
             const auto st = za.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == ST_POTION; });
@@ -638,7 +642,7 @@ int main()
         }
 
         // ── 4 찾기 ──
-        Take(za, keeper, ST_POTION, TAKE1);
+        Take(za, keeper, ST_POTION, TAKE1, POTION);
         {
             const auto st = za.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot == ST_POTION; });
             const auto bag = za.WaitFor<MSG_S2C_INVENTORY_SLOT>(WAIT_MS, [](const MSG_S2C_INVENTORY_SLOT& m) { return m.slot >= USE_FIRST && m.slot < USE_END; });
@@ -663,15 +667,15 @@ int main()
             Check(l.got && l.ok && l.count == 0 && l.bytes == 6, "4b 빈 창고 열기 → 목록 " + S(l.bytes) + "B · " + S(l.count) + "칸 (기대 6B · 0칸)");
             zf.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 0);
             int n = 0;
-            Put(zf, keeper, SLOT_A, F_PUT1);
+            Put(zf, keeper, SLOT_A, F_PUT1, POTION);
             Cells c = CellsFor(zf, QUIET_MS, n);
             Check(n == 2 && Is(c, SLOT_A, POTION, F_BAG_LEFT) && Is(c, ST_HIDE, POTION, F_PUT1),
                   "4b 99 중 90 맡김 → 칸 패킷 " + S(n) + " · " + Show(c) + " (기대 2 · 100=1x9 · 500=1x90)");
-            Put(zf, keeper, SLOT_F2, F_BAG2);
+            Put(zf, keeper, SLOT_F2, F_BAG2, POTION);
             c = CellsFor(zf, QUIET_MS, n);
             Check(n == 3 && Is(c, SLOT_F2, 0, 0) && Is(c, ST_HIDE, POTION, STACK) && Is(c, ST_POTION, POTION, F_STORE_LEFT),
                   "4b 51 맡김 → 칸 패킷 " + S(n) + " · " + Show(c) + " (기대 3 · 101 빔 · 500=1x99 · 501=1x42 — 99 까지 채우고 나머지는 새 칸)");
-            Take(zf, keeper, ST_HIDE, STACK);
+            Take(zf, keeper, ST_HIDE, STACK, POTION);
             c = CellsFor(zf, QUIET_MS, n);
             Check(n == 3 && Is(c, ST_HIDE, 0, 0) && Is(c, SLOT_A, POTION, STACK) && Is(c, SLOT_F2, POTION, F_BAG_LEFT),
                   "4b 99 찾음 → 칸 패킷 " + S(n) + " · " + Show(c) + " (기대 3 · 500 빔 · 100=1x99 · 101=1x9 — 9 였던 칸부터 채우고 나머지는 새 칸)");
@@ -693,33 +697,33 @@ int main()
         }
         const Case cases[] = {
             // NPC — 없는 번호 · 사람
-            { &za, Op::PUT,  NO_SUCH_ACTOR,       bagSlot,    1, NO_NPC,       "없는 액터 번호" },
-            { &za, Op::TAKE, NO_SUCH_ACTOR,       ST_POTION,  1, NO_NPC,       "없는 액터 번호" },
-            { &za, Op::OPEN, NO_SUCH_ACTOR,       0,          0, NO_NPC,       "없는 액터 번호" },
-            { &za, Op::PUT,  inC->me.playerId,    bagSlot,    1, NO_NPC,       "NPC 가 아닌 사람(옆의 C)" },
+            { &za, Op::PUT,  NO_SUCH_ACTOR,       bagSlot,    1, POTION, NO_NPC,       "없는 액터 번호" },
+            { &za, Op::TAKE, NO_SUCH_ACTOR,       ST_POTION,  1, POTION, NO_NPC,       "없는 액터 번호" },
+            { &za, Op::OPEN, NO_SUCH_ACTOR,       0,          0, 0,      NO_NPC,       "없는 액터 번호" },
+            { &za, Op::PUT,  inC->me.playerId,    bagSlot,    1, POTION, NO_NPC,       "NPC 가 아닌 사람(옆의 C)" },
             // 반경 밖 B
-            { &zb, Op::PUT,  keeper,              SLOT_A,     1, NOT_IN_REACH, "반경 밖 B(10.6칸)" },
-            { &zb, Op::OPEN, keeper,              0,          0, NOT_IN_REACH, "반경 밖 B(10.6칸)" },
+            { &zb, Op::PUT,  keeper,              SLOT_A,     1, POTION, NOT_IN_REACH, "반경 밖 B(10.6칸)" },
+            { &zb, Op::OPEN, keeper,              0,          0, 0,      NOT_IN_REACH, "반경 밖 B(10.6칸)" },
             // 창고 아닌 NPC — 대장장이 앞 E
-            { &ze, Op::PUT,  smith,               SLOT_A,     1, NOT_STORAGE,  "대장장이(창고 아님)" },
-            { &ze, Op::OPEN, smith,               0,          0, NOT_STORAGE,  "대장장이(창고 아님)" },
+            { &ze, Op::PUT,  smith,               SLOT_A,     1, POTION, NOT_STORAGE,  "대장장이(창고 아님)" },
+            { &ze, Op::OPEN, smith,               0,          0, 0,      NOT_STORAGE,  "대장장이(창고 아님)" },
             // 칸
-            { &za, Op::PUT,  keeper,              SLOT_EMPTY, 1, BAD_SLOT,     "빈 가방 칸 119" },
-            { &za, Op::PUT,  keeper,              SLOT_WORN,  1, BAD_SLOT,     "착용 칸 900(단검)" },
-            { &za, Op::PUT,  keeper,              ST_HIDE,    1, BAD_SLOT,     "창고 칸 번호 500 을 맡기기에" },
-            { &za, Op::TAKE, keeper,              bagSlot,    1, BAD_SLOT,     "가방 칸 번호를 찾기에" },
-            { &za, Op::TAKE, keeper,              ST_LAST,    1, BAD_SLOT,     "빈 창고 칸 519" },
-            { &za, Op::TAKE, keeper,              ST_PAST,    1, BAD_SLOT,     "창고 구간 바로 뒤 520" },
+            { &za, Op::PUT,  keeper,              SLOT_EMPTY, 1, POTION, BAD_SLOT,     "빈 가방 칸 119" },
+            { &za, Op::PUT,  keeper,              SLOT_WORN,  1, DAGGER, BAD_SLOT,     "착용 칸 900(단검)" },
+            { &za, Op::PUT,  keeper,              ST_HIDE,    1, HIDE,   BAD_SLOT,     "창고 칸 번호 500 을 맡기기에" },
+            { &za, Op::TAKE, keeper,              bagSlot,    1, POTION, BAD_SLOT,     "가방 칸 번호를 찾기에" },
+            { &za, Op::TAKE, keeper,              ST_LAST,    1, POTION, BAD_SLOT,     "빈 창고 칸 519" },
+            { &za, Op::TAKE, keeper,              ST_PAST,    1, POTION, BAD_SLOT,     "창고 구간 바로 뒤 520" },
             // 개수
-            { &za, Op::PUT,  keeper,              bagSlot,    0, BAD_COUNT,    "개수 0" },
-            { &za, Op::PUT,  keeper,              bagSlot,    -1, BAD_COUNT,   "개수 −1" },
-            { &za, Op::PUT,  keeper,              bagSlot,    TAKE1 + 1, BAD_COUNT, "개수가 칸(3)보다 많음" },
-            { &za, Op::TAKE, keeper,              ST_POTION,  0, BAD_COUNT,    "개수 0" },
-            { &za, Op::TAKE, keeper,              ST_POTION,  -1, BAD_COUNT,   "개수 −1" },
-            { &za, Op::TAKE, keeper,              ST_POTION,  A_POTIONS - TAKE1 + 1, BAD_COUNT, "개수가 창고 칸(7)보다 많음" },
+            { &za, Op::PUT,  keeper,              bagSlot,    0, POTION, BAD_COUNT,    "개수 0" },
+            { &za, Op::PUT,  keeper,              bagSlot,    -1, POTION, BAD_COUNT,   "개수 −1" },
+            { &za, Op::PUT,  keeper,              bagSlot,    TAKE1 + 1, POTION, BAD_COUNT, "개수가 칸(3)보다 많음" },
+            { &za, Op::TAKE, keeper,              ST_POTION,  0, POTION, BAD_COUNT,    "개수 0" },
+            { &za, Op::TAKE, keeper,              ST_POTION,  -1, POTION, BAD_COUNT,   "개수 −1" },
+            { &za, Op::TAKE, keeper,              ST_POTION,  A_POTIONS - TAKE1 + 1, POTION, BAD_COUNT, "개수가 창고 칸(7)보다 많음" },
             // 자리 — 다 들어갈 때만(일부만 옮기기 없음)
-            { &zc, Op::PUT,  keeper,              SLOT_A,     5, STORAGE_FULL, "C 창고 20칸 참 · 519 에 1개 자리뿐(5개)" },
-            { &zd, Op::TAKE, keeper,              ST_HIDE,    3, BAG_FULL,     "D 기타 탭 참 · 219 에 1개 자리뿐(3개)" },
+            { &zc, Op::PUT,  keeper,              SLOT_A,     5, POTION, STORAGE_FULL, "C 창고 20칸 참 · 519 에 1개 자리뿐(5개)" },
+            { &zd, Op::TAKE, keeper,              ST_HIDE,    3, HIDE,   BAG_FULL,     "D 기타 탭 참 · 219 에 1개 자리뿐(3개)" },
         };
         for (const auto& c : cases)
             RunCase(c);
@@ -733,10 +737,12 @@ int main()
             p.npcActorId = keeper;
             p.slot = bagSlot;
             p.count = 1;
+            p.itemId = POTION;
             MSG_C2S_STORAGE_TAKE t{};
             t.npcActorId = keeper;
             t.slot = ST_POTION;
             t.count = 1;
+            t.itemId = POTION;
             Beat();
             za.SendShort(o);
             za.SendShort(p);
@@ -774,17 +780,19 @@ int main()
         MSG_C2S_TRADE_OFFER offer{};
         offer.slot = bagSlot;
         offer.count = 1;
+        offer.itemId = POTION;
         za.Send(offer);
         const bool offered = za.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS, [](const MSG_S2C_TRADE_STATE& m) { return m.mine.count == 1; }).has_value();
         Check(opened && offered, "5 거래창 열고 금창약 칸 1개 올림");
         za.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 300);   // 올리기가 칸 패킷을 낸다면 여기서 비운다 — 아래 거절 판정과 섞이지 않게
-        RunCase({ &za, Op::PUT, keeper, bagSlot, 1, IN_TRADE, "거래창에 올린 칸" });
+        RunCase({ &za, Op::PUT, keeper, bagSlot, 1, POTION, IN_TRADE, "거래창에 올린 칸" });
 
         // ── 6 다른 기능 — 거래 올리기(거래창이 열린 김에) ──
         {
             MSG_C2S_TRADE_OFFER o{};
             o.slot = ST_POTION;
             o.count = 1;
+            o.itemId = POTION;
             za.Send(o);
             const auto f = za.WaitFor<MSG_S2C_TRADE_FAIL>(WAIT_MS);
             const bool quiet = StorageCellQuiet(za);
@@ -800,14 +808,15 @@ int main()
         Idle(zb, 500);
         zb.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 0);   // 쓰러짐이 칸 패킷을 낸다면 여기서 비운다 — 아래 거절 판정과 섞이지 않게
         Check(admin, "5 B 운영자 켬 · /die");
-        RunCase({ &zb, Op::PUT,  keeper, SLOT_A, 1, DEAD, "쓰러진 B" });
-        RunCase({ &zb, Op::OPEN, keeper, 0,      0, DEAD, "쓰러진 B" });
+        RunCase({ &zb, Op::PUT,  keeper, SLOT_A, 1, POTION, DEAD, "쓰러진 B" });
+        RunCase({ &zb, Op::OPEN, keeper, 0,      0, 0, DEAD, "쓰러진 B" });
 
         // ── 6 다른 기능 — 쓰기 · 끼우기 · 팔기 · 버리기 · 우편 첨부 ──
         za.Collect(MSG_S2C_INVENTORY_SLOT::TYPE, 0);
         {
             MSG_C2S_USE_ITEM m{};
             m.slot = ST_POTION;
+            m.itemId = POTION;
             za.Send(m);
             const auto f = za.WaitFor<MSG_S2C_USE_ITEM_FAIL>(WAIT_MS);
             const bool quiet = StorageCellQuiet(za);
@@ -817,6 +826,7 @@ int main()
         {
             MSG_C2S_EQUIP m{};
             m.slot = ST_POTION;
+            m.itemId = POTION;
             za.Send(m);
             const auto f = za.WaitFor<MSG_S2C_EQUIP_FAIL>(WAIT_MS);
             const bool quiet = StorageCellQuiet(za);
@@ -828,6 +838,7 @@ int main()
             m.npcActorId = keeper;   // 주모는 상점(2)도 연다 — 반경 안
             m.slot = ST_POTION;
             m.count = 1;
+            m.itemId = POTION;
             za.Collect(MSG_S2C_MONEY::TYPE, 0);   // 앞에서 온 돈 패킷(입장 등)을 비운다 — 아래 「돈 패킷 없음」은 이 팔기의 것만 본다
             za.Send(m);
             const auto f = za.WaitFor<MSG_S2C_SHOP_FAIL>(WAIT_MS);
@@ -840,6 +851,7 @@ int main()
             MSG_C2S_ITEM_DISCARD m{};
             m.slot = ST_POTION;
             m.count = 1;
+            m.itemId = POTION;
             za.Send(m);
             const auto f = za.WaitFor<MSG_S2C_ITEM_DISCARD_FAIL>(WAIT_MS);
             const bool quiet = StorageCellQuiet(za);
@@ -856,6 +868,7 @@ int main()
             m.itemCount = 1;
             m.items[0].slot = ST_POTION;
             m.items[0].count = 1;
+            m.items[0].itemId = POTION;
             za.Send(m);
             const auto r = za.WaitFor<MSG_S2C_MAIL_RESULT>(SEND_WAIT_MS, [](const MSG_S2C_MAIL_RESULT& x) { return x.action == MAIL_SEND; });
             const bool quiet = StorageCellQuiet(za);
