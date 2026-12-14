@@ -236,7 +236,7 @@ namespace
         return true;
     }
 
-    // 같은 계정으로 다시 로그인 — 캐릭터 서버는 60초 동안 아무것도 안 오는 연결을 끊는다(IOCPServer.h SESSION_TIMEOUT_SEC).
+    // 같은 계정으로 다시 로그인 — 캐릭터 서버는 60초 동안 아무것도 안 오는 연결을 끊는다(IOCPServer.h DEFAULT_IDLE_TIMEOUT_SEC).
     //   이 시험은 처음 고르기에서 다시 입장까지 60초를 넘기므로 7에서 새로 붙는다
     bool Relogin(Person& p, const Sandbox& sb, std::string& why)
     {
@@ -324,7 +324,7 @@ namespace
     }
 
     // ── 쉬는 봇 깨우기 ──
-    //   존 서버는 60초 동안 아무것도 안 보낸 연결을 끊는다(IOCPServer.h SESSION_TIMEOUT_SEC · 받으면 늘어난다 — IOCPServer.cpp RequestRefresh).
+    //   존 서버는 60초 동안 아무것도 안 보낸 연결을 끊는다(IOCPServer.h DEFAULT_IDLE_TIMEOUT_SEC · 받으면 늘어난다 — IOCPServer.cpp RequestRefresh).
     //   창고가 없는 서버에서는 답마다 기다림이 다 차서 C 가 자기 차례 전에 끊겼다(12-11 첫 실행 — 거래 신청이 NO_TARGET).
     //   창고 요청을 보낼 때마다 다섯 봇 모두 심장박동을 보낸다(답 없는 패킷 — GameServer.cpp C2S_HEARTBEAT)
     std::vector<Bot*> g_bots;
