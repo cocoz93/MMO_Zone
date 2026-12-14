@@ -2,13 +2,13 @@
 // CItemHandler — 가방·땅: 물약·장착·줍기 요청과 가방 내보내기, 땅 아이템 알림 (게임 서버 나누기 6 단계 · C6 · USE_INVENTORY)
 //
 // [책임]
-//  - 받은 패킷 넷의 처리기와 그 등록(RegisterRoutes — 물약 · 끼우기 · 빼기 · 줍기) — 컨텐츠 모듈이 자기 줄을 등록한다
-//  - 바뀐 칸 내보내기 한 곳(FlushInventory — 칸 패킷 + 그 틱 끝 저장 요청) · 거절 사유를 와이어 값으로(물약 · 장착 · 줍기)
+//  - 받은 패킷 여섯의 처리기와 그 등록(RegisterRoutes — 물약 · 정리 · 끼우기 · 빼기 · 줍기 · 버리기) — 컨텐츠 모듈이 자기 줄을 등록한다
+//  - 바뀐 칸 내보내기 한 곳(FlushInventory — 칸 패킷 + 그 틱 끝 저장 요청) · 거절 사유를 와이어 값으로(물약 · 장착 · 줍기 · 버리기)
 //  - 땅 아이템 알림(IGroundItemEvents — 번호 발급 · 떨어짐 · 빠짐)과 수명 훑기 틱 · 관리자에 넘길 묶음(MakeGroundItemContext) ·
 //    존 지우기 직전 남은 땅 아이템 세기(OnErasingZone)
 //
 // [경계]
-//  판정·적용은 규칙에 맡긴다 — 쓰기·장착은 CItemSystem, 줍기 고르기·땅 목록은 존의 CGroundItemManager. 여기는 받기와 내보내기.
+//  판정·적용은 규칙에 맡긴다 — 쓰기·장착·버리기·정리는 CItemSystem, 줍기 고르기·땅 목록은 존의 CGroundItemManager. 여기는 받기와 내보내기.
 //  보내기는 다른 모듈에 맡긴다 — 한 사람 패킷(세션 허브) · 본인 상태(본인 알림) · 주변·땅 아이템 보이기(시야 방송). 칸 저장은 캐릭터 저장소.
 //  무엇이 떨어질지(굴림)는 처치 보상 쪽이다 — 여기는 떨어진 뒤의 알림과 줍기만.
 //
@@ -63,7 +63,7 @@ public:
         , _itemSystem(itemSystem), _mapManager(mapManager), _gameMonitor(gameMonitor)
         , _gameDataFiles(gameDataFiles), _frameCount(frameCount) {}
 
-    // 받은 패킷 등록 — 물약 · 끼우기·빼기(USE_EQUIP) · 줍기(USE_DROP). 게임 서버의 등록(RegisterRoutes)이 부른다. false = 등록 실패(기동 거절).
+    // 받은 패킷 등록 — 물약 · 정리 · 끼우기·빼기(USE_EQUIP) · 줍기·버리기(USE_DROP). 게임 서버의 등록(RegisterRoutes)이 부른다. false = 등록 실패(기동 거절).
     bool RegisterRoutes(CPacketRoutes& routes);
 
     // 바뀐 칸을 내보낸다 — 칸 패킷 하나씩(+ 4단계에서 DB 저장 하나씩). 세는 것도 여기 한 곳이다.
@@ -98,6 +98,9 @@ private:
     //   성공이면 칸 갱신 + 채운 쪽 통보(체력 물약 = 체력 주변 방송 · 마력 물약 = 마력 본인만). 판정·적용·세기는 CItemSystem 이다.
     void RecvUseItem(CPlayer* player, CSerialBuffer* pMsg);
 
+    // 가방 정리 — CItemSystem::SortBag 뒤 FlushInventory. 답은 바뀐 칸의 칸 패킷뿐이다(거절 · 성공 알림 없음 — 바뀐 칸이 없으면 아무것도 안 나간다).
+    void RecvSort(CPlayer* player, CSerialBuffer* pMsg);
+
 #if USE_EQUIP
     // ── 장착 (USE_EQUIP) ──
     // 끼우기(가방 칸 → 무기 칸, 차 있으면 맞바꿈) · 빼기(무기 칸 → 장비 탭 첫 빈 칸).
@@ -107,7 +110,8 @@ private:
     void RecvUnequip(CPlayer* player, CSerialBuffer* pMsg);
 
     // 받기 둘의 몸 — CItemSystem::Equip → 거절 답 또는 내보내기. 끼우기·빼기가 같은 길을 탄다.
-    void ApplyEquip(CPlayer* player, uint16_t slot, bool unequip);
+    //   itemId = 끼우기 요청에 실려 온 아이템 번호(빼기는 0 — 규칙이 안 본다).
+    void ApplyEquip(CPlayer* player, uint16_t slot, int32_t itemId, bool unequip);
 #endif
 
 #if USE_DROP

@@ -58,7 +58,7 @@ struct MMOStats
 
     // ── 창고 (누적) — 더미 QA 가 존 mmo_storage_* 와 대조한다: 보냄 = 성공 + 거절 · 맡긴/찾은 개수 · 사유별 거절 ──
     static constexpr int STORAGE_OPS        = 3;   // 열기 · 맡기기 · 찾기(DummyClient::StorageOp 순서)
-    static constexpr int STORAGE_FAIL_SLOTS = 9;   // StorageFail 0~8(DummyClient.cpp 가 와이어 값과 맞는지 본다)
+    static constexpr int STORAGE_FAIL_SLOTS = 10;  // StorageFail 0~9(DummyClient.cpp 가 와이어 값과 맞는지 본다)
     std::atomic<int64_t> storageWorkers       {0};   // 창고꾼 수 — 매니저가 만들 때 더한다(게이지)
     std::atomic<int64_t> storageKeeperSeen    {0};   // 주모(NPC 2)의 액터 번호를 찾은 창고꾼 수(더미마다 한 번)
     std::atomic<int64_t> storageSent[STORAGE_OPS] = {};
@@ -71,7 +71,7 @@ struct MMOStats
 
     // ── 버리기 · 줍기 (누적) — 더미 QA 가 존 mmo_inv_discard* · mmo_ground_items* · mmo_pickup_rejected_total 과 대조한다 ──
     static constexpr int GROUND_OPS         = 2;   // 버리기 · 줍기(DummyClient::GroundOp 순서)
-    static constexpr int DISCARD_FAIL_SLOTS = 5;   // DiscardFail 0~4 · 아래와 함께 DummyClient.cpp 가 와이어 값과 맞는지 본다
+    static constexpr int DISCARD_FAIL_SLOTS = 6;   // DiscardFail 0~5 · 아래와 함께 DummyClient.cpp 가 와이어 값과 맞는지 본다
     static constexpr int PICKUP_FAIL_SLOTS  = 5;   // PickupFail 0~4
     std::atomic<int64_t> discardWorkers       {0};   // 버리기꾼 수 — 매니저가 만들 때 더한다(게이지)
     std::atomic<int64_t> groundSent[GROUND_OPS]  = {};

@@ -108,8 +108,8 @@ public:
     void Request(CPlayer* me, CPlayer* target, uint64_t frame);
     // 받은 신청에 답한다 — 수락이면 거래창이 열린다(두 사람에게 상태 한 장)
     void Answer(CPlayer* me, uint32_t requestId, bool accept);
-    // 가방 칸 하나를 count 개 올린다 · 돈을 amount 더 올린다 — 둘 다 「늘리기만」
-    void Offer(CPlayer* me, uint16_t slot, int32_t count);
+    // 가방 칸 하나를 count 개 올린다 · 돈을 amount 더 올린다 — 둘 다 「늘리기만」. itemId = 그 칸에 있다고 보는 아이템(확인에만 쓴다)
+    void Offer(CPlayer* me, uint16_t slot, int32_t count, int32_t itemId);
     void AddMoney(CPlayer* me, int64_t amount);
     // 교환하기 — 내 쪽을 닫는다. 둘 다 닫히면 그 자리에서 맞바꾸기를 해 본다
     void Commit(CPlayer* me, uint64_t frame);

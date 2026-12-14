@@ -69,7 +69,9 @@
     // 아이템 버리기 (USE_DROP) — 가방 칸 → 내 발밑 땅. 1113~1119 는 비워 둔다(Protocol.h 와 같은 번호)
     C2S_ITEM_DISCARD:1120, S2C_ITEM_DISCARD_FAIL:1121,
     // 창고 (USE_STORAGE) — 창고 NPC 앞에서 가방 ↔ 창고 20칸. 1122~1129 는 비워 둔다(Protocol.h 와 같은 번호)
-    C2S_STORAGE_OPEN:1130, S2C_STORAGE_LIST:1131, C2S_STORAGE_PUT:1132, C2S_STORAGE_TAKE:1133, S2C_STORAGE_FAIL:1134
+    C2S_STORAGE_OPEN:1130, S2C_STORAGE_LIST:1131, C2S_STORAGE_PUT:1132, C2S_STORAGE_TAKE:1133, S2C_STORAGE_FAIL:1134,
+    // 가방 정리 (USE_INVENTORY) — 요청 하나에 세 탭. 답은 바뀐 칸의 S2C_INVENTORY_SLOT 뿐. 1135~1139 는 비워 둔다(Protocol.h 와 같은 번호)
+    C2S_INVENTORY_SORT:1140
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -80,16 +82,16 @@
   const PARTY_MAX_MEMBERS = 8;      // Protocol.h PARTY_MAX_MEMBERS — INFO 줄 수 상한
   const PARTY_MEMBER_BYTES = 45;    // Protocol.h PartyMemberEntry = PartyPerson 30 + hp·maxHp·mapId 12 + visibleChannel 2 + online 1
   // 아이템 쓰기 거절 사유 — Protocol.h UseItemFail 순서 그대로(값이 와이어에 실린다). 서버가 이 순서로 보고 먼저 걸린 하나를 보낸다
-  const USE_FAIL = ['BAD_SLOT','EMPTY','NOT_USABLE','DEAD','COOLDOWN','FULL_HP','FULL_MP','IN_TRADE'];
+  const USE_FAIL = ['BAD_SLOT','EMPTY','NOT_USABLE','DEAD','COOLDOWN','FULL_HP','FULL_MP','IN_TRADE','ITEM_CHANGED'];
   // 땅의 아이템 — Protocol.h GroundItemAppear · GroundItemGone · PickupFail 순서 그대로(값이 와이어에 실린다)
   const GROUND_APPEAR = ['SEEN','DROP'];
   const GROUND_GONE   = ['OUT_OF_SIGHT','PICKED','EXPIRED'];
   const PICKUP_FAIL   = ['DEAD','NO_ITEM','NOT_OWNER','TAB_FULL','MONEY_FULL'];
   // 사고팔기 거절 사유 — Protocol.h ShopFail 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
-  const SHOP_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_SOLD_HERE','NOT_BOUGHT_HERE','BAD_SLOT','BAD_COUNT','NOT_ENOUGH_MONEY','BAG_FULL','MONEY_FULL','IN_TRADE'];
+  const SHOP_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_SOLD_HERE','NOT_BOUGHT_HERE','BAD_SLOT','BAD_COUNT','NOT_ENOUGH_MONEY','BAG_FULL','MONEY_FULL','IN_TRADE','ITEM_CHANGED'];
   // 거래 — Protocol.h TradeFail · TradeEnd 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const TRADE_FAIL = ['NO_TARGET','SELF','NOT_IN_REACH','DEAD','TARGET_DEAD','TARGET_BUSY','SELF_BUSY','NO_REQUEST','NOT_IN_TRADE','CLOSED',
-    'BAD_SLOT','ALREADY_OFFERED','NOT_TRADABLE','BAD_COUNT','ITEMS_FULL','NOT_ENOUGH_MONEY','NOT_HERE'];
+    'BAD_SLOT','ALREADY_OFFERED','NOT_TRADABLE','BAD_COUNT','ITEMS_FULL','NOT_ENOUGH_MONEY','NOT_HERE','ITEM_CHANGED'];
   const TRADE_END = ['DONE','CANCELLED','DECLINED','EXPIRED','LEFT','DEAD','NOT_IN_REACH','BAG_FULL','MONEY_FULL','CHANGED','SAVE_DELAY'];
   const TRADE_MAX_ITEMS = 20;       // Protocol.h TRADE_MAX_ITEMS — 거래창 한쪽 줄 수 상한
   const TRADE_SIDE_BYTES = 210;     // Protocol.h TradeSide = money i64 · closed u8 · count u8 · 칸 줄(10B) × TRADE_MAX_ITEMS
@@ -110,8 +112,8 @@
   const WHISPER_MAX_LEN = 100;      // Protocol.h WHISPER_MAX_LEN — 귓속말 말 칸
   const WHISPER_DIR = ['RECEIVED','SENT'];                              // Protocol.h WhisperDir — 0 받음 · 1 보냄 확인
   const WHISPER_FAIL = ['','NO_TARGET','SELF','EMPTY','NO_WORLD'];   // Protocol.h WhisperFail — 값이 곧 자리(0 은 안 쓴다)
-  const DISCARD_FAIL = ['DEAD','BAD_SLOT','IN_TRADE','NOT_DROPPABLE','BAD_COUNT'];   // Protocol.h DiscardFail 순서 그대로
-  const STORAGE_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_STORAGE','BAD_SLOT','IN_TRADE','BAD_COUNT','STORAGE_FULL','BAG_FULL'];   // Protocol.h StorageFail 순서 그대로
+  const DISCARD_FAIL = ['DEAD','BAD_SLOT','IN_TRADE','NOT_DROPPABLE','BAD_COUNT','ITEM_CHANGED'];   // Protocol.h DiscardFail 순서 그대로
+  const STORAGE_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_STORAGE','BAD_SLOT','IN_TRADE','BAD_COUNT','STORAGE_FULL','BAG_FULL','ITEM_CHANGED'];   // Protocol.h StorageFail 순서 그대로
   const STORAGE_SLOT_FIRST = 500, STORAGE_SLOTS = 20;   // Protocol.h — 창고 칸 번호 500~519(가방 탭과 착용 칸 900 사이). 칸 패킷이 이 구간이면 창고 칸이다
   const MAIL_BODY_MAX = 200;        // Protocol.h MAIL_BODY_MAX — 본문 칸(줄바꿈도 1칸)
   const MAIL_LINE_BYTES = 138;      // Protocol.h MailLine = mailId i64 · money i64 · fromName u16×6 · title u16×20 · remainSec u32 · flags u8 · itemCount u8 · 칸(8B) × 8
@@ -122,7 +124,7 @@
   // 착용 칸 — Protocol.h EQUIP_SLOT_FIRST + EquipSlot 사본(지금은 무기 하나). 가방 탭과 따로 세고, 가방과 같은 칸 목록(S2C_INVENTORY)에 실려 온다
   const EQUIP_SLOT = { WEAPON: 900 };
   // 끼우기·빼기 거절 사유 — Protocol.h EquipFail 순서 그대로(값이 와이어에 실린다)
-  const EQUIP_FAIL = ['BAD_SLOT','EMPTY','NOT_EQUIPPABLE','DEAD','COOLDOWN','TAB_FULL','IN_TRADE'];
+  const EQUIP_FAIL = ['BAD_SLOT','EMPTY','NOT_EQUIPPABLE','DEAD','COOLDOWN','TAB_FULL','IN_TRADE','ITEM_CHANGED'];
   // 스킬 거절 사유 — Protocol.h SkillFail 순서 그대로(값이 와이어에 실린다). 거절이면 체력·마력·쿨타임이 그대로다
   const SKILL_FAIL = ['BAD_SKILL','DEAD','COOLDOWN','LOW_HP','NO_TARGET','LOW_MP','OUT_OF_RANGE'];
   // 맵 이동 실패 사유 — Protocol.h MSG_S2C_ZONE_CHANGE_FAIL 의 reason 주석 순서 그대로(존 이동 요청 · 포털 공통)
@@ -534,13 +536,17 @@
     zoneChange(mapId, channelIndex){ const {b,d}=hdr(12,MSG.C2S_ZONE_CHANGE); d.setInt32(4, mapId, true); d.setInt32(8, channelIndex, true); return b; },
     // C2S_ATTACK: header(4) + targetId i32 = 8B — 방향은 서버가 들고 있다. 대상은 원거리 직업(살수)만 본다(0 = 안 고름 · 근접은 서버가 "앞 한 칸"으로 고른다)
     attack(targetId){ const {b,d}=hdr(8,MSG.C2S_ATTACK); d.setInt32(4, targetId|0, true); return b; },
-    // C2S_USE_ITEM: header(4) + slot u16 = 6B
-    useItem(slot){ const {b,d}=hdr(6,MSG.C2S_USE_ITEM); d.setUint16(4, slot, true); return b; },
+    // 칸을 가리키는 요청 여덟(쓰기 · 끼우기 · 버리기 · 맡기기 · 찾기 · 팔기 · 거래 올리기 · 우편 첨부)의 itemId = 그 칸에 있다고 보는 아이템 번호.
+    //   누른 순간 화면이 알던 번호를 싣는다 — 정리 등으로 그 칸이 바뀌었으면 서버가 ITEM_CHANGED 로 거절한다(우편만 BAG_CHANGED)
+    // C2S_USE_ITEM: header(4) + slot u16 + itemId i32 = 10B
+    useItem(slot, itemId){ const {b,d}=hdr(10,MSG.C2S_USE_ITEM); d.setUint16(4, slot, true); d.setInt32(6, itemId, true); return b; },
+    // C2S_INVENTORY_SORT: 몸 없음 = 4B — 세 탭을 다 정리한다(합치기 · 순서는 서버가 정한다)
+    inventorySort(){ const {b}=hdr(4,MSG.C2S_INVENTORY_SORT); return b; },
     // C2S_PICKUP: 바디 없음 — 서버가 2칸 안에서 주울 수 있는 가장 가까운 것 하나를 고른다
     pickup(){ return hdr(4, MSG.C2S_PICKUP).b; },
-    // C2S_EQUIP: header(4) + slot u16 = 6B — 가방 칸(장비 탭)
-    equip(slot){ const {b,d}=hdr(6,MSG.C2S_EQUIP); d.setUint16(4, slot, true); return b; },
-    // C2S_UNEQUIP: header(4) + slot u16 = 6B — 착용 칸(EQUIP_SLOT)
+    // C2S_EQUIP: header(4) + slot u16 + itemId i32 = 10B — 가방 칸(장비 탭)
+    equip(slot, itemId){ const {b,d}=hdr(10,MSG.C2S_EQUIP); d.setUint16(4, slot, true); d.setInt32(6, itemId, true); return b; },
+    // C2S_UNEQUIP: header(4) + slot u16 = 6B — 착용 칸(EQUIP_SLOT). 번호를 안 싣는다(칸이 하나뿐 · 정리가 안 건드린다)
     unequip(slot){ const {b,d}=hdr(6,MSG.C2S_UNEQUIP); d.setUint16(4, slot, true); return b; },
     // C2S_USE_SKILL: header(4) + targetActorId i32 + skillId u16 = 10B — 대상 지정 기술만 고른 몬스터 번호, 나머지는 0(서버가 안 본다). 판정은 서버
     // C2S_CHOOSE_JOB: header(4) + jobId u16 = 6B — 답은 언제나 S2C_MY_JOB(거절이면 지금 값 그대로)
@@ -553,17 +559,17 @@
     partyRequest(targetId){ const {b,d}=hdr(8,MSG.C2S_PARTY_REQUEST); d.setInt32(4, targetId, true); return b; },
     // C2S_SHOP_BUY: header(4) + npcActorId i32 + itemId i32 + count i32 = 16B · npcActorId = 등장 엔트리의 playerId(NPC 표 번호 아님)
     shopBuy(npcActorId, itemId, count){ const {b,d}=hdr(16,MSG.C2S_SHOP_BUY); d.setInt32(4, npcActorId, true); d.setInt32(8, itemId, true); d.setInt32(12, count, true); return b; },
-    // C2S_SHOP_SELL: header(4) + npcActorId i32 + slot u16 + count i32 = 14B (slot = 가방 칸 번호)
-    // C2S_ITEM_DISCARD 10B = header(4) · slot u16 · count i32
-    itemDiscard(slot, count){ const {b,d}=hdr(10,MSG.C2S_ITEM_DISCARD); d.setUint16(4, slot, true); d.setInt32(6, count, true); return b; },
+    // C2S_SHOP_SELL: header(4) + npcActorId i32 + slot u16 + count i32 + itemId i32 = 18B (slot = 가방 칸 번호)
+    // C2S_ITEM_DISCARD 14B = header(4) · slot u16 · count i32 · itemId i32
+    itemDiscard(slot, count, itemId){ const {b,d}=hdr(14,MSG.C2S_ITEM_DISCARD); d.setUint16(4, slot, true); d.setInt32(6, count, true); d.setInt32(10, itemId, true); return b; },
     // ---- 창고 (USE_STORAGE) — npcActorId = 등장 엔트리의 playerId(NPC 표 번호 아님 · 상점과 같은 꼴) ----
     // C2S_STORAGE_OPEN 8B = header(4) · npcActorId i32
     storageOpen(npcActorId){ const {b,d}=hdr(8,MSG.C2S_STORAGE_OPEN); d.setInt32(4, npcActorId, true); return b; },
-    // C2S_STORAGE_PUT 14B = header(4) · npcActorId i32 · slot u16(가방 칸) · count i32
-    storagePut(npcActorId, slot, count){ const {b,d}=hdr(14,MSG.C2S_STORAGE_PUT); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); return b; },
-    // C2S_STORAGE_TAKE 14B = header(4) · npcActorId i32 · slot u16(창고 칸 500~) · count i32
-    storageTake(npcActorId, slot, count){ const {b,d}=hdr(14,MSG.C2S_STORAGE_TAKE); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); return b; },
-    shopSell(npcActorId, slot, count){ const {b,d}=hdr(14,MSG.C2S_SHOP_SELL); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); return b; },
+    // C2S_STORAGE_PUT 18B = header(4) · npcActorId i32 · slot u16(가방 칸) · count i32 · itemId i32
+    storagePut(npcActorId, slot, count, itemId){ const {b,d}=hdr(18,MSG.C2S_STORAGE_PUT); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); d.setInt32(14, itemId, true); return b; },
+    // C2S_STORAGE_TAKE 18B = header(4) · npcActorId i32 · slot u16(창고 칸 500~) · count i32 · itemId i32
+    storageTake(npcActorId, slot, count, itemId){ const {b,d}=hdr(18,MSG.C2S_STORAGE_TAKE); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); d.setInt32(14, itemId, true); return b; },
+    shopSell(npcActorId, slot, count, itemId){ const {b,d}=hdr(18,MSG.C2S_SHOP_SELL); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, count, true); d.setInt32(14, itemId, true); return b; },
     // C2S_PARTY_ANSWER: header(4) + requestId u32 + accept u8 = 9B
     partyAnswer(requestId, accept){ const {b,d}=hdr(9,MSG.C2S_PARTY_ANSWER); d.setUint32(4, requestId>>>0, true); d.setUint8(8, accept?1:0); return b; },
     // C2S_PARTY_LEAVE · DISBAND: 몸 없음 / KICK · LEADER: header(4) + targetCharacterId i64 = 12B (파티장만 — 다른 존 서버 파티원과 오프라인 파티원도 지정한다)
@@ -575,8 +581,8 @@
     // C2S_TRADE_REQUEST: header(4) + targetId i32 = 8B · ANSWER: + requestId u32 + accept u8 = 9B
     tradeRequest(targetId){ const {b,d}=hdr(8,MSG.C2S_TRADE_REQUEST); d.setInt32(4, targetId, true); return b; },
     tradeAnswer(requestId, accept){ const {b,d}=hdr(9,MSG.C2S_TRADE_ANSWER); d.setUint32(4, requestId>>>0, true); d.setUint8(8, accept?1:0); return b; },
-    // C2S_TRADE_OFFER: header(4) + slot u16 + count i32 = 10B · MONEY: + amount i64 = 12B(더할 액수 — 증가분)
-    tradeOffer(slot, count){ const {b,d}=hdr(10,MSG.C2S_TRADE_OFFER); d.setUint16(4, slot, true); d.setInt32(6, count, true); return b; },
+    // C2S_TRADE_OFFER: header(4) + slot u16 + count i32 + itemId i32 = 14B · MONEY: + amount i64 = 12B(더할 액수 — 증가분)
+    tradeOffer(slot, count, itemId){ const {b,d}=hdr(14,MSG.C2S_TRADE_OFFER); d.setUint16(4, slot, true); d.setInt32(6, count, true); d.setInt32(10, itemId, true); return b; },
     tradeMoney(amount){ const {b,d}=hdr(12,MSG.C2S_TRADE_MONEY); d.setBigInt64(4, BigInt(Math.trunc(amount)), true); return b; },
     // C2S_TRADE_COMMIT(교환하기) · CANCEL: 몸 없음
     tradeCommit(){ return hdr(4, MSG.C2S_TRADE_COMMIT).b; },
@@ -588,15 +594,15 @@
     mailTake(mailId){ const {b,d}=hdr(12,MSG.C2S_MAIL_TAKE); d.setBigInt64(4, BigInt(mailId), true); return b; },
     accMailTake(mailId){ const {b,d}=hdr(12,MSG.C2S_ACCMAIL_TAKE); d.setBigInt64(4, BigInt(mailId), true); return b; },
     mailDelete(tab, mailId){ const {b,d}=hdr(13,MSG.C2S_MAIL_DELETE); d.setUint8(4, tab); d.setBigInt64(5, BigInt(mailId), true); return b; },
-    // C2S_MAIL_SEND 513B = header(4) · toName u16×6 · title u16×20 · body u16×200 · money i64 · itemCount u8 · 칸(slot u16 · count i32) × 8
-    //   items = [{slot, count}] — 8칸을 넘는 것은 자른다(서버도 BAD_SLOT 으로 본다)
+    // C2S_MAIL_SEND 545B = header(4) · toName u16×6 · title u16×20 · body u16×200 · money i64 · itemCount u8 · 칸(slot u16 · count i32 · itemId i32) × 8
+    //   items = [{slot, count, itemId}] — itemId 는 첨부할 때 그 칸에 있던 아이템. 8칸을 넘는 것은 자른다(서버도 BAD_SLOT 으로 본다)
     mailSend(toName, title, body, money, items){
-      const {b,d}=hdr(513,MSG.C2S_MAIL_SEND);
+      const {b,d}=hdr(545,MSG.C2S_MAIL_SEND);
       writeCells(d, 4, toName, NAME_CELLS); writeCells(d, 16, title, MAIL_TITLE_MAX); writeCells(d, 56, body, MAIL_BODY_MAX);
       d.setBigInt64(456, BigInt(Math.trunc(money||0)), true);
       const list = (items||[]).slice(0, MAIL_MAX_ITEMS);
       d.setUint8(464, list.length);
-      list.forEach((it, i)=>{ d.setUint16(465+i*6, it.slot, true); d.setInt32(467+i*6, it.count, true); });
+      list.forEach((it, i)=>{ d.setUint16(465+i*10, it.slot, true); d.setInt32(467+i*10, it.count, true); d.setInt32(471+i*10, it.itemId, true); });
       return b;
     },
     moveStart(dir,x,y){ const {b,d}=hdr(13,MSG.C2S_MOVE_START); d.setUint8(4,dir); d.setFloat32(5,x,true); d.setFloat32(9,y,true); return b; },

@@ -34,7 +34,7 @@ using namespace BotTest;
 using TestHelp::Check;
 
 // 와이어 못박기 — 설계서 3절의 숫자(Protocol.h 가 바뀌면 여기서 컴파일이 깨진다)
-static_assert(sizeof(MSG_C2S_ITEM_DISCARD) == 10, "C2S_ITEM_DISCARD 10B (설계 3절)");
+static_assert(sizeof(MSG_C2S_ITEM_DISCARD) == 14, "C2S_ITEM_DISCARD 14B (설계 3절 10B + 가방 정리 설계의 itemId 4B)");
 static_assert(sizeof(MSG_S2C_ITEM_DISCARD_FAIL) == 7, "S2C_ITEM_DISCARD_FAIL 7B (설계 3절)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_ITEM_DISCARD) == 1120, "C2S_ITEM_DISCARD 1120 (설계 3절)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_ITEM_DISCARD_FAIL) == 1121, "S2C_ITEM_DISCARD_FAIL 1121 (설계 3절)");

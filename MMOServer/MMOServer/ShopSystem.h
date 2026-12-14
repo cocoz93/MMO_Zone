@@ -41,6 +41,7 @@ enum class ShopReject : uint8_t
     NOT_SOLD_HERE,     // 사기 — 그 상점이 이 물건을 안 판다(아이템 표에 없는 번호 포함)
     NOT_BOUGHT_HERE,   // 팔기 — 그 상점이 이 물건을 안 사들인다 · 사들이는 값이 0
     BAD_SLOT,          // 팔기 — 칸 번호 범위 밖 · 착용 칸(900~) · 빈 칸
+    ITEM_CHANGED,      // 팔기 — 그 칸의 아이템이 요청의 itemId 와 다르다(화면이 옛것) — 와이어 ShopFail 에서는 맨 끝 값이다(끝에만 붙인다)
     IN_TRADE,          // 팔기 — 거래창에 올린 칸(가방이 잠갔다) — 와이어 ShopFail 에서는 맨 끝 값이다(끝에만 붙인다)
     BAD_COUNT,         // 개수가 1..한도 밖(사기 = 그 물건 maxStack · 팔기 = 그 칸 개수)
     NOT_ENOUGH_MONEY,  // 사기 — 값 × 개수가 가진 돈보다 많다
@@ -60,10 +61,10 @@ public:
     //   성공 = 가방에 count 개(칸 표시) → 값 × 개수만큼 돈 빼기(돈 바뀜 표시). 부르는 쪽이 FlushInventory 로 내보낸다.
     ShopReject Buy(CPlayer* player, const CCharacter* npc, int32_t itemId, int32_t count);
 
-    // 팔기 — slot = 가방 칸 번호(INV_TAB_RANGES).
-    //   확인 순서: DEAD → NO_NPC → NOT_IN_REACH → BAD_SLOT → IN_TRADE → NOT_BOUGHT_HERE → BAD_COUNT → MONEY_FULL. 통과면 COUNT.
+    // 팔기 — slot = 가방 칸 번호(INV_TAB_RANGES) · itemId = 그 칸에 있다고 보는 아이템(확인에만 쓴다).
+    //   확인 순서: DEAD → NO_NPC → NOT_IN_REACH → BAD_SLOT → ITEM_CHANGED → IN_TRADE → NOT_BOUGHT_HERE → BAD_COUNT → MONEY_FULL. 통과면 COUNT.
     //   성공 = 칸에서 count 개 빼기 → 사들이는 값 × 개수만큼 돈 더하기. 부르는 쪽이 FlushInventory 로 내보낸다.
-    ShopReject Sell(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count);
+    ShopReject Sell(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId);
 
     // 사들이는 값(한 개) — 파는 값의 절반, 내림(npc-shop-plan.md 따라 나온 것 3 — 확인된 원본 사례 둘이 다 절반). 규칙은 여기 한 곳
     static int64_t SellPriceOf(const ItemDef& def);
@@ -74,7 +75,7 @@ private:
     // 판정 — 위 순서대로 보고 먼저 걸린 하나. BAG_FULL 은 판정이 아니라 넣기의 결과라 Buy 가 본다(줍기의 TAB_FULL 과 같은 꼴)
     ShopReject CheckBuy(const CPlayer* player, const CCharacter* npc, int32_t itemId, int32_t count,
                         const ItemDef*& outDef, int64_t& outCost) const;
-    ShopReject CheckSell(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count,
+    ShopReject CheckSell(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId,
                          int& outIndex, int64_t& outGain) const;
 
     const CGameDataFiles& _tables;

@@ -133,7 +133,7 @@ void CTradeHandler::RecvTradeOffer(CPlayer* player, CSerialBuffer* pMsg)
 {
     MSG_C2S_TRADE_OFFER recvMsg{};
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
-    _tradeSystem.Offer(player, recvMsg.slot, recvMsg.count);
+    _tradeSystem.Offer(player, recvMsg.slot, recvMsg.count, recvMsg.itemId);
 }
 
 void CTradeHandler::RecvTradeMoney(CPlayer* player, CSerialBuffer* pMsg)

@@ -19,6 +19,7 @@ WIRE(UseItemFail, COOLDOWN, 4);
 WIRE(UseItemFail, FULL_HP, 5);
 WIRE(UseItemFail, FULL_MP, 6);
 WIRE(UseItemFail, IN_TRADE, 7);
+WIRE(UseItemFail, ITEM_CHANGED, 8);
 
 // PickupFail — proto.js PICKUP_FAIL
 WIRE(PickupFail, DEAD, 0);
@@ -35,6 +36,7 @@ WIRE(EquipFail, DEAD, 3);
 WIRE(EquipFail, COOLDOWN, 4);
 WIRE(EquipFail, TAB_FULL, 5);
 WIRE(EquipFail, IN_TRADE, 6);
+WIRE(EquipFail, ITEM_CHANGED, 7);
 
 // SkillFail — proto.js SKILL_FAIL
 WIRE(SkillFail, BAD_SKILL, 0);
@@ -57,6 +59,7 @@ WIRE(ShopFail, NOT_ENOUGH_MONEY, 7);
 WIRE(ShopFail, BAG_FULL, 8);
 WIRE(ShopFail, MONEY_FULL, 9);
 WIRE(ShopFail, IN_TRADE, 10);
+WIRE(ShopFail, ITEM_CHANGED, 11);
 
 // TradeFail — proto.js TRADE_FAIL
 WIRE(TradeFail, NO_TARGET, 0);
@@ -76,6 +79,7 @@ WIRE(TradeFail, BAD_COUNT, 13);
 WIRE(TradeFail, ITEMS_FULL, 14);
 WIRE(TradeFail, NOT_ENOUGH_MONEY, 15);
 WIRE(TradeFail, NOT_HERE, 16);
+WIRE(TradeFail, ITEM_CHANGED, 17);
 
 // TradeEnd — proto.js TRADE_END
 WIRE(TradeEnd, DONE, 0);
@@ -150,6 +154,7 @@ WIRE(DiscardFail, BAD_SLOT, 1);
 WIRE(DiscardFail, IN_TRADE, 2);
 WIRE(DiscardFail, NOT_DROPPABLE, 3);
 WIRE(DiscardFail, BAD_COUNT, 4);
+WIRE(DiscardFail, ITEM_CHANGED, 5);
 
 // StorageFail — proto.js STORAGE_FAIL
 WIRE(StorageFail, DEAD, 0);
@@ -161,6 +166,7 @@ WIRE(StorageFail, IN_TRADE, 5);
 WIRE(StorageFail, BAD_COUNT, 6);
 WIRE(StorageFail, STORAGE_FULL, 7);
 WIRE(StorageFail, BAG_FULL, 8);
+WIRE(StorageFail, ITEM_CHANGED, 9);
 
 // AccountLoginResult — AccountProtocol.h
 WIRE(AccountLoginResult, OK, 0);

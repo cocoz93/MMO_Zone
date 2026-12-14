@@ -554,6 +554,13 @@ private:
         }
         ss << "\n";
 
+        WriteCounter(ss, "mmo_inv_sorts_total",
+                     "Bag sort requests handled (a sort is never refused)",
+                     inv._sorts);
+        WriteCounter(ss, "mmo_inv_sort_slots_changed_total",
+                     "Bag slots whose value a sort changed (0 while requests grow = bags were already sorted)",
+                     inv._sortSlotsChanged);
+
 #if USE_DROP
         WriteCounter(ss, "mmo_inv_items_discarded_total",
                      "Items discarded from the bag onto the ground (count of items, not slots)",

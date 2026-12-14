@@ -345,7 +345,8 @@ MailResult CMailSystem::BeginSend(CPlayer* p, const MSG_C2S_MAIL_SEND& form)
     if (itemCount > MAIL_MAX_ITEMS)
         return MailResult::BAD_SLOT;
 
-    // 5 — 칸마다: 범위 · 착용 칸 · 빈 칸 · 같은 칸 두 번(거래의 올리기와 같은 검사 · TradeSystem.cpp Offer)
+    // 5 — 칸마다: 범위 · 착용 칸 · 빈 칸 · 다른 아이템이 든 칸 · 같은 칸 두 번(거래의 올리기와 같은 검사 · TradeSystem.cpp Offer)
+    //   다른 아이템(BAG_CHANGED)은 「보낼 때 이미 바뀜」을 막고, 받는 이름을 찾은 뒤의 대조(FinishSend)는 「왕복하는 사이에 바뀜」을 막는다
     const CInventory& inv = p->_inventory;
     int index[MAIL_MAX_ITEMS] = {};
     for (int i = 0; i < itemCount; ++i)
@@ -353,6 +354,8 @@ MailResult CMailSystem::BeginSend(CPlayer* p, const MSG_C2S_MAIL_SEND& form)
         InvTab tab;
         if (!FindInvSlot(slots[i].slot, tab, index[i]) || IsWornIndex(index[i]) || inv.At(index[i]).itemId == 0)
             return MailResult::BAD_SLOT;
+        if (!inv.HoldsItem(index[i], slots[i].itemId))
+            return MailResult::BAG_CHANGED;
         for (int j = 0; j < i; ++j)
         {
             if (index[j] == index[i])

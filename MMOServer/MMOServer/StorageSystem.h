@@ -43,6 +43,7 @@ enum class StorageReject : uint8_t
     NOT_IN_REACH,   // 그 NPC 의 손 닿는 범위(지금 자리 + 표의 반경) 밖
     NOT_STORAGE,    // 창고지기가 아닌 NPC(NPC 표 storage 0)
     BAD_SLOT,       // 맡기기 — 가방 칸이 아니다(범위 밖 · 착용 칸 · 창고 칸) · 빈 칸 / 찾기 — 창고 칸이 아니다 · 빈 칸
+    ITEM_CHANGED,   // 맡기기 · 찾기 — 그 칸의 아이템이 요청의 itemId 와 다르다(화면이 옛것) — 와이어 StorageFail 에서는 맨 끝 값이다(끝에만 붙인다)
     IN_TRADE,       // 맡기기 — 거래창에 올린 칸(가방이 잠갔다)
     BAD_COUNT,      // 개수가 1..그 칸 개수 밖
     STORAGE_FULL,   // 맡기기 — 창고에 다 안 들어간다(아무것도 안 바뀐다 · 일부만 맡기기 없음)
@@ -61,23 +62,24 @@ public:
     StorageReject Open(const CPlayer* player, const CCharacter* npc);
 
     // 맡기기 — slot = 가방 칸 번호(INV_TAB_RANGES). 창고 자리는 여기서 고른다(같은 아이템 덜 찬 창고 칸부터 · 없으면 빈 칸).
-    //   확인 순서: (열기의 넷) → BAD_SLOT → IN_TRADE → BAD_COUNT → STORAGE_FULL. 통과면 COUNT.
+    //   itemId = 그 칸에 있다고 보는 아이템(확인에만 쓴다 — 찾기도 같다).
+    //   확인 순서: (열기의 넷) → BAD_SLOT → ITEM_CHANGED → IN_TRADE → BAD_COUNT → STORAGE_FULL. 통과면 COUNT.
     //   성공 = 창고에 count 개 → 가방 칸에서 count 개 빼기(두 칸 표시). 부르는 쪽이 FlushInventory 로 내보낸다.
     //   거래 불가 아이템도 맡길 수 있다 — 내 창고라 남에게 안 간다(버리기와 다른 점 · 설계 4절).
-    StorageReject Put(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count);
+    StorageReject Put(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId);
 
     // 찾기 — slot = 창고 칸 번호(STORAGE_SLOT_FIRST~). 가방 자리는 넣기(TryAdd)가 고른다(줍기 · 사기와 같은 넣기).
-    //   확인 순서: (열기의 넷) → BAD_SLOT → BAD_COUNT → BAG_FULL. 통과면 COUNT.
+    //   확인 순서: (열기의 넷) → BAD_SLOT → ITEM_CHANGED → BAD_COUNT → BAG_FULL. 통과면 COUNT.
     //   성공 = 가방에 count 개 → 창고 칸에서 count 개 빼기. 부르는 쪽이 FlushInventory 로 내보낸다.
-    StorageReject Take(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count);
+    StorageReject Take(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId);
 
 private:
     // 열기·맡기기·찾기 공통 앞 넷(DEAD · NO_NPC · NOT_IN_REACH · NOT_STORAGE) — 통과면 COUNT
     StorageReject CheckNpc(const CPlayer* player, const CCharacter* npc) const;
     // 판정 — 위 순서대로 보고 먼저 걸린 하나. STORAGE_FULL · BAG_FULL 은 판정이 아니라 넣기의 결과라 Put · Take 가 본다(상점 BAG_FULL 과 같은 꼴)
-    StorageReject CheckPut(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count,
+    StorageReject CheckPut(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId,
                            int& outIndex, const ItemDef*& outDef) const;
-    StorageReject CheckTake(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count,
+    StorageReject CheckTake(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId,
                             int& outIndex, const ItemDef*& outDef) const;
     // 거절 세기 — 사유 칸 하나 올리고 그대로 돌려준다(「사유 칸 합 = 거절 수」 — 세는 곳은 이것 한 곳)
     StorageReject Rejected(StorageReject reject);

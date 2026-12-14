@@ -101,7 +101,7 @@ ShopReject CShopSystem::Buy(CPlayer* player, const CCharacter* npc, int32_t item
 // ==========================================================================
 // 팔기
 // ==========================================================================
-ShopReject CShopSystem::CheckSell(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count,
+ShopReject CShopSystem::CheckSell(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId,
                                   int& outIndex, int64_t& outGain) const
 {
     int32_t shopId = 0;
@@ -116,6 +116,8 @@ ShopReject CShopSystem::CheckSell(const CPlayer* player, const CCharacter* npc, 
     const Item& s = player->_inventory.At(outIndex);
     if (s.itemId == 0)
         return ShopReject::BAD_SLOT;
+    if (!player->_inventory.HoldsItem(outIndex, itemId))
+        return ShopReject::ITEM_CHANGED;   // 화면이 옛것 — 팔려던 것이 아니다
     if (player->_inventory.IsLocked(outIndex))
         return ShopReject::IN_TRADE;   // 거래창에 올린 칸 — 팔면 올린 것이 사라진다
 
@@ -135,11 +137,11 @@ ShopReject CShopSystem::CheckSell(const CPlayer* player, const CCharacter* npc, 
     return ShopReject::COUNT;
 }
 
-ShopReject CShopSystem::Sell(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count)
+ShopReject CShopSystem::Sell(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId)
 {
     int index = -1;
     int64_t gain = 0;
-    const ShopReject reject = CheckSell(player, npc, slot, count, index, gain);
+    const ShopReject reject = CheckSell(player, npc, slot, count, itemId, index, gain);
     if (reject != ShopReject::COUNT)
     {
         _gameMonitor._shop._rejected[static_cast<int>(reject)].Inc();

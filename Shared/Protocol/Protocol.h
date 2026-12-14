@@ -271,7 +271,13 @@ enum class MsgType : uint16_t
     S2C_STORAGE_LIST,            // 서버 → 클라이언트: 내 창고 전체(찬 칸만) — 열기의 답
     C2S_STORAGE_PUT,             // 클라이언트 → 서버: 이 가방 칸에서 몇 개를 창고에 맡긴다
     C2S_STORAGE_TAKE,            // 클라이언트 → 서버: 이 창고 칸에서 몇 개를 가방으로 찾는다
-    S2C_STORAGE_FAIL             // 서버 → 클라이언트: 열기 · 맡기기 · 찾기 거절 + 사유 (아무것도 안 바뀌었다 — 성공은 바뀐 두 칸의 칸 패킷이 결과)
+    S2C_STORAGE_FAIL,            // 서버 → 클라이언트: 열기 · 맡기기 · 찾기 거절 + 사유 (아무것도 안 바뀌었다 — 성공은 바뀐 두 칸의 칸 패킷이 결과)
+
+    //--------------------------------------------------
+    // 가방 정리 (USE_INVENTORY) — 탭마다 같은 아이템을 합치고 아이템 번호 순서로 앞 칸부터 채운다
+    //   1135~1139 는 비워 둔다(다른 작업이 창고 뒤에 잇는 자리) — 번호를 못박는다
+    //--------------------------------------------------
+    C2S_INVENTORY_SORT = 1140    // 클라이언트 → 서버: 가방을 정리한다 (몸 없음 — 답은 바뀐 칸마다 S2C_INVENTORY_SLOT. 거절이 없고, 바뀐 칸이 없으면 답도 없다)
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -933,8 +939,13 @@ enum class UseItemFail : uint8_t
     FULL_HP,      // 체력이 가득 — 물약을 안 줄인다
     FULL_MP,      // 마력이 가득 — 마력 물약을 안 줄인다
     IN_TRADE,     // 거래창에 올린 칸 — ★ 끝에 붙였지만 서버는 EMPTY 바로 뒤에 본다(확인 순서는 서버 UseItemReject 순서 · ItemSystem.h)
+    ITEM_CHANGED, // 그 칸의 아이템이 요청의 itemId 와 다르다(화면이 옛것) — ★ 끝에 붙였지만 서버는 EMPTY 바로 뒤 · IN_TRADE 앞에 본다
     COUNT
 };
+
+// ── 칸을 가리키는 요청의 itemId — 쓰기 · 끼우기 · 팔기 · 거래 올리기 · 우편 첨부 · 버리기 · 창고 맡기기 · 찾기 여덟이 같은 규칙이다 ──
+//   「그 칸에 이 아이템이 있다고 보고 보낸다」 — 서버는 지금 칸과 다르면 거절한다(ITEM_CHANGED · 우편은 BAG_CHANGED). 확인에만 쓴다:
+//   무엇이 몇 개인지는 서버의 가방이 정한다. 0 이나 음수도 건너뛰지 않고 다른 번호와 똑같이 거절한다. 늘 맨 뒤에 둔다(앞 칸의 자리가 안 바뀌게).
 
 // C2S: 이 칸의 아이템을 쓴다
 struct MSG_C2S_USE_ITEM
@@ -942,7 +953,9 @@ struct MSG_C2S_USE_ITEM
     static constexpr MsgType TYPE = MsgType::C2S_USE_ITEM;
     MsgHeader header;
     uint16_t  slot;
+    int32_t   itemId;   // 그 칸에 있다고 보는 아이템(위 「칸을 가리키는 요청의 itemId」)
 };
+static_assert(sizeof(MSG_C2S_USE_ITEM) == 10, "C2S_USE_ITEM 은 머리 4B + 칸 2B + 아이템 4B (proto.js 와 맞출 것)");
 
 // S2C: 쓰기 거절 — 성공은 따로 안 알린다(칸 패킷과 체력 패킷 S2C_ACTOR_STATS 가 곧 결과다.
 //   마력 물약이면 체력 패킷 대신 S2C_ACTOR_MP — 본인에게만)
@@ -1076,6 +1089,7 @@ enum class EquipFail : uint8_t
     COOLDOWN,         // 아직 대기 중이다(지난번에 끼우거나 뺀 지 1초가 안 됐다)
     TAB_FULL,         // 빼기: 장비 탭에 빈 칸이 없다 — 아무것도 안 바뀐다
     IN_TRADE,         // 끼우기: 거래창에 올린 칸 — ★ 끝에 붙였지만 서버는 EMPTY 바로 뒤에 본다(서버 EquipReject 순서 · ItemSystem.h)
+    ITEM_CHANGED,     // 끼우기: 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 EMPTY 바로 뒤 · IN_TRADE 앞에 본다
     COUNT
 };
 
@@ -1085,6 +1099,7 @@ struct MSG_C2S_EQUIP
     static constexpr MsgType TYPE = MsgType::C2S_EQUIP;
     MsgHeader header;
     uint16_t  slot;   // 가방 칸 번호 (다른 탭 칸이면 NOT_EQUIPPABLE)
+    int32_t   itemId; // 그 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석)
 };
 
 // C2S: 이 착용 칸의 장비를 뺀다
@@ -1107,7 +1122,7 @@ struct MSG_S2C_EQUIP_FAIL
 };
 
 static_assert(sizeof(MSG_S2C_MY_STATS)   == 12, "MY_STATS 는 12B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_C2S_EQUIP)      == 6,  "C2S_EQUIP 은 6B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_EQUIP)      == 10, "C2S_EQUIP 은 10B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_UNEQUIP)    == 6,  "C2S_UNEQUIP 은 6B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_EQUIP_FAIL) == 7,  "EQUIP_FAIL 은 7B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_EQUIP_FAIL) == 1041, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");   // 문구에 긴 줄표를 쓰지 말 것 — 콘솔 클라가 CP949 로 읽어 C4566 경고
@@ -1499,6 +1514,7 @@ enum class ShopFail : uint8_t
     BAG_FULL,          // 사기 — 가방 그 탭에 다 안 들어간다(아무것도 안 바뀐다)
     MONEY_FULL,        // 팔기 — 받으면 들 수 있는 돈(1억)을 넘는다(아무것도 안 바뀐다)
     IN_TRADE,          // 팔기 — 거래창에 올린 칸 — ★ 끝에 붙였지만 서버는 BAD_SLOT 바로 뒤에 본다(서버 ShopReject 순서 · ShopSystem.h)
+    ITEM_CHANGED,      // 팔기 — 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 BAD_SLOT 바로 뒤 · IN_TRADE 앞에 본다
     COUNT
 };
 
@@ -1520,6 +1536,7 @@ struct MSG_C2S_SHOP_SELL
     int32_t   npcActorId;
     uint16_t  slot;
     int32_t   count;
+    int32_t   itemId;   // 그 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석)
 };
 
 // S2C: 사고팔기 거절
@@ -1544,7 +1561,7 @@ struct MSG_S2C_MONEY
 };
 
 static_assert(sizeof(MSG_C2S_SHOP_BUY)  == 16, "C2S_SHOP_BUY 는 16B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_C2S_SHOP_SELL) == 14, "C2S_SHOP_SELL 은 14B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_SHOP_SELL) == 18, "C2S_SHOP_SELL 은 18B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_SHOP_FAIL) == 5,  "SHOP_FAIL 은 5B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_MONEY)     == 12, "MONEY 는 12B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_SHOP_BUY) == 1061, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
@@ -1581,6 +1598,7 @@ enum class TradeFail : uint8_t
     ITEMS_FULL,        // 올리기 — 이미 TRADE_MAX_ITEMS 칸을 올렸다
     NOT_ENOUGH_MONEY,  // 돈 — 더할 액수가 쓸 수 있는 돈(가진 돈 − 이미 올린 돈)보다 많다
     NOT_HERE,          // 신청 — 이 맵에서는 거래할 수 없다(마을·사냥터만 — 파티 방 안 됨 · 10-26 사용자 결정)
+    ITEM_CHANGED,      // 올리기 — 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 BAD_SLOT 바로 뒤에 본다(TradeSystem.cpp Offer)
     COUNT
 };
 
@@ -1636,6 +1654,7 @@ struct MSG_C2S_TRADE_OFFER
     MsgHeader header;
     uint16_t  slot;
     int32_t   count;
+    int32_t   itemId;   // 그 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석)
 };
 
 // C2S: 거래창의 돈에 amount 를 더한다 — 증가분이다(최종값이 아니다 · 깎는 길이 없다)
@@ -1722,7 +1741,7 @@ struct MSG_S2C_TRADE_FAIL
 static_assert(sizeof(TradeSide)              == 210, "TradeSide 는 210B (proto.js TRADE_SIDE_BYTES 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_REQUEST)  == 8,   "C2S_TRADE_REQUEST 는 8B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_ANSWER)   == 9,   "C2S_TRADE_ANSWER 는 9B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_C2S_TRADE_OFFER)    == 10,  "C2S_TRADE_OFFER 는 10B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_TRADE_OFFER)    == 14,  "C2S_TRADE_OFFER 는 14B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_MONEY)    == 12,  "C2S_TRADE_MONEY 는 12B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_COMMIT)   == 4,   "C2S_TRADE_COMMIT 은 헤더뿐");
 static_assert(sizeof(MSG_C2S_TRADE_CANCEL)   == 4,   "C2S_TRADE_CANCEL 은 헤더뿐");
@@ -1925,7 +1944,7 @@ enum class MailResult : uint8_t
     SELF,              // 나 자신 — 같은 계정의 다른 캐릭터에게는 보낼 수 있다
     TARGET_DELETED,    // 지움 표시된 캐릭터
     TARGET_FULL,       // 받는 사람의 우편함이 가득 찼다(안 받고 안 지운 우편 수)
-    BAG_CHANGED,       // 이름 찾기 왕복 사이에 첨부할 칸이 바뀌었다
+    BAG_CHANGED,       // 첨부할 칸이 바뀌었다 — 보낼 때 이미 다른 아이템(요청의 itemId 와 다름)이거나, 이름 찾기 왕복 사이에 바뀌었다
     GONE,              // 없음 · 이미 받음 · 기한 지남 · 지움
     NO_ATTACH,         // 글만 있는 우편의 받기(버튼이 흐려 보통은 안 온다)
     CANNOT_DELETE,     // 지우기 — 첨부가 남았거나 받는 중이거나 이미 없다
@@ -1952,6 +1971,7 @@ struct MailSendSlot
 {
     uint16_t slot;    // INV_TAB_RANGES 의 칸 번호
     int32_t  count;   // 1 ~ 그 칸 개수(일부만 보내기 됨)
+    int32_t  itemId;  // 그 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석 · 다르면 BAG_CHANGED)
 };
 
 // 첨부 한 칸 (목록 — 아이템 번호와 개수)
@@ -2093,12 +2113,12 @@ struct MSG_S2C_MAIL_COUNT
     MSG_S2C_MAIL_COUNT() : header{ sizeof(*this), TYPE }, tab(0), known(0), count(0) {}
 };
 
-static_assert(sizeof(MailSendSlot)         == 6,    "MailSendSlot 은 6B (proto.js 와 맞출 것)");
+static_assert(sizeof(MailSendSlot)         == 10,   "MailSendSlot 은 10B (proto.js 와 맞출 것)");
 static_assert(sizeof(MailItemEntry)        == 8,    "MailItemEntry 는 8B (proto.js 와 맞출 것)");
 static_assert(sizeof(MailLine)             == 138,  "MailLine 은 138B (proto.js MAIL_LINE_BYTES 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_MAIL_LIST)    == 5,    "C2S_MAIL_LIST 는 5B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_MAIL_READ)    == 13,   "C2S_MAIL_READ 는 13B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_C2S_MAIL_SEND)    == 513,  "C2S_MAIL_SEND 는 513B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_MAIL_SEND)    == 545,  "C2S_MAIL_SEND 는 545B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_MAIL_TAKE)    == 12,   "C2S_MAIL_TAKE 는 12B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_ACCMAIL_TAKE) == 12,   "C2S_ACCMAIL_TAKE 는 12B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_MAIL_DELETE)  == 13,   "C2S_MAIL_DELETE 는 13B (proto.js 와 맞출 것)");
@@ -2354,6 +2374,7 @@ enum class DiscardFail : uint8_t
     IN_TRADE      = 2,   // 거래창에 올린 칸(가방이 잠갔다)
     NOT_DROPPABLE = 3,   // 거래 불가 아이템(땅에 놓으면 남이 주워 거래를 우회한다) · 표에서 사라진 번호
     BAD_COUNT     = 4,   // 개수가 1..그 칸 개수 밖
+    ITEM_CHANGED  = 5,   // 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 BAD_SLOT 바로 뒤 · IN_TRADE 앞에 본다(ItemSystem.h DiscardReject)
     COUNT
 };
 
@@ -2364,8 +2385,9 @@ struct MSG_C2S_ITEM_DISCARD
     MsgHeader header;
     uint16_t  slot;    // 가방 칸 번호(INV_TAB_RANGES)
     int32_t   count;
+    int32_t   itemId;  // 그 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석)
 
-    MSG_C2S_ITEM_DISCARD() : header{ sizeof(*this), TYPE }, slot(0), count(0) {}
+    MSG_C2S_ITEM_DISCARD() : header{ sizeof(*this), TYPE }, slot(0), count(0), itemId(0) {}
 };
 
 // S2C: 버리기 거절 — 본인에게만. 아무것도 안 바뀌었다
@@ -2379,7 +2401,7 @@ struct MSG_S2C_ITEM_DISCARD_FAIL
     MSG_S2C_ITEM_DISCARD_FAIL() : header{ sizeof(*this), TYPE }, slot(0), reason(0) {}
 };
 
-static_assert(sizeof(MSG_C2S_ITEM_DISCARD)      == 10, "C2S_ITEM_DISCARD 는 머리 4B + 칸 2B + 개수 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_ITEM_DISCARD)      == 14, "C2S_ITEM_DISCARD 는 머리 4B + 칸 2B + 개수 4B + 아이템 4B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_ITEM_DISCARD_FAIL) == 7,  "S2C_ITEM_DISCARD_FAIL 은 머리 4B + 칸 2B + 사유 1B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_ITEM_DISCARD)      == 1120, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_ITEM_DISCARD_FAIL) == 1121, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
@@ -2412,6 +2434,7 @@ enum class StorageFail : uint8_t
     BAD_COUNT    = 6,   // 개수가 1..그 칸 개수 밖
     STORAGE_FULL = 7,   // 맡기기 — 창고에 다 안 들어간다(같은 아이템 덜 찬 칸 + 빈 칸 · 일부만 맡기기 없음)
     BAG_FULL     = 8,   // 찾기 — 가방 그 탭에 다 안 들어간다(일부만 찾기 없음)
+    ITEM_CHANGED = 9,   // 맡기기 · 찾기 — 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 BAD_SLOT 바로 뒤 · IN_TRADE 앞에 본다(StorageSystem.h)
     COUNT
 };
 
@@ -2446,8 +2469,9 @@ struct MSG_C2S_STORAGE_PUT
     int32_t   npcActorId;
     uint16_t  slot;    // 가방 칸 번호(INV_TAB_RANGES)
     int32_t   count;
+    int32_t   itemId;  // 그 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석)
 
-    MSG_C2S_STORAGE_PUT() : header{ sizeof(*this), TYPE }, npcActorId(0), slot(0), count(0) {}
+    MSG_C2S_STORAGE_PUT() : header{ sizeof(*this), TYPE }, npcActorId(0), slot(0), count(0), itemId(0) {}
 };
 
 // C2S: 이 창고 칸에서 count 개를 가방으로 찾는다 — 가방 자리는 서버가 고른다(줍기 · 사기와 같은 넣기)
@@ -2458,8 +2482,9 @@ struct MSG_C2S_STORAGE_TAKE
     int32_t   npcActorId;
     uint16_t  slot;    // 창고 칸 번호(STORAGE_SLOT_FIRST~)
     int32_t   count;
+    int32_t   itemId;  // 그 창고 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석)
 
-    MSG_C2S_STORAGE_TAKE() : header{ sizeof(*this), TYPE }, npcActorId(0), slot(0), count(0) {}
+    MSG_C2S_STORAGE_TAKE() : header{ sizeof(*this), TYPE }, npcActorId(0), slot(0), count(0), itemId(0) {}
 };
 
 // S2C: 열기 · 맡기기 · 찾기 거절 — 본인에게만. 아무것도 안 바뀌었다
@@ -2476,10 +2501,29 @@ struct MSG_S2C_STORAGE_FAIL
 static_assert(sizeof(MSG_C2S_STORAGE_OPEN) == 8,   "C2S_STORAGE_OPEN 은 머리 4B + NPC 액터 4B (proto.js 와 맞출 것)");
 static_assert(offsetof(MSG_S2C_STORAGE_LIST, entries) == 6, "STORAGE_LIST 머리는 머리 4B + 개수 2B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 206, "S2C_STORAGE_LIST 는 머리 4B + 개수 2B + 칸 10B x 20 (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_C2S_STORAGE_PUT)  == 14,  "C2S_STORAGE_PUT 은 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_C2S_STORAGE_TAKE) == 14,  "C2S_STORAGE_TAKE 는 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_STORAGE_PUT)  == 18,  "C2S_STORAGE_PUT 은 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B + 아이템 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_STORAGE_TAKE) == 18,  "C2S_STORAGE_TAKE 는 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B + 아이템 4B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_STORAGE_FAIL) == 7,   "S2C_STORAGE_FAIL 은 머리 4B + 칸 2B + 사유 1B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_STORAGE_OPEN) == 1130, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_STORAGE_FAIL) == 1134, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 가방 정리 (USE_INVENTORY) — 장비 · 소비 · 기타 탭마다 같은 아이템을 한 칸 한도까지 합치고, 아이템 번호 오름차순으로 앞 칸부터 채운다
+//==================================================
+//   순서와 합치기는 서버가 정한다(CInventory::SortTab) — 웹은 요청만 보내고 칸 패킷을 받아 그린다.
+//   답 = 값이 달라진 칸마다 S2C_INVENTORY_SLOT 한 장(최종값). 이미 정리된 가방 · 빈 가방이면 한 장도 안 간다. 거절이 없어 실패 패킷도 없다.
+//   거래창에 올린 칸은 제자리에 두고 나머지만 정리한다. 착용 칸 · 창고 칸은 안 건드린다.
+
+// C2S: 가방을 정리한다 — 몸 없음(세 탭을 한 번에)
+struct MSG_C2S_INVENTORY_SORT
+{
+    static constexpr MsgType TYPE = MsgType::C2S_INVENTORY_SORT;
+    MsgHeader header;
+
+    MSG_C2S_INVENTORY_SORT() : header{ sizeof(*this), TYPE } {}
+};
+
+static_assert(sizeof(MSG_C2S_INVENTORY_SORT) == 4, "C2S_INVENTORY_SORT 는 헤더뿐 (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_INVENTORY_SORT) == 1140, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)

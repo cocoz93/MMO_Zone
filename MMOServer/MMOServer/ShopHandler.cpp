@@ -31,6 +31,7 @@ namespace
         case ShopReject::NOT_SOLD_HERE:    return ShopFail::NOT_SOLD_HERE;
         case ShopReject::NOT_BOUGHT_HERE:  return ShopFail::NOT_BOUGHT_HERE;
         case ShopReject::BAD_SLOT:         return ShopFail::BAD_SLOT;
+        case ShopReject::ITEM_CHANGED:     return ShopFail::ITEM_CHANGED;
         case ShopReject::IN_TRADE:         return ShopFail::IN_TRADE;
         case ShopReject::BAD_COUNT:        return ShopFail::BAD_COUNT;
         case ShopReject::NOT_ENOUGH_MONEY: return ShopFail::NOT_ENOUGH_MONEY;
@@ -88,7 +89,7 @@ void CShopHandler::RecvShopSell(CPlayer* player, CSerialBuffer* pMsg)
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
 
     const CCharacter* npc = NpcLookup::FindAround(_mapManager, player, ActorId{ recvMsg.npcActorId });
-    Finish(player, _shopSystem.Sell(player, npc, recvMsg.slot, recvMsg.count));
+    Finish(player, _shopSystem.Sell(player, npc, recvMsg.slot, recvMsg.count, recvMsg.itemId));
 }
 
 #endif // USE_SHOP

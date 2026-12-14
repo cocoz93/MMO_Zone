@@ -67,6 +67,7 @@ namespace
         {
         case UseItemReject::BAD_SLOT:   return UseItemFail::BAD_SLOT;
         case UseItemReject::EMPTY:      return UseItemFail::EMPTY;
+        case UseItemReject::ITEM_CHANGED: return UseItemFail::ITEM_CHANGED;
         case UseItemReject::IN_TRADE:   return UseItemFail::IN_TRADE;
         case UseItemReject::NOT_USABLE: return UseItemFail::NOT_USABLE;
         case UseItemReject::DEAD:       return UseItemFail::DEAD;
@@ -86,6 +87,7 @@ namespace
         {
         case EquipReject::BAD_SLOT:       return EquipFail::BAD_SLOT;
         case EquipReject::EMPTY:          return EquipFail::EMPTY;
+        case EquipReject::ITEM_CHANGED:   return EquipFail::ITEM_CHANGED;
         case EquipReject::IN_TRADE:       return EquipFail::IN_TRADE;
         case EquipReject::NOT_EQUIPPABLE: return EquipFail::NOT_EQUIPPABLE;
         case EquipReject::DEAD:           return EquipFail::DEAD;
@@ -157,6 +159,7 @@ namespace
         {
         case DiscardReject::DEAD:          return DiscardFail::DEAD;
         case DiscardReject::BAD_SLOT:      return DiscardFail::BAD_SLOT;
+        case DiscardReject::ITEM_CHANGED:  return DiscardFail::ITEM_CHANGED;
         case DiscardReject::IN_TRADE:      return DiscardFail::IN_TRADE;
         case DiscardReject::NOT_DROPPABLE: return DiscardFail::NOT_DROPPABLE;
         case DiscardReject::BAD_COUNT:     return DiscardFail::BAD_COUNT;
@@ -179,13 +182,16 @@ namespace
 #endif // USE_DROP
 }
 
-// 받은 패킷 등록 — 줄마다 옛 크기 표의 함정 주석을 그대로 옮겼다(게임 서버 나누기 0-④ 의 등록에서 이 클래스 몫 넷 · 6 단계).
+// 받은 패킷 등록 — 줄마다 옛 크기 표의 함정 주석을 그대로 옮겼다(게임 서버 나누기 0-④ 의 등록에서 이 클래스 몫 넷 · 6 단계). 버리기 · 정리는 그 뒤에 더했다.
 bool CItemHandler::RegisterRoutes(CPacketRoutes& routes)
 {
     bool ok = true;
 #if USE_INVENTORY
     // 이 줄이 없으면 물약 쓰기가 조용히 버려진다(등록 안 된 번호는 OnReceived 가 조용히 버린다 — 답도 로그도 없다).
     ok &= routes.OnPlayer(MsgType::C2S_USE_ITEM, sizeof(MSG_C2S_USE_ITEM), [this](CPlayer* p, CSerialBuffer* m) { RecvUseItem(p, m); });
+    // 정리도 가방만 있으면 된다 — 아래 USE_EQUIP · USE_DROP 블록에 넣으면 그 기능을 끈 빌드에서 정리가 조용히 죽는다.
+    ok &= routes.OnPlayer(MsgType::C2S_INVENTORY_SORT, sizeof(MSG_C2S_INVENTORY_SORT),   // 몸 없음 — 헤더뿐
+                           [this](CPlayer* p, CSerialBuffer* m) { RecvSort(p, m); });
 #endif
 #if USE_EQUIP
     // 이 두 줄이 없으면 끼우기·빼기가 조용히 버려진다(위 물약과 같은 함정 — 거절 패킷도 안 간다).
@@ -237,7 +243,7 @@ void CItemHandler::RecvUseItem(CPlayer* player, CSerialBuffer* pMsg)
 
     // 판정·적용(체력·마력·개수·대기시간)·세기는 CItemSystem — 여기는 결과를 패킷으로 바꿔 내보내기만 한다
     const ItemDef* used = nullptr;
-    const UseItemReject reject = _itemSystem.UseItem(player, recvMsg.slot, _frameCount, used);
+    const UseItemReject reject = _itemSystem.UseItem(player, recvMsg.slot, recvMsg.itemId, _frameCount, used);
     if (reject != UseItemReject::COUNT)
     {
         _sessionHub.SendPacket(player, MakeUseItemFail(recvMsg.slot, ToUseItemFail(reject)));
@@ -257,6 +263,13 @@ void CItemHandler::RecvUseItem(CPlayer* player, CSerialBuffer* pMsg)
     _statSync.Mark(player, healed);
 }
 
+void CItemHandler::RecvSort(CPlayer* player, CSerialBuffer* /*pMsg*/)   // 몸이 없다 — 헤더뿐
+{
+    // 순서 · 합치기는 가방의 규칙이고 세는 것은 CItemSystem 이다. 바뀐 칸이 없으면 칸 패킷 · 저장 요청이 하나도 안 나간다
+    _itemSystem.SortBag(player);
+    FlushInventory(player);
+}
+
 #if USE_EQUIP
 // ==========================================================================
 // 장착 — 판정·맞바꾸기·대기시간·스탯은 CItemSystem::Equip(ItemSystem.cpp), 여기는 받기와 내보내기만
@@ -265,19 +278,19 @@ void CItemHandler::RecvEquip(CPlayer* player, CSerialBuffer* pMsg)
 {
     MSG_C2S_EQUIP recvMsg{};
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
-    ApplyEquip(player, recvMsg.slot, false);
+    ApplyEquip(player, recvMsg.slot, recvMsg.itemId, false);
 }
 
 void CItemHandler::RecvUnequip(CPlayer* player, CSerialBuffer* pMsg)
 {
     MSG_C2S_UNEQUIP recvMsg{};
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
-    ApplyEquip(player, recvMsg.slot, true);
+    ApplyEquip(player, recvMsg.slot, 0, true);   // 빼기는 번호를 안 본다(요청에 없다)
 }
 
-void CItemHandler::ApplyEquip(CPlayer* player, uint16_t slot, bool unequip)
+void CItemHandler::ApplyEquip(CPlayer* player, uint16_t slot, int32_t itemId, bool unequip)
 {
-    const EquipReject reject = _itemSystem.Equip(player, slot, unequip, _frameCount);
+    const EquipReject reject = _itemSystem.Equip(player, slot, itemId, unequip, _frameCount);
     if (reject != EquipReject::COUNT)
     {
         _sessionHub.SendPacket(player, MakeEquipFail(slot, ToEquipFail(reject)));
@@ -410,7 +423,7 @@ void CItemHandler::RecvDiscard(CPlayer* player, CSerialBuffer* pMsg)
         return;   // 줍기와 같은 방어 — 가방을 건드리기 전에 끝낸다
 
     Item dropped;
-    const DiscardReject reject = _itemSystem.Discard(player, recvMsg.slot, recvMsg.count, dropped);
+    const DiscardReject reject = _itemSystem.Discard(player, recvMsg.slot, recvMsg.count, recvMsg.itemId, dropped);
     if (reject != DiscardReject::COUNT)
     {
         _sessionHub.SendPacket(player, MakeDiscardFail(recvMsg.slot, ToDiscardFail(reject)));

@@ -10,6 +10,7 @@
 #if USE_INVENTORY
 
 struct ItemDef;
+class CItemTable;
 
 // 넣기 결과 — 거절은 사유마다 카운터가 하나씩이라(GameMonitor) enum 과 이름 표로 둔다.
 //   ※ UNKNOWN_ITEM 은 TryAdd 가 돌려주지 않는다 — 표에 없는 번호는 부르는 쪽이 먼저 가른다.
@@ -82,18 +83,21 @@ constexpr int INVENTORY_ARRAY_SLOTS = INVENTORY_ALL_SLOTS;
 //        화면용 표시는 「돈 바뀜」 하나(FlushInventory 가 S2C_MONEY 를 보내며 지운다). 저장 표시는 따로 없다 — 돈은 캐릭터 행의 열이라
 //        저장소가 마지막으로 실은 값과 견준다(CCharacterStore::ShouldSave · Player.h _dbSaved — 체력·경험치와 같은 규칙).
 //
-// [바뀐 칸] 가방이 스스로 적어 둔다(칸 61개 비트 두 벌 — 착용 칸 포함 · 창고를 켜면 81개로 창고 칸 포함). 넣기든 쓰기든 끼우기든 같다(MarkChanged 한 곳).
+// [바뀐 칸] 가방이 스스로 적어 둔다(칸 61개 비트 두 벌 — 착용 칸 포함 · 창고를 켜면 81개로 창고 칸 포함). 넣기든 쓰기든 끼우기든 정리든 같다(MarkChanged 한 곳).
 //        화면용(_changed)은 CItemHandler::FlushInventory 가 칸 패킷을 내보내며 지우고, 저장용(_unsaved)은 캐릭터 저장소가
 //        묶음에 실을 때 가져간다(DB 가 실패를 회신하면 되돌려 놓는다). 칸을 바꾸는 길이 늘어도 패킷·저장을 따로 안 짠다.
 //        FlushInventory 가 그 틱 끝 저장도 요청한다 — 빠뜨려도 저장 표시는 남아 다음 주기 판정이 싣는다.
+//        정리(SortTab)는 값이 달라진 칸만 적는다 — 이미 정리된 가방이면 칸 패킷 0 · 저장 0.
 //
 // [거래 잠금] 거래창에 올린 칸·돈을 묶어 둔다(잠그고 푸는 쪽 = CTradeSystem · trade-plan.md 구조 결정 ②). 비트 한 벌과 돈 숫자 하나뿐이다.
 //        잠긴 칸에는 넣기(TryAdd)가 안 쌓는다 — 올린 물약 칸에 줍기가 몰래 붙어 올린 개수가 바뀌지 않게.
+//        정리(SortTab)는 잠긴 칸을 건너뛴다 — 자리도 개수도 그대로다(거래는 올린 것을 배열 색인으로 들고 있어 옮기면 성사가 깨진다).
 //        줄이기·맞바꾸기(Remove · SwapSlots)는 부르는 쪽이 IsLocked 로 먼저 거절한다(쓰기·끼우기·팔기의 IN_TRADE — 어기면 단언).
 //        잠근 돈은 쓸 수 있는 돈(SpendableMoney)에서 빠진다 — 사기·더 올리기가 이 값으로 판정한다. 들 수 있는 돈 상한은 그대로 Money() 로 본다.
 //        잠금은 화면·저장 표시가 아니다 — DB 에 안 실린다(끊기면 거래가 취소되며 풀린다). 가방은 거래가 있다는 것을 모른다.
 //
 // [모르는 것] 패킷도 DB 도 모른다. 아이템 정의는 부르는 쪽이 표에서 찾아 건넨다.
+//        정리(SortTab)만 표를 통째로 받는다 — 한 번에 여러 아이템의 쌓임 한도가 필요하다.
 //        죽어도 안 잃는다(죽음 경로가 이 객체를 안 건드린다).
 // ==========================================================================
 class CInventory
@@ -140,6 +144,15 @@ public:
 
     // 그 탭의 첫 빈 칸(칸 번호 순) 색인. 없으면 -1.
     int FirstEmptyInTab(InvTab tab) const;
+
+    // 그 탭을 정리한다 — 같은 아이템을 한 칸 한도(maxStack)까지 합치고, 아이템 번호 오름차순으로 앞 칸부터 채운다. 바뀐 칸 수를 돌려준다.
+    //   같은 아이템은 꽉 찬 칸이 먼저 · 나머지 칸이 뒤, 빈 칸은 맨 뒤다. 장비는 한도 1이라 저절로 안 합쳐진다.
+    //   ★ 잠긴 칸은 건너뛴다(위 [거래 잠금]) · 값이 달라진 칸만 바뀐 칸으로 적는다(위 [바뀐 칸]).
+    //   ★ 빼고 다시 넣기(Remove → TryAdd)로 짜지 말 것 — 중간에 실패하면 아이템이 사라지고, 같은 값인 칸까지 바뀐 칸이 된다.
+    int SortTab(InvTab tab, const CItemTable& items);
+
+    // 그 칸에 이 아이템이 있나 — 칸을 가리키는 요청 여덟의 itemId 확인이 다 이것을 부른다(Protocol.h 「칸을 가리키는 요청의 itemId」). 가방 · 창고 칸 같은 배열이다.
+    bool HoldsItem(int index, int32_t itemId) const { return At(index).itemId == itemId; }
 
     const Item& At(int index) const { return _slots[index]; }
     static uint16_t SlotNumberOf(int index);   // 배열 색인 → 칸 번호

@@ -169,7 +169,7 @@ private:
                      "Total items taken from storage (successful takes)", _stats.storageTakenItems);
         {
             static constexpr const char* REASONS[MMOStats::STORAGE_FAIL_SLOTS] = {
-                "dead", "no_npc", "not_in_reach", "not_storage", "bad_slot", "in_trade", "bad_count", "storage_full", "bag_full" };   // StorageFail 순서 · 존 mmo_storage_rejected_total 과 같은 이름
+                "dead", "no_npc", "not_in_reach", "not_storage", "bad_slot", "in_trade", "bad_count", "storage_full", "bag_full", "item_changed" };   // StorageFail 순서 · 존 mmo_storage_rejected_total 과 같은 이름
             ss << "# HELP mmo_dummy_storage_rejected_total Total storage rejections received, by reason\n";
             ss << "# TYPE mmo_dummy_storage_rejected_total counter\n";
             for (int i = 0; i < MMOStats::STORAGE_FAIL_SLOTS; ++i)
@@ -187,7 +187,7 @@ private:
         ss << "mmo_dummy_discard_workers " << _stats.discardWorkers.load(std::memory_order_relaxed) << "\n\n";
         {
             static constexpr const char* OPS[MMOStats::GROUND_OPS] = { "discard", "pickup" };   // DummyClient::GroundOp 순서
-            static constexpr const char* DISCARD_REASONS[MMOStats::DISCARD_FAIL_SLOTS] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count" };   // DiscardFail 순서 · 존과 같은 이름
+            static constexpr const char* DISCARD_REASONS[MMOStats::DISCARD_FAIL_SLOTS] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count", "item_changed" };   // DiscardFail 순서 · 존과 같은 이름
             static constexpr const char* PICKUP_REASONS[MMOStats::PICKUP_FAIL_SLOTS] = { "dead", "no_item", "not_owner", "tab_full", "money_full" };          // PickupFail 순서 · 존과 같은 이름
             const auto WriteAll = [&](const char* name, const char* help, const char* label, const char* const* values, const std::atomic<int64_t>* v, int n) {
                 ss << "# HELP " << name << " " << help << "\n";

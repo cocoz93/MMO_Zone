@@ -2,9 +2,10 @@
 
 #if USE_INVENTORY
 
+#include <algorithm>
 #include <cassert>
 
-#include "ItemTable.h"   // ItemDef
+#include "ItemTable.h"   // ItemDef · CItemTable(정리 — 아이템마다 쌓임 한도)
 
 namespace
 {
@@ -273,6 +274,71 @@ int CInventory::FirstEmptyInTab(InvTab tab) const
             return i;
     }
     return -1;
+}
+
+int CInventory::SortTab(InvTab tab, const CItemTable& items)
+{
+    const int begin = TabBaseIndex(tab);
+    const int end   = begin + INV_TAB_RANGES[static_cast<unsigned>(tab)].slotCount;
+
+    // ⑴ 안 잠긴 칸의 색인을 앞에서부터 모으고, 그중 찬 칸은 복사본에 담는다 — 가방은 ⑷ 까지 안 건드린다
+    int  places[INVENTORY_TOTAL_SLOTS];
+    Item kept[INVENTORY_TOTAL_SLOTS];
+    int  placeCount = 0;
+    int  keptCount  = 0;
+    for (int i = begin; i < end; ++i)
+    {
+        if (IsLocked(i))
+            continue;                          // 거래창에 올린 칸 — 자리도 개수도 그대로 둔다(헤더 [거래 잠금])
+        places[placeCount++] = i;
+        if (_slots[i].itemId != 0)
+            kept[keptCount++] = _slots[i];
+    }
+
+    // ⑵ 앞 칸부터, 같은 아이템의 뒤 칸 개수를 한도까지 옮겨 붓는다
+    int64_t before = 0;
+    for (int i = 0; i < keptCount; ++i)
+        before += kept[i].count;
+    for (int i = 0; i < keptCount; ++i)
+    {
+        const ItemDef* def = items.Find(kept[i].itemId);
+        if (def == nullptr)
+            continue;                          // 표에 없는 번호 — 한도를 모르니 안 합친다(불러오기가 걸러 평소에는 없다)
+        for (int j = i + 1; j < keptCount && kept[i].count < def->maxStack; ++j)
+        {
+            if (kept[j].itemId != kept[i].itemId)
+                continue;
+            const int32_t move = (std::min)(def->maxStack - kept[i].count, kept[j].count);   // 괄호 — 윈도 헤더의 min 매크로를 피한다
+            kept[i].count += move;
+            kept[j].count -= move;
+        }
+    }
+    keptCount = static_cast<int>(std::remove_if(kept, kept + keptCount, [](const Item& it) { return it.count <= 0; }) - kept);
+
+    // ⑶ 아이템 번호 오름차순 · 같은 아이템은 많이 든 칸이 먼저. Item 째로 옮긴다 — 나중에 고유 번호 · 강화가 붙어도 정리가 떨어뜨리지 않는다(Item.h)
+    std::stable_sort(kept, kept + keptCount, [](const Item& a, const Item& b)
+    {
+        return a.itemId != b.itemId ? a.itemId < b.itemId : a.count > b.count;
+    });
+
+    // ⑷ 안 잠긴 칸에 앞부터 쓴다 — 남은 칸은 빈 칸. 값이 그대로인 칸은 안 건드린다(칸 패킷 · 저장이 안 나간다)
+    assert(keptCount <= placeCount);
+    int     changed = 0;
+    int64_t after   = 0;
+    for (int i = 0; i < placeCount; ++i)
+    {
+        const Item next = (i < keptCount) ? kept[i] : Item{};
+        after += next.count;
+        Item& s = _slots[places[i]];
+        if (s.itemId == next.itemId && s.count == next.count)
+            continue;
+        s = next;
+        MarkChanged(places[i]);
+        ++changed;
+    }
+    assert(before == after && "정리 앞뒤 개수 합이 다르다 — 아이템이 사라지거나 늘었다");
+    (void)before; (void)after;
+    return changed;
 }
 
 InvLoadResult CInventory::LoadSlot(int index, const ItemDef& def, int32_t count)

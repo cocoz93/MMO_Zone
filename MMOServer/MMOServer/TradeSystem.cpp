@@ -188,9 +188,9 @@ void CTradeSystem::Answer(CPlayer* me, uint32_t requestId, bool accept)
 // ==========================================================================
 // 올리기 · 돈 · 교환하기 · 그만두기
 // ==========================================================================
-void CTradeSystem::Offer(CPlayer* me, uint16_t slot, int32_t count)
+void CTradeSystem::Offer(CPlayer* me, uint16_t slot, int32_t count, int32_t itemId)
 {
-    // 확인 순서: NOT_IN_TRADE → DEAD → CLOSED → BAD_SLOT → ALREADY_OFFERED → NOT_TRADABLE → BAD_COUNT → ITEMS_FULL
+    // 확인 순서: NOT_IN_TRADE → DEAD → CLOSED → BAD_SLOT → ITEM_CHANGED → ALREADY_OFFERED → NOT_TRADABLE → BAD_COUNT → ITEMS_FULL
     int s = 0;
     TradeSession* t = SessionOf(me, &s);
     if (t == nullptr)        { Fail(me, TradeFail::NOT_IN_TRADE); return; }
@@ -206,6 +206,7 @@ void CTradeSystem::Offer(CPlayer* me, uint16_t slot, int32_t count)
         Fail(me, TradeFail::BAD_SLOT);
         return;
     }
+    if (!inv.HoldsItem(index, itemId)) { Fail(me, TradeFail::ITEM_CHANGED); return; }   // 화면이 옛것 — 올리려던 것이 아니다
     if (inv.IsLocked(index)) { Fail(me, TradeFail::ALREADY_OFFERED); return; }
     const Item& it = inv.At(index);
     const ItemDef* def = _tables.Item().Find(it.itemId);

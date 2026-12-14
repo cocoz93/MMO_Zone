@@ -62,7 +62,7 @@ StorageReject CStorageSystem::Open(const CPlayer* player, const CCharacter* npc)
 // ==========================================================================
 // 맡기기 — 가방 칸 → 창고
 // ==========================================================================
-StorageReject CStorageSystem::CheckPut(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count,
+StorageReject CStorageSystem::CheckPut(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId,
                                        int& outIndex, const ItemDef*& outDef) const
 {
     const StorageReject npcReject = CheckNpc(player, npc);
@@ -76,6 +76,8 @@ StorageReject CStorageSystem::CheckPut(const CPlayer* player, const CCharacter* 
     const Item& s = player->_inventory.At(outIndex);
     if (s.itemId == 0)
         return StorageReject::BAD_SLOT;
+    if (!player->_inventory.HoldsItem(outIndex, itemId))
+        return StorageReject::ITEM_CHANGED;   // 화면이 옛것 — 맡기려던 것이 아니다
     // 가방 칸의 아이템은 표에 있다 — 불러오기가 표에 없는 번호를 거르고(UNKNOWN_ITEM) 표는 재시작 없이 안 바뀐다. 닿지 않는 자리라 칸 사유로 둔다
     outDef = _tables.Item().Find(s.itemId);
     assert(outDef != nullptr && outDef->store == ItemStore::SLOT && "가방 칸에는 표에 있는 칸 아이템만 든다");
@@ -91,11 +93,11 @@ StorageReject CStorageSystem::CheckPut(const CPlayer* player, const CCharacter* 
     return StorageReject::COUNT;   // 통과 — STORAGE_FULL 은 넣어 봐야 안다(Put)
 }
 
-StorageReject CStorageSystem::Put(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count)
+StorageReject CStorageSystem::Put(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId)
 {
     int index = -1;
     const ItemDef* def = nullptr;
-    const StorageReject reject = CheckPut(player, npc, slot, count, index, def);
+    const StorageReject reject = CheckPut(player, npc, slot, count, itemId, index, def);
     if (reject != StorageReject::COUNT)
         return Rejected(reject);
 
@@ -111,7 +113,7 @@ StorageReject CStorageSystem::Put(CPlayer* player, const CCharacter* npc, uint16
 // ==========================================================================
 // 찾기 — 창고 칸 → 가방
 // ==========================================================================
-StorageReject CStorageSystem::CheckTake(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count,
+StorageReject CStorageSystem::CheckTake(const CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId,
                                         int& outIndex, const ItemDef*& outDef) const
 {
     const StorageReject npcReject = CheckNpc(player, npc);
@@ -124,6 +126,8 @@ StorageReject CStorageSystem::CheckTake(const CPlayer* player, const CCharacter*
     const Item& s = player->_inventory.At(outIndex);
     if (s.itemId == 0)
         return StorageReject::BAD_SLOT;
+    if (!player->_inventory.HoldsItem(outIndex, itemId))
+        return StorageReject::ITEM_CHANGED;   // 화면이 옛것 — 찾으려던 것이 아니다
     // 창고 칸의 아이템도 표에 있는 칸 아이템뿐이다 — 불러오기가 표에 없는 번호 · 돈 줄을 거르고(LoadSlot) 맡기기는 가방 칸에서만 온다
     outDef = _tables.Item().Find(s.itemId);
     assert(outDef != nullptr && outDef->store == ItemStore::SLOT && "창고 칸에는 표에 있는 칸 아이템만 든다");
@@ -136,11 +140,11 @@ StorageReject CStorageSystem::CheckTake(const CPlayer* player, const CCharacter*
     return StorageReject::COUNT;   // 통과 — BAG_FULL 은 넣어 봐야 안다(Take)
 }
 
-StorageReject CStorageSystem::Take(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count)
+StorageReject CStorageSystem::Take(CPlayer* player, const CCharacter* npc, uint16_t slot, int32_t count, int32_t itemId)
 {
     int index = -1;
     const ItemDef* def = nullptr;
-    const StorageReject reject = CheckTake(player, npc, slot, count, index, def);
+    const StorageReject reject = CheckTake(player, npc, slot, count, itemId, index, def);
     if (reject != StorageReject::COUNT)
         return Rejected(reject);
 

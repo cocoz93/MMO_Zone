@@ -17,7 +17,7 @@ CItemSystem::CItemSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor
 // ==========================================================================
 // 아이템 쓰기 (지금은 물약만)
 // ==========================================================================
-UseItemReject CItemSystem::CheckUseItem(const CPlayer* player, uint16_t slot, uint64_t frame, int& outIndex, const ItemDef*& outDef) const
+UseItemReject CItemSystem::CheckUseItem(const CPlayer* player, uint16_t slot, int32_t itemId, uint64_t frame, int& outIndex, const ItemDef*& outDef) const
 {
     // UseItemReject 의 순서 그대로 본다 — 여럿이 겹치면 먼저 걸린 하나로 답한다(열거 순서가 곧 확인 순서).
     InvTab tab;
@@ -27,6 +27,9 @@ UseItemReject CItemSystem::CheckUseItem(const CPlayer* player, uint16_t slot, ui
     const Item& s = player->_inventory.At(outIndex);
     if (s.itemId == 0)
         return UseItemReject::EMPTY;
+
+    if (!player->_inventory.HoldsItem(outIndex, itemId))
+        return UseItemReject::ITEM_CHANGED;   // 화면이 옛것 — 정리 등으로 다른 아이템이 들어온 칸
 
     if (player->_inventory.IsLocked(outIndex))
         return UseItemReject::IN_TRADE;   // 거래창에 올린 물약 — 마시면 올린 개수가 바뀐다
@@ -56,12 +59,12 @@ UseItemReject CItemSystem::CheckUseItem(const CPlayer* player, uint16_t slot, ui
     return UseItemReject::COUNT;   // 통과
 }
 
-UseItemReject CItemSystem::UseItem(CPlayer* player, uint16_t slot, uint64_t frame, const ItemDef*& outUsed)
+UseItemReject CItemSystem::UseItem(CPlayer* player, uint16_t slot, int32_t itemId, uint64_t frame, const ItemDef*& outUsed)
 {
     outUsed = nullptr;
     int index = -1;
     const ItemDef* def = nullptr;
-    const UseItemReject reject = CheckUseItem(player, slot, frame, index, def);
+    const UseItemReject reject = CheckUseItem(player, slot, itemId, frame, index, def);
     if (reject != UseItemReject::COUNT)
     {
         _gameMonitor._inventory._useRejected[static_cast<int>(reject)].Inc();
@@ -87,13 +90,26 @@ UseItemReject CItemSystem::UseItem(CPlayer* player, uint16_t slot, uint64_t fram
     return UseItemReject::COUNT;
 }
 
+// ==========================================================================
+// 정리 — 순서와 합치기는 가방의 규칙이다(CInventory::SortTab). 여기는 세 탭을 시키고 센다
+// ==========================================================================
+int CItemSystem::SortBag(CPlayer* player)
+{
+    int changed = 0;
+    for (int tab = 0; tab < static_cast<int>(InvTab::COUNT); ++tab)
+        changed += player->_inventory.SortTab(static_cast<InvTab>(tab), _tables.Item());
+    _gameMonitor._inventory._sorts.Inc();
+    _gameMonitor._inventory._sortSlotsChanged.Add(changed);
+    return changed;
+}
+
 #if USE_EQUIP
 // ==========================================================================
 // 장착 — 끼우기·빼기는 "칸 둘 맞바꾸기" 하나다(CInventory::SwapSlots).
 //   저장은 가방 길 그대로(부르는 쪽의 FlushInventory → 그 틱 끝 묶음). 두 칸은 한 묶음 = 트랜잭션 하나라 함께 써지거나
 //   함께 안 써진다 — 사이에 서버가 죽어도 무기를 잃거나 복제하지 않는다(저장 플랜 C — 예전엔 칸마다 문장 하나라 틈이 있었다).
 // ==========================================================================
-EquipReject CItemSystem::CheckEquip(const CPlayer* player, uint16_t slot, bool unequip, uint64_t frame, int& outFrom, int& outTo) const
+EquipReject CItemSystem::CheckEquip(const CPlayer* player, uint16_t slot, int32_t itemId, bool unequip, uint64_t frame, int& outFrom, int& outTo) const
 {
     // EquipReject 의 순서 그대로 본다 — 여럿이 겹치면 먼저 걸린 하나로 답한다(열거 순서가 곧 확인 순서).
     const CInventory& inv = player->_inventory;
@@ -107,6 +123,10 @@ EquipReject CItemSystem::CheckEquip(const CPlayer* player, uint16_t slot, bool u
     const Item& s = inv.At(outFrom);
     if (s.itemId == 0)
         return EquipReject::EMPTY;
+
+    // ITEM_CHANGED — 끼우기만. 빼기 요청에는 번호가 없다(착용 칸은 하나뿐 · 정리가 안 건드린다)
+    if (!unequip && !inv.HoldsItem(outFrom, itemId))
+        return EquipReject::ITEM_CHANGED;
 
     // IN_TRADE — 거래창에 올린 칸. 빼기의 착용 칸은 올릴 수 없어(CTradeSystem) 늘 안 잠겨 있고, 맞바꿀 상대(빈 칸)도 빈 칸이라 안 잠겨 있다
     if (inv.IsLocked(outFrom))
@@ -139,10 +159,10 @@ EquipReject CItemSystem::CheckEquip(const CPlayer* player, uint16_t slot, bool u
     return EquipReject::COUNT;
 }
 
-EquipReject CItemSystem::Equip(CPlayer* player, uint16_t slot, bool unequip, uint64_t frame)
+EquipReject CItemSystem::Equip(CPlayer* player, uint16_t slot, int32_t itemId, bool unequip, uint64_t frame)
 {
     int from = -1, to = -1;
-    const EquipReject reject = CheckEquip(player, slot, unequip, frame, from, to);
+    const EquipReject reject = CheckEquip(player, slot, itemId, unequip, frame, from, to);
     if (reject != EquipReject::COUNT)
     {
         _gameMonitor._equip._rejected[static_cast<int>(reject)].Inc();
@@ -167,7 +187,7 @@ EquipReject CItemSystem::Equip(CPlayer* player, uint16_t slot, bool unequip, uin
 // ==========================================================================
 // 버리기 — 가방 칸에서 빼기까지. 땅에 놓기는 부르는 쪽(존을 아는 CItemHandler)이 한다.
 // ==========================================================================
-DiscardReject CItemSystem::CheckDiscard(const CPlayer* player, uint16_t slot, int32_t count, int& outIndex) const
+DiscardReject CItemSystem::CheckDiscard(const CPlayer* player, uint16_t slot, int32_t count, int32_t itemId, int& outIndex) const
 {
     // DiscardReject 의 순서 그대로 본다 — 여럿이 겹치면 먼저 걸린 하나로 답한다.
     if (player->_health.IsDead())
@@ -180,6 +200,9 @@ DiscardReject CItemSystem::CheckDiscard(const CPlayer* player, uint16_t slot, in
     const Item& s = player->_inventory.At(outIndex);
     if (s.itemId == 0)
         return DiscardReject::BAD_SLOT;
+
+    if (!player->_inventory.HoldsItem(outIndex, itemId))
+        return DiscardReject::ITEM_CHANGED;   // 화면이 옛것 — 버리려던 것이 아니다
 
     if (player->_inventory.IsLocked(outIndex))
         return DiscardReject::IN_TRADE;
@@ -195,10 +218,10 @@ DiscardReject CItemSystem::CheckDiscard(const CPlayer* player, uint16_t slot, in
     return DiscardReject::COUNT;   // 통과
 }
 
-DiscardReject CItemSystem::Discard(CPlayer* player, uint16_t slot, int32_t count, Item& outItem)
+DiscardReject CItemSystem::Discard(CPlayer* player, uint16_t slot, int32_t count, int32_t itemId, Item& outItem)
 {
     int index = -1;
-    const DiscardReject reject = CheckDiscard(player, slot, count, index);
+    const DiscardReject reject = CheckDiscard(player, slot, count, itemId, index);
     if (reject != DiscardReject::COUNT)
     {
         _gameMonitor._inventory._discardRejected[static_cast<int>(reject)].Inc();

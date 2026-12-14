@@ -32,6 +32,7 @@ namespace
         case StorageReject::NOT_IN_REACH: return StorageFail::NOT_IN_REACH;
         case StorageReject::NOT_STORAGE:  return StorageFail::NOT_STORAGE;
         case StorageReject::BAD_SLOT:     return StorageFail::BAD_SLOT;
+        case StorageReject::ITEM_CHANGED: return StorageFail::ITEM_CHANGED;
         case StorageReject::IN_TRADE:     return StorageFail::IN_TRADE;
         case StorageReject::BAD_COUNT:    return StorageFail::BAD_COUNT;
         case StorageReject::STORAGE_FULL: return StorageFail::STORAGE_FULL;
@@ -125,7 +126,7 @@ void CStorageHandler::RecvPut(CPlayer* player, CSerialBuffer* pMsg)
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
 
     const CCharacter* npc = NpcLookup::FindAround(_mapManager, player, ActorId{ recvMsg.npcActorId });
-    Finish(player, recvMsg.slot, _storageSystem.Put(player, npc, recvMsg.slot, recvMsg.count));
+    Finish(player, recvMsg.slot, _storageSystem.Put(player, npc, recvMsg.slot, recvMsg.count, recvMsg.itemId));
 }
 
 void CStorageHandler::RecvTake(CPlayer* player, CSerialBuffer* pMsg)
@@ -134,7 +135,7 @@ void CStorageHandler::RecvTake(CPlayer* player, CSerialBuffer* pMsg)
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
 
     const CCharacter* npc = NpcLookup::FindAround(_mapManager, player, ActorId{ recvMsg.npcActorId });
-    Finish(player, recvMsg.slot, _storageSystem.Take(player, npc, recvMsg.slot, recvMsg.count));
+    Finish(player, recvMsg.slot, _storageSystem.Take(player, npc, recvMsg.slot, recvMsg.count, recvMsg.itemId));
 }
 
 #endif // USE_STORAGE

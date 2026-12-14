@@ -44,7 +44,7 @@
 // 거래의 지표 라벨 둘 — 거절(TradeFail)·끝(TradeEnd)은 와이어 enum 그대로다(Protocol.h 거래 절 · TradeSystem.h [와이어 enum 을 그대로 쓴다])
 inline const char* TradeFailName(TradeFail r)
 {
-    static_assert(static_cast<int>(TradeFail::COUNT) == 17, "TradeFail 을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(TradeFail::COUNT) == 18, "TradeFail 을 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case TradeFail::NO_TARGET:        return "no_target";
@@ -64,6 +64,7 @@ inline const char* TradeFailName(TradeFail r)
     case TradeFail::ITEMS_FULL:       return "items_full";
     case TradeFail::NOT_ENOUGH_MONEY: return "not_enough_money";
     case TradeFail::NOT_HERE:         return "not_here";
+    case TradeFail::ITEM_CHANGED:     return "item_changed";
     case TradeFail::COUNT:            break;
     }
     return "?";
@@ -522,11 +523,12 @@ inline const char* MoneySinkName(MoneySink s)
 // 쓰기·장착 거절의 지표 라벨 — 사유 enum 은 CItemSystem 이 정한다(ItemSystem.h). 와이어 값으로는 게임 서버가 바꾼다.
 inline const char* UseItemRejectName(UseItemReject r)
 {
-    static_assert(static_cast<int>(UseItemReject::COUNT) == 8, "UseItemReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(UseItemReject::COUNT) == 9, "UseItemReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case UseItemReject::BAD_SLOT:   return "bad_slot";
     case UseItemReject::EMPTY:      return "empty";
+    case UseItemReject::ITEM_CHANGED: return "item_changed";
     case UseItemReject::IN_TRADE:   return "in_trade";
     case UseItemReject::NOT_USABLE: return "not_usable";
     case UseItemReject::DEAD:       return "dead";
@@ -540,11 +542,12 @@ inline const char* UseItemRejectName(UseItemReject r)
 
 inline const char* EquipRejectName(EquipReject r)
 {
-    static_assert(static_cast<int>(EquipReject::COUNT) == 7, "EquipReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(EquipReject::COUNT) == 8, "EquipReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case EquipReject::BAD_SLOT:       return "bad_slot";
     case EquipReject::EMPTY:          return "empty";
+    case EquipReject::ITEM_CHANGED:   return "item_changed";
     case EquipReject::IN_TRADE:       return "in_trade";
     case EquipReject::NOT_EQUIPPABLE: return "not_equippable";
     case EquipReject::DEAD:           return "dead";
@@ -558,11 +561,12 @@ inline const char* EquipRejectName(EquipReject r)
 #if USE_DROP
 inline const char* DiscardRejectName(DiscardReject r)
 {
-    static_assert(static_cast<int>(DiscardReject::COUNT) == 5, "DiscardReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(DiscardReject::COUNT) == 6, "DiscardReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case DiscardReject::DEAD:          return "dead";
     case DiscardReject::BAD_SLOT:      return "bad_slot";
+    case DiscardReject::ITEM_CHANGED:  return "item_changed";
     case DiscardReject::IN_TRADE:      return "in_trade";
     case DiscardReject::NOT_DROPPABLE: return "not_droppable";
     case DiscardReject::BAD_COUNT:     return "bad_count";
@@ -599,7 +603,7 @@ inline const char* DiscardUnlockName(DiscardUnlock u)
 // 사고팔기 거절의 지표 라벨 — 사유 enum 은 CShopSystem 이 정한다(ShopSystem.h). 와이어 값으로는 CShopHandler 가 바꾼다.
 inline const char* ShopRejectName(ShopReject r)
 {
-    static_assert(static_cast<int>(ShopReject::COUNT) == 11, "ShopReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(ShopReject::COUNT) == 12, "ShopReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case ShopReject::DEAD:             return "dead";
@@ -608,6 +612,7 @@ inline const char* ShopRejectName(ShopReject r)
     case ShopReject::NOT_SOLD_HERE:    return "not_sold_here";
     case ShopReject::NOT_BOUGHT_HERE:  return "not_bought_here";
     case ShopReject::BAD_SLOT:         return "bad_slot";
+    case ShopReject::ITEM_CHANGED:     return "item_changed";
     case ShopReject::IN_TRADE:         return "in_trade";
     case ShopReject::BAD_COUNT:        return "bad_count";
     case ShopReject::NOT_ENOUGH_MONEY: return "not_enough_money";
@@ -623,7 +628,7 @@ inline const char* ShopRejectName(ShopReject r)
 // 창고 거절의 지표 라벨 — 사유 enum 은 CStorageSystem 이 정한다(StorageSystem.h). 와이어 값으로는 CStorageHandler 가 바꾼다.
 inline const char* StorageRejectName(StorageReject r)
 {
-    static_assert(static_cast<int>(StorageReject::COUNT) == 9, "StorageReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(StorageReject::COUNT) == 10, "StorageReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case StorageReject::DEAD:         return "dead";
@@ -631,6 +636,7 @@ inline const char* StorageRejectName(StorageReject r)
     case StorageReject::NOT_IN_REACH: return "not_in_reach";
     case StorageReject::NOT_STORAGE:  return "not_storage";
     case StorageReject::BAD_SLOT:     return "bad_slot";
+    case StorageReject::ITEM_CHANGED: return "item_changed";
     case StorageReject::IN_TRADE:     return "in_trade";
     case StorageReject::BAD_COUNT:    return "bad_count";
     case StorageReject::STORAGE_FULL: return "storage_full";
@@ -905,6 +911,8 @@ public:
         Counter _snapshotsSent;                                               // 전체 목록(S2C_INVENTORY) 보낸 수 — 입장마다 1
         Counter _itemsUsed;                                                   // 쓴 아이템 개수(성공)
         Counter _useRejected[static_cast<int>(UseItemReject::COUNT)];         // 쓰기 거절, 사유별
+        Counter _sorts;                                                       // 받은 정리 요청 수 — 거절이 없어 요청 = 처리
+        Counter _sortSlotsChanged;                                            // 정리로 값이 달라진 칸 수 — 둘로 나눠야 0 일 때 「요청이 안 옴」과 「이미 정리돼 있음」이 갈린다
 #if USE_DROP
         Counter _itemsDiscarded;                                              // 버린 아이템 개수(성공 — 칸 수가 아니라 개수). 땅에 놓인 덩이 수는 _drop._dropped 가 같이 센다
         Counter _discardRejected[static_cast<int>(DiscardReject::COUNT)];     // 버리기 거절, 사유별

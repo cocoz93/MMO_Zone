@@ -37,8 +37,8 @@ static_assert(sizeof(MSG_C2S_STORAGE_OPEN) == 8, "C2S_STORAGE_OPEN 8B (설계 4�
 static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 4 + 2 + 20 * 10, "S2C_STORAGE_LIST 206B = 머리 + 개수 + 칸 10B x 20 (설계 4절)");
 static_assert(offsetof(MSG_S2C_STORAGE_LIST, entries) == 6, "S2C_STORAGE_LIST 칸은 6B 뒤부터");
 static_assert(sizeof(InventoryEntry) == 10, "창고 목록 한 칸 = 가방 칸과 같은 10B");
-static_assert(sizeof(MSG_C2S_STORAGE_PUT) == 14, "C2S_STORAGE_PUT 14B (설계 4절)");
-static_assert(sizeof(MSG_C2S_STORAGE_TAKE) == 14, "C2S_STORAGE_TAKE 14B (설계 4절)");
+static_assert(sizeof(MSG_C2S_STORAGE_PUT) == 18, "C2S_STORAGE_PUT 18B (설계 4절 14B + 가방 정리 설계의 itemId 4B)");
+static_assert(sizeof(MSG_C2S_STORAGE_TAKE) == 18, "C2S_STORAGE_TAKE 18B (설계 4절 14B + 가방 정리 설계의 itemId 4B)");
 static_assert(sizeof(MSG_S2C_STORAGE_FAIL) == 7, "S2C_STORAGE_FAIL 7B (설계 4절)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_STORAGE_OPEN) == 1130, "C2S_STORAGE_OPEN 1130 (설계 4절)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_STORAGE_LIST) == 1131, "S2C_STORAGE_LIST 1131 (설계 4절)");
