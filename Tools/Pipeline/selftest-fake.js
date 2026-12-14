@@ -18,7 +18,8 @@ cp.spawnSync = function (cmd, argv, opt) {
 const print = (text, exit) => realSpawn(process.execPath, ['-e', `process.stdout.write(${JSON.stringify(text)});process.exitCode=${exit}`], { stdio: ['ignore', 'pipe', 'pipe'] });
 cp.spawn = function (cmd, argv = [], opt) {
   const name = path.basename(String(cmd)).toLowerCase(), plan = name === 'node' ? null : readPlan();
-  if (name === 'claude') return print(plan.claudeOut || '', plan.claudeExit || 0);
+  // 지시는 표준 입력으로 온다. claudeOut 의 {입력} 자리에 받은 글을 넣어 그대로 돌려준다 — 잘리거나 깨지면 시험이 안다
+  if (name === 'claude') return realSpawn(process.execPath, ['-e', `const p=JSON.parse(require('fs').readFileSync(process.env.FAKE_PLAN,'utf8'));let i='';process.stdin.setEncoding('utf8').on('data',d=>i+=d).on('end',()=>{process.stdout.write((p.claudeOut||'').replace('{입력}',()=>i));process.exitCode=p.claudeExit||0})`], { stdio: ['pipe', 'pipe', 'pipe'] });
   if (name === 'cmake') {   // 없는 대상이면 실패
     const bots = argv.filter(a => /^bot_/.test(a));
     return print('', bots.every(b => (plan.targets || []).includes(b)) ? 0 : 1);

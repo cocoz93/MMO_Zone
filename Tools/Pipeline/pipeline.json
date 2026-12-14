@@ -4,7 +4,7 @@
     "main": { "title": "본 줄기 (새 기능 · 스킬 · 맵 · 테이블)", "stages": ["design", "test", "implement", "qa", "regression", "critical"] },
     "bug": { "title": "버그 가지", "stages": ["reproduce", "test", "fix", "qa", "regression", "critical"] }
   },
-  "aiCommand": ["claude", "-p", "{prompt}"],
+  "aiCommand": ["claude", "-p", "--append-system-prompt", "공정의 단계 하나만 맡는다. 이 리포 폴더 안에서만 읽고 고친다. 커밋하지 않고 원격에 올리지 않는다. 되묻지 않고 끝까지 하고, 띄운 프로세스는 pid 로 끈다."],
   "checks": {
     "mutation": { "title": "구현 변이", "stages": ["implement", "fix"], "how": "node Tests/BotTest/mutate.js --test {testName} --base <구현 전 커밋>" },
     "web": { "title": "웹 왕복", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js web -- <웹 왕복 명령>" },
@@ -15,24 +15,24 @@
     "design": {
       "title": "설계", "who": "ai", "plan": true,
       "pass": "설계 문서 + 필수 검사 넷을 「필요」·「해당 없음」으로 정함 + 사람 승인",
-      "prompt": "다음 요청의 설계 문서를 써라. 바꿀 패킷 · 테이블 · 코드 자리와 시험 목록(깨지면 피해가 큰 것부터)을 적는다. 코드는 아직 쓰지 않는다.\n요청: {request}"
+      "prompt": "다음 요청의 설계 문서를 써라. 바꿀 패킷 · 테이블 · 코드 자리와 시험 목록(깨지면 피해가 큰 것부터)을 적는다. 코드는 아직 쓰지 않는다. 새 봇 시험의 이름(bot_ 로 시작)과 구현 전 서버에서 실패해야 할 칸의 글자 하나도 정한다. QA 단계의 더미(StressTest/3. MMO_stress)가 이 기능을 섞어 쓰는 코드와, bot_dummy_qa 에 더할 이 기능의 지표 대조 칸 · 지나간 양 칸도 설계한다. 문서는 파일로 만들지 말고 이 답의 본문에 줄이지 않고 전부 적는다 — 다음 단계의 AI 가 이 답만 받는다.\n요청: {request}"
     },
     "reproduce": {
       "title": "재현", "who": "ai", "plan": true,
       "pass": "봇 시험의 적어 둔 칸에서 같은 증상이 남 + 필수 검사 넷을 정함",
-      "prompt": "다음 버그 신고를 재현하라. Tests/BotTest/ 의 봇 시험으로 증상을 내고, 재현 절차와 증상을 낸 코드 줄을 적는다. 고치지 않는다.\n신고: {request}",
+      "prompt": "다음 버그 신고를 재현하라. Tests/BotTest/ 의 봇 시험 {testName} 을 만들어 CMakeLists.txt 의 add_bot_test 에 등록하고, 증상이 나면 「{cell}」 칸이 실패하게 한다. 빌드해서 그 칸이 실패하는 것까지 본다. 서버 코드는 고치지 않는다. 재현 절차와 증상을 낸 코드 줄(파일:줄)은 이 답의 본문에 줄이지 않고 전부 적는다 — 다음 단계의 AI 가 이 답만 받는다.\n신고: {request}",
       "check": "fail"
     },
     "test": {
       "title": "테스트", "who": "ai",
       "pass": "빌드됨 + 지금 서버에서 적어 둔 칸이 [FAIL](기동 실패 · 시간 초과 · 다른 칸 실패는 인정 안 함)",
-      "prompt": "아래 승인된 내용의 시험 목록으로 Tests/BotTest/ 에 C++ 봇 테스트를 쓰고 CMakeLists.txt 의 add_bot_test 와 Tests/BotTest/required-tests.json 에 등록하라. 서버 코드는 고치지 않는다. 지금 서버에서 「{cell}」 칸이 실패해야 한다.\n요청: {request}\n\n승인된 설계 · 재현:\n{plan}",
+      "prompt": "아래 승인된 내용의 시험 목록으로 Tests/BotTest/ 에 C++ 봇 테스트 {testName} 을 쓰고(재현 단계가 만든 것이 있으면 그것을 채운다) CMakeLists.txt 의 add_bot_test 와 Tests/BotTest/required-tests.json 에 등록하라. 서버 코드는 고치지 않는다. 지금 서버에서 「{cell}」 칸이 실패해야 한다.\n요청: {request}\n\n승인된 설계 · 재현:\n{plan}",
       "check": "fail"
     },
     "implement": {
       "title": "구현", "who": "ai", "base": true,
       "pass": "같은 칸이 [ok] + 그 시험 전부 통과 + 필요한 검사(구현 변이 · 웹 왕복 · 기능 끈 빌드) 결과 있음",
-      "prompt": "실패하는 봇 테스트 {testName} 의 「{cell}」 칸을 통과시키도록 서버 코드를 고쳐라. 테스트는 고치지 않는다.\n요청: {request}\n\n승인된 설계:\n{plan}",
+      "prompt": "실패하는 봇 테스트 {testName} 의 「{cell}」 칸을 통과시키도록 서버 코드를 고쳐라. 그 테스트는 고치지 않는다. 승인된 설계에 있는 웹 화면, QA 더미 코드, bot_dummy_qa(DummyQaTest.cpp)에 더할 이 기능의 칸도 여기서 넣는다.\n요청: {request}\n\n승인된 설계:\n{plan}",
       "check": "pass"
     },
     "fix": {

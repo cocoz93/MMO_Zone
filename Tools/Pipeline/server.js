@@ -59,7 +59,7 @@ function newRun(line, request, testName, cell) {
 }
 
 // 결과를 비운 단계 — 몇 번 돌았나 · 걸린 시간은 남긴다
-const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, sourceHash: '', testHash: '', plan: '', note: '' });
+const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, sourceHash: '', testHash: '', plan: '', note: '', feedback: '' });
 // i 단계부터 뒤를 전부 푼다. why = 화면에 남길 까닭
 function resetFrom(r, i, why) {
   for (const s of r.stages.slice(i)) {
@@ -99,17 +99,20 @@ const fill = (s, r) => {
   return s.replace(/\{(request|testName|cell|plan)\}/g, (m, k) => ({ request: r.request, testName: r.testName, cell: r.cell, plan }[k]));
 };
 
-// 명령 하나 — 출력은 단계 기록에 붙인다(끝 64KB 만). 돌려주는 값 = 끝 코드 + 이 명령이 낸 출력
-function exec(argv, st, r) {
+// 명령 하나 — 출력은 단계 기록에 붙인다(끝 64KB 만). 돌려주는 값 = 끝 코드 + 이 명령이 낸 출력(said = 오류 출력을 뺀 것 — 다음 단계로 넘기는 AI 의 답에 경고 줄이 섞이지 않게)
+//   input = 표준 입력으로 넘길 글(AI 지시). 명령줄로 넘기면 윈도 상한 32,767자에 걸린다 — 설계가 29,473자였다(12-14)
+function exec(argv, st, r, input) {
   return new Promise(res => {
     st.log += `\n$ ${argv.map(a => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}\n`;
-    const p = spawn(argv[0], argv.slice(1), { cwd: ROOT, shell: false, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); // 입력을 닫는다 — 안 닫으면 claude -p 가 입력을 3초 기다린다(12-10 확인)
-    let out = '';
-    const add = d => { const s = d.toString('utf8'); out = (out + s).slice(-262144); st.log = (st.log + s).slice(-65536); };
-    p.stdout.on('data', add);
+    const p = spawn(argv[0], argv.slice(1), { cwd: ROOT, shell: false, windowsHide: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] }); // 넘길 글이 없으면 입력을 닫는다 — 안 닫으면 claude -p 가 입력을 3초 기다린다(12-10 확인)
+    let out = '', said = '';
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8'); // 한글이 조각 경계에서 잘려 깨지지 않게
+    const add = s => { out = (out + s).slice(-262144); st.log = (st.log + s).slice(-65536); };
+    p.stdout.on('data', d => { said = (said + d).slice(-262144); add(d); });
     p.stderr.on('data', add);
     p.on('error', e => { add('실행 못 함: ' + e.message + '\n'); res({ code: -1, out }); });
-    p.on('close', code => { save(r); res({ code, out }); });
+    p.on('close', code => { save(r); res({ code, out, said }); });
+    if (input !== undefined) { p.stdin.on('error', () => {}); p.stdin.end(input); } // 먼저 죽으면 끝 코드로 안다
   });
 }
 
@@ -132,7 +135,8 @@ async function runTests(argv, st, r, want) {
 // 구현(수정) 단계 — 그 뒤 단계가 같은 소스인지 견줄 기준
 const baseOf = r => r.stages.find(s => DEF.stages[s.key].base);
 
-async function runStage(r, i, liveAi) {
+// feedback = 사람이 승인하지 않고 돌려보내며 적은 고칠 것. 지난 답(설계 · 재현)과 함께 AI 에 넘긴다 — 없으면 처음과 같은 지시라 같은 답이 또 나온다
+async function runStage(r, i, liveAi, feedback = '') {
   const st = r.stages[i];
   const def = DEF.stages[st.key];
   if (st.status === 'waiting') throw new Refuse('앞 단계 승인 전');
@@ -141,6 +145,7 @@ async function runStage(r, i, liveAi) {
   const plan = st.plan;
   resetFrom(r, i, '앞 단계를 다시 함');
   st.plan = plan;
+  st.feedback = feedback;
   st.status = 'running';
   st.attempts += 1;
   st.log = `── ${st.attempts}번째 ${new Date().toLocaleString('ko-KR')}\n`;
@@ -150,14 +155,15 @@ async function runStage(r, i, liveAi) {
   let manual = false; // 미리보기로 AI 를 안 불렀고 기계 확인도 없음 → 「사람이 직접」(통과로 세지 않는다)
   try {
     if (def.who === 'ai') {
-      const prompt = fill(def.prompt, r);
-      const argv = DEF.aiCommand.map(a => (a === '{prompt}' ? prompt : a));
+      const prompt = fill(def.prompt, r) + (!feedback ? '' : (plan ? `\n\n지난번 답:\n${plan}` : '\n\n지난번에 한 것은 폴더에 그대로 있다.')
+        + `\n\n사람이 승인하지 않고 돌려보냈다. 아래를 반영해 다시 하고, 안 바뀐 부분도 빼지 말고 전부 다시 적는다.\n${feedback}`);
       if (liveAi) {
-        const a = await exec(argv, st, r);
+        st.log += `\n[AI 에 보낸 글 ${prompt.length}자]\n${prompt}\n`;
+        const a = await exec(DEF.aiCommand, st, r, prompt);
         if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
-        else if (def.plan) st.plan = a.out.trim().slice(-20000);
+        else if (def.plan) st.plan = a.said.trim();
       } else {
-        st.log += `[미리보기] AI 를 부르지 않았다. 보낼 명령: ${argv.filter(a => a !== prompt).join(' ')} <아래 글>\n${prompt}\n(사람이 직접 했으면 「승인」 · AI 에 시키려면 「AI 실제 호출」을 켜고 「다시」)\n`;
+        st.log += `[미리보기] AI 를 부르지 않았다. 보낼 명령: ${DEF.aiCommand.join(' ')} <아래 글>\n${prompt}\n(사람이 직접 했으면 「승인」 · AI 에 시키려면 「AI 실제 호출」을 켜고 「다시」)\n`;
         manual = !def.check;
       }
       if (!bad.length && def.check) {
@@ -256,7 +262,7 @@ const server = http.createServer(async (req, res) => {
       if (parts[3] === 'stages' && r.stages[i]) {
         if (req.method === 'POST' && parts[5] === 'run') {
           const b = await readBody(req);
-          const p = runStage(r, i, !!b.liveAi);
+          const p = runStage(r, i, !!b.liveAi, String(b.feedback || '').trim());
           // 시작 전에 거절된 것은 바로 알리고, 시작했으면 기다리지 않는다(화면이 1.5초마다 다시 읽는다)
           const early = await Promise.race([p.then(() => null, e => e), new Promise(z => setTimeout(z, 50, null))]);
           if (early) throw early;

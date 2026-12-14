@@ -56,9 +56,9 @@ class Flow {
   static async make(line = 'main') { return new Flow((await call('runs', { line, request: '창고' })).body); }
   async refresh() { return (this.r = (await call('runs/' + this.id)).body); }
   st(key) { return this.r.stages[stageOf(this.r, key)]; }
-  async run(key, p, liveAi = false) {
+  async run(key, p, liveAi = false, feedback = '') {
     if (p) plan(p);
-    const c = await call(`runs/${this.id}/stages/${stageOf(this.r, key)}/run`, { liveAi });
+    const c = await call(`runs/${this.id}/stages/${stageOf(this.r, key)}/run`, { liveAi, feedback });
     if (c.ok) do { await new Promise(z => setTimeout(z, 60)); await this.refresh(); } while (this.st(key).status === 'running');
     return c;
   }
@@ -203,6 +203,16 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   f = await Flow.make();
   await f.run('design', { claudeOut: 'AI 가 쓴 설계 라마바' }, true);
   check(f.st('design').plan === 'AI 가 쓴 설계 라마바', 'AI 가 낸 설계가 그대로 저장됨', f.st('design').status);
+  check(!f.st('design').log.includes('돌려보냈다'), '그냥 실행 → 지시에 돌려보낸 글이 없음');
+  await f.run('design', { claudeOut: '고친 설계 바사아' }, true, '칸 번호 말고 아이템 번호도');
+  check(['AI 가 쓴 설계 라마바', '칸 번호 말고 아이템 번호도'].every(t => f.st('design').log.includes(t)) && f.st('design').plan === '고친 설계 바사아', '돌려보냄 → 지난 답과 고칠 것이 AI 에 넘어가고 새 답으로 바뀜', f.st('design').plan);
+  // 긴 설계 — 명령줄 상한(32,767자)보다 길어도 앞뒤가 안 잘리고 한글이 안 깨진 채 저장되고, AI 가 그대로 받는다
+  const LONG = '첫 줄 ' + '가방 정리 '.repeat(8000) + '끝 줄';
+  f = await Flow.make();
+  await f.run('design', { claudeOut: LONG }, true);
+  check(f.st('design').plan === LONG, '긴 설계(4만 자)가 안 잘리고 저장됨', f.st('design').plan.length + '자');
+  await f.run('design', { claudeOut: '{입력}' }, true, '고칠 것 하나');
+  check(f.st('design').plan.includes(LONG) && f.st('design').plan.endsWith('고칠 것 하나'), '긴 설계와 고칠 것을 AI 가 그대로 받음', f.st('design').plan.length + '자');
   f = await Flow.make();
   await f.run('design', { claudeOut: 'x', claudeExit: 1 }, true);
   c = await f.approve('design', { plan: 'x' });

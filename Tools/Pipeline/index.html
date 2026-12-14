@@ -135,7 +135,8 @@ function render() {
     const i = Number(b.dataset.run);
     if (DEF.stages[r.stages[i].key].check && (!r.testName || !r.cell)) { $('error').textContent = '아래 「이 요청에 적어 둘 것」에 시험 이름과 실패해야 할 칸을 적고 저장할 것 — 요청을 보내지 않았다'; return; }
     selected = i;
-    act(`/api/runs/${r.id}/stages/${i}/run`, { liveAi: $('liveAi').checked });
+    act(`/api/runs/${r.id}/stages/${i}/run`, { liveAi: $('liveAi').checked, feedback: $('feedback') ? $('feedback').value : '' });
+    if ($('feedback')) $('feedback').value = '';
   };
   for (const b of $('flow').querySelectorAll('[data-ok]')) b.onclick = () => {
     const i = Number(b.dataset.ok);
@@ -154,6 +155,7 @@ function renderForm() {
       <td><select><option value="">안 정함</option><option value="1" ${c.need === true ? 'selected' : ''}>필요</option><option value="0" ${c.need === false ? 'selected' : ''}>해당 없음</option></select></td>
       <td><input class="why" value="${esc(c.why)}"></td><td><input class="file" placeholder="build-vs/…/result-….json" value="${esc(c.file)}"></td></tr>`; }).join('') + `</table>
     <label>승인 메모 (시험을 보강했으면 무엇을 왜 — 구현 단계 승인 때 쓰인다)</label><input id="note">
+    <label>돌려보낼 때 고칠 것 (승인하지 않고 「다시」를 누를 때 — 지난 답과 함께 AI 에 넘어간다)</label><textarea id="feedback" rows="2"></textarea>
     <button class="primary" id="saveForm">저장</button>`;
   $('saveForm').onclick = async () => {
     const checks = {};
