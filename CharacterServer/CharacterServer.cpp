@@ -1,4 +1,5 @@
 ﻿#include "CharacterServer.h"
+#include <Deployment/Rollout.h>
 #include <Config/LocalListener.h>
 
 #include <Common/ErrorLog.h>
@@ -113,6 +114,7 @@ bool CCharacterServer::RegisterRoutes()
     ok = _webTable.Register<C2S_CHAR_DELETE>(LoggedInOnly([this](SessionId id, CSerialBuffer* msg) { _rosterFlow.OnDelete(id, msg); })) && ok;
     ok = _webTable.Register<C2S_CHAR_RESTORE>(LoggedInOnly([this](SessionId id, CSerialBuffer* msg) { _rosterFlow.OnRestore(id, msg); })) && ok;
     ok = _webTable.Register<C2S_CHAR_SELECT>(LoggedInOnly([this](SessionId id, CSerialBuffer* msg) { _selectFlow.OnSelect(id, msg); })) && ok;
+    ok = _webTable.Register<C2S_CHAR_RECOVER>([this](SessionId id, CSerialBuffer* msg) { _selectFlow.OnRecover(id,msg); }) && ok;
     ok = _webTable.Register<C2S_CHAR_HEARTBEAT>(LoggedInOnly([](SessionId, CSerialBuffer*) {})) && ok;   // 받는 것만으로 코어가 세션 시한을 늘린다
 
     ok = _accountTable.Register<LINK_HEARTBEAT>([](SessionId, CSerialBuffer*) {}) && ok;
@@ -120,6 +122,11 @@ bool CCharacterServer::RegisterRoutes()
 
     ok = _zoneTable.Register<LINK_HEARTBEAT>([](SessionId, CSerialBuffer*) {}) && ok;
     ok = _zoneTable.Register<LINK_ZONE_REGISTER>([this](SessionId id, CSerialBuffer* msg) { _zoneFlow.OnRegister(id, msg); }) && ok;
+    ok = _zoneTable.Register<LINK_DEPLOY_REGISTER>([this](SessionId id, CSerialBuffer* msg) { _zoneFlow.OnRegister(id, msg); }) && ok;
+    ok = _zoneTable.Register<LINK_DEPLOY_SYNC>([this](SessionId id, CSerialBuffer* msg)
+    {
+        if (!Rollout::Sync(id, msg)) _peers.Disconnect(id);
+    }) && ok;
     ok = _zoneTable.Register<LINK_ZONE_ONLINE_LIST>([this](SessionId id, CSerialBuffer* msg) { _zoneFlow.OnOnlineList(id, msg); }) && ok;
     ok = _zoneTable.Register<LINK_ENTER_NOTICE_ACK>([this](SessionId id, CSerialBuffer* msg) { _zoneFlow.OnNoticeAck(id, msg); }) && ok;
     ok = _zoneTable.Register<LINK_ZONE_CHAR_ENTER>([this](SessionId id, CSerialBuffer* msg) { _zoneFlow.OnCharEnter(id, msg); }) && ok;
@@ -130,6 +137,7 @@ bool CCharacterServer::RegisterRoutes()
 
 bool CCharacterServer::Start()
 {
+    if (!Rollout::Start(Rollout::Character)) return false;
     if (!LoadTables())
         return false;
 
@@ -169,7 +177,7 @@ bool CCharacterServer::Start()
         [this](SessionId id) { _account.OnDisconnected(id); });
     _loop.SetRoute(SessionTag::LinkDown, &_zoneTable,
         [this](SessionId id) { _peers.OnConnected(id); },
-        [this](SessionId id) { _peers.OnDisconnected(id); });
+        [this](SessionId id) { Rollout::Disconnected(id); _peers.OnDisconnected(id); });
     _loop.SetDb(&_db);
     _loop.SetPeriodic([this](int64_t nowMs) { Periodic(nowMs); });
 
@@ -207,16 +215,27 @@ void CCharacterServer::Stop()
 
     _endpoint.Stop();
     _account.Stop();       // 코어를 내리기 전에 — 종료 중 세션 표를 건드리지 않게(코어 약속)
-    _loop.Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
+    _loop.Stop();
+    Rollout::Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
     _db.Stop();            // 남은 작업을 끝낸다. 회신은 안 꺼낸다
     _network.ShutdownServer();
 }
 
 void CCharacterServer::Periodic(int64_t nowMs)
 {
+    if (Rollout::Enabled()) for (int slot=0;slot<Rollout::GroupCount();++slot)
+    {
+        // 신버전의 신규 접속과 계정 인증은 구버전 종료를 막지 않는다.
+        // 인수 도중인 캐릭터는 배포 장부에서 별도로 대조한다.
+        const auto source = Rollout::SourceAt(slot);
+        const auto* zone = _zones.FindById(ZoneServerId{source});
+        const int pending = zone ? _requests.PendingFor(zone->session) + _zones.EnteringOn(zone->session) : 0;
+        Rollout::Tick({0, 0, pending + _zones.OnlineOn(source)},slot);
+    }
     _account.Tick(nowMs);
     _peers.Tick(nowMs);
     _requests.ExpireDue(nowMs);
+    _selectFlow.Tick(nowMs);
 
     if (nowMs >= _nextSweepMs)
     {

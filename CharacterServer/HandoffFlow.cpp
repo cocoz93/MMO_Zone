@@ -1,4 +1,5 @@
 ﻿#include "HandoffFlow.h"
+#include <Deployment/Rollout.h>
 
 #include <Common/ErrorLog.h>
 #include <Identity/SecureRandom.h>
@@ -39,7 +40,7 @@ void CHandoffFlow::OnRequest(SessionId sessionId, CSerialBuffer* msg)
     pending.accountId = AccountId{ request.accountId };
 
     const CZoneDirectory::Zone* zone = _zones.FindById(ZoneServerId{ request.destZone });
-    if (zone == nullptr)
+    if (zone == nullptr || !Rollout::Accepts(request.destZone, request.accountId))
     {
         Reply(pending, LinkHandoffResult::Unknown, 0);
         return;
@@ -60,7 +61,7 @@ void CHandoffFlow::OnRequest(SessionId sessionId, CSerialBuffer* msg)
     notice.targetChannelIndex = request.destChannel;
 
     notice.requestId = _requests.Begin(LinkRequestKind::EnterNotice, CLobbyLoop::NowMs(),
-        [this, pending](const void* reply) { OnNoticeReply(pending, static_cast<const LINK_ENTER_NOTICE_ACK*>(reply)); });
+        [this, pending](const void* reply) { OnNoticeReply(pending, static_cast<const LINK_ENTER_NOTICE_ACK*>(reply)); }, pending.destSession);
     if (!_peers.Send(pending.destSession, notice))
     {
         _requests.Cancel(notice.requestId);
@@ -83,6 +84,9 @@ void CHandoffFlow::OnNoticeReply(const Pending& pending, const LINK_ENTER_NOTICE
         _zones.AddEntering(pending.destSession, pending.characterId, pending.accountId,
                            CLobbyLoop::NowMs() + int64_t{ ack->ttlSec } * 1000);
         Reply(pending, LinkHandoffResult::Ok, ack->ttlSec);
+        return;
+    case EnterNoticeResult::Draining:
+        Reply(pending, LinkHandoffResult::Down, 0);
         return;
     case EnterNoticeResult::Full:
         Reply(pending, LinkHandoffResult::Full, 0);

@@ -1,4 +1,5 @@
 ﻿#include "CharacterDb.h"
+#include <Deployment/Rollout.h>
 
 #ifdef _WIN32
 #include <winsock2.h>   // mysql.h 이전에 — 구버전 winsock.h 가 끌려오지 않게
@@ -65,14 +66,20 @@ namespace
         return true;
     }
 
+    bool ExecWrite(CDbConnection& conn, const char* sql, MYSQL_BIND* binds, const char* what, int64_t account)
+    {
+        Rollout::WriteTransaction tx(conn);
+        return tx.Ready() && ExecStmt(conn, sql, binds, what) && tx.Commit(account);
+    }
+
     bool ReleaseExpiredSlots(CDbConnection& conn, int64_t account, int graceDays)
     {
         MYSQL_BIND binds[2] = { BindLong(account), BindInt(graceDays) };
-        return ExecStmt(conn,
+        return ExecWrite(conn,
             "UPDATE character_roster SET slot=NULL "
             "WHERE account_id=? AND slot IS NOT NULL AND deleted_at IS NOT NULL "
             "AND deleted_at <= CURRENT_TIMESTAMP(3) - INTERVAL ? DAY",
-            binds, "roster release");
+            binds, "roster release",account);
     }
 
     struct OwnerRow
@@ -401,8 +408,11 @@ CCharacterDb::CreateOutcome CCharacterDb::Create(CDbConnection& conn, const Crea
         return outcome;
     }
 
-    if (!conn.Exec("COMMIT"))
+    if (!Rollout::CanWrite(conn.Handle(),account) || !conn.Exec("COMMIT"))
+    {
+        if (conn.IsOpen() && !conn.Exec("ROLLBACK")) conn.Close();
         return outcome;
+    }
 
     outcome.result = CharCreateResult::OK;
     outcome.characterId = CharacterId{ character };
@@ -427,7 +437,7 @@ CCharacterDb::DeleteOutcome CCharacterDb::Delete(CDbConnection& conn, AccountId 
         outcome.result = CharDeleteResult::NOT_MINE;
         return outcome;
     }
-    if (inGame)
+    if (inGame || Rollout::Halted() || Rollout::Held(conn.Handle(), ToInt(account)))
     {
         outcome.result = CharDeleteResult::IN_GAME;
         return outcome;
@@ -438,8 +448,8 @@ CCharacterDb::DeleteOutcome CCharacterDb::Delete(CDbConnection& conn, AccountId 
         int64_t characterValue = ToInt(character);
         int64_t accountValue = ToInt(account);
         MYSQL_BIND binds[2] = { BindLong(characterValue), BindLong(accountValue) };
-        if (!ExecStmt(conn, "UPDATE character_roster SET deleted_at=CURRENT_TIMESTAMP(3) WHERE character_id=? AND account_id=? AND deleted_at IS NULL",
-                      binds, "roster delete"))
+        if (!ExecWrite(conn, "UPDATE character_roster SET deleted_at=CURRENT_TIMESTAMP(3) WHERE character_id=? AND account_id=? AND deleted_at IS NULL",
+                      binds, "roster delete",accountValue))
             return outcome;
     }
 
@@ -483,8 +493,8 @@ CCharacterDb::RestoreOutcome CCharacterDb::Restore(CDbConnection& conn, AccountI
         int64_t characterValue = ToInt(character);
         int64_t accountValue = ToInt(account);
         MYSQL_BIND binds[2] = { BindLong(characterValue), BindLong(accountValue) };
-        if (!ExecStmt(conn, "UPDATE character_roster SET deleted_at=NULL WHERE character_id=? AND account_id=? AND slot IS NOT NULL",
-                      binds, "roster restore"))
+        if (!ExecWrite(conn, "UPDATE character_roster SET deleted_at=NULL WHERE character_id=? AND account_id=? AND slot IS NOT NULL",
+                      binds, "roster restore",accountValue))
             return outcome;
         break;
     }
@@ -520,6 +530,9 @@ CCharacterDb::SelectChecked CCharacterDb::CheckSelect(CDbConnection& conn, Accou
 
     if (!ReadOwnerZone(conn, ToInt(character), checked.ownerZone))
         return checked;
+    checked.held = Rollout::Held(conn.Handle(), ToInt(account));
+    if (checked.held)
+        checked.recoveryWave = Rollout::RecoverableWave(conn.Handle(), ToInt(character), ToInt(account));
     checked.result = CharSelectResult::OK;
     return checked;
 }
