@@ -1,5 +1,5 @@
 {
-  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서. 단계 하나 = 툴 화면 카드 하나. approve = 기본 승인 방식(human = 사람이 누름 · auto = 기계 판정이 통과면 스스로 승인하고 다음 단계로) · fixed = 사람 승인을 끌 수 없음 · 요청마다 화면에서 바꾼다. repeat = 실행기에 같은 시험을 N번 돌리게 해 한 번이라도 판정이 다르면 「흔들림」으로 실패(12-15 4-D · N=3 은 이동 치트 채점 때 숨긴 시험을 판마다 3번씩 돌린 관행). fixtureCmd = 마지막 단계를 승인하면 부르는 기준 DB 뜨기(12-15 4-C) — 다음 건의 DB 업그레이드 시험(bot_db_upgrade)이 「옛 버전」으로 쓴다. sandboxCommand = AI 명령 앞에 붙이는 샌드박스(12-15 조각 2 · guard.js) — Codex CLI 의 윈도 샌드박스가 리포 밖 쓰기를 운영체제에서 거절한다. 안에 넣는 AI 도구는 aiCommand 로 바꾼다. audit.files = AI 앞뒤로 내용을 견줄 설정 파일(~ = 사용자 폴더) — 원격 브랜치 · HEAD 는 늘 본다. 통과 판정은 여기서 안 하고 실행기(Tests/BotTest/run-bot-tests.js)의 결과 파일을 받는다",
+  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서. 단계 하나 = 툴 화면 카드 하나. approve = 기본 승인 방식(human = 사람이 누름 · auto = 기계 판정이 통과면 스스로 승인하고 다음 단계로) · fixed = 사람 승인을 끌 수 없음 · 요청마다 화면에서 바꾼다. repeat = 실행기에 같은 시험을 N번 돌리게 해 한 번이라도 판정이 다르면 「흔들림」으로 실패(12-15 4-D · N=3 은 이동 치트 채점 때 숨긴 시험을 판마다 3번씩 돌린 관행). fixtureCmd = 마지막 단계를 승인하면 부르는 기준 DB 뜨기(12-15 4-C) — 다음 건의 DB 업그레이드 시험(bot_db_upgrade)이 「옛 버전」으로 쓴다. sandboxCommand = AI 명령 앞에 붙이는 샌드박스(12-15 조각 2 · guard.js) — Codex CLI 의 윈도 샌드박스가 리포 밖 쓰기를 운영체제에서 거절한다. 안에 넣는 AI 도구는 aiCommand 로 바꾼다. audit.files = AI 앞뒤로 내용을 견줄 설정 파일(~ = 사용자 폴더) — 원격 브랜치 · HEAD 는 늘 본다. aiLimitMin = AI 단계 시간 상한(분) — 넘기면 끄고 단계 실패(12-15 설계 AI 가 34분 동안 안 끝났는데 공정은 끝없이 기다리는 짜임이었다 · 멈춤인지 느림인지는 미상). 값은 실측 최장(설계 1,631초 · 테스트 1,199초 · 구현 4,235초 — 12-14 · 12-15 실행 기록)의 약 2.5~3배, 재현은 설계와 · 수정은 구현과 같게. 통과 판정은 여기서 안 하고 실행기(Tests/BotTest/run-bot-tests.js)의 결과 파일을 받는다",
   "lines": {
     "main": { "title": "본 줄기 (새 기능 · 스킬 · 맵 · 테이블)", "stages": ["design", "test", "implement", "qa", "regression", "critical"] },
     "bug": { "title": "버그 가지", "stages": ["reproduce", "test", "fix", "qa", "regression", "critical"] }
@@ -16,30 +16,30 @@
   },
   "stages": {
     "design": {
-      "title": "설계", "who": "ai", "plan": true, "approve": "human", "fixed": true,
+      "title": "설계", "who": "ai", "plan": true, "approve": "human", "fixed": true, "aiLimitMin": 90,
       "pass": "설계 문서 + 필수 검사 넷을 「필요」·「해당 없음」으로 정함 + 사람 승인",
       "prompt": "다음 요청의 설계 문서를 써라. 맨 앞 줄에 「아이템 · 돈이 오감: 예」 또는 「아이템 · 돈이 오감: 아니오」를 쓴다 — 이 기능으로 아이템이나 돈이 생기거나 없어지거나 옮겨지면(가방 · 창고 · 우편 · 상점 · 거래 · 드롭) 예. 바꿀 패킷 · 테이블 · 코드 자리와 시험 목록(깨지면 피해가 큰 것부터)을 적는다. 시험 목록의 항목마다 줄 맨 앞에 T1 · T2 … 번호를 단다 — 테스트 단계가 이 번호로 시험 칸을 대조한다. 코드는 아직 쓰지 않는다. 새 봇 시험의 이름(bot_ 로 시작)과 구현 전 서버에서 실패해야 할 칸의 글자 하나도 정한다. QA 단계의 더미(StressTest/3. MMO_stress)가 이 기능을 섞어 쓰는 코드와, bot_dummy_qa 에 더할 이 기능의 지표 대조 칸 · 지나간 양 칸도 설계한다. 문서는 파일로 만들지 말고 이 답의 본문에 줄이지 않고 전부 적는다 — 다음 단계의 AI 가 이 답만 받는다.\n요청: {request}"
     },
     "reproduce": {
-      "title": "재현", "who": "ai", "plan": true, "approve": "human", "fixed": true,
+      "title": "재현", "who": "ai", "plan": true, "approve": "human", "fixed": true, "aiLimitMin": 90,
       "pass": "봇 시험의 적어 둔 칸에서 같은 증상이 남 + 필수 검사 넷을 정함",
       "prompt": "다음 버그 신고를 재현하라. Tests/BotTest/ 의 봇 시험 {testName} 을 만들어 CMakeLists.txt 의 add_bot_test 에 등록하고, 증상이 나면 「{cell}」 칸이 실패하게 한다. 빌드해서 그 칸이 실패하는 것까지 본다. 서버 코드는 고치지 않는다. 재현 절차와 증상을 낸 코드 줄(파일:줄)은 이 답의 본문에 줄이지 않고 전부 적는다 — 다음 단계의 AI 가 이 답만 받는다.\n신고: {request}",
       "check": "fail"
     },
     "test": {
-      "title": "테스트", "who": "ai", "approve": "human",
+      "title": "테스트", "who": "ai", "approve": "human", "aiLimitMin": 60,
       "pass": "빌드됨 + 지금 서버에서 적어 둔 칸이 [FAIL](기동 실패 · 시간 초과 · 다른 칸 실패는 인정 안 함) + 설계 시험 목록의 T 번호마다 [T번호] 칸이 실행 결과에 있음 + 3번 돌려 3번 다 그 칸이 [FAIL](한 번이라도 다르면 흔들림)",
       "prompt": "아래 승인된 내용의 시험 목록으로 Tests/BotTest/ 에 C++ 봇 테스트 {testName} 을 쓰고(재현 단계가 만든 것이 있으면 그것을 채운다) CMakeLists.txt 의 add_bot_test 와 Tests/BotTest/required-tests.json 에 등록하라. 칸 문구 맨 앞에 그 칸이 덮는 설계 시험 목록 번호를 [T3] 꼴로 쓴다 — 설계의 번호마다 그 번호가 붙은 칸이 실행 결과에 하나 이상 있어야 승인된다. 앞 칸이 실패해도 번호 칸은 건너뛰지 말고 실패로 출력한다. 서버 코드는 고치지 않는다. 지금 서버에서 「{cell}」 칸이 실패해야 한다.\n요청: {request}\n\n승인된 설계 · 재현:\n{plan}",
       "check": "fail", "repeat": 3
     },
     "implement": {
-      "title": "구현", "who": "ai", "base": true, "approve": "auto",
+      "title": "구현", "who": "ai", "base": true, "approve": "auto", "aiLimitMin": 180,
       "pass": "같은 칸이 [ok] + 그 시험 전부 통과(3번 돌려 3번 다) + 필요한 검사(구현 변이 · 웹 왕복 · 기능 끈 빌드) 결과 있음",
       "prompt": "실패하는 봇 테스트 {testName} 의 「{cell}」 칸을 통과시키도록 서버 코드를 고쳐라. 그 테스트는 고치지 않는다. 승인된 설계에 있는 웹 화면, QA 더미 코드, bot_dummy_qa(DummyQaTest.cpp)에 더할 이 기능의 칸도 여기서 넣는다. 웹 화면이 있으면 진짜 서버 판 웹 시험도 하나 만든다 — bot_web_bag_sort(Tests/BotTest/WebBagSortTest.cpp · WebClient/tools/check-bag-sort-live.js)처럼 화면에서 진짜 마우스로 누르고, 소켓으로 나간 요청 · 서버 지표 · DB 셋을 본다. CMakeLists 에 등록하고 Tests/BotTest/required-tests.json 의 other 에 더한다. 설계 맨 앞 줄이 「아이템 · 돈이 오감: 예」면 그 칸 중 하나 이상을 개수 대조로 한다 — 더미가 이 기능으로 넣은 · 받은 · 쓴 수를 직접 세어 끝에 DB 와 견주고(창고 칸의 「창고 금창약 = 맡김 − 찾음」과 같은 방식), 칸 문구 맨 앞에 [개수 {testName}] 을 쓴다. QA 단계가 이 꼬리표로 찾고 없으면 승인하지 않는다.\n요청: {request}\n\n승인된 설계:\n{plan}",
       "check": "pass", "repeat": 3
     },
     "fix": {
-      "title": "수정", "who": "ai", "base": true, "approve": "auto",
+      "title": "수정", "who": "ai", "base": true, "approve": "auto", "aiLimitMin": 180,
       "pass": "재현한 칸이 [ok] + 그 시험 전부 통과(3번 돌려 3번 다) + 필요한 검사(구현 변이 · 웹 왕복 · 기능 끈 빌드) 결과 있음",
       "prompt": "재현 봇 테스트 {testName} 의 「{cell}」 칸을 통과시키도록 서버 코드를 고쳐라. 테스트는 고치지 않는다. 증상을 낸 줄을 고치고 구조를 키우지 않는다.\n신고: {request}\n\n승인된 재현:\n{plan}",
       "check": "pass", "repeat": 3

@@ -19,6 +19,8 @@
 //   폴더 밖 지키기(12-15 공정 다지기 조각 2 · guard.js) — 「리포 안만 고쳐라」는 지시만으로는 셸 · node 쓰기를 못 막았다(12-14 시험)
 //     E: AI 는 샌드박스(pipeline.json sandboxCommand) 안에서만 부른다. 부르기 전마다 차단 시험 — 못 켜면 AI 를 안 부르고 단계 실패
 //     D: AI 앞뒤로 원격 브랜치 · HEAD · 설정 파일을 견준다. 바뀐 것 · 못 읽은 것이 있으면 감사 메모 없이는 승인 안 됨(자동 승인도 멈춘다)
+//   AI 시간 상한(12-15 — 설계 AI 가 34분 동안 안 끝났는데 공정은 끝없이 기다리는 짜임이었다 · 멈춤인지 느림인지는 미상): 단계마다 pipeline.json aiLimitMin.
+//     넘기면 샌드박스째(프로세스 나무) 끄고 단계 실패. AI 도구의 출력 꼴에 기대지 않는다(도구를 바꿔도 같다). 차단 시험은 2분
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -128,7 +130,12 @@ const fill = (s, r) => {
 
 // 명령 하나 — 출력은 단계 기록에 붙인다(끝 64KB 만). 돌려주는 값 = 끝 코드 + 이 명령이 낸 출력(said = 오류 출력을 뺀 것 — 다음 단계로 넘기는 AI 의 답에 경고 줄이 섞이지 않게)
 //   input = 표준 입력으로 넘길 글(AI 지시). 명령줄로 넘기면 윈도 상한 32,767자에 걸린다 — 설계가 29,473자였다(12-14)
-function exec(argv, st, r, input) {
+// 프로세스 나무째 끈다(윈도 taskkill /T) — codex 샌드박스는 자기가 꺼지면 안쪽도 끄지만(12-15 실측 · 그냥 끄기도 안 남음), 다른 상자 · AI 도구가 그러는지는 모른다
+const killTree = p => (process.platform === 'win32' ? spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }) : p.kill('SIGKILL'));
+const span = ms => (ms >= 60000 ? `${+(ms / 60000).toFixed(1)}분` : `${Math.round(ms / 1000)}초`);
+
+// limitMs = 이 시간이 지나도 안 끝나면 끄고 late 로 알린다(0 · 없음 = 기다림)
+function exec(argv, st, r, input, limitMs) {
   return new Promise(res => {
     st.log += `\n$ ${argv.map(a => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}\n`;
     const p = spawn(argv[0], argv.slice(1), { cwd: ROOT, shell: false, windowsHide: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] }); // 넘길 글이 없으면 입력을 닫는다 — 안 닫으면 claude -p 가 입력을 3초 기다린다(12-10 확인)
@@ -137,8 +144,10 @@ function exec(argv, st, r, input) {
     const add = s => { out = (out + s).slice(-262144); st.log = (st.log + s).slice(-65536); };
     p.stdout.on('data', d => { said = (said + d).slice(-262144); add(d); });
     p.stderr.on('data', add);
-    p.on('error', e => { add('실행 못 함: ' + e.message + '\n'); res({ code: -1, out }); });
-    p.on('close', code => { save(r); res({ code, out, said }); });
+    let late = false;
+    const timer = limitMs ? setTimeout(() => { late = true; add(`\n[시간 넘김] 상한 ${span(limitMs)} 안에 안 끝나 끈다\n`); killTree(p); }, limitMs) : null;
+    p.on('error', e => { clearTimeout(timer); add('실행 못 함: ' + e.message + '\n'); res({ code: -1, out }); });
+    p.on('close', code => { clearTimeout(timer); save(r); res({ code, out, said, late }); });
     if (input !== undefined) { p.stdin.on('error', () => {}); p.stdin.end(input); } // 먼저 죽으면 끝 코드로 안다
   });
 }
@@ -188,14 +197,16 @@ async function runStage(r, i, liveAi, feedback = '') {
       if (liveAi) {
         st.log += `\n[AI 에 보낸 글 ${prompt.length}자]\n${prompt}\n`;
         const g = guard.wrap(DEF, ROOT);   // 샌드박스 · AI 실행 파일을 못 찾으면 던진다 → 단계 실패
-        const why = guard.probeProblem(await exec(g.probeArgv, st, r), g);
+        const why = guard.probeProblem(await exec(g.probeArgv, st, r, undefined, 120000), g);
         if (why) bad.push(`폴더 밖 쓰기 차단을 못 켬 — ${why} — AI 를 안 불렀다`);
         else {
           const before = await guard.snapshot(ROOT, DEF.audit);
-          const a = await exec(g.argv, st, r, prompt);
+          const limit = (def.aiLimitMin || 0) * 60000;
+          const a = await exec(g.argv, st, r, prompt, limit);
           st.audit = guard.compare(before, await guard.snapshot(ROOT, DEF.audit));
           st.log += '\n' + guard.auditLine(st.audit) + '\n';
-          if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
+          if (a.late) bad.push(`AI 가 상한 ${span(limit)} 안에 안 끝나 껐다 — 멈춘 것일 수 있다. 다시 돌릴 것(상한은 pipeline.json aiLimitMin)`);
+          else if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
           else if (def.plan) st.plan = a.said.trim();
         }
       } else {

@@ -23,6 +23,11 @@ const check = (ok, text, note) => { total++; if (!ok) bad++; console.log((ok ? '
 
 copy(BOT_FROM, 'Tests/BotTest', ['run-bot-tests.js', 'bot-tool-common.js', 'required-tests.json']);
 copy(PIPE_FROM, 'Tools/Pipeline', ['server.js', 'guard.js', 'pipeline.json', 'index.html', 'record-check.js']);
+{ // AI 시간 상한 칸을 빨리 보려고 가짜 리포에서만 재현 상한을 0.1분(6초)으로 — 다른 단계는 진짜 값 그대로
+  const pj = path.join(ROOT, 'Tools/Pipeline/pipeline.json'), d = JSON.parse(fs.readFileSync(pj, 'utf8'));
+  d.stages.reproduce.aiLimitMin = 0.1;
+  fs.writeFileSync(pj, JSON.stringify(d, null, 2));
+}
 // 샌드박스 · AI 는 실행 파일 경로로 찾는다(guard.js) — 가짜 리포의 bin 을 PATH 맨 앞에 두고 빈 파일로 찾게 한다(부르는 것은 selftest-fake.js 가 가로챈다)
 put('bin/claude.exe', '');
 put('bin/codex.exe', '');
@@ -295,6 +300,15 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   await f.run('design', { claudeOut: 'x', claudeExit: 1 }, true);
   c = await f.approve('design', { plan: 'x' });
   check(!c.ok, 'AI 호출 실패 → 승인 못 함', why(f, 'design', c));
+  // AI 가 안 끝남(12-15 설계 AI 가 34분 동안 안 끝남) — 상한이 지나면 프로세스째 끄고 단계 실패
+  f = await Flow.make('bug');
+  await f.name('bot_mail', CELL);
+  { const t0 = Date.now();
+    await f.run('reproduce', { claudeHang: true }, true);
+    const pid = Number(fs.readFileSync(path.join(ROOT, 'tmp', 'claude-pid'), 'utf8'));
+    let alive = true; try { process.kill(pid, 0); } catch (e) { alive = false; }
+    const s = f.st('reproduce'), sec = Math.round((Date.now() - t0) / 1000);
+    check(s.status === 'fail' && s.log.includes('AI 가 상한 6초 안에 안 끝나 껐다') && !alive && sec < 25, 'AI 가 멈춤 → 상한에 끄고 단계 실패 · AI 프로세스 안 남음', `${s.status} · ${sec}초 · 남음 ${alive}`); }
 
   // ── 폴더 밖 지키기(12-15 조각 2 · guard.js) — E: 차단 시험이 안 맞으면 AI 를 안 부른다 · D: AI 앞뒤로 원격 · HEAD · 설정 파일을 견준다
   const CALLED = path.join(ROOT, 'tmp', 'claude-called');
