@@ -218,6 +218,7 @@ async function runStage(r, i, liveAi, feedback = '') {
         bad = await runTests(['node', 'Tests/BotTest/run-bot-tests.js', '--test', r.testName, '--cell', r.cell, '--expect', def.check, '--no-clients', ...(def.repeat ? ['--repeat', String(def.repeat)] : [])], st, r,
           { test: r.testName, cell: r.cell, expect: def.check, repeat: def.repeat || 1 });
         if (st.key === 'test' && st.result) st.log += '\n' + coverageLine(coverage(r, st)) + '\n';
+        for (const n of numberChecks(st)) st.log += n.line + '\n';
       }
     } else {
       bad = await runTests(def.cmd, st, r, {});
@@ -315,6 +316,48 @@ function countLine(r, st) {
     : !g ? 'QA 개수 대조 — 아이템 · 돈이 안 오가는 기능(설계)이라 건너뜀' : `QA 개수 대조 — [개수 ${r.testName}] 칸 ${countCells(r, st)}개`;
 }
 
+// 번호 겹침(12-16 공정 다지기 8 — 설계 AI 는 다른 건의 설계를 몰라, 여섯 건 중 다섯이 봇 시험 캐릭터 번호 TEST_NO 15 를, 셋이 패킷 번호 1150~ 를 골랐다)
+//   테스트 단계 = 시험 번호(Tests/BotTest/*.cpp 의 TEST_NO) · 구현(수정) 단계 = 시험 번호 + 패킷 번호(Protocol.h MsgType — 웹 시험 · QA 칸도 구현 단계가 만든다)
+//   겹치면 승인 거절. 읽은 개수를 기록에 남긴다(0 은 「없었다」와 「못 읽었다」를 안 가른다). 파일이 없는 리포(도구 자체 시험의 가짜 리포 일부)는 건너뛴다고 적는다
+//   컴파일러는 enum 값 겹침을 안 막고, 캐릭터 번호가 겹친 두 시험은 같은 캐릭터 줄을 쓴다(Db.h TestCharacterId — 시험마다 1000칸 대역) — 사람이 매번 기억할 일이 아니다
+const PROTOCOL_H = 'Shared/Protocol/Protocol.h';
+const groupDup = pairs => { const by = new Map(); for (const [v, who] of pairs) (by.get(v) || by.set(v, []).get(v)).push(who); return [...by].filter(([, w]) => w.length > 1); };
+function testNoClash() {
+  const dir = path.join(ROOT, 'Tests', 'BotTest');
+  if (!fs.existsSync(dir)) return { line: '시험 번호 겹침 — Tests/BotTest 없음 · 건너뜀', bad: null };
+  const pairs = [];
+  for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.cpp')).sort())
+    for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/\bTEST_NO\s*=\s*(\d+)/g)) pairs.push([Number(m[1]), f]);
+  const dup = groupDup(pairs);
+  return { line: `시험 번호 겹침 — TEST_NO ${pairs.length}개 읽음 · 겹침 ${dup.length}`,
+    bad: dup.length ? `시험 번호 TEST_NO 가 겹침: ${dup.map(([v, w]) => `${v}(${w.join(' · ')})`).join(' / ')} — 리포에서 비어 있는 다음 번호로 바꿀 것` : null };
+}
+function msgTypeClash() {
+  const p = path.join(ROOT, PROTOCOL_H);
+  if (!fs.existsSync(p)) return { line: `패킷 번호 겹침 — ${PROTOCOL_H} 없음 · 건너뜀`, bad: null };
+  const m = fs.readFileSync(p, 'utf8').match(/enum\s+class\s+MsgType\b[^{]*\{([\s\S]*?)\};/);
+  if (!m) return { line: '패킷 번호 겹침 — MsgType 을 못 찾음', bad: `${PROTOCOL_H} 에서 enum class MsgType 을 못 읽음` };
+  const body = m[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  if (/^\s*#/m.test(body)) return { line: '패킷 번호 겹침 — MsgType 안에 #if 줄', bad: 'MsgType 안에 전처리 줄(#if 등)이 있어 번호를 못 셈 — 빌드마다 번호가 달라진다' };
+  const pairs = [], val = new Map(), unread = [];
+  let next = 0;
+  for (const t of body.split(',').map(s => s.trim()).filter(Boolean)) {
+    // 이름 · 이름 = 숫자 · 이름 = 앞 이름 (+ 숫자) — 그 밖의 꼴은 못 읽음(번호를 셀 수 없으니 승인 안 함)
+    const e = t.match(/^([A-Za-z_]\w*)(?:\s*=\s*(?:(\d+|0x[0-9a-fA-F]+)|([A-Za-z_]\w*)(?:\s*\+\s*(\d+))?))?$/);
+    if (!e || (e[3] && !val.has(e[3]))) { unread.push(t.split(/\s/)[0]); continue; }
+    const v = e[2] !== undefined ? Number(e[2]) : e[3] ? val.get(e[3]) + Number(e[4] || 0) : next;
+    val.set(e[1], v);
+    pairs.push([v, e[1]]);
+    next = v + 1;
+  }
+  const dup = groupDup(pairs);
+  const bad = [];
+  if (unread.length) bad.push(`MsgType 줄을 못 읽음: ${unread.join(' · ')} — 번호를 숫자로 적을 것`);
+  if (dup.length) bad.push(`패킷 번호 MsgType 이 겹침: ${dup.map(([v, w]) => `${v}(${w.join(' · ')})`).join(' / ')} — 앞 기능 뒤 비어 있는 번호로 바꿀 것`);
+  return { line: `패킷 번호 겹침 — MsgType ${pairs.length}개 읽음 · 겹침 ${dup.length}` + (unread.length ? ` · 못 읽음 ${unread.length}` : ''), bad: bad.join(' / ') || null };
+}
+const numberChecks = st => (st.key === 'test' ? [testNoClash()] : DEF.stages[st.key].base ? [testNoClash(), msgTypeClash()] : []);
+
 // 마지막 단계를 승인하면 기준 DB 를 새로 뜬다(12-15 공정 다지기 4-C) — 이번 건까지 들어간 시험 DB 가 다음 건의 DB 업그레이드 시험(bot_db_upgrade)의 「옛 버전」이 된다
 //   승인은 이미 끝났다 — 못 떠도 승인을 무르지 않고 기록에 남긴다. 뜬 파일(Tests/BotTest/fixtures)은 이번 건 커밋에 같이 넣는다
 function refreshFixture(r, st) {
@@ -351,6 +394,7 @@ function approve(r, i, body, by = 'human') {
     const v = coverage(r, st);
     if (v.missing.length) { bad.push(`설계 시험 목록 중 칸이 없는 번호 ${v.missing.map(n => 'T' + n).join(' · ')} — 시험에 [T번호] 칸을 더할 것`); st.log += `\n승인 못 함 — ${coverageLine(v)}\n`; }
   }
+  for (const n of numberChecks(st)) if (n.bad) { bad.push(n.bad); st.log += `\n승인 못 함 — ${n.line}\n`; }
   if (st.key === 'qa' && movesGoods(r) && !countCells(r, st)) {
     bad.push(`아이템 · 돈이 오가는 기능인데 QA 결과에 [개수 ${r.testName}] 칸이 없음 — 더미가 넣은 · 받은 · 쓴 수를 직접 세어 끝에 DB 와 견주는 칸을 구현 단계에서 넣을 것`);
     st.log += `\n승인 못 함 — ${countLine(r, st)}\n`;

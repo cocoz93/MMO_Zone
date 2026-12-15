@@ -236,6 +236,30 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
     check((pass ? c.ok : !c.ok && /\[개수 bot_mail\] 칸이 없음/.test(c.body.error)) && log.includes(logWant), `QA 개수 대조 · ${label}`, why(f, 'qa', c) + ' · ' + (log.match(/QA 개수 대조[^\n]*/g) || []).pop());
   }
 
+  // ── 번호 겹침(12-16 공정 다지기 8) — 테스트 단계 = 시험 번호(TEST_NO) · 구현 단계 = 시험 번호 + 패킷 번호(MsgType). 겹치거나 못 읽으면 승인 못 함 · 읽은 개수를 기록에
+  for (const [label, bNo, pass, want] of [['TEST_NO 둘이 7 · 7 → 승인 못 함', 7, false, /TEST_NO 가 겹침: 7\(AaTest\.cpp · BbTest\.cpp\)/], ['7 · 8 → 승인', 8, true, null]]) {
+    put('Tests/BotTest/AaTest.cpp', '    constexpr int TEST_NO = 7;   // 캐릭터 번호 대역\r\n');
+    put('Tests/BotTest/BbTest.cpp', `    constexpr int TEST_NO = ${bNo};\r\n    if (TEST_NO == 7) {}\r\n`);
+    f = await upTo('test');
+    await f.run('test', FAIL_CELL);
+    c = await f.approve('test');
+    const line = (f.st('test').log.match(/시험 번호 겹침[^\n]*/g) || []).pop() || '기록 없음';
+    check((pass ? c.ok : !c.ok && want.test(c.body.error)) && line.includes(`TEST_NO 2개 읽음 · 겹침 ${pass ? 0 : 1}`), `시험 번호 겹침 · ${label}`, why(f, 'test', c) + ' · ' + line);
+  }
+  for (const [label, enumBody, pass, want, readLine] of [
+    ['B(이름만 · 1001) 와 C = 1001 → 승인 못 함', 'A = 1000,  // 이동\r\n    B,\r\n    /* 끼움 */ C = 1001', false, /MsgType 이 겹침: 1001\(B · C\)/, 'MsgType 3개 읽음 · 겹침 1'],
+    ['1000 · 1001 · 1002 → 승인', 'A = 1000,  // 이동\r\n    B,\r\n    C = 1002,\r\n    D = C + 1', true, null, 'MsgType 4개 읽음 · 겹침 0'],
+    ['못 읽는 꼴(1 << 3) → 승인 못 함', 'A = 1000,\r\n    B = (1 << 3)', false, /MsgType 줄을 못 읽음: B/, '못 읽음 1'],
+  ]) {
+    put('Shared/Protocol/Protocol.h', `enum class MsgType : uint16_t\r\n{\r\n    ${enumBody}\r\n};\r\nenum class Other : uint8_t { X = 1000 };\r\n`);
+    f = await upTo('implement');
+    await f.run('implement', PASS_CELL);
+    c = await f.approve('implement');
+    const line = (f.st('implement').log.match(/패킷 번호 겹침[^\n]*/g) || []).pop() || '기록 없음';
+    check((pass ? c.ok : !c.ok && want.test(c.body.error)) && line.includes(readLine), `패킷 번호 겹침 · ${label}`, why(f, 'implement', c) + ' · ' + line);
+  }
+  put('Shared/Protocol/Protocol.h', 'enum class MsgType : uint16_t\r\n{\r\n    A = 1000,\r\n    B\r\n};\r\n');   // 뒤 칸들은 겹침 없는 꼴로
+
   // ── 필수 검사 넷
   f = await Flow.make();
   await f.name('bot_mail', CELL);
