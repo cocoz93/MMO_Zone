@@ -28,3 +28,11 @@ else()
     target_compile_options(perf_target PRIVATE -Wall -Wextra)
     target_link_libraries(perf_target PRIVATE Threads::Threads)
 endif()
+
+# 표본 도구 — 윈도 전용(SuspendThread · GetThreadContext · DbgHelp). 관리자 권한 없이 같은 사용자의 프로세스에 붙는다
+if(WIN32)
+    add_executable(perf_sampler sampler/sampler.cpp)
+    target_link_libraries(perf_sampler PRIVATE dbghelp winmm)
+    target_compile_options(perf_sampler PRIVATE /W4 /utf-8 /permissive- /EHsc)
+    target_compile_definitions(perf_sampler PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
