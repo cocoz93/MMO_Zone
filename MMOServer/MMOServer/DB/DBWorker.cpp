@@ -1,4 +1,5 @@
 ﻿#include "DBWorker.h"
+#include <Deployment/Rollout.h>
 
 #if USE_DB_WORKER
 
@@ -1173,10 +1174,17 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadOnce(DBWorkerSlot& slot, const DBLoadJo
         return LoadOutcome::QUERY_ERROR;
     };
 
+    // 같은 캐릭터는 ReadOwnerLocked가 직렬화한다. 다른 캐릭터의 첫 입장끼리
+    // zone_lease의 빈 키 범위를 함께 잠갔다가 INSERT에서 교착하지 않도록 이번 불러오기에만 적용한다.
+    if (Rollout::Enabled() && mysql_query(m, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED") != 0)
+        return classifyConn("load isolation");
+
     if (mysql_real_query(m, "START TRANSACTION", static_cast<unsigned long>(strlen("START TRANSACTION"))) != 0)
         return classifyConn("start");
 
-    const LoadOutcome outcome = RunLoadBody(slot, job, out);
+    LoadOutcome outcome = Rollout::Halted() ? LoadOutcome::QUERY_ERROR : RunLoadBody(slot, job, out);
+    if (outcome == LoadOutcome::FOUND && !Rollout::CompleteLoad(m, ToInt(job.characterId)))
+        outcome = CDbConnection::IsConnectionLostErrno(mysql_errno(m)) ? LoadOutcome::CONNECTION_LOST : LoadOutcome::QUERY_ERROR;
     if (outcome == LoadOutcome::CONNECTION_LOST)
         return outcome;   // 열린 트랜잭션은 DB 가 되돌린다 — ExecLoad 가 커넥션을 버린다
 
@@ -1208,10 +1216,11 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadBody(DBWorkerSlot& slot, const DBLoadJo
     }
     out.ownerZone = ToInt(_zoneServerId);
     out.ownerSeq  = 0;
+    out.arriving = false;
     if (ownerRow)
     {
         out.ownerSeq = slot.bOwner.ownerSeq;
-        if (slot.bOwner.ownerZone != out.ownerZone)
+        if (Rollout::Enabled() || slot.bOwner.ownerZone != out.ownerZone)
         {
             ++out.ownerSeq;
             slot.bOwnerSet = DBOwnerBuf{ ToInt(job.characterId), out.ownerZone, out.ownerSeq };
@@ -1221,6 +1230,9 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadBody(DBWorkerSlot& slot, const DBLoadJo
         }
     }
 
+    if (Rollout::Enabled() && (!ownerRow || !Rollout::Claim(slot.mysql, ToInt(job.characterId),
+        ToInt(job.sessionId), slot.bOwner.ownerSeq, out.ownerSeq, out.arriving)))
+        return LoadOutcome::QUERY_ERROR;
     MYSQL_STMT* st = static_cast<MYSQL_STMT*>(slot.stmt[kLoadIdx]);
     slot.bLoad.characterId = ToInt(job.characterId);
 
@@ -1633,6 +1645,28 @@ CDBWorker::LoadOutcome CDBWorker::RunMailList(DBWorkerSlot& slot, const DBMailJo
 
 CDBWorker::LoadOutcome CDBWorker::RunMailOnce(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out)
 {
+    if (Rollout::Halted()) return LoadOutcome::QUERY_ERROR;
+    if (!Rollout::Enabled() || (job.op != DBMailOp::READ_BODY && job.op != DBMailOp::ERASE))
+        return RunMailBody(slot, job, out);
+
+    // 읽음과 삭제 표시도 행 잠금 대기 중 점검이 선행할 수 있다.
+    auto* db = static_cast<MYSQL*>(slot.mysql);
+    const auto error = [db]() { return CDbConnection::IsConnectionLostErrno(mysql_errno(db))
+        ? LoadOutcome::CONNECTION_LOST : LoadOutcome::QUERY_ERROR; };
+    if (mysql_query(db, "START TRANSACTION")) return error();
+    auto outcome = RunMailBody(slot, job, out);
+    if (outcome == LoadOutcome::CONNECTION_LOST) return outcome;
+    if (outcome == LoadOutcome::FOUND)
+    {
+        if (Rollout::CanWrite(db) && !mysql_commit(db)) return outcome;
+        outcome = error();
+    }
+    if (mysql_rollback(db)) return LoadOutcome::CONNECTION_LOST;
+    return outcome;
+}
+
+CDBWorker::LoadOutcome CDBWorker::RunMailBody(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out)
+{
     // 재연결 뒤 한 번 더 돌 수 있다 — 결과 칸을 매번 비우고 시작한다(앞선 시도의 반쪽 줄이 섞이지 않게)
     out.found = false;
     out.targetDeleted = false;
@@ -1807,7 +1841,9 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
     // 주인 맞춰 보기 — 머리 전부를 쓰기 앞에 본다. 짝이면 한쪽이라도 다르면 묶음 전체를 되감는다(남은 사람 메모리에 거래 결과가 남으면 복제다).
     //   작은 번호부터 잠근다 — 두 존 서버의 짝 묶음이 같은 사람을 반대 순서로 잡아 서로 기다리지 않게.
     //   행이 없으면 통과한다 — 개발용 입장의 새 번호뿐이다(world-server-plan.md 2절 10번).
+    if (Rollout::Halted()) return fail(0, "maintenance", "write stopped");
     bool rowMissing[MAX_BUNDLE_HEADS] = {};
+    bool confirmed[MAX_BUNDLE_HEADS] = {};
     MYSQL_STMT* stOwner = static_cast<MYSQL_STMT*>(slot.stmt[kOwnerSelectIdx]);
     const int first = (n > 1 && heads[1]->row.characterId < heads[0]->row.characterId) ? 1 : 0;
     for (int i = 0; i < n; ++i)
@@ -1822,6 +1858,19 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
             if (!CDbConnection::IsConnectionLostErrno(err))
                 mysql_stmt_free_result(stOwner);
             return fail(err, "owner", msg.c_str());
+        }
+        if (Rollout::Enabled() && (hb.transferWave || hb.sessionId==NO_OWNER_SESSION))
+        {
+            if (!ownerRow) { Rollout::Trip(); return fail(0, "release", "missing owner"); }
+            const auto release=Rollout::RecordRelease(m,hb.row.characterId,hb.ownerSeq,hb.transferWave);
+            if (release==Rollout::ReleaseResult::Error)
+                return fail(mysql_errno(m), "release", mysql_error(m));
+            if (release==Rollout::ReleaseResult::Confirmed)
+            {
+                // 이전 커밋 뒤 응답만 유실됐다. 새 소유자의 값에 이전 묶음을 덮지 않는다.
+                confirmed[h]=true;
+                continue;
+            }
         }
         if (!ownerRow)
         {
@@ -1846,6 +1895,7 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
     int stmtNo = 0;
     for (int h = 0; h < n; ++h)
     {
+        if (confirmed[h]) continue;
         const DBSaveBundle& hb = *heads[h];
         if (hb.parts & SAVE_PART_CHAR_ROW)
         {
@@ -1915,6 +1965,8 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
         if (hb.mailCount > 0)
         {
             assert(hb.mailCount == 1 && mails != nullptr && mails[h] != nullptr);
+            if (mails[h]->kind==DBMailStmtKind::SEND_INSERT && !Rollout::CanDeliver(m,mails[h]->characterId))
+                return fail(mysql_errno(m), "mail receiver", "deployment stopped");
             const int mi = MailStmtIndex(mails[h]->kind);
             if (mi < 0)
                 return fail(0, "mail stmt", "bad mail stmt kind");
@@ -1935,6 +1987,17 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
     }
 
     // COMMIT 도중 끊기면 됐는지 모른다 — 끊김으로 돌려 묶음째 다시 쓴다(최종값이라 두 번 써도 같다)
+    if (Rollout::Enabled())
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            if (confirmed[i]) continue;
+            const auto& head = *heads[i];
+            if (!Rollout::Save(m, head.row.characterId, head.ownerSeq, head.transferWave, head.sessionId == NO_OWNER_SESSION))
+                return fail(mysql_errno(m), "lease", mysql_error(m));
+        }
+        if (!Rollout::CanWrite(m)) return fail(mysql_errno(m), "maintenance", "write stopped");
+    }
     if (mysql_commit(m) != 0)
         return fail(mysql_errno(m), "commit", mysql_error(m));
 #if USE_DB_FAULT_INJECT

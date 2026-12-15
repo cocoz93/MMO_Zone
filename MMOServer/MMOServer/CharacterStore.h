@@ -141,6 +141,7 @@ public:
 
     // ── 다른 존 서버로 넘기기 ──
     //   넘김 저장의 회신을 받을 곳 — 메인 스레드, Start 전. 인자 = 그 사람 · 확정이면 true
+    int Outstanding() const { return static_cast<int>(_inflightCount + _leaveRecords.size() + _pairs.size()); }
     void SetHandoffSaved(std::function<void(CPlayer*, bool)> handoffSaved) { _handoffSaved = std::move(handoffSaved); }
     //   저장 없이 나갈 때 — 비행 중 묶음의 게이지만 내린다. 회신은 주인 없음으로 떨어진다. 값은 넘김 저장이 이미 확정했다
     void LeaveWithoutSave(CPlayer* player);

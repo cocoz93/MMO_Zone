@@ -170,6 +170,7 @@ public:
         IDLE,
         SAVING,   // 확정 저장을 기다린다
         ASKING,   // 캐릭터 서버의 입장 번호를 기다린다
+        ARRIVING, // 목적지에서 도착 응답과 DB 확정을 기다린다
     };
     ChannelMoveOp _moveOp = ChannelMoveOp::IDLE;
 

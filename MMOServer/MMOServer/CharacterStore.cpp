@@ -1,4 +1,5 @@
 ﻿#include "CharacterStore.h"
+#include <Deployment/Rollout.h>
 
 #if USE_DB_WORKER
 
@@ -483,7 +484,7 @@ void CCharacterStore::Shutdown()
     // 게임 스레드 종료 후(단일 스레드 시점) 전원 최종 저장 → 드레인 → 마지막 꺼내기 → 워커 종료
     if (_dbWorker)
     {
-        SaveAllPlayers();
+        if (!Rollout::Halted()) SaveAllPlayers();
         _dbWorker->Shutdown(0);
 
         // 마지막 꺼내기 — 드레인이 끝나 회신이 다 들어와 있다. 확정된 떠난 기록을 지우고, 남은 것은 잃음.
@@ -750,6 +751,8 @@ void CCharacterStore::PrepareBundle(CPlayer* player, DBSaveBundle& head, std::ve
     head.sessionId = player->_sessionId;
     head.ownerZone = player->_ownerZone;
     head.ownerSeq  = player->_ownerSeq;
+    if (Rollout::Enabled() && f.handoffWanted)
+        head.transferWave = Rollout::Lookup(player->_characterId).wave;
     head.bundleNo  = f.nextNo;
     f.nextNo = (f.nextNo == UINT32_MAX) ? 1 : f.nextNo + 1;   // 0 은 「비행 없음」이라 안 쓴다
 
@@ -1070,11 +1073,18 @@ void CCharacterStore::FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows
 void CCharacterStore::SaveOnLeave(CPlayer* player)
 {
     // 나갈 때 — 판정 없이 늘 쓴다(안전망 · 지금과 같음). 바로 큐에 — 같은 캐릭터 재접속의 불러오기가 이 뒤에 줄 선다.
-    LeaveFinal(player, SaveTrigger::LEAVE);
+    if (!Rollout::Halted()) LeaveFinal(player, SaveTrigger::LEAVE);
 }
 
 void CCharacterStore::LeaveWithoutSave(CPlayer* player)
 {
+    // 이전 저장 회신 전에 연결이 끊기면 살아 있는 세션을 통한 재시도가 사라진다.
+    // 같은 이전 번호로 떠난 기록에 넘긴다. 앞 묶음이 커밋됐다면 DB가 중복으로 판정한다.
+    if (Rollout::Enabled() && player->_moveOp==CPlayer::ChannelMoveOp::SAVING)
+    {
+        if (!Rollout::Halted()) LeaveFinal(player,SaveTrigger::LEAVE);
+        return;
+    }
     CPlayer::DbFlight& f = player->_dbFlight;
     if (f.bundleNo != 0)
     {
@@ -1096,6 +1106,9 @@ void CCharacterStore::LeaveFinal(CPlayer* player, SaveTrigger trigger)
     DBSaveBundle head{};
     head.parts     = SAVE_PART_ALL;   // 판정 없이 다 쓴다(안전망) — ★ 0 은 「안 씀」이라 이 줄이 빠지면 나갈 때 행이 안 써진다
     head.row       = MakeCharRow(player);
+    if (Rollout::Enabled() && (player->_moveOp==CPlayer::ChannelMoveOp::SAVING ||
+                               player->_moveOp==CPlayer::ChannelMoveOp::ASKING))
+        head.transferWave = Rollout::Current().announced;
     head.sessionId = NO_OWNER_SESSION;   // 주인 = 떠난 기록(회신은 캐릭터 번호로 찾는다)
     head.ownerZone = player->_ownerZone;
     head.ownerSeq  = player->_ownerSeq;
@@ -1202,6 +1215,7 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
 {
     CGameMonitor::SaveCounters& counters = _gameMonitor._save;
 
+    if (reply.result == DBSaveResult::FENCED) Rollout::Trip();
     if (reply.sessionId != NO_OWNER_SESSION)
     {
         // 살아 있는 사람 — 세션 번호 전체 + 캐릭터 + 비행 번호가 다 맞아야 주인이다

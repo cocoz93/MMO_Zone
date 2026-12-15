@@ -127,6 +127,7 @@ inline constexpr SessionId NO_OWNER_SESSION{ 0 };
 struct DBSaveBundle
 {
     DBCharRow row;         // 캐릭터 행 10열(돈 열은 가방을 켠 빌드만) + 캐릭터(열 표 kCharColumns 가 이 꼴의 멤버를 가리킨다)
+    int64_t transferWave;
                            //   행 비트가 꺼져 있어도 캐릭터 번호는 늘 쓴다(큐 고르기 · 칸 문장 · 회신 · 로그)
     SessionId   sessionId;   // 주인 — 살아 있는 사람의 세션 번호 · 0 = 저장소의 떠난 기록·종료(회신은 캐릭터 번호로 찾는다)
     uint32_t  bundleNo;    // 회신과 짝을 맞추는 번호(0 은 안 씀)
@@ -450,6 +451,7 @@ struct DBResult
     // ↓ FOUND·NOT_FOUND 둘 다 유효 — 이 값을 들고 있다가 저장 묶음마다 싣는다(펜스). 행이 없으면 (내 존 서버 번호, 0)
     int32_t      ownerZone;
     uint64_t     ownerSeq;
+    bool         arriving;   // 인수 트랜잭션에 속한 입장. 도착 확인 전에는 조작을 막는다.
     // ↓ FOUND·NOT_FOUND 둘 다 유효 — 소유 표는 characters 행과 따로 있다. 바이트 그대로 — 검사·풀기는 게임 스레드(SpawnPlayer).
     //   rosterFound = false 는 「행이 없다」는 사실이다. 조회가 실패하면 code 가 FAILED 다 — 없음과 못 읽음을 섞지 않는다.
     bool         rosterFound;
@@ -627,6 +629,7 @@ private:
     void PushMailReply(DBMailReply&& reply);        // 워커 스레드 → 회신 큐(우편 회신 목록)
 #if USE_MAIL
     // 잡 한 번 — FOUND = 성공(행이 없어도 성공 · out.found 가 가른다)
+    LoadOutcome RunMailBody(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     LoadOutcome RunMailOnce(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     LoadOutcome RunMailList(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     // 결과 한 줄짜리 문장(받는 이름 · 한 통 · 붉은 수 · 받은 줄 · 이름) — 실행 · 묶은 결과 버퍼에 한 줄 받기 · found = 줄이 있었나
