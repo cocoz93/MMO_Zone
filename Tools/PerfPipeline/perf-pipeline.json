@@ -8,6 +8,7 @@
     "cooldownEverySec": { "value": 25, "why": "같은 줄 — 25초 간격 폴링" },
     "cooldownStreak": { "value": 2, "why": "같은 줄 — 2연속" },
     "cooldownMaxReads": { "value": 14, "why": "14번 = 350초 = 잔열 270초 + 두 번 읽을 50초 + 조금(녹스 pc_gate.ps1:15-16)" },
+    "idleWaitMaxTries": { "value": 14, "why": "가정 — 플랜 4.1 은 「못 넘으면 기다린다」만 적고 상한이 없다. 끝없이 기다리지 않게 잔열과 같은 꼴(25초마다 · 최대 14번 = 약 6분)로 둠. 넘으면 그 판은 관문 어김" },
     "powerPlan": { "value": "고성능", "why": "녹스 pc_gate.ps1:17" },
     "updateService": { "value": "멈춤", "why": "녹스 pc_gate.ps1:18 — 윈도 업데이트 서비스(wuauserv)" }
   },

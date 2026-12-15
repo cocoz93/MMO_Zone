@@ -3,6 +3,7 @@
 //   두 판의 비교는 하지 않는다(교대 비교 묶음 몫). 서버를 모른다 — 띄우기 · 보고는 연결부가 하고 여기는 순서와 기록만
 //   판 폴더 = <판 묶음>/runs/<장면>-<n>/ 에 env.json(시각 · 실행 묶음 지문 · 명령줄 · 소스 지문 · PC 값 · 넘긴/적용된 설정) · report.json
 //   판 결과(outcome): ok · notReady(띄우기 전에 멈춤) · cannotLaunch(연결부가 띄우기를 거절 — 같은 이름 프로세스 등) · wrongBundle(띄운 것이 넘긴 묶음이 아님) · died · timeout · unreadable · settingsMismatch · requiredFail
+//     · contaminated(관문 어김 — 판 앞이면 띄우지 않음 · 판 뒤면 정상으로 끝난 판만 이것으로 바꾼다. 죽음 · 시간 초과 등은 결과를 그대로 두고 contam 에 관문 어김을 같이 낸다 — 누구 탓인지는 교대 비교 묶음이 4.5 로 가른다)
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -55,13 +56,16 @@ function readBundle(dir) {
   return { ok: true, bundle: b, changed };
 }
 
-// PC 값 — 판정이 아니라 기록용(관문은 조각 5 의 lib/gate.js 가 맡는다). 유휴 CPU 는 1초 동안의 전체 코어 쉰 몫
-async function pcValues() {
+// PC 값 — 판정이 아니라 기록용(판정은 lib/gate.js 관문). 유휴 CPU 는 1초 동안의 전체 코어 쉰 몫 — 관문을 쓰면 관문이 읽은 값(env.gate)을 보고 여기서는 다시 안 잰다
+async function pcValues({ cpu = true } = {}) {
   const snap = () => os.cpus().reduce((a, c) => { const t = c.times; a.idle += t.idle; a.total += t.user + t.nice + t.sys + t.idle + t.irq; return a; }, { idle: 0, total: 0 });
-  const a = snap();
-  await sleep(1000);
-  const b = snap();
-  const busy = b.total > a.total ? 100 * (1 - (b.idle - a.idle) / (b.total - a.total)) : null;
+  let busy = null;
+  if (cpu) {
+    const a = snap();
+    await sleep(1000);
+    const b = snap();
+    busy = b.total > a.total ? 100 * (1 - (b.idle - a.idle) / (b.total - a.total)) : null;
+  }
   return {
     cpu_busy_pct_1s: busy === null ? null : +busy.toFixed(2),
     uptime_hours: +(os.uptime() / 3600).toFixed(2),
@@ -83,14 +87,16 @@ function settingsDiff(requested, applied) {
 // 판 하나 — 연결부의 run(묶음, 장면, 판 폴더, 판 인자) 은 { pid, command:[실행 파일, …인자], requested, done: Promise<{code, signal}> } 를 돌려준다
 //   perRun = 판 인자 { seq(띄운 차례, 1부터) · role(old · new) · pair(쌍 자리) · attempt(그 자리 몇 번째) } — 연결부가 판마다 다른 값으로 바꿔 넘긴다
 //   timeoutMs = 판 시간 한도를 덮어쓸 때(perf.js --timeout-sec). 없으면 (준비 + 측정 구간) × measure.timeoutFactor + timeoutPadSec
-async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { seq: 1 }, timeoutMs: timeoutOverride = null, log = () => {} }) {
+//   gate = lib/gate.js 의 관문(없으면 관문 없이 — 시험 · 손 확인용). 판 앞 어김이면 띄우지 않고 contaminated · 판 뒤 어김은 contam 으로
+//   돌려주는 것 = { outcome, why, env, runDir, contam: [{ check, name, why }] }
+async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { seq: 1 }, timeoutMs: timeoutOverride = null, gate = null, log = () => {} }) {
   const sc = adapter.scenes.find(s => s.name === scene);
   const runDir = nextRunDir(runRoot, scene);
   const env = { at: new Date().toISOString(), adapter: adapter.name, scene, run_dir: runDir, per_run: perRun, outcome: null, why: null };
   const finish = (outcome, why, extra = {}) => {
     Object.assign(env, extra, { outcome, why, finished_at: new Date().toISOString() });
     writeJson(path.join(runDir, 'env.json'), env);
-    return { outcome, why, env, runDir };
+    return { outcome, why, env, runDir, contam: env.contam || [] };
   };
   if (!sc) return finish('notReady', `모르는 장면: ${scene} (있는 것: ${adapter.scenes.map(s => s.name).join(' · ')})`);
   env.bundle = { dir: bundle.dir, hash: bundle.hash, files: bundle.files, source: bundle.source || null };
@@ -102,7 +108,15 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
   if (re.ok && re.changed.length) return finish('wrongBundle', `실행 묶음 파일이 기록과 다름: ${re.changed.join(' · ')}`);
 
   env.source_before = perfHash(root);
-  env.pc = await pcValues();
+  // 관문 판 앞 — 어기면(enforce) 띄우지 않는다. record 면 값과 어긴 것만 적고 띄운다
+  let g0 = null;
+  if (gate) {
+    g0 = await gate.before(perRun);
+    env.gate = { mode: gate.mode, sample: !!gate.sample, reader: gate.readerKind, before: g0, would_fail: g0.fails.map(f => f.check) };
+    if (!g0.ok) return finish('contaminated', '관문 판 앞 어김 — ' + g0.fails.map(f => f.why).join(' · '), { contam: g0.fails });
+  }
+  env.pc = await pcValues({ cpu: !gate });
+  if (gate) { const idle = g0.values.idle || []; env.pc.cpu_busy_pct_1s = idle.length ? idle[idle.length - 1] : null; }   // 관문이 잰 1초 값 가운데 마지막
   const cfg = config().measure;
   const timeoutMs = Number.isFinite(timeoutOverride) && timeoutOverride > 0 ? timeoutOverride : ((sc.warmup + sc.window) * cfg.timeoutFactor + cfg.timeoutPadSec) * 1000;
   const t0 = Date.now();
@@ -125,6 +139,15 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
   clearTimeout(timer);
   env.exit = { code: ex.code, signal: ex.signal || null, wall_ms: Date.now() - t0, timeout_ms: timeoutMs };
   env.source_after = perfHash(root);
+  // 관문 판 뒤 — 판 도중 소스 · 업데이트 기록 · 잔열. 어긴 것은 contam 에 모으고, 정상으로 끝난 판이면 아래에서 contaminated 로 바꾼다
+  env.contam = [];
+  if (gate) {
+    const g1 = await gate.after(perRun, { env, before: g0 });
+    env.gate.after = g1;
+    env.gate.would_fail = [...env.gate.would_fail, ...g1.fails.map(f => f.check)];
+    if (!g1.ok) env.contam = g1.fails;
+  }
+  const contamWhy = () => '관문 판 뒤 어김 — ' + env.contam.map(f => f.why).join(' · ');
   if (timedOut) return finish('timeout', `${timeoutMs / 1000}초 안에 안 끝남 — 공정이 멈춤`);
 
   // 보고 — 못 읽거나 지나간 양이 0 이면 「못 읽음」(0 으로 읽지 않는다). 죽은 판도 보고부터 본다(무엇이 남았나 기록)
@@ -149,6 +172,7 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
   const NEED = ['throughput', 'ticks', 'loss', 'latency'];
   const bad = NEED.filter(k => !out.required[k] || out.required[k].ok !== true);
   if (bad.length) return finish('requiredFail', '필수 조건 어김 · 없음 — ' + bad.map(k => `${k} ${JSON.stringify(out.required[k] || null)}`).join(' · '));
+  if (env.contam.length) return finish('contaminated', contamWhy());
   return finish('ok', null);
 }
 
@@ -159,6 +183,7 @@ function exitOf(outcome) {
     case 'notReady': case 'cannotLaunch': return EXIT.cannotStart;   // 띄우기 전에 멈춤 — 준비물 · 같은 이름 프로세스
     case 'unreadable': return EXIT.unreadable;                       // 보고가 없거나 지나간 양이 0
     case 'wrongBundle': case 'died': case 'timeout': case 'settingsMismatch': case 'requiredFail': return EXIT.stopped;
+    case 'contaminated': return EXIT.stopped;                         // 관문 어김 — 판 하나짜리 measure 에서는 멈춤(교대 비교는 같은 자리를 다시 잰다)
     default: return EXIT.stopped;
   }
 }

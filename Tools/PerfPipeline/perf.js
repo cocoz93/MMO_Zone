@@ -5,6 +5,7 @@
 //     hash      성능 지문 — 못 읽으면 값 대신 「지문 읽기 실패」 종료 3
 //     measure   판 하나 — --scene <장면> [--bundle <실행 묶음 폴더>] [--run-root <판 묶음 폴더>] [--set k=v,…] [--timeout-sec <초>]
 //               묶음을 안 주면 연결부가 작업 폴더에서 짓는다. PC 잠금을 남이 쥐면 종료 6 · 끝줄 「결과 파일: <경로>」
+//               관문(플랜 4.1)은 연결부의 gateProfile 대로 — [--gate enforce|record](enforce 는 잔열 기다림까지) · [--fake-pc <파일>](시험 전용 가짜 PC 값)
 //     noise · compare · find · round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
 const fs = require('fs');
@@ -14,6 +15,7 @@ const { loadAdapter, AdapterError } = require('./lib/adapter');
 const { perfHash } = require('./lib/srchash');
 const lock = require('./lib/lock');
 const { measureOne, newRunRoot, readBundle, exitOf } = require('./lib/measure');
+const { gateFromOptions } = require('./lib/gate');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -53,6 +55,8 @@ const COMMANDS = {
     const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
     fs.mkdirSync(runRoot, { recursive: true });
     const a = adapterOf(opt, { runRoot });
+    let gate;
+    try { gate = gateFromOptions(a.gateProfile, opt, { log: say }); } catch (e) { warn(e.message); return EXIT.cannotStart; }
     // PC 잠금 — 봇 테스트 실행기와 같은 파일. 남이 쥐고 있으면 겹쳐 재지 않는다
     const owner = lock.hold(`perf measure ${a.name} ${opt.scene}`);
     if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
@@ -70,8 +74,11 @@ const COMMANDS = {
         say(`실행 묶음 ${bundle.hash.slice(0, 12)} — ${bundle.dir}`);
       }
       const timeoutMs = opt['timeout-sec'] !== undefined ? Number(opt['timeout-sec']) * 1000 : null;
-      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root, perRun: { seq: 1 }, timeoutMs });
+      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root, perRun: { seq: 1 }, timeoutMs, gate });
       say(`판 결과: ${r.outcome}${r.why ? ' — ' + r.why : ''}`);
+      if (r.contam.length && r.outcome !== 'contaminated') say(`관문 어김(판 결과와 같이): ${r.contam.map(f => f.why).join(' · ')}`);
+      const wf = r.env.gate ? r.env.gate.would_fail : [];
+      if (gate.mode === 'record' && wf.length) say(`관문 record — 버리지 않고 적기만 함: ${wf.join(' · ')}`);
       const rep = path.join(r.runDir, 'report.json');
       if (fs.existsSync(rep)) {
         const o = JSON.parse(fs.readFileSync(rep, 'utf8'));

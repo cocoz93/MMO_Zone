@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) — 판정기(조각 6) 등은 조각마다 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) — 판정기(조각 6) 등은 조각마다 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -176,6 +176,90 @@ section('잠금', () => {
   try { fs.unlinkSync(tlock); } catch { /* foreign 이 남긴 것 — 없으면 그만 */ }
   check(fs.readdirSync(tdir).length === 0, '부모 · 자식이 끝난 뒤 임시 잠금 자리가 빔(제 잠금은 스스로 놓음)', fs.readdirSync(tdir).join(' · '));
   check(fs.existsSync(REAL) === realBefore && tlock !== REAL, '진짜 잠금 파일은 그대로', REAL);
+});
+
+// ── 관문(조각 5) — 가짜 PC 값으로 4.1 의 검사 여덟(유휴 · 가동 시간 · 잔열 · 전원 · 업데이트 서비스 · 판 도중 소스 · 판 도중 업데이트 기록 · 잠금)을 하나씩 어긴다
+//   enforce → 그 판이 버려지고 어긴 검사가 정확히 하나 적힘 · record → 안 버리고 같은 것이 적히기만. 진짜 값 읽기는 숫자가 나오고 바쁜 고리에 오르는지
+section('관문', async () => {
+  const gate = require('./lib/gate');
+  const ROWS = [
+    ['idle', { default: { idle: 5 } }, 'before'],
+    ['uptime', { default: { uptime: 30 } }, 'before'],
+    ['power', { default: { power: '균형 조정' } }, 'before'],
+    ['update', { default: { update: '돎' } }, 'before'],
+    ['lock', { default: { lock: false } }, 'before'],
+    ['cooldown', { default: { cooldown: 3 } }, 'after'],
+    ['source', { default: { source: 'changed' } }, 'after'],
+    ['updateLog', { seq: { 1: { after: { update_mark: 101 } } } }, 'after'],
+  ];
+  // 판 하나의 앞뒤 — 판 앞이 버리면 판 뒤는 안 간다(측정기와 같은 차례)
+  const both = async (fake, mode, extra = {}) => {
+    const g = gate.createGate(Object.assign({ mode, cooldown: true, reader: gate.fakeReader(fake) }, extra));
+    const b = await g.before({ seq: 1 });
+    if (!b.ok) return { at: 'before', r: b, b };
+    const a = await g.after({ seq: 1 }, { env: { source_before: { ok: true, hash: 'x' }, source_after: { ok: true, hash: 'x' } }, before: b });
+    return { at: a.ok ? 'none' : 'after', r: a, b, a };
+  };
+  const ctl = await both({}, 'enforce');
+  check(ctl.at === 'none' && ctl.b.fails.length === 0 && ctl.a.fails.length === 0, '대조 — 가짜 값이 모두 좋으면 enforce 에서도 판 앞뒤 통과 · 어긴 것 0', JSON.stringify([ctl.b.fails, ctl.a.fails]));
+  const seen = new Set();
+  for (const [name, fake, at] of ROWS) {
+    const e = await both(fake, 'enforce');
+    const ef = e.r.fails.map(f => f.check);
+    check(e.at === at && e.r.ok === false && ef.length === 1 && ef[0] === name, `enforce · ${gate.NAMES[name]} 어김 → 판 ${at === 'before' ? '앞' : '뒤'}에서 버림 · 적힌 까닭 하나(${name})`, `${e.at} · ${ef.join(',')} · ${(e.r.fails[0] || {}).why}`);
+    const r = await both(fake, 'record');
+    const all = [...r.b.fails, ...((r.a || {}).fails || [])].map(f => f.check);
+    check(r.at === 'none' && r.b.ok && r.a.ok && all.includes(name), `record · ${gate.NAMES[name]} 어김 → 안 버리고 적기만`, all.join(','));
+    if (ef.length === 1) seen.add(ef[0]);
+  }
+  check(seen.size === ROWS.length, '검사 여덟이 enforce 에서 각각 다른 까닭으로 걸림(까닭이 서로 안 겹침)', `${seen.size}/${ROWS.length}`);
+
+  // 기다림 — 유휴 CPU 는 죽이지 않고 25초마다 다시 읽는다(가짜 시계). 풀리면 통과 · 끝내 안 풀리면 14번 뒤 어김
+  const w = await both({ default: { idle: [5, 5, 5, 0.2, 0.2, 0.2] } }, 'enforce');
+  check(w.at === 'none' && w.b.values.idle_tries === 2 && w.b.values.waited_sec === 25 && Array.isArray(w.b.values.top) && w.b.values.top.length > 0,
+    '유휴 CPU 가 한 번 기다린 뒤 풀림 → 통과(2번째 · 25초 기다림 · 그동안 가장 많이 쓴 프로세스를 적음)', JSON.stringify({ tries: w.b.values.idle_tries, waited: w.b.values.waited_sec, top: w.b.values.top }));
+  const cfg = require('./lib/paths').config().gate;
+  const nw = await both({ default: { idle: 5 } }, 'enforce');
+  check(nw.b.values.idle_tries === cfg.idleWaitMaxTries && nw.b.values.waited_sec === (cfg.idleWaitMaxTries - 1) * cfg.cooldownEverySec, `유휴 CPU 가 끝내 안 풀림 → ${cfg.idleWaitMaxTries}번 읽고 어김`, `${nw.b.values.idle_tries}번 · ${nw.b.values.waited_sec}초`);
+  const rw = await both({ default: { idle: 5 } }, 'record');
+  check(rw.b.values.idle_tries === 1 && rw.b.values.waited_sec === 0, 'record 는 기다리지 않음(값만 적음)', `${rw.b.values.idle_tries}번`);
+  // 잔열 — 2번 연속 2.5% 미만에서 멈춤 · 한 번 떨어졌다 다시 오르면 처음부터 셈
+  const c3 = await both({ default: { cooldown: [3, 2, 3, 2, 2, 9] } }, 'enforce');
+  check(c3.at === 'none' && JSON.stringify(c3.a.values.cooldown) === '[3,2,3,2,2]' && c3.a.values.waited_sec === 4 * cfg.cooldownEverySec, '잔열 — 연속 2번째 2.5% 미만에서 멈춤(중간에 끊기면 처음부터 · 25초 간격)', JSON.stringify(c3.a.values.cooldown));
+  const c14 = await both({ default: { cooldown: 3 } }, 'enforce');
+  check(c14.a.values.cooldown.length === cfg.cooldownMaxReads, `잔열이 안 식으면 ${cfg.cooldownMaxReads}번에서 멈추고 어김`, `${c14.a.values.cooldown.length}번`);
+  const nc = await both({ default: { cooldown: 3 } }, 'enforce', { cooldown: false });
+  check(nc.at === 'none' && nc.a.values.cooldown === undefined, '잔열 기다림이 꺼진 관문(연결부가 필요 없다고 함)은 잔열을 안 읽음', JSON.stringify(nc.a.values.cooldown));
+  // 표본 판 — 가동 시간 문턱만 푼다
+  const sm = await both({ default: { uptime: 30 } }, 'enforce', { sample: true });
+  const sp = await both({ default: { uptime: 30, power: '절전' } }, 'enforce', { sample: true });
+  check(sm.at === 'none' && sm.b.values.uptime_relaxed === true && sp.at === 'before' && sp.r.fails.map(f => f.check).join() === 'power', '표본 판은 가동 시간만 풀림(값은 적힘) · 전원 계획은 그대로 걸림', `${sm.at} · ${sp.r.fails.map(f => f.check)}`);
+  const su = await both({ default: { source: 'unreadable' } }, 'enforce');
+  check(su.at === 'after' && su.r.fails[0].check === 'source' && /못 읽음/.test(su.r.fails[0].why), '판 뒤 소스 지문을 못 읽으면 「바뀌지 않음」이 아니라 어김', su.r.fails[0] && su.r.fails[0].why);
+  const src = fs.readFileSync(path.join(TOOL, 'lib', 'gate.js'), 'utf8');
+  check(!/\.kill\(|taskkill|Stop-Process|process\.kill/.test(src), '관문 소스에 프로세스를 죽이는 호출이 없음(기다리기만)', '');
+
+  // 진짜 값 읽기 1번 — 숫자 · 글이 나오는지. 바쁜 고리는 다른 세션의 일로 배경 CPU 가 수 % 흔들려 고리 하나(100 ÷ 코어 수)는 묻힌다
+  //   그래서 고리 K 개(코어 4개당 하나 · 넷까지)를 2초 돌려 100 × K ÷ 코어 수만큼 오르는지 — 쉬는 2초와 번갈아 3번 · 가운데 값 · 0.5 ~ 1.6배
+  const rd = gate.realReader();
+  const v = { busy: await rd.busyPct({}, 0, 1000), uptime: rd.uptimeHours(), power: rd.powerPlan(), update: rd.updateService(), mark: rd.updateMark() };
+  check(Number.isFinite(v.busy) && v.busy >= 0 && v.busy <= 100 && Number.isFinite(v.uptime) && v.uptime > 0 && Object.values(gate.PLANS).includes(v.power) && Object.values(gate.SERVICE_STATE).includes(v.update) && Number.isInteger(v.mark),
+    '진짜 PC 값 읽기 — CPU · 가동 시간 · 전원 계획(아는 GUID) · 업데이트 서비스(아는 상태 번호) · 업데이트 기록 번호가 다 나옴', JSON.stringify(v));
+  const cores = os.cpus().length, K = Math.max(1, Math.min(4, Math.floor(cores / 4))), want = 100 * K / cores;
+  const busyKids = ms => Promise.all(Array.from({ length: K }, () => new Promise(res => {
+    const c = require('child_process').spawn(process.execPath, ['-e', `process.stdout.write('go\\n');const e=Date.now()+${ms};while(Date.now()<e){}`], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+    c.stdout.once('data', () => res(c));
+  })));
+  const deltas = [];
+  for (let i = 0; i < 3; i++) {
+    const base = await rd.busyPct({}, 0, 2000);
+    const kids = await busyKids(2600);
+    const hot = await rd.busyPct({}, 0, 2000);
+    await Promise.all(kids.map(c => new Promise(z => (c.exitCode !== null ? z() : c.on('exit', z)))));
+    deltas.push(+(hot - base).toFixed(2));
+  }
+  const med = [...deltas].sort((a, b) => a - b)[1];
+  check(med >= want * 0.5 && med <= want * 1.6, `바쁜 고리 ${K}개를 2초 → CPU 가 100 × ${K} ÷ ${cores} = ${want.toFixed(1)}% 만큼 오름(가운데 값 · 0.5 ~ 1.6배)`, `오른 값 ${deltas.join(' · ')} → 가운데 ${med}`);
 });
 
 (async () => {

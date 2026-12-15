@@ -2,7 +2,7 @@
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
 //   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 대본 연결부(조각 19) — 교대 비교(조각 7) · 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
+//   묶음: 측정기(조각 4) · 대본 연결부(조각 19) · 관문(조각 5) — 교대 비교(조각 7) · 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
 const path = require('path');
@@ -152,6 +152,42 @@ section('대본 연결부', async () => {
   fs.writeFileSync(zf, JSON.stringify({ defaults: Object.assign({}, want, { passed: { steps: 0, sent: 40 } }) }));
   const z = one('zero', zf, 'a');
   check(z.r.status === EXIT.unreadable && z.env.outcome === 'unreadable' && /지나간 양/.test(z.env.why || ''), '지나간 양이 0 인 대본 → 「못 읽음」 종료 4(0 으로 읽지 않음)', `${z.env.outcome} · ${z.env.why}`);
+});
+
+// ── 관문(조각 5) — 측정기가 판 앞뒤에 관문을 부른다. 판 앞 어김은 띄우지 않고 · 판 뒤 어김은 정상 판을 「오염」으로 · 죽은 판은 결과를 두고 어김을 같이
+section('관문', async () => {
+  const fake = (name, obj) => { const f = path.join(OUT, `fake-pc-${name}.json`); fs.writeFileSync(f, JSON.stringify(obj)); return f; };
+  const one = (name, script, extra) => {
+    const rr = path.join(OUT, 'gate-' + name);
+    const r = perf(['measure', '--adapter', SCRIPTED, '--script', path.join(SCRIPTS, script), '--scene', 'a', '--run-root', rr, ...extra]);
+    const run = path.join(rr, 'runs', 'a-1');
+    return { r, env: readJson(path.join(run, 'env.json')) || {}, hasRep: fs.existsSync(path.join(run, 'report.json')) };
+  };
+  const checks = e => [...((e.gate || {}).before || { fails: [] }).fails, ...(((e.gate || {}).after) || { fails: [] }).fails].map(f => f.check).join(',');
+  const good = one('good', 'basic.json', ['--gate', 'enforce', '--fake-pc', fake('good', {})]);
+  check(good.r.status === EXIT.ok && good.env.outcome === 'ok' && checks(good.env) === '' && /^fake:/.test(good.env.gate.reader), '대조 — enforce · 가짜 값 모두 좋음 → 정상 판 종료 0', `${good.r.status} · ${good.env.outcome} · ${checks(good.env)}`);
+  const idle = one('idle', 'basic.json', ['--gate', 'enforce', '--fake-pc', fake('idle', { default: { idle: 5 } })]);
+  check(idle.r.status === EXIT.stopped && idle.env.outcome === 'contaminated' && idle.env.pid === undefined && !idle.hasRep && checks(idle.env) === 'idle',
+    'enforce · 판 앞 유휴 CPU 어김 → 띄우지 않고 「오염」 종료 5(pid 없음 · 보고 없음)', `${idle.r.status} · ${idle.env.outcome} · pid ${idle.env.pid} · ${checks(idle.env)}`);
+  const srcF = fake('source', { default: { source: 'changed' } });
+  const src = one('source', 'basic.json', ['--gate', 'enforce', '--fake-pc', srcF]);
+  check(src.r.status === EXIT.stopped && src.env.outcome === 'contaminated' && Number.isInteger(src.env.pid) && src.hasRep && src.env.contam.map(f => f.check).join() === 'source',
+    'enforce · 판 도중 소스 지문 바뀜 → 판은 돌았지만 「오염」 종료 5(contam = source)', `${src.r.status} · ${src.env.outcome} · ${JSON.stringify(src.env.contam)}`);
+  const rec = one('record', 'basic.json', ['--gate', 'record', '--fake-pc', srcF]);
+  check(rec.r.status === EXIT.ok && rec.env.outcome === 'ok' && rec.env.gate.would_fail.join() === 'source' && /버리지 않고 적기만 함: source/.test(rec.r.stdout),
+    'record · 같은 가짜 값 → 정상 판 종료 0 · 어긴 것(source)만 적힘', `${rec.r.status} · ${rec.env.outcome} · ${rec.env.gate && rec.env.gate.would_fail}`);
+  const die = one('die', 'die.json', ['--gate', 'enforce', '--fake-pc', srcF]);
+  check(die.env.outcome === 'died' && die.env.contam.map(f => f.check).join() === 'source' && /관문 어김\(판 결과와 같이\)/.test(die.r.stdout),
+    '죽은 판 + 판 도중 소스 바뀜 → 결과는 「죽음」 그대로 · 관문 어김을 같이 냄(누구 탓인지는 교대 비교가 가름)', `${die.env.outcome} · ${JSON.stringify(die.env.contam)}`);
+  const cool = one('cool', 'basic.json', ['--gate', 'enforce', '--fake-pc', fake('cool', { default: { cooldown: 3 } })]);
+  check(cool.env.outcome === 'contaminated' && checks(cool.env) === 'cooldown' && cool.env.gate.after.values.cooldown.length === 14,
+    'enforce 는 잔열 기다림까지 켬 — 안 식으면 14번 읽고 「오염」', `${cool.env.outcome} · ${checks(cool.env)}`);
+  const real = one('real', 'basic.json', []);
+  const rb = ((real.env.gate || {}).before || {}).values || {};
+  check(real.r.status === EXIT.ok && real.env.gate.reader === 'real' && real.env.gate.mode === 'record' && rb.idle.length === 3 && typeof rb.power_plan === 'string' && rb.lock_held === true,
+    '연결부 기본(record) · 진짜 PC 값 — 값이 env.json 에 적히고 판은 안 버림 · 잠금은 공정이 쥠', JSON.stringify({ idle: rb.idle, power: rb.power_plan, update: rb.update_service, lock: rb.lock_held, wf: real.env.gate.would_fail }));
+  const bad = perf(['measure', '--adapter', SCRIPTED, '--script', path.join(SCRIPTS, 'basic.json'), '--scene', 'a', '--run-root', path.join(OUT, 'gate-bad'), '--gate', 'loose']);
+  check(bad.status === EXIT.cannotStart && /--gate 는 enforce · record/.test(bad.stderr), '모르는 --gate 값 → 시작 안 함 종료 2', `${bad.status} · ${lastLine(bad.stderr)}`);
 });
 
 (async () => {
