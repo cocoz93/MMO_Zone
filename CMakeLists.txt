@@ -150,6 +150,7 @@ add_library(ServerCommonLib STATIC
     ${COMMON_DIR}/Link/ServerLinkConfig.cpp
     ${COMMON_DIR}/Link/LinkPeers.cpp
     ${COMMON_DIR}/Link/LinkRequests.cpp
+    ${COMMON_DIR}/Deployment/Rollout.cpp
     ${COMMON_DIR}/Lobby/LobbyConfig.cpp
     ${COMMON_DIR}/Lobby/LobbyLoop.cpp
     ${COMMON_DIR}/Lobby/PacketTable.cpp
@@ -171,7 +172,8 @@ if(WIN32)
     target_link_directories(ServerCommonLib PUBLIC ${MYSQL_DIR}/lib)
 else()
     target_include_directories(ServerCommonLib PUBLIC /usr/include/mysql)
-    target_link_libraries(ServerCommonLib PUBLIC mysqlclient)
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+    target_link_libraries(ServerCommonLib PUBLIC mysqlclient OpenSSL::Crypto)
 endif()
 
 # ═════════════════════════════════════════════════════════════
@@ -266,6 +268,8 @@ if(WIN32)
 
 add_executable(MMOServer ${GAME_SOURCES})
 
+set(MMO_ZONE_BUILD "1" CACHE STRING "Positive deployment build number")
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/MMOServer/MMOServer/GameServer.cpp APPEND PROPERTY COMPILE_DEFINITIONS MMO_ZONE_BUILD=${MMO_ZONE_BUILD})
 target_link_libraries(MMOServer PRIVATE ServerCommonLib)
 
 target_include_directories(MMOServer PRIVATE

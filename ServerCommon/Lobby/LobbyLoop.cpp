@@ -1,4 +1,5 @@
 ﻿#include "LobbyLoop.h"
+#include <Deployment/Rollout.h>
 
 #include <chrono>
 
@@ -74,6 +75,12 @@ void CLobbyLoop::OnReceived(const Route* route, SessionId sessionId, CSerialBuff
 
 void CLobbyLoop::ProcessEvent(NetworkEvent& event)
 {
+    if (Rollout::Halted())
+    {
+        if (event.type==NetworkEvent::Type::RECEIVED && event.pMsg) event.pMsg->SubRef();
+        if (event.type==NetworkEvent::Type::CONNECTED) _network.RequestDisconnectSession(event.sessionId);
+        return;
+    }
     const Route* route = FindRoute(event.tag);
     const SessionId sessionId{ event.sessionId };
 
