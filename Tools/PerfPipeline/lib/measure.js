@@ -80,11 +80,13 @@ function settingsDiff(requested, applied) {
   return Object.entries(requested || {}).filter(([k, v]) => String(applied[k]) !== String(v)).map(([k, v]) => `${k}: 넘김 ${v} · 적용 ${applied[k]}`);
 }
 
-// 판 하나 — 연결부의 run 은 { pid, command:[실행 파일, …인자], requested, done: Promise<{code, signal}> } 를 돌려준다
-async function measureOne({ adapter, bundle, scene, runRoot, root, log = () => {} }) {
+// 판 하나 — 연결부의 run(묶음, 장면, 판 폴더, 판 인자) 은 { pid, command:[실행 파일, …인자], requested, done: Promise<{code, signal}> } 를 돌려준다
+//   perRun = 판 인자 { seq(띄운 차례, 1부터) · role(old · new) · pair(쌍 자리) · attempt(그 자리 몇 번째) } — 연결부가 판마다 다른 값으로 바꿔 넘긴다
+//   timeoutMs = 판 시간 한도를 덮어쓸 때(perf.js --timeout-sec). 없으면 (준비 + 측정 구간) × measure.timeoutFactor + timeoutPadSec
+async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { seq: 1 }, timeoutMs: timeoutOverride = null, log = () => {} }) {
   const sc = adapter.scenes.find(s => s.name === scene);
   const runDir = nextRunDir(runRoot, scene);
-  const env = { at: new Date().toISOString(), adapter: adapter.name, scene, run_dir: runDir, outcome: null, why: null };
+  const env = { at: new Date().toISOString(), adapter: adapter.name, scene, run_dir: runDir, per_run: perRun, outcome: null, why: null };
   const finish = (outcome, why, extra = {}) => {
     Object.assign(env, extra, { outcome, why, finished_at: new Date().toISOString() });
     writeJson(path.join(runDir, 'env.json'), env);
@@ -102,10 +104,10 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, log = () => {
   env.source_before = perfHash(root);
   env.pc = await pcValues();
   const cfg = config().measure;
-  const timeoutMs = ((sc.warmup + sc.window) * cfg.timeoutFactor + cfg.timeoutPadSec) * 1000;
+  const timeoutMs = Number.isFinite(timeoutOverride) && timeoutOverride > 0 ? timeoutOverride : ((sc.warmup + sc.window) * cfg.timeoutFactor + cfg.timeoutPadSec) * 1000;
   const t0 = Date.now();
   let h;
-  try { h = await adapter.run(bundle, sc, runDir); } catch (e) { return finish('cannotLaunch', `띄우지 못함 — ${e.message}`); }
+  try { h = await adapter.run(bundle, sc, runDir, perRun); } catch (e) { return finish('cannotLaunch', `띄우지 못함 — ${e.message}`); }
   env.command = h.command;
   env.pid = h.pid;
   env.requested = h.requested || {};

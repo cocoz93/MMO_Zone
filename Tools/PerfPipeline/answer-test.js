@@ -2,7 +2,7 @@
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
 //   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) — 교대 비교(조각 7) · 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
+//   묶음: 측정기(조각 4) · 대본 연결부(조각 19) — 교대 비교(조각 7) · 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
 const path = require('path');
@@ -108,6 +108,50 @@ section('측정기', async () => {
   const envG = readJson(path.join(rg, 'runs', 'dense-1', 'env.json')) || {};
   check(busy.status === EXIT.cannotStart && envG.outcome === 'cannotLaunch' && String(envG.why).includes(String(other.pid)), '같은 이름 프로세스가 떠 있으면 띄우기 전에 종료 2(cannotLaunch) · 그 pid 를 냄', `끝 코드 ${busy.status} · ${envG.why}`);
   check(stillAlive, '먼저 떠 있던 같은 이름 프로세스를 죽이지 않음');
+});
+
+// ── 대본 연결부(조각 19) — 약속 검사 통과 · 대본의 값이 report.json 에 그대로 · 죽음 · 시간 초과(진짜 자식이 죽고 멈춤) · 설정 다름 · 필수 조건 어김 · 못 읽음
+const SCRIPTED = path.join(TOOL, 'test', 'scripted-adapter.js');
+const SCRIPTS = path.join(TOOL, 'test', 'scripts');
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+section('대본 연결부', async () => {
+  const ad = perf(['adapter', '--adapter', SCRIPTED]);
+  check(ad.status === EXIT.ok && /약속 검사 통과: scripted/.test(ad.stdout), '대본 연결부 약속 검사 통과(이름 scripted)', `끝 코드 ${ad.status} · ${lastLine(ad.stdout + ad.stderr)}`);
+  const one = (name, script, scene, extra = []) => {
+    const rr = path.join(OUT, 'scripted-' + name);
+    const r = perf(['measure', '--adapter', SCRIPTED, '--script', script, '--scene', scene, '--run-root', rr, ...extra]);
+    const run = path.join(rr, 'runs', `${scene}-1`);
+    return { r, run, env: readJson(path.join(run, 'env.json')) || {}, rep: readJson(path.join(run, 'report.json')) };
+  };
+  const want = readJson(path.join(SCRIPTS, 'basic.json')).defaults;
+  const a = one('basic-a', path.join(SCRIPTS, 'basic.json'), 'a');
+  const ra = a.rep || {};
+  check(a.r.status === EXIT.ok && a.env.outcome === 'ok', 'measure 한 판(대본 basic · 장면 a) → 종료 0', `끝 코드 ${a.r.status} · ${lastLine(a.r.stderr) || lastLine(a.r.stdout)}`);
+  check(ra.primary && ra.primary.name === 'cost' && ra.primary.value === want.primary && ra.secondary.value === want.secondary, 'report.json 판정 · 보조 지표 = 대본 값 그대로', `${ra.primary && ra.primary.value} · ${ra.secondary && ra.secondary.value}`);
+  check(same(ra.control, want.control) && same(ra.required, want.required) && same(ra.passed, want.passed), 'report.json 통제 · 필수 조건 넷 · 지나간 양 = 대본 값 그대로', JSON.stringify(ra.passed));
+  check(a.env.per_run && a.env.per_run.seq === 1 && String((a.env.applied || {}).seq) === '1' && a.env.launched && a.env.launched.matches_bundle === true, '판 인자(seq)가 연결부로 넘어가 적용 값에 돌아옴 · 띄운 스크립트가 묶음 지문과 같음', JSON.stringify(a.env.applied));
+  const b = one('basic-b', path.join(SCRIPTS, 'basic.json'), 'b');
+  check(b.r.status === EXIT.ok && b.rep && b.rep.primary.value === 2000 && b.rep.secondary.value === 900, '장면 b 는 대본의 장면 값(2000 · 900)', `${b.rep && b.rep.primary.value}`);
+
+  const d = one('die', path.join(SCRIPTS, 'die.json'), 'a');
+  check(d.r.status === EXIT.stopped && d.env.outcome === 'died' && d.env.exit && d.env.exit.code === 3 && !d.rep, '죽는 대본 → 판 결과 「죽음」(끝 코드 3) · 종료 5 · report.json 없음', `끝 코드 ${d.r.status} · ${d.env.outcome} · ${d.env.why}`);
+  check(Number.isInteger(d.env.pid) && !alive(d.env.pid), '죽은 자식 프로세스가 실제로 없음', `pid ${d.env.pid}`);
+  const t0 = Date.now();
+  const h = one('hang', path.join(SCRIPTS, 'hang.json'), 'a', ['--timeout-sec', '2']);
+  const took = Date.now() - t0;
+  check(h.r.status === EXIT.stopped && h.env.outcome === 'timeout' && h.env.exit && h.env.exit.timeout_ms === 2000 && h.env.exit.wall_ms >= 2000, '멈추는 대본 → 2초 뒤 판 결과 「시간 초과」 · 종료 5', `끝 코드 ${h.r.status} · ${h.env.outcome} · 판 ${h.env.exit && h.env.exit.wall_ms}ms`);
+  check(Number.isInteger(h.env.pid) && !alive(h.env.pid) && took < 30000, '멈춘 자식을 측정기가 끔(프로세스 없음 · 기본 한도 31초를 기다리지 않음)', `pid ${h.env.pid} · ${took}ms`);
+  const m = one('mismatch', path.join(SCRIPTS, 'mismatch.json'), 'a');
+  check(m.r.status === EXIT.stopped && m.env.outcome === 'settingsMismatch' && /seq: 넘김 1 · 적용 999/.test(m.env.why || ''), '적용 설정이 다른 대본 → 「넘긴 설정과 다름」 종료 5', `${m.env.outcome} · ${m.env.why}`);
+  const q = one('required', path.join(SCRIPTS, 'required.json'), 'a');
+  check(q.r.status === EXIT.stopped && q.env.outcome === 'requiredFail' && /throughput/.test(q.env.why || '') && !/ticks \{/.test(q.env.why || ''), '처리량만 낮은 대본 → 「필수 조건 어김」(처리량만 짚음) 종료 5', `${q.env.outcome} · ${q.env.why}`);
+  const n = one('noreport', path.join(SCRIPTS, 'noreport.json'), 'a');
+  check(n.r.status === EXIT.unreadable && n.env.outcome === 'unreadable' && !n.rep, '보고 없이 0 으로 끝나는 대본 → 「못 읽음」 종료 4', `${n.env.outcome} · ${n.env.why}`);
+  const zf = path.join(OUT, 'zero-passed.json');
+  fs.writeFileSync(zf, JSON.stringify({ defaults: Object.assign({}, want, { passed: { steps: 0, sent: 40 } }) }));
+  const z = one('zero', zf, 'a');
+  check(z.r.status === EXIT.unreadable && z.env.outcome === 'unreadable' && /지나간 양/.test(z.env.why || ''), '지나간 양이 0 인 대본 → 「못 읽음」 종료 4(0 으로 읽지 않음)', `${z.env.outcome} · ${z.env.why}`);
 });
 
 (async () => {

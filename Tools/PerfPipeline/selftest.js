@@ -31,7 +31,7 @@ module.exports = {
   name: 'fake', workDir: 'C:/nowhere', allow: ['game/'], deny: ['core/'],
   build: () => null,
   scenes: [{ name: 'a', warmup: 0, window: 1, required: true, kind: 'synthetic' }, { name: 'b', warmup: 0, window: 1, required: false, kind: 'synthetic' }],
-  run: () => null, stop: () => null,
+  run: (bundle, scene, runDir, perRun) => null, stop: () => null,
   report: () => null,
   metrics: { primary: { name: 'm', better: 'lower' }, secondary: { name: 's', better: 'lower' }, control: [], pick: () => 'm' },
   capture: () => null, sameMode: 'exact', minKinds: null, invariants: [],
@@ -75,9 +75,11 @@ section('약속 검사', () => {
     ['scenes', '[]', '약속 틀림: scenes'],
     ['gateProfile', "{ mode: 'loose', cooldown: false }", '약속 틀림: gateProfile'],
     ['minKinds', 'null', '약속 틀림: minKinds', "a.sameMode = 'counts';"],
+    ['run', '(bundle, scene, runDir) => null', '약속 틀림: run — 판 인자(넷째 매개변수)를 받지 않음'],
+    ['run', '(bundle, scene, runDir, perRun = {}) => null', '약속 틀림: run — 판 인자(넷째 매개변수)를 받지 않음'],
   ];
   for (const [k, v, want, extra = ''] of wrong) {
-    const f = path.join(dir, `wrong-${k}.js`);
+    const f = path.join(dir, `wrong-${k}-${v.length}.js`);
     put(f, `const a = Object.assign({}, require('./full.js')); a[${JSON.stringify(k)}] = ${v}; ${extra} module.exports = a;\n`);
     const x = perf(['adapter', '--adapter', f]);
     check(x.status === EXIT.cannotStart && x.stderr.includes(want), `${k} = ${v}${extra ? ' (counts 방식)' : ''} → 「${want}」 종료 2`, `끝 코드 ${x.status} · ${x.stderr.trim().split(/\r?\n/)[0] || '출력 없음'}`);

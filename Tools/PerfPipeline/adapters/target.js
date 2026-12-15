@@ -20,7 +20,7 @@ const BUNDLE_FILES = WIN ? [EXE, PDB] : [EXE];
 const SCENES = ['dense', 'sparse', 'churn'].map(name => ({ name, warmup: 0, window: 3, required: true, kind: 'synthetic' }));
 // 넘기는 설정 — 표적이 report.json 의 args 로 되돌려 주는 열쇠와 같은 이름(넘긴 것과 적용된 것을 열쇠마다 대조)
 const BASE = { ticks: 150, seed: 1, tick_ms: 0, segments: 6 };
-// --set k=v,k=v — 시험 전용 인자(jitter_pct · jitter_seed · drift_pct · run_index · mem_slope_kb · tick_ms)를 판에 넘긴다
+// --set k=v,k=v — 시험 전용 인자(jitter_pct · jitter_seed · drift_pct · mem_slope_kb · tick_ms)를 판에 넘긴다. run_index · 판마다의 jitter_seed 는 판 인자에서(perRunArgs)
 function parseSet(s) {
   const o = {};
   if (typeof s !== 'string') return o;
@@ -69,12 +69,22 @@ function create(ctx = {}) {
       : (r.stdout || '').split(/\s+/).filter(Boolean).map(Number);
   }
 
-  function run(bundle, scene, runDir) {
+  // 판 인자 → 표적 인자 — run_index 는 띄운 차례(--drift-pct 가 판 순번에 비례해 보고 값을 바꾼다),
+  //   jitter_pct 를 줬으면 jitter_seed 를 판마다 바꾼다(밑 씨앗 × 100000 + 차례 — 같은 씨앗이면 판마다 같은 흔들림이라 흔들림이 아니다)
+  function perRunArgs(perRun) {
+    const o = {};
+    const seq = perRun && Number.isInteger(perRun.seq) ? perRun.seq : null;
+    if (seq !== null) o.run_index = seq;
+    if (seq !== null && extra.jitter_pct !== undefined && Number(extra.jitter_pct) !== 0) o.jitter_seed = (Number(extra.jitter_seed) || 1) * 100000 + seq;
+    return o;
+  }
+
+  function run(bundle, scene, runDir, perRun) {
     const busy = sameNameRunning();
     if (busy.length) throw new Error(`같은 이름 프로세스가 이미 떠 있음 — ${EXE} pid ${busy.join(' · ')} (죽이지 않음)`);
     const out = path.join(runDir, 'out');
     fs.mkdirSync(out, { recursive: true });
-    const requested = Object.assign({ scene: scene.name }, BASE, extra);
+    const requested = Object.assign({ scene: scene.name }, BASE, extra, perRunArgs(perRun));
     const args = ['--scene', scene.name, '--out-dir', out];
     for (const [k, v] of Object.entries(requested)) if (k !== 'scene') args.push('--' + k.replace(/_/g, '-'), String(v));
     const exe = path.join(bundle.dir, EXE);

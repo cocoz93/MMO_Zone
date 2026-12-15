@@ -1,0 +1,13 @@
+{
+  "comment": "대본 연결부 기본 — 판마다 같은 값을 낸다(값 꼴 · 덮는 차례는 test/scripted-child.js 머리 주석). 장면 b 는 값이 다르다",
+  "defaults": {
+    "primary": 1234.5, "secondary": 678.25, "control": { "load": 100 },
+    "required": {
+      "throughput": { "value": 100, "limit": 100, "ok": true }, "ticks": { "value": 10, "limit": 10, "ok": true },
+      "loss": { "value": 0, "limit": 0, "ok": true }, "latency": { "value": 5, "limit": 50, "ok": true }
+    },
+    "passed": { "steps": 10, "sent": 40 },
+    "end": "ok"
+  },
+  "scenes_values": { "b": { "primary": 2000, "secondary": 900 } }
+}

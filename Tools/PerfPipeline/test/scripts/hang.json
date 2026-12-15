@@ -1,0 +1,4 @@
+{
+  "comment": "판이 멈춤 — 자식이 끝나지 않는다. 측정기가 시간 한도(--timeout-sec)에 끄고 「시간 초과」",
+  "defaults": { "primary": 1000, "secondary": 500, "passed": { "steps": 10 }, "end": "hang" }
+}

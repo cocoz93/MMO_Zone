@@ -3,7 +3,7 @@
 //   쓰는 법: node Tools/PerfPipeline/perf.js <명령> [--adapter <이름|파일>] [그 밖의 인자]
 //     adapter   연결부 약속 열넷만 검사 — 빠지면 「약속 빠짐: <이름>」 종료 2
 //     hash      성능 지문 — 못 읽으면 값 대신 「지문 읽기 실패」 종료 3
-//     measure   판 하나 — --scene <장면> [--bundle <실행 묶음 폴더>] [--run-root <판 묶음 폴더>] [--set k=v,…]
+//     measure   판 하나 — --scene <장면> [--bundle <실행 묶음 폴더>] [--run-root <판 묶음 폴더>] [--set k=v,…] [--timeout-sec <초>]
 //               묶음을 안 주면 연결부가 작업 폴더에서 짓는다. PC 잠금을 남이 쥐면 종료 6 · 끝줄 「결과 파일: <경로>」
 //     noise · compare · find · round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
@@ -69,7 +69,8 @@ const COMMANDS = {
         try { bundle = await a.build(a.workDir); } catch (e) { warn('실행 묶음 빌드 실패 — ' + e.message); return EXIT.cannotStart; }
         say(`실행 묶음 ${bundle.hash.slice(0, 12)} — ${bundle.dir}`);
       }
-      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root });
+      const timeoutMs = opt['timeout-sec'] !== undefined ? Number(opt['timeout-sec']) * 1000 : null;
+      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root, perRun: { seq: 1 }, timeoutMs });
       say(`판 결과: ${r.outcome}${r.why ? ' — ' + r.why : ''}`);
       const rep = path.join(r.runDir, 'report.json');
       if (fs.existsSync(rep)) {

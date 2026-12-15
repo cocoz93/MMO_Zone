@@ -16,6 +16,10 @@ const SHAPES = {
   string: v => (isStr(v) ? null : '빈 글자가 아닌 문자열이어야 함'),
   array: v => (Array.isArray(v) ? null : '배열이어야 함'),
   function: v => (isFn(v) ? null : '함수여야 함'),
+  // 약속 4 — run(묶음, 장면, 판 폴더, 판 인자). 판 인자 = { seq(띄운 차례) · role(old · new) · pair(쌍 자리) · attempt } — 판마다 다른 값을 넘길 자리
+  //   (표적의 --drift-pct 는 판 순번을, --jitter-pct 는 판마다 다른 씨앗을 받아야 흔들림이 된다). 넷째 매개변수가 없으면 넘겨도 버려지므로 꼴 틀림.
+  //   기본값을 붙이면(perRun = {}) 함수 길이가 셋으로 줄어 걸린다 — 기본값 없이 적는다
+  runFn: v => (!isFn(v) ? '함수여야 함' : v.length < 4 ? '판 인자(넷째 매개변수)를 받지 않음 — run(묶음, 장면, 판 폴더, 판 인자) 꼴로 기본값 없이 적을 것' : null),
   object: v => (isObj(v) ? null : '객체여야 함'),
   objectOrNull: v => (v === null || isObj(v) ? null : '객체이거나 null(그 관문은 「미검증」)이어야 함'),
   stringOrArray: v => (typeof v === 'string' || (Array.isArray(v) && v.every(s => typeof s === 'string')) ? null : '문자열이나 문자열 배열이어야 함'),
@@ -70,7 +74,7 @@ const PROMISES = [
   { no: 1, what: '작업 폴더 · 고쳐도 되는 경로 · 금지 경로', keys: { name: 'string', workDir: 'string', allow: 'array', deny: 'array' } },
   { no: 2, what: '실행 묶음 빌드', keys: { build: 'function' } },
   { no: 3, what: '장면 목록', keys: { scenes: 'scenes' } },
-  { no: 4, what: '띄우기 · 끄기', keys: { run: 'function', stop: 'function' } },
+  { no: 4, what: '띄우기 · 끄기', keys: { run: 'runFn', stop: 'function' } },
   { no: 5, what: '판 보고 읽기', keys: { report: 'function' } },
   { no: 6, what: '지표', keys: { metrics: 'metrics' } },
   { no: 7, what: '결과 같음 녹음', keys: { capture: 'function', sameMode: 'sameMode', minKinds: 'minKinds', invariants: 'array' } },

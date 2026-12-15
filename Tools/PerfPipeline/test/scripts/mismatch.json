@@ -1,0 +1,11 @@
+{
+  "comment": "적용된 설정이 넘긴 것과 다름 — 자식이 seq 를 999 로 되돌려 준다",
+  "defaults": {
+    "primary": 1000, "secondary": 500, "control": { "load": 100 },
+    "required": {
+      "throughput": { "value": 100, "limit": 100, "ok": true }, "ticks": { "value": 10, "limit": 10, "ok": true },
+      "loss": { "value": 0, "limit": 0, "ok": true }, "latency": { "value": 5, "limit": 50, "ok": true }
+    },
+    "passed": { "steps": 10 }, "end": "ok", "applied": { "seq": "999" }
+  }
+}
