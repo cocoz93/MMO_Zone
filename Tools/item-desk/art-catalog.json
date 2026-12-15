@@ -1,0 +1,1150 @@
+[
+{
+"name": "엄니 단검",
+"group": "게임에 있는 무기 원화",
+"caption": "들판 · 지역 희귀 무기 · 공격 +8",
+"art": "docs/art/collections/items/studies/hunting-loot/art/30-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/30-a-preview.webp"
+},
+{
+"name": "엄니 단검 B안",
+"group": "게임에 있는 무기 원화",
+"caption": "들판 · 지역 희귀 무기 · 공격 +8",
+"art": "docs/art/collections/items/studies/hunting-loot/art/30-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/30-b-preview.webp"
+},
+{
+"name": "독니검",
+"group": "게임에 있는 무기 원화",
+"caption": "뱀굴 · 지역 희귀 무기 · 공격 +12",
+"art": "docs/art/collections/items/studies/hunting-loot/art/31-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/31-a-preview.webp"
+},
+{
+"name": "독니검 B안",
+"group": "게임에 있는 무기 원화",
+"caption": "뱀굴 · 지역 희귀 무기 · 공격 +12",
+"art": "docs/art/collections/items/studies/hunting-loot/art/31-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/31-b-preview.webp"
+},
+{
+"name": "곰발톱 갈고리창",
+"group": "게임에 있는 무기 원화",
+"caption": "숲 · 지역 희귀 무기 · 공격 +20",
+"art": "docs/art/collections/items/studies/hunting-loot/art/32-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/32-a-preview.webp"
+},
+{
+"name": "곰발톱 갈고리창 B안",
+"group": "게임에 있는 무기 원화",
+"caption": "숲 · 지역 희귀 무기 · 공격 +20",
+"art": "docs/art/collections/items/studies/hunting-loot/art/32-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/32-b-preview.webp"
+},
+{
+"name": "도깨비 철퇴",
+"group": "게임에 있는 무기 원화",
+"caption": "동굴 · 지역 희귀 무기 · 공격 +30",
+"art": "docs/art/collections/items/studies/hunting-loot/art/33-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/33-a-preview.webp"
+},
+{
+"name": "도깨비 철퇴 B안",
+"group": "게임에 있는 무기 원화",
+"caption": "동굴 · 지역 희귀 무기 · 공격 +30",
+"art": "docs/art/collections/items/studies/hunting-loot/art/33-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/33-b-preview.webp"
+},
+{
+"name": "망령 장검",
+"group": "게임에 있는 무기 원화",
+"caption": "폐허 · 지역 희귀 무기 · 공격 +42",
+"art": "docs/art/collections/items/studies/hunting-loot/art/34-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/34-a-preview.webp"
+},
+{
+"name": "망령 장검 B안",
+"group": "게임에 있는 무기 원화",
+"caption": "폐허 · 지역 희귀 무기 · 공격 +42",
+"art": "docs/art/collections/items/studies/hunting-loot/art/34-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/34-b-preview.webp"
+},
+{
+"name": "솔목 수련검",
+"group": "장비 원화 1차 시안",
+"caption": "저레벨 · 검",
+"art": "docs/art/equipment/studies/first-eight/art/01.png",
+"thumb": "docs/art/equipment/studies/first-eight/thumbs/01.png"
+},
+{
+"name": "표국 철검",
+"group": "장비 원화 1차 시안",
+"caption": "저~중레벨 · 검",
+"art": "docs/art/equipment/studies/first-eight/art/02.png",
+"thumb": "docs/art/equipment/studies/first-eight/thumbs/02.png"
+},
+{
+"name": "설매검",
+"group": "장비 원화 1차 시안",
+"caption": "중레벨 · 검",
+"art": "docs/art/equipment/studies/first-eight/art/03.png",
+"thumb": "docs/art/equipment/studies/first-eight/thumbs/03.png"
+},
+{
+"name": "청기장창",
+"group": "장비 원화 1차 시안",
+"caption": "양손 · 장창",
+"art": "docs/art/equipment/studies/first-eight/art/04.png",
+"thumb": "docs/art/equipment/studies/first-eight/thumbs/04.png"
+},
+{
+"name": "등나무 방패",
+"group": "장비 원화 1차 시안",
+"caption": "보조 · 방패",
+"art": "docs/art/equipment/studies/first-eight/art/05.png",
+"thumb": "docs/art/equipment/studies/first-eight/thumbs/05.png"
+},
+{
+"name": "철제 첨주투구",
+"group": "장비 원화 1차 시안",
+"caption": "머리 · 투구",
+"art": "docs/art/equipment/studies/first-eight/art/06.png",
+"thumb": "docs/art/equipment/studies/first-eight/thumbs/06.png"
+},
+{
+"name": "남빛 찰갑",
+"group": "장비 원화 1차 시안",
+"caption": "몸통 · 갑옷",
+"art": "docs/art/equipment/studies/first-eight/art/07.png",
+"thumb": "docs/art/equipment/studies/first-eight/thumbs/07.png"
+},
+{
+"name": "청옥 매듭패",
+"group": "장비 원화 1차 시안",
+"caption": "장신구 · 패옥",
+"art": "docs/art/equipment/studies/first-eight/art/08.png",
+"thumb": "docs/art/equipment/studies/first-eight/thumbs/08.png"
+},
+{
+"name": "사냥꾼 허리칼",
+"group": "장비 원화 45종",
+"caption": "저레벨 · 단검",
+"art": "docs/art/equipment/studies/equipment-45/art/01.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/01.png"
+},
+{
+"name": "표사 호신단검",
+"group": "장비 원화 45종",
+"caption": "저~중레벨 · 단검",
+"art": "docs/art/equipment/studies/equipment-45/art/02.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/02.png"
+},
+{
+"name": "약초꾼 산칼",
+"group": "장비 원화 45종",
+"caption": "저~중레벨 · 단검",
+"art": "docs/art/equipment/studies/equipment-45/art/03.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/03.png"
+},
+{
+"name": "은상감 비수",
+"group": "장비 원화 45종",
+"caption": "중레벨 · 단검",
+"art": "docs/art/equipment/studies/equipment-45/art/04.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/04.png"
+},
+{
+"name": "흑칠 호위단검",
+"group": "장비 원화 45종",
+"caption": "중레벨 · 단검",
+"art": "docs/art/equipment/studies/equipment-45/art/05.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/05.png"
+},
+{
+"name": "솔목 수련검",
+"group": "장비 원화 45종",
+"caption": "저레벨 · 검",
+"art": "docs/art/equipment/studies/equipment-45/art/06.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/06.png"
+},
+{
+"name": "표국 철검",
+"group": "장비 원화 45종",
+"caption": "저~중레벨 · 검",
+"art": "docs/art/equipment/studies/equipment-45/art/07.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/07.png"
+},
+{
+"name": "순라군 패검",
+"group": "장비 원화 45종",
+"caption": "저~중레벨 · 검",
+"art": "docs/art/equipment/studies/equipment-45/art/08.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/08.png"
+},
+{
+"name": "설매검",
+"group": "장비 원화 45종",
+"caption": "중레벨 · 검",
+"art": "docs/art/equipment/studies/equipment-45/art/09.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/09.png"
+},
+{
+"name": "장군 흑철검",
+"group": "장비 원화 45종",
+"caption": "중레벨 · 검",
+"art": "docs/art/equipment/studies/equipment-45/art/10.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/10.png"
+},
+{
+"name": "민병 너른검",
+"group": "장비 원화 45종",
+"caption": "저레벨 · 대검",
+"art": "docs/art/equipment/studies/equipment-45/art/11.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/11.png"
+},
+{
+"name": "산채 박도",
+"group": "장비 원화 45종",
+"caption": "저~중레벨 · 대검",
+"art": "docs/art/equipment/studies/equipment-45/art/12.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/12.png"
+},
+{
+"name": "무관 훈련대검",
+"group": "장비 원화 45종",
+"caption": "저~중레벨 · 대검",
+"art": "docs/art/equipment/studies/equipment-45/art/13.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/13.png"
+},
+{
+"name": "철갑군 중검",
+"group": "장비 원화 45종",
+"caption": "중레벨 · 대검",
+"art": "docs/art/equipment/studies/equipment-45/art/14.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/14.png"
+},
+{
+"name": "백동 장식대검",
+"group": "장비 원화 45종",
+"caption": "중레벨 · 대검",
+"art": "docs/art/equipment/studies/equipment-45/art/15.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/15.png"
+},
+{
+"name": "물푸레 사냥창",
+"group": "장비 원화 45종",
+"caption": "저레벨 · 장창",
+"art": "docs/art/equipment/studies/equipment-45/art/16.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/16.png"
+},
+{
+"name": "청기장창",
+"group": "장비 원화 45종",
+"caption": "저~중레벨 · 장창",
+"art": "docs/art/equipment/studies/equipment-45/art/17.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/17.png"
+},
+{
+"name": "나루지기 작살창",
+"group": "장비 원화 45종",
+"caption": "저~중레벨 · 장창",
+"art": "docs/art/equipment/studies/equipment-45/art/18.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/18.png"
+},
+{
+"name": "장군 주칠창",
+"group": "장비 원화 45종",
+"caption": "중레벨 · 장창",
+"art": "docs/art/equipment/studies/equipment-45/art/19.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/19.png"
+},
+{
+"name": "산성 철엽창",
+"group": "장비 원화 45종",
+"caption": "중레벨 · 장창",
+"art": "docs/art/equipment/studies/equipment-45/art/20.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/20.png"
+},
+{
+"name": "등나무 방패",
+"group": "장비 원화 45종",
+"caption": "방패 · 보조무기",
+"art": "docs/art/equipment/studies/equipment-45/art/21.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/21.png"
+},
+{
+"name": "목판 보병방패",
+"group": "장비 원화 45종",
+"caption": "방패 · 보조무기",
+"art": "docs/art/equipment/studies/equipment-45/art/22.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/22.png"
+},
+{
+"name": "철테 장방패",
+"group": "장비 원화 45종",
+"caption": "방패 · 보조무기",
+"art": "docs/art/equipment/studies/equipment-45/art/23.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/23.png"
+},
+{
+"name": "버들잎 수리검",
+"group": "장비 원화 45종",
+"caption": "수리검 · 보조무기",
+"art": "docs/art/equipment/studies/equipment-45/art/24.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/24.png"
+},
+{
+"name": "사엽 수리검",
+"group": "장비 원화 45종",
+"caption": "수리검 · 보조무기",
+"art": "docs/art/equipment/studies/equipment-45/art/25.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/25.png"
+},
+{
+"name": "가죽 이마투구",
+"group": "장비 원화 45종",
+"caption": "투구 · 머리",
+"art": "docs/art/equipment/studies/equipment-45/art/26.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/26.png"
+},
+{
+"name": "철제 첨주투구",
+"group": "장비 원화 45종",
+"caption": "투구 · 머리",
+"art": "docs/art/equipment/studies/equipment-45/art/27.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/27.png"
+},
+{
+"name": "장수 봉우리투구",
+"group": "장비 원화 45종",
+"caption": "투구 · 머리",
+"art": "docs/art/equipment/studies/equipment-45/art/28.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/28.png"
+},
+{
+"name": "죽망관",
+"group": "장비 원화 45종",
+"caption": "관 · 머리",
+"art": "docs/art/equipment/studies/equipment-45/art/29.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/29.png"
+},
+{
+"name": "옥잠 도관",
+"group": "장비 원화 45종",
+"caption": "관 · 머리",
+"art": "docs/art/equipment/studies/equipment-45/art/30.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/30.png"
+},
+{
+"name": "삼베 수련복",
+"group": "장비 원화 45종",
+"caption": "무복 · 몸통",
+"art": "docs/art/equipment/studies/equipment-45/art/31.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/31.png"
+},
+{
+"name": "먹빛 문파복",
+"group": "장비 원화 45종",
+"caption": "무복 · 몸통",
+"art": "docs/art/equipment/studies/equipment-45/art/32.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/32.png"
+},
+{
+"name": "가죽 호심갑",
+"group": "장비 원화 45종",
+"caption": "경갑 · 몸통",
+"art": "docs/art/equipment/studies/equipment-45/art/33.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/33.png"
+},
+{
+"name": "남빛 찰갑",
+"group": "장비 원화 45종",
+"caption": "경갑 · 몸통",
+"art": "docs/art/equipment/studies/equipment-45/art/34.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/34.png"
+},
+{
+"name": "장군 두정갑",
+"group": "장비 원화 45종",
+"caption": "중갑 · 몸통",
+"art": "docs/art/equipment/studies/equipment-45/art/35.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/35.png"
+},
+{
+"name": "생가죽신",
+"group": "장비 원화 45종",
+"caption": "가죽신 · 발",
+"art": "docs/art/equipment/studies/equipment-45/art/36.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/36.png"
+},
+{
+"name": "매듭 가죽신",
+"group": "장비 원화 45종",
+"caption": "가죽신 · 발",
+"art": "docs/art/equipment/studies/equipment-45/art/37.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/37.png"
+},
+{
+"name": "표사 행전장화",
+"group": "장비 원화 45종",
+"caption": "장화 · 발",
+"art": "docs/art/equipment/studies/equipment-45/art/38.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/38.png"
+},
+{
+"name": "기병 장화",
+"group": "장비 원화 45종",
+"caption": "장화 · 발",
+"art": "docs/art/equipment/studies/equipment-45/art/39.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/39.png"
+},
+{
+"name": "삼베 천신",
+"group": "장비 원화 45종",
+"caption": "천신 · 발",
+"art": "docs/art/equipment/studies/equipment-45/art/40.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/40.png"
+},
+{
+"name": "놋가락지",
+"group": "장비 원화 45종",
+"caption": "반지 · 장신구",
+"art": "docs/art/equipment/studies/equipment-45/art/41.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/41.png"
+},
+{
+"name": "은쌍가락지",
+"group": "장비 원화 45종",
+"caption": "반지 · 장신구",
+"art": "docs/art/equipment/studies/equipment-45/art/42.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/42.png"
+},
+{
+"name": "청옥 매듭패",
+"group": "장비 원화 45종",
+"caption": "패옥 · 장신구",
+"art": "docs/art/equipment/studies/equipment-45/art/43.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/43.png"
+},
+{
+"name": "백옥 호랑이패",
+"group": "장비 원화 45종",
+"caption": "패옥 · 장신구",
+"art": "docs/art/equipment/studies/equipment-45/art/44.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/44.png"
+},
+{
+"name": "호박 구슬목걸이",
+"group": "장비 원화 45종",
+"caption": "목걸이 · 장신구",
+"art": "docs/art/equipment/studies/equipment-45/art/45.png",
+"thumb": "docs/art/equipment/studies/equipment-45/thumbs/45.png"
+},
+{
+"name": "금호 호신단검",
+"group": "고레벨 장비 원화 27종",
+"caption": "호박빛 범눈 장식과 옻칠 · 단검",
+"art": "docs/art/equipment/studies/high-level-27/art/46.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/46.png"
+},
+{
+"name": "월백 비수",
+"group": "고레벨 장비 원화 27종",
+"caption": "빙백색 칼날과 월륜 코등이 · 단검",
+"art": "docs/art/equipment/studies/high-level-27/art/47.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/47.png"
+},
+{
+"name": "비취 죽절도",
+"group": "고레벨 장비 원화 27종",
+"caption": "마디진 비취 손잡이와 금테 · 단검",
+"art": "docs/art/equipment/studies/high-level-27/art/48.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/48.png"
+},
+{
+"name": "청해운검",
+"group": "고레벨 장비 원화 27종",
+"caption": "푸른 물결 담금무늬와 은제 코등이 · 검",
+"art": "docs/art/equipment/studies/high-level-27/art/49.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/49.png"
+},
+{
+"name": "단학보검",
+"group": "고레벨 장비 원화 27종",
+"caption": "붉은 옻칠과 금빛 학 날개 · 검",
+"art": "docs/art/equipment/studies/high-level-27/art/50.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/50.png"
+},
+{
+"name": "흑림나전검",
+"group": "고레벨 장비 원화 27종",
+"caption": "흑강에 자개로 새긴 대숲 · 검",
+"art": "docs/art/equipment/studies/high-level-27/art/51.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/51.png"
+},
+{
+"name": "금린 중검",
+"group": "고레벨 장비 원화 27종",
+"caption": "금비늘을 두른 묵직한 칼등 · 대검",
+"art": "docs/art/equipment/studies/high-level-27/art/52.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/52.png"
+},
+{
+"name": "빙하 백철대검",
+"group": "고레벨 장비 원화 27종",
+"caption": "빙청색 면과 백동 산문 · 대검",
+"art": "docs/art/equipment/studies/high-level-27/art/53.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/53.png"
+},
+{
+"name": "홍옥 장군도",
+"group": "고레벨 장비 원화 27종",
+"caption": "홍칠 칼등과 호박색 옥 · 대검",
+"art": "docs/art/equipment/studies/high-level-27/art/54.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/54.png"
+},
+{
+"name": "금솔 장창",
+"group": "고레벨 장비 원화 27종",
+"caption": "솔방울 금동 장식과 녹칠 · 장창",
+"art": "docs/art/equipment/studies/high-level-27/art/55.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/55.png"
+},
+{
+"name": "벽조 운창",
+"group": "고레벨 장비 원화 27종",
+"caption": "푸른 창날과 흰 제비꼬리 기 · 장창",
+"art": "docs/art/equipment/studies/high-level-27/art/56.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/56.png"
+},
+{
+"name": "적봉 의장창",
+"group": "고레벨 장비 원화 27종",
+"caption": "주작 깃 모양 창날과 홍사 매듭 · 장창",
+"art": "docs/art/equipment/studies/high-level-27/art/57.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/57.png"
+},
+{
+"name": "해태 금면방패",
+"group": "고레벨 장비 원화 27종",
+"caption": "짙은 청록 옻칠과 금빛 해태면 · 방패",
+"art": "docs/art/equipment/studies/high-level-27/art/58.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/58.png"
+},
+{
+"name": "흑조 나전장방패",
+"group": "고레벨 장비 원화 27종",
+"caption": "흑칠 장방패를 가르는 자개 학 · 방패",
+"art": "docs/art/equipment/studies/high-level-27/art/59.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/59.png"
+},
+{
+"name": "금매화표",
+"group": "고레벨 장비 원화 27종",
+"caption": "금빛 매화와 진홍 꽃심 · 수리검",
+"art": "docs/art/equipment/studies/high-level-27/art/60.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/60.png"
+},
+{
+"name": "청옥비엽",
+"group": "고레벨 장비 원화 27종",
+"caption": "청옥 잎맥과 은색 테 · 수리검",
+"art": "docs/art/equipment/studies/high-level-27/art/61.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/61.png"
+},
+{
+"name": "월환성표",
+"group": "고레벨 장비 원화 27종",
+"caption": "검푸른 월환과 세 개의 은별 · 수리검",
+"art": "docs/art/equipment/studies/high-level-27/art/62.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/62.png"
+},
+{
+"name": "홍학 금익투구",
+"group": "고레벨 장비 원화 27종",
+"caption": "금빛 눈썹 장식과 주홍 술 · 머리",
+"art": "docs/art/equipment/studies/high-level-27/art/63.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/63.png"
+},
+{
+"name": "벽운 옥관",
+"group": "고레벨 장비 원화 27종",
+"caption": "비취 구름관과 백옥 비녀 · 머리",
+"art": "docs/art/equipment/studies/high-level-27/art/64.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/64.png"
+},
+{
+"name": "흑조 은잠관",
+"group": "고레벨 장비 원화 27종",
+"caption": "검은 비단관 위 자개깃과 은잠 · 머리",
+"art": "docs/art/equipment/studies/high-level-27/art/65.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/65.png"
+},
+{
+"name": "홍학 금찰갑",
+"group": "고레벨 장비 원화 27종",
+"caption": "홍색 옻칠 갑찰과 금빛 학익 · 몸통",
+"art": "docs/art/equipment/studies/high-level-27/art/66.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/66.png"
+},
+{
+"name": "벽운 비취포",
+"group": "고레벨 장비 원화 27종",
+"caption": "남청 도포에 흐르는 비취 구름 · 몸통",
+"art": "docs/art/equipment/studies/high-level-27/art/67.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/67.png"
+},
+{
+"name": "흑조 나전경갑",
+"group": "고레벨 장비 원화 27종",
+"caption": "보랏빛 흑칠 갑판에 박은 자개깃 · 몸통",
+"art": "docs/art/equipment/studies/high-level-27/art/68.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/68.png"
+},
+{
+"name": "홍학 금정화",
+"group": "고레벨 장비 원화 27종",
+"caption": "붉은 가죽과 금빛 정강이판 · 발",
+"art": "docs/art/equipment/studies/high-level-27/art/69.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/69.png"
+},
+{
+"name": "벽운 비단혜",
+"group": "고레벨 장비 원화 27종",
+"caption": "청록 비단과 옥 구름코 · 발",
+"art": "docs/art/equipment/studies/high-level-27/art/70.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/70.png"
+},
+{
+"name": "흑조 나전장화",
+"group": "고레벨 장비 원화 27종",
+"caption": "먹보라 장화의 자개 깃 · 발",
+"art": "docs/art/equipment/studies/high-level-27/art/71.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/71.png"
+},
+{
+"name": "일월 쌍옥패",
+"group": "고레벨 장비 원화 27종",
+"caption": "백옥 달과 호박 해를 묶은 쌍패 · 장신구",
+"art": "docs/art/equipment/studies/high-level-27/art/72.png",
+"thumb": "docs/art/equipment/studies/high-level-27/thumbs/72.png"
+},
+{
+"name": "환두도",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/환두도.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/환두도.png"
+},
+{
+"name": "호아월도",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/호아월도.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/호아월도.png"
+},
+{
+"name": "쇠메",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/쇠메.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/쇠메.png"
+},
+{
+"name": "삼지창",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/삼지창.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/삼지창.png"
+},
+{
+"name": "철찰갑",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/철찰갑.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/철찰갑.png"
+},
+{
+"name": "코가리개 투구",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/코가리개 투구.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/코가리개 투구.png"
+},
+{
+"name": "쇠테 방패",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/쇠테 방패.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/쇠테 방패.png"
+},
+{
+"name": "가죽 완갑",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/가죽 완갑.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/가죽 완갑.png"
+},
+{
+"name": "범발 목걸이",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 장신구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/범발 목걸이.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/범발 목걸이.png"
+},
+{
+"name": "장군 인장",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "전사 · 장신구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/전사/장군 인장.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/전사/장군 인장.png"
+},
+{
+"name": "반달비수",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/반달비수.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/반달비수.png"
+},
+{
+"name": "쌍곳칼",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/쌍곳칼.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/쌍곳칼.png"
+},
+{
+"name": "줄낫",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/줄낫.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/줄낫.png"
+},
+{
+"name": "쇠깃표창",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/쇠깃표창.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/쇠깃표창.png"
+},
+{
+"name": "야행 조끼",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/야행 조끼.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/야행 조끼.png"
+},
+{
+"name": "복면 두건",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/복면 두건.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/복면 두건.png"
+},
+{
+"name": "갈퀴 장갑",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/갈퀴 장갑.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/갈퀴 장갑.png"
+},
+{
+"name": "잠행화",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/잠행화.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/잠행화.png"
+},
+{
+"name": "매듭 노리개",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 장신구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/매듭 노리개.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/매듭 노리개.png"
+},
+{
+"name": "도깨비 가락지",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도적 · 장신구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도적/도깨비 가락지.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도적/도깨비 가락지.png"
+},
+{
+"name": "벼락목 지팡이",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/벼락목 지팡이.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/벼락목 지팡이.png"
+},
+{
+"name": "주사붓",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/주사붓.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/주사붓.png"
+},
+{
+"name": "칠성선",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/칠성선.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/칠성선.png"
+},
+{
+"name": "화주 홀",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/화주 홀.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/화주 홀.png"
+},
+{
+"name": "잿빛 법포",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/잿빛 법포.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/잿빛 법포.png"
+},
+{
+"name": "불꽃 관",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/불꽃 관.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/불꽃 관.png"
+},
+{
+"name": "비늘 견갑",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/비늘 견갑.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/비늘 견갑.png"
+},
+{
+"name": "뇌문 팔토시",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/뇌문 팔토시.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/뇌문 팔토시.png"
+},
+{
+"name": "허리향로",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 장신구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/허리향로.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/허리향로.png"
+},
+{
+"name": "먹옥 귀걸이",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "주술사 · 장신구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/주술사/먹옥 귀걸이.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/주술사/먹옥 귀걸이.png"
+},
+{
+"name": "삼청령",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/삼청령.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/삼청령.png"
+},
+{
+"name": "복숭아목검",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/복숭아목검.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/복숭아목검.png"
+},
+{
+"name": "백학선",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/백학선.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/백학선.png"
+},
+{
+"name": "고리 석장",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 무기",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/고리 석장.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/고리 석장.png"
+},
+{
+"name": "청학 도포",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/청학 도포.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/청학 도포.png"
+},
+{
+"name": "옥단추 망건",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/옥단추 망건.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/옥단추 망건.png"
+},
+{
+"name": "덧댄 짚신",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/덧댄 짚신.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/덧댄 짚신.png"
+},
+{
+"name": "구름띠",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 방어구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/구름띠.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/구름띠.png"
+},
+{
+"name": "백옥 매미패",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 장신구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/백옥 매미패.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/백옥 매미패.png"
+},
+{
+"name": "약호리병",
+"group": "옛 직업별 아이템 원화 40종",
+"caption": "도사 · 장신구",
+"art": "docs/art/collections/items/archive/item-art-collection/art/도사/약호리병.png",
+"thumb": "docs/art/collections/items/archive/item-art-collection/art/도사/약호리병.png"
+},
+{
+"name": "멧돼지 엄니",
+"group": "잡동사니",
+"caption": "들판 · 사냥 재료 · 판매 12전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/10-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/10-a-preview.webp"
+},
+{
+"name": "거친 갈기",
+"group": "잡동사니",
+"caption": "들판 · 사냥 재료 · 판매 19전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/11-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/11-a-preview.webp"
+},
+{
+"name": "뱀 가죽",
+"group": "잡동사니",
+"caption": "뱀굴 · 사냥 재료 · 판매 20전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/3-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/3-a-preview.webp"
+},
+{
+"name": "독니",
+"group": "잡동사니",
+"caption": "뱀굴 · 사냥 재료 · 판매 40전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/12-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/12-a-preview.webp"
+},
+{
+"name": "구렁이의 허물",
+"group": "잡동사니",
+"caption": "뱀굴 · 구렁이 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/20-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/20-a-preview.webp"
+},
+{
+"name": "구렁이의 허물 B안",
+"group": "잡동사니",
+"caption": "뱀굴 · 구렁이 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/20-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/20-b-preview.webp"
+},
+{
+"name": "이무기의 역린",
+"group": "잡동사니",
+"caption": "뱀굴 · 이무기 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/21-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/21-a-preview.webp"
+},
+{
+"name": "이무기의 역린 B안",
+"group": "잡동사니",
+"caption": "뱀굴 · 이무기 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/21-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/21-b-preview.webp"
+},
+{
+"name": "뱀왕의 송곳니",
+"group": "잡동사니",
+"caption": "뱀굴 · 뱀왕 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/25-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/25-a-preview.webp"
+},
+{
+"name": "뱀왕의 송곳니 B안",
+"group": "잡동사니",
+"caption": "뱀굴 · 뱀왕 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/25-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/25-b-preview.webp"
+},
+{
+"name": "여우 꼬리털",
+"group": "잡동사니",
+"caption": "숲 · 사냥 재료 · 판매 70전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/13-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/13-a-preview.webp"
+},
+{
+"name": "반달곰 발톱",
+"group": "잡동사니",
+"caption": "숲 · 사냥 재료 · 판매 110전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/14-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/14-a-preview.webp"
+},
+{
+"name": "덩굴 반달곰의 가시발톱",
+"group": "잡동사니",
+"caption": "숲 · 덩굴 반달곰 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/22-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/22-a-preview.webp"
+},
+{
+"name": "덩굴 반달곰의 가시발톱 B안",
+"group": "잡동사니",
+"caption": "숲 · 덩굴 반달곰 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/22-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/22-b-preview.webp"
+},
+{
+"name": "도깨비 뿔조각",
+"group": "잡동사니",
+"caption": "동굴 · 사냥 재료 · 판매 170전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/15-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/15-a-preview.webp"
+},
+{
+"name": "석상 파편",
+"group": "잡동사니",
+"caption": "동굴 · 사냥 재료 · 판매 240전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/16-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/16-a-preview.webp"
+},
+{
+"name": "도깨비 대장의 부러진 뿔",
+"group": "잡동사니",
+"caption": "동굴 · 도깨비 대장 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/23-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/23-a-preview.webp"
+},
+{
+"name": "도깨비 대장의 부러진 뿔 B안",
+"group": "잡동사니",
+"caption": "동굴 · 도깨비 대장 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/23-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/23-b-preview.webp"
+},
+{
+"name": "낡은 부적",
+"group": "잡동사니",
+"caption": "폐허 · 사냥 재료 · 판매 340전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/17-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/17-a-preview.webp"
+},
+{
+"name": "녹슨 갑편",
+"group": "잡동사니",
+"caption": "폐허 · 사냥 재료 · 판매 440전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/18-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/18-a-preview.webp"
+},
+{
+"name": "망령 장군의 병부",
+"group": "잡동사니",
+"caption": "폐허 · 망령 장군 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/24-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/24-a-preview.webp"
+},
+{
+"name": "망령 장군의 병부 B안",
+"group": "잡동사니",
+"caption": "폐허 · 망령 장군 전용 전리품",
+"art": "docs/art/collections/items/studies/hunting-loot/art/24-b.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/24-b-preview.webp"
+},
+{
+"name": "금창약",
+"group": "잡동사니",
+"caption": "금창약 · 체력 +200 · 40전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/1-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/1-a-preview.webp"
+},
+{
+"name": "상등 금창약",
+"group": "잡동사니",
+"caption": "금창약 · 체력 +500 · 100전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/2-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/2-a-preview.webp"
+},
+{
+"name": "특제 금창약",
+"group": "잡동사니",
+"caption": "금창약 · 체력 +2400 · 600전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/40-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/40-a-preview.webp"
+},
+{
+"name": "조식환",
+"group": "잡동사니",
+"caption": "환약 · 마력 +50 · 10전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/5-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/5-a-preview.webp"
+},
+{
+"name": "보기환",
+"group": "잡동사니",
+"caption": "환약 · 마력 +180 · 40전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/41-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/41-a-preview.webp"
+},
+{
+"name": "대환단",
+"group": "잡동사니",
+"caption": "환약 · 마력 +550 · 140전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/42-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/42-a-preview.webp"
+},
+{
+"name": "육포",
+"group": "잡동사니",
+"caption": "고기 · 체력 +120 · 12전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/43-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/43-a-preview.webp"
+},
+{
+"name": "숯불 꼬치",
+"group": "잡동사니",
+"caption": "고기 · 체력 +360 · 36전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/44-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/44-a-preview.webp"
+},
+{
+"name": "통돼지구이",
+"group": "잡동사니",
+"caption": "고기 · 체력 +1500 · 180전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/45-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/45-a-preview.webp"
+},
+{
+"name": "탁주",
+"group": "잡동사니",
+"caption": "술 · 마력 +30 · 4전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/46-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/46-a-preview.webp"
+},
+{
+"name": "청주",
+"group": "잡동사니",
+"caption": "술 · 마력 +120 · 16전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/47-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/47-a-preview.webp"
+},
+{
+"name": "인삼주",
+"group": "잡동사니",
+"caption": "술 · 마력 +350 · 50전",
+"art": "docs/art/collections/items/studies/hunting-loot/art/48-a.webp",
+"thumb": "docs/art/collections/items/studies/hunting-loot/art/48-a-preview.webp"
+}
+]
