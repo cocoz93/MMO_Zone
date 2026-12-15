@@ -17,33 +17,33 @@
     값 검사는 서버가 켤 때 하는 검사(MMOServer/MMOServer/ItemTable.cpp Load ⑴~⑼ · ServerCommon/Data/GameDataCsv.cpp)를 옮긴 것이다 — 서버 쪽이 바뀌면 check() 도 같이 고친다
 -->
 <style>
-:root{--bg:#0c0e15;--panel:#161924;--head:#12151f;--line:#484238;--fg:#eceae2;--dim:#9a9480;--gold:#f0c55a;--bad:#f04038;--btn:#1e1f26;--btnLine:#786544;--main:#b07a2a;--onMain:#fff6d8;--cell:#1e1f26;--cellLine:#786544;--well:#1e1f26;--frame:#786544;--chgBg:#252e24;--newBg:#1c2236;--badBg:#341e27;--ok:#96cc20;--okText:#b8e05a;--tagBg:#24324d;--tagFg:#a8ccff;--faint:#6a6656;--zero:#45423a;--hover:#1d2029;--sel:#35322f;--hoverLine:#786544;--chipBg:#3a3018;--del:#f07068;--chg:#96cc20}
+:root{--bg:#0c0e15;--panel:#161924;--head:#12151f;--line:#484238;--fg:#eceae2;--dim:#9a9480;--gold:#f0c55a;--bad:#f04038;--btn:#1e1f26;--btnLine:#786544;--main:#b07a2a;--onMain:#fff6d8;--cell:#1e1f26;--cellLine:#786544;--well:#1e1f26;--frame:#786544;--chgBg:#252e24;--newBg:#1c2236;--badBg:#341e27;--ok:#96cc20;--okText:#b8e05a;--tagBg:#24324d;--tagFg:#a8ccff;--faint:#6a6656;--zero:#45423a;--hover:#1d2029;--sel:#35322f;--hoverLine:#786544;--chipBg:#3a3018;--del:#f07068;--chg:#96cc20;--goldLine:#6a5838}
 button.main{color:var(--onMain)}
 
 *{border-radius:0!important}
-h1,#det .dh b{font:700 24px Galmuri11,"Malgun Gothic",sans-serif;color:#f8e498}
-#t td input.name{font:15px Galmuri14,"Malgun Gothic",sans-serif}
+h1,#det .dh b{font:700 calc(28px*var(--z,1)) Galmuri11,"Malgun Gothic",sans-serif;color:#f8e498}
+#t td input.name{font:calc((var(--fs,18px) + 1px)*var(--z,1)) Galmuri14,"Malgun Gothic",sans-serif}
 thead th{background:var(--panel)}
-button{font:12px Galmuri11,"Malgun Gothic",sans-serif}
-header{box-shadow:0 1px 0 #b07a2a,0 2px 0 #f0c55a,0 3px 0 #05070c}
-.tbox,#det{position:relative;background:var(--panel);border:none;box-shadow:0 0 0 1px rgba(5,7,12,.6),0 0 0 2px #b07a2a,0 0 0 3px #f0c55a,0 0 0 4px #05070c;margin-top:14px}
+button{font:calc(16px*var(--z,1)) Galmuri14,"Malgun Gothic",sans-serif}
+header{box-shadow:none}
+.tbox,#det{position:relative;background:var(--panel);border:none;box-shadow:0 0 0 1px var(--goldLine);margin-top:14px}
 .tbox{padding:4px 6px}
 .tbox table{margin-top:0}
 .tbox::before,#det::before,dialog::before{content:'';position:absolute;left:-6px;right:-6px;top:-6px;height:13px;background:var(--ornTL) left top no-repeat,var(--ornTR) right top no-repeat;pointer-events:none;z-index:4}
 .tbox::after,#det::after,dialog::after{content:'';position:absolute;left:-6px;right:-6px;bottom:-6px;height:13px;background:var(--ornBL) left bottom no-repeat,var(--ornBR) right bottom no-repeat;pointer-events:none;z-index:4}
-#t .ic,#det .slot{border:1px solid rgba(201,163,94,.55);background-color:#1e1f26}
-#t tr.sel .ic{border-color:#f0c55a}
+#t .ic{border:1px solid transparent;background-color:transparent}#det .slot{border:1px solid rgba(201,163,94,.55);background-color:#1e1f26}
+#t tr.sel .ic{border-color:transparent}
 .tabs button[aria-pressed=true]{background:#2a2418}
 
 *{box-sizing:border-box}
 html{scrollbar-color:#786544 var(--bg)}
 .grid,.diff,#det .dIn{scrollbar-width:thin;scrollbar-color:#786544 transparent}
 [hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.4 "Malgun Gothic",sans-serif}
-header{position:sticky;top:0;z-index:5;background:var(--head);border-bottom:1px solid var(--line);padding:10px 16px}
-h1{display:inline;font-size:19px;margin:0 12px 0 0}
+body{margin:0;background:var(--bg);color:var(--fg);font:calc(17px*var(--z,1))/1.4 "Malgun Gothic",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--head);border-bottom:1px solid var(--goldLine);padding:10px 16px}
+h1{display:inline;font-size:calc(25px*var(--z,1));margin:0 12px 0 0}
 #src{color:var(--dim)}
-button{background:var(--btn);color:var(--fg);border:1px solid var(--btnLine);border-radius:5px;padding:5px 10px;font:inherit;cursor:pointer}
+button{background:var(--btn);color:var(--fg);border:1px solid var(--btnLine);border-radius:5px;padding:7px 14px;font:inherit;cursor:pointer}
 button:hover:not(:disabled){border-color:var(--gold)}
 button:disabled{opacity:.4;cursor:default}
 button.main{background:var(--main);border-color:var(--gold)}
@@ -53,7 +53,7 @@ button.main{background:var(--main);border-color:var(--gold)}
 #bar #msg{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}   /* 긴 알림은 줄이고 전문은 마우스를 대면 */
 .tabs button[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
 input,select{background:var(--cell);color:var(--fg);border:1px solid var(--cellLine);border-radius:4px;padding:3px 5px;font:inherit}
-#q{width:170px}
+#q{width:11em}
 #state{color:var(--dim)}#state b{color:var(--fg)}#state .bad{color:var(--bad)}
 #msg{margin-left:10px}#msg.ok{color:var(--okText)}#msg.bad{color:var(--bad)}
 main{padding:0 16px 20px}
@@ -64,7 +64,7 @@ tr.chg td{background:var(--chgBg)}
 tr.new td{background:var(--newBg)}
 td.id{color:var(--dim);font-variant-numeric:tabular-nums}
 .ic{width:64px;height:64px;background-size:1024px 1024px;image-rendering:pixelated;border:1px solid var(--frame);border-radius:4px;background-color:var(--well)}
-.pic{width:80px;height:80px;border:1px solid var(--frame);border-radius:4px;background:var(--well);display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:12px;cursor:pointer;overflow:hidden}
+.pic{width:80px;height:80px;border:1px solid var(--frame);border-radius:4px;background:var(--well);display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:calc(15px*var(--z,1));cursor:pointer;overflow:hidden}
 .pic img{max-width:100%;max-height:100%}
 .pic.none{border-style:dashed}
 .pic.prev{cursor:default}
@@ -74,28 +74,29 @@ td input.look{width:70px}
 td select{width:86px}
 .bad{border-color:var(--bad)!important;background:var(--badBg)}
 .cg{outline:1px solid var(--ok)}
-.refs{max-width:260px;color:var(--dim);font-size:12px}
+.refs{max-width:280px;color:var(--dim);font-size:calc(16px*var(--z,1))}
 .refs div{margin-bottom:3px}.refs summary{cursor:pointer;color:var(--fg)}.refs b{color:var(--fg);font-weight:normal}
-.tag{display:inline-block;font-size:10px;padding:0 4px;border-radius:3px;background:var(--tagBg);color:var(--tagFg);margin-left:3px}
-.err{color:var(--bad);font-size:12px;margin-top:3px}
+.tag{display:inline-block;font-size:calc(14px*var(--z,1));padding:0 4px;border-radius:3px;background:var(--tagBg);color:var(--tagFg);margin-left:3px}
+.err{color:var(--bad);font-size:calc(15px*var(--z,1));margin-top:3px}
 dialog{background:var(--panel);color:var(--fg);border:none;box-shadow:0 0 0 1px rgba(5,7,12,.6),0 0 0 2px #b07a2a,0 0 0 3px #f0c55a,0 0 0 4px #05070c;max-width:1100px;width:92vw;max-height:86vh;padding:16px 18px;overflow:visible}
 dialog::backdrop{background:#000a}
-dialog h2{margin:0 0 12px;font:700 20px Galmuri11,"Malgun Gothic",sans-serif;color:#f8e498}
+dialog h2{margin:0 0 12px;font:700 calc(25px*var(--z,1)) Galmuri11,"Malgun Gothic",sans-serif;color:#f8e498}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px;max-height:62vh;overflow:auto;margin-top:10px}
 .grid a{display:flex;flex-direction:column;background:var(--cell);border:1px solid var(--frame);border-radius:5px;padding:5px;cursor:pointer;color:inherit;text-decoration:none}
 .grid a:hover,.grid a.on{border-color:var(--gold)}
 .grid img{width:100%;aspect-ratio:1;object-fit:contain;background:var(--btn);border-radius:3px}
-.grid b{font-size:12px;margin-top:3px}.grid small{color:var(--dim);font-size:11px}
-.diff{font:12px/1.6 Consolas,monospace;white-space:pre-wrap;max-height:60vh;overflow:auto;background:var(--head);padding:10px;border-radius:5px}
+.grid b{font-size:calc(16px*var(--z,1));margin-top:3px}.grid small{color:var(--dim);font-size:calc(14px*var(--z,1))}
+.diff{font:calc(16px*var(--z,1))/1.6 Consolas,monospace;white-space:pre-wrap;max-height:60vh;overflow:auto;background:var(--head);padding:10px;border-radius:5px}
 .diff .o{color:var(--del)}.diff .w{color:var(--okText)}.diff mark{background:var(--main);color:var(--onMain)}
-.hint{color:var(--dim);font-size:12px}
-#start{padding:60px 16px;color:var(--dim);font-size:15px;line-height:1.8}
+.hint{color:var(--dim);font-size:calc(16px*var(--z,1))}
+#start{padding:60px 16px;color:var(--dim);font-size:calc(20px*var(--z,1));line-height:1.8}
 
 /* ── 시안: 얇은 목록 + 오른쪽 상세 칸 ── */
-#wrap{display:grid;grid-template-columns:minmax(min-content,1fr) clamp(300px,22vw,400px);gap:16px;align-items:start}
+#wrap{display:grid;grid-template-columns:minmax(min-content,1fr) clamp(320px,23vw,440px);gap:16px;align-items:start}
 thead th{vertical-align:bottom}
-thead th small{display:block;font-size:11px;color:var(--faint);margin-top:1px}
-#t td{padding:3px 4px;vertical-align:middle;border-bottom:1px solid var(--well)}
+thead th small{display:block;font-size:calc(15px*var(--z,1));color:var(--faint);margin-top:1px}
+#t td{padding:3px 4px;vertical-align:middle;border-bottom:0}
+#t thead th{border-bottom:1px solid var(--goldLine)}   /* 구분선은 뜻이 갈리는 곳만 금색 한 줄 — 머리 줄 아래 · 표 머리 아래 · 상세 칸 그림과 얻는 곳 사이 */
 #t tbody tr{cursor:pointer}
 #t tbody tr:hover td{background:var(--hover)}
 #t tbody tr.sel td{background:var(--sel)}
@@ -103,7 +104,7 @@ thead th small{display:block;font-size:11px;color:var(--faint);margin-top:1px}
 #t tr.haserr td:first-child{box-shadow:inset 3px 0 var(--bad)}
 #t tr.haserr td{background:var(--badBg)}
 #t .ic{width:var(--ic,48px);height:var(--ic,48px);border-radius:3px;border:none}
-#t td{font-size:var(--fs,14px)}
+#t td{font-size:calc(var(--fs,18px)*var(--z,1))}
 #t td input.name{width:calc(12em + 12px)}
 .rs{color:var(--dim)}.rs input{vertical-align:middle;width:110px;accent-color:var(--gold)}
 #t td input,#t td select{border:1px solid transparent;background:transparent}
@@ -112,32 +113,45 @@ thead th small{display:block;font-size:11px;color:var(--faint);margin-top:1px}
 #t td input.z{color:var(--zero)}
 #t td input.n{width:calc(4ch + 12px)}#t td input.k-maxStack,#t td input.k-price,#t td input.look{width:calc(6ch + 12px)}#t td input.k-trade{width:calc(2ch + 12px)}   /* 폭 = 자릿수 — maxStack 돈 100000 · healHp · attack 9999 · trade 0/1 · look dagger */
 #t td select{width:auto}
-#t td.short{color:var(--dim);font-size:12px;min-width:7em;line-height:1.3}
-@media (max-width:1500px){#t th.refs,#t td.short{display:none}}
-@media (max-width:1400px){main{padding:0 12px 20px}#wrap{gap:12px}}   /* 1280 · 줄 크기 72 에서도 표가 상세 칸 자리를 밀어내지 않게 */   /* 좁은 화면 — 얻는 곳 요약은 상세 칸에도 있으니 뺀다 */
-#t td.empty{padding:28px 12px;color:var(--dim);text-align:center;font-size:13px}
+#t td.short{color:var(--dim);font-size:calc(16px*var(--z,1));min-width:7em;line-height:1.3}
+@media (max-width:1899px){#t th.refs,#t td.short{display:none}}
+@media (max-width:1444px){main{padding:0 12px 20px}#wrap{gap:12px}}   /* 1280 · 줄 크기 72 에서도 표가 상세 칸 자리를 밀어내지 않게 */   /* 좁은 화면 — 얻는 곳 요약은 상세 칸에도 있으니 뺀다 */
+#t td.empty{padding:28px 12px;color:var(--dim);text-align:center;font-size:calc(17px*var(--z,1))}
 #det{position:sticky;top:calc(var(--hh) + 14px)}
 #det .dIn{padding:14px 16px;max-height:calc(100vh - var(--hh) - 36px);overflow:hidden auto;display:flex;flex-direction:column}
 #det .dIn > *{flex-shrink:0}#det .dIn > .big{flex-shrink:1;min-height:140px}
 #det > .hint{padding:14px 16px;margin:0}
 #det .dh{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
-#det .dh .did{color:var(--dim)}#det .dh b{font-size:18px}
-#det .chip{font-size:11px;padding:1px 6px;border-radius:3px;background:var(--chipBg);color:var(--gold)}
+#det .dh .did{color:var(--dim)}#det .dh b{font-size:calc(25px*var(--z,1))}
+#det .chip{font-size:calc(15px*var(--z,1));padding:1px 6px;border-radius:3px;background:var(--chipBg);color:var(--gold)}
 #det .big{width:100%;aspect-ratio:1;background:var(--well);border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--faint);overflow:hidden}
 #det .big img{max-width:100%;max-height:100%}
 #det .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
 #det figure{margin:0}#det .nw{white-space:nowrap}
-#det figcaption{font-size:11px;color:var(--dim);margin-top:4px;text-align:center;line-height:1.3}
-#det .slot{aspect-ratio:1;border:1px solid var(--frame);border-radius:5px;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:12px;background:var(--well)}
+#det figcaption{font-size:calc(15px*var(--z,1));color:var(--dim);margin-top:4px;text-align:center;line-height:1.3}
+#det .slot{aspect-ratio:1;border:1px solid var(--frame);border-radius:5px;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:calc(16px*var(--z,1));background:var(--well)}
 #det .slot.none{border-style:dashed;background:none}
-#t .ic.none{display:flex;align-items:center;justify-content:center;border:1px dashed var(--frame);color:var(--faint);font-size:11px}
+#t .ic.none{display:flex;align-items:center;justify-content:center;border:1px dashed var(--frame);color:var(--faint);font-size:calc(14px*var(--z,1))}
 #det .slot .ic32{width:64px;height:64px;image-rendering:pixelated}
 .grid a{position:relative}.grid .i32{position:absolute;right:9px;top:9px;width:32px;height:32px;image-rendering:pixelated;background:rgba(12,14,21,.8);outline:1px solid var(--frame)}
 #det .slot .ic{width:64px;height:64px;background-size:1024px 1024px;border:none}
 #det .slot img{max-width:100%;max-height:100%}
-#det h4{margin:14px 0 5px;font-size:12px;color:var(--dim);font-weight:normal;border-top:1px solid var(--line);padding-top:10px}
+#det h4{margin:14px 0 6px;font-size:calc(16px*var(--z,1));color:var(--dim);font-weight:normal}
+#det .row3 + h4{border-top:1px solid var(--goldLine);padding-top:12px}
 #det .refs{max-width:none}
 #det .err{margin-top:10px}
+/* 글자를 키운 뒤 좁은 화면에서 표가 상세 칸 밑으로 밀리지 않게 칸 여백부터 줄이고, 1444px 아래만 표 글자 1px · 상세 칸 280px · 머리 줄 출처 글자를 줄인다. 키 760px 아래는 큰 원화가 먼저 줄어든다 */
+@media (max-width:1600px){#t td{padding:3px 3px}}
+@media (max-width:1444px){#t td{padding:3px 2px;font-size:calc((var(--fs,18px) - 1px)*var(--z,1))}#t td input.name{font-size:calc(var(--fs,18px)*var(--z,1))}#t thead th{padding-left:3px;padding-right:3px}thead th small{font-size:calc(14px*var(--z,1))}#src{font-size:calc(15px*var(--z,1))}#wrap{grid-template-columns:minmax(min-content,1fr) 280px}}
+@media (max-height:760px){#det .dIn > .big{min-height:80px}}
+#bar input[type=checkbox]{width:calc(16px*var(--z,1));height:calc(16px*var(--z,1));vertical-align:-3px;margin:0 4px 0 0;accent-color:#b07a2a}
+:root{--z:1.15}
+#det .dIn{word-break:keep-all;overflow-wrap:anywhere}   /* 상세 칸 글은 낱말 중간에서 줄을 바꾸지 않는다(「황구/렁이」) */   /* 글자 배율 하나로 전체 크기를 정한다 — 화면 폭마다 열두 칸 + 상세 칸이 가로로 넘치지 않는 가장 큰 값(헤드리스로 재서 고름) */
+@media (max-width:1899px){:root{--z:1.1}}
+@media (max-width:1799px){:root{--z:1.05}}
+@media (max-width:1680px){:root{--z:1}}
+@media (max-width:1529px){:root{--z:.92}}
+@media (max-width:1444px){:root{--z:.88}}   /* 노트북 화면은 글자 전체를 한 단계 낮춘다 — 열두 칸 + 상세 칸이 한 화면에 들어가는 한계 */
 </style>
 </head>
 <body>
@@ -301,7 +315,7 @@ const esc=s=>String(s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 
 // ── 그리기(시안: 얇은 목록 + 오른쪽 상세 칸) ──────────────────────────
 S.rs=+localStorage.getItem('item-desk.rowSize')||48;
-function applyRs(){ const r=document.documentElement.style; r.setProperty('--ic',S.rs+'px'); r.setProperty('--fs',(11+S.rs/16)+'px'); const el=document.getElementById('rsz'); if(el) el.value=S.rs; }
+function applyRs(){ const r=document.documentElement.style; r.setProperty('--ic',S.rs+'px'); r.setProperty('--fs',(15+S.rs/16)+'px'); const el=document.getElementById('rsz'); if(el) el.value=S.rs; }
 const NUM=['maxStack','healHp','healMp','attack','price','trade','icon'];
 const KO={itemId:'번호',name:'이름',tab:'탭',maxStack:'묶음 수',healHp:'체력 회복',healMp:'마력 회복',attack:'공격력',price:'값(전)',trade:'거래 1=됨',icon:'아이콘 칸',look:'손 모양',refs:'얻는 곳 · 쓰는 곳'};
 const TABKO={equip:'장비',use:'소비',etc:'기타',money:'돈'};
