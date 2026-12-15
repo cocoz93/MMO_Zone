@@ -168,7 +168,9 @@ function create(ctx = {}) {
       const total = rep.phases.reduce((a, p) => a + p.ms, 0);
       const shares = {};
       for (const p of rep.phases) shares[p.name] = total > 0 ? +(p.ms / total).toFixed(4) : 0;
-      return { unit: 'ms', shares };
+      // 구간 → 그 구간에서 game::run 이 부르는 함수(tick.cpp) — 원인 찾기가 표본의 함수 몫을 구간 몫으로 모아 시계와 1위를 견준다
+      const functions = { input: 'game::handleInputs', move: 'game::moveEntities', view: 'game::computeViews', batch: 'game::prepareBatches', notify: 'game::buildNotifications', submit: 'game::submitBatches' };
+      return { unit: 'ms', shares, functions };
     },
     gateProfile: { mode: 'record', cooldown: false },   // 판정이 결정적 지표라 PC 상태로 판을 버리지 않는다(관문 시험만 enforce 로 강제 — T6)
     threadedPaths: ['game/send.cpp', 'game/tick.cpp'],   // 게임 스레드와 송신 스레드가 같이 만지는 코드

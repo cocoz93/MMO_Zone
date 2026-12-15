@@ -88,8 +88,9 @@ function settingsDiff(requested, applied) {
 //   perRun = 판 인자 { seq(띄운 차례, 1부터) · role(old · new) · pair(쌍 자리) · attempt(그 자리 몇 번째) } — 연결부가 판마다 다른 값으로 바꿔 넘긴다
 //   timeoutMs = 판 시간 한도를 덮어쓸 때(perf.js --timeout-sec). 없으면 (준비 + 측정 구간) × measure.timeoutFactor + timeoutPadSec
 //   gate = lib/gate.js 의 관문(없으면 관문 없이 — 시험 · 손 확인용). 판 앞 어김이면 띄우지 않고 contaminated · 판 뒤 어김은 contam 으로
+//   onLaunch(h, runDir) = 띄운 바로 뒤 한 번(원인 찾기의 표본 판 — 표본 도구를 붙인다). 돌려준 값은 안 기다린다 — 부른 쪽이 따로 기다린다
 //   돌려주는 것 = { outcome, why, env, runDir, contam: [{ check, name, why }] }
-async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { seq: 1 }, timeoutMs: timeoutOverride = null, gate = null, log = () => {} }) {
+async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { seq: 1 }, timeoutMs: timeoutOverride = null, gate = null, log = () => {}, onLaunch = null }) {
   const sc = adapter.scenes.find(s => s.name === scene);
   const runDir = nextRunDir(runRoot, scene);
   const env = { at: new Date().toISOString(), adapter: adapter.name, scene, run_dir: runDir, per_run: perRun, outcome: null, why: null };
@@ -133,6 +134,7 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
     await adapter.stop();
     return finish('wrongBundle', `띄운 실행 파일이 넘긴 묶음이 아님: ${h.command[0]}`);
   }
+  if (onLaunch) onLaunch(h, runDir);
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; adapter.stop(); }, timeoutMs);
   const ex = await h.done;

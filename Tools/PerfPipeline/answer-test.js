@@ -2,7 +2,7 @@
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
 //   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) — 정답 심은 시험 T2~T18(조각 10~) 등은 조각마다 더한다
+//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) — 정답 심은 시험 T2~T18(조각 10~) 등은 조각마다 더한다
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
 const path = require('path');
@@ -416,6 +416,52 @@ section('결과 같음', async () => {
   const s0 = sc(sb), s1 = sc(tampered);
   const w1 = ((s1.j.scenes || [])[0] || {}).why || '';
   check(s0.r.status === EXIT.ok && s1.r.status === EXIT.unreadable && /고친 이 쓴 실행 파일/.test(w1), '실행 파일 지문이 묶음과 다른 녹음 → 못 읽음 종료 4(대조: 그대로면 같음 종료 0)', `${s0.r.status} · ${s1.r.status} · ${w1}`);
+});
+
+// ── 원인 찾기 T1(조각 9) — 진짜 표본 판(perf.js find --scene). 재우지 않은 판 · 재운 판(--tick-ms 10) 모두 1위 후보 = S1(game::computeViews) ·
+//   서버 시계 1위 구간(view)과 같은 쪽 · 함수 이름 · 부른 쪽 · 소스 줄이 각각 맞음 · 재운 판은 기다린 표본이 따로 세어지고 몫이 같은 크기
+//   멈춤 갈래는 그 판의 진짜 표본 파일로(--samples) — 꾸민 시계 → 계측 불일치 · 줄 정보를 지운 표본 → 「소스 줄 미검증」 · 짧은 표본 → 표본 부족
+section('원인 찾기', async () => {
+  const RR = path.join(OUT, 'find');
+  const b0 = perf(['build', '--adapter', 'target', '--run-root', RR]);
+  const base = resultOf(b0) && path.dirname(resultOf(b0));
+  if (!base) { check(false, '느린 빌드', lastLine(b0.stderr)); return; }
+  const find = extra => { const r = perf(['find', '--adapter', 'target', '--run-root', RR, ...extra]); return { r, j: readJson(resultOf(r) || '') || {} }; };
+  const callLine = fs.readFileSync(path.join(TOOL, 'native', 'target', 'game', 'tick.cpp'), 'utf8').split(/\r?\n/).findIndex(l => l.includes('computeViews(st)')) + 1;
+  const pct = x => (100 * (x || 0)).toFixed(1) + '%';
+  const a = find(['--scene', 'dense', '--bundle', base]);
+  const p = a.j.pick || {}, c = p.checks || {}, cmp = a.j.compare || {};
+  check(a.r.status === EXIT.ok && a.j.kind === 'ok' && p.function === 'perf_target!game::computeViews' && p.phase === 'view', 'T1 재우지 않은 판 — 1위 후보 = S1 함수(game::computeViews) · 종료 0', `${a.r.status} · ${a.j.kind} · ${p.function} ${pct(p.share)} · ${a.j.why || ''}`);
+  check(cmp.ok === true && cmp.clock_top === 'view' && Math.abs(cmp.sampled.view - cmp.clock.view) < 0.15, 'T1 서버 시계 1위 구간(view)과 같은 쪽 · 몫 차 15%p 안', cmp.clock && `시계 ${pct(cmp.clock.view)} · 표본 ${pct(cmp.sampled.view)}`);
+  check(c.function && c.function.ok === true && c.line && c.line.ok === true && c.caller && c.caller.ok === true && p.caller === 'perf_target!game::run' && p.caller_line === callLine && p.file === 'game/view.cpp',
+    'T1 함수 이름(view.cpp 정의) · 부른 쪽(game::run @ tick.cpp 부른 줄) · 소스 줄(computeViews 몸 안)이 각각 맞음', `${c.function && c.function.why} · ${c.caller && c.caller.why} · ${c.line && c.line.why}`);
+  check(a.j.counts && a.j.counts.worked >= 1000 && a.j.stack_coverage >= 0.95 && fs.existsSync(a.j.samples || ''), 'T1 일한 표본 1,000 이상 · 접은 스택이 일한 표본을 덮음 · 표본 파일이 판 폴더에 남음', a.j.counts && `${a.j.counts.worked} · ${a.j.stack_coverage}`);
+  const t = find(['--scene', 'dense', '--bundle', base, '--set', 'tick_ms=10']);
+  const tp = t.j.pick || {}, tc = t.j.counts || {};
+  check(t.r.status === EXIT.ok && tp.function === 'perf_target!game::computeViews' && t.j.compare && t.j.compare.ok === true, 'T1 재운 판(--tick-ms 10)에서도 1위 = S1 · 시계와 같은 쪽', `${t.r.status} · ${tp.function} ${pct(tp.share)} · ${t.j.why || ''}`);
+  const ratio = (tp.share || 0) / (p.share || 1);
+  check(tc.waited > 0.2 * tc.looks && tc.worked >= 1000 && ratio >= 0.75 && ratio <= 1.33, 'T1 재운 판 — 기다린 표본이 따로 세어지고(본 횟수의 20% 넘게) 몫이 안 재운 판과 같은 크기(0.75~1.33배)', `기다림 ${tc.waited}/${tc.looks} · 일함 ${tc.worked} · ${pct(tp.share)} / ${pct(p.share)} = ${ratio.toFixed(2)}배`);
+  if (!a.j.samples || !a.j.self_clock_from) { check(false, '표본 파일 · 시계 파일이 결과에 있어 멈춤 갈래를 돌림'); return; }
+  // 같은 표본 파일을 다시 읽으면 같은 답(--samples 경로 대조)
+  const again = find(['--samples', a.j.samples, '--self-clock', a.j.self_clock_from, '--src', a.j.src]);
+  check(again.r.status === EXIT.ok && again.j.pick && again.j.pick.function === p.function && again.j.pick.share === p.share, '대조 — 그 판의 표본 파일 · 시계를 --samples 로 다시 읽으면 같은 후보 · 같은 몫', `${again.r.status} · ${again.j.pick && pct(again.j.pick.share)}`);
+  const rep = readJson(a.j.self_clock_from) || {}, sc = rep.self_clock || {};
+  const fake = path.join(RR, 'clock-move-first.json');
+  fs.writeFileSync(fake, JSON.stringify(Object.assign({}, rep, { self_clock: Object.assign({}, sc, { shares: Object.assign({}, sc.shares, { move: 0.8, view: 0.05 }) }) })));
+  const mis = find(['--samples', a.j.samples, '--self-clock', fake, '--src', a.j.src]);
+  check(mis.r.status === EXIT.stopped && mis.j.kind === 'mismatch' && /move/.test(mis.j.why || ''), '구간 순위가 어긋나게 꾸민 시계(이동 1위) + 진짜 표본 → 계측 불일치 · 멈춤 종료 5', `${mis.r.status} · ${mis.j.why}`);
+  const s = readJson(a.j.samples);
+  for (const th of s.threads) {
+    for (const x of th.stacks || []) x.stack = x.stack.split(';').map(f => f.replace(/@[^@;]+:\d+$/, '')).join(';');
+    for (const x of th.self || []) Object.assign(x, { file: '', top_line: '?', caller_line: '?' });
+  }
+  const noLine = path.join(RR, 'sample-no-line.json');
+  fs.writeFileSync(noLine, JSON.stringify(s));
+  const nl = find(['--samples', noLine, '--self-clock', a.j.self_clock_from, '--src', a.j.src]);
+  check(nl.r.status === EXIT.ok && nl.j.pick && nl.j.pick.function === p.function && nl.j.pick.line_verified === false && (nl.j.notes || []).some(n => /소스 줄 미검증/.test(n)) && /소스 줄 미검증/.test(nl.r.stdout),
+    '줄 정보를 지운 진짜 표본 → 후보는 냄(함수 단위) · 「소스 줄 미검증」 종료 0', `${nl.r.status} · ${nl.j.pick && nl.j.pick.function} · ${(nl.j.notes || []).join(' | ')}`);
+  const few = find(['--scene', 'dense', '--bundle', base, '--seconds', '0.3']);
+  check(few.r.status === EXIT.cannotStart && few.j.kind === 'fewSamples', '표본 0.3초 → 일한 표본 1,000 미만 → 표본 부족 종료 2', `${few.r.status} · ${few.j.kind} · ${few.j.why}`);
 });
 
 (async () => {

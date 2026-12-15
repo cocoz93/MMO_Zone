@@ -25,6 +25,11 @@ function build(src, dir) {
   // MSBuild 는 같은 경고를 진행 중과 끝 요약에 두 번 찍는다 — 줄 내용으로 한 번만 센다
   const warnings = [...new Set(text.split(/\r?\n/).filter(l => /\bwarning\b|경고 [A-Z]+\d+/i.test(l) && !/\b0 Warning\(s\)|경고 0개/i.test(l)).map(l => l.trim()))];
   if (b.status !== 0) return { ok: false, why: `빌드 실패(끝 코드 ${b.status}) ${text.slice(-600)}` };
+  // --clean-first 는 같은 빌드 폴더의 다른 대상(perf_sampler.exe)까지 지운다(12-15 확인) — 원인 찾기(perf.js find)가 쓰는 표본 도구를 다시 지어 둔다
+  if (process.platform === 'win32') {
+    const s = spawnSync('cmake', ['--build', dir, '--config', 'Release', '--target', 'perf_sampler'], { encoding: 'utf8', maxBuffer: 64 << 20 });
+    if (s.status !== 0) return { ok: false, why: `표본 도구 다시 짓기 실패(끝 코드 ${s.status}) ${((s.stdout || '') + (s.stderr || '')).slice(-400)}` };
+  }
   const exe = process.platform === 'win32' ? path.join(dir, 'Release', 'perf_target.exe') : path.join(dir, 'perf_target');
   return { ok: true, warnings, exe };
 }

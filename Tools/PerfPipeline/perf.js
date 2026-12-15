@@ -13,11 +13,14 @@
 //     same      결과 같음 — --old <묶음> --new <묶음> [--scenes <장면,…>](없으면 연결부의 장면 전부) · 장면마다 옛 녹음 둘 · 새 녹음 하나
 //               다름 1 · 못 읽음 4 · 전부 같음 0 · 끝줄 「결과 파일: <판 묶음>/same-<n>.json」
 //     noise · compare · measure 공통 — [--set k=v,…] [--gate enforce|record] [--fake-pc <파일>] [--timeout-sec <초>]
-//     find · round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
+//     find      원인 찾기 — --scene <장면>(표본 판 하나를 띄워 표본 도구를 붙임) 또는 --samples <표본 JSON>(다른 곳에서 모은 표본 · 9절)
+//               [--self-clock <판 report.json>](--samples 와 짝인 판 보고 — 없으면 시계 대조 없음) [--src <소스 폴더>] [--skip <함수,…>] [--seconds <초>] [--bundle <묶음>]
+//               후보 있음 · 후보 없음 0 · 표본 부족 2 · 못 읽음 4 · 계측 불일치 · 표본 도구가 못 붙음 5 · 끝줄 「결과 파일: <판 묶음>/find-<n>.json」
+//     round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
 const fs = require('fs');
 const path = require('path');
-const { EXIT, repoRoot, runsDir } = require('./lib/paths');
+const { EXIT, repoRoot, runsDir, nativeBuildDir } = require('./lib/paths');
 const { loadAdapter, AdapterError } = require('./lib/adapter');
 const { perfHash } = require('./lib/srchash');
 const lock = require('./lib/lock');
@@ -26,6 +29,7 @@ const { compareScene, collectNoise, LABEL } = require('./lib/compare');
 const { judgeScene, loadCapture, exitOfSame } = require('./lib/same');
 const { config } = require('./lib/paths');
 const { gateFromOptions } = require('./lib/gate');
+const { analyze, runSampler, exitOfFind, LABEL: FIND_LABEL } = require('./lib/find');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -230,6 +234,84 @@ const COMMANDS = {
       lock.release();
     }
   },
+  // 원인 찾기(플랜 2.1 · 2.4) — 표본 판은 판정에 안 쓰는 판이다(관문은 가동 시간만 풂). 표본은 판 폴더의 sample.json, 시계는 그 판의 report.json self_clock
+  async find(opt) {
+    const cfg = config();
+    const fromFile = typeof opt.samples === 'string';
+    if (!fromFile && typeof opt.scene !== 'string') { warn('표본 파일이나 장면을 안 줌 — --samples <파일> 또는 --scene <이름>'); return EXIT.cannotStart; }
+    // 표본 판의 틱 수 — 표적이 표본 도구보다 먼저 끝나지 않게(find.sampleTicks). 사람이 ticks 를 줬으면 그 값
+    if (!fromFile && !/(^|,)\s*ticks=/.test(typeof opt.set === 'string' ? opt.set : '')) opt.set = [typeof opt.set === 'string' ? opt.set : '', `ticks=${cfg.find.sampleTicks}`].filter(Boolean).join(',');
+    const root = repoRoot();
+    const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
+    fs.mkdirSync(runRoot, { recursive: true });
+    const a = adapterOf(opt, { runRoot });
+    const skip = typeof opt.skip === 'string' ? opt.skip.split(',').filter(Boolean) : [];
+    let k = 1;
+    while (fs.existsSync(path.join(runRoot, `find-${k}.json`))) k++;
+    const file = path.join(runRoot, `find-${k}.json`);
+    const fail = (kind, why) => ({ kind, label: FIND_LABEL[kind], why });
+    const done = (r, extra) => {
+      fs.writeFileSync(file, JSON.stringify(Object.assign({ at: new Date().toISOString(), adapter: a.name }, extra, r), null, 2) + '\n');
+      say(`원인 찾기: ${r.label}${r.why ? ' — ' + r.why : ''}`);
+      if (r.counts) say(`일한 표본 ${r.counts.worked} · 기다린 표본 ${r.counts.waited} · 본 횟수 ${r.counts.looks} · 스택이 덮은 몫 ${(100 * r.stack_coverage).toFixed(1)}%`);
+      const yes = x => (x.ok === true ? '맞음' : x.ok === false ? '어긋남' : '미검증');
+      for (const c of (r.candidates || []).slice(0, 5)) {
+        say(`  ${c.rank}. ${c.function} ${(100 * c.share).toFixed(1)}% (자기 ${(100 * c.self_share).toFixed(1)}%)${c.phase ? ' · 구간 ' + c.phase : ''} · 부른 쪽 ${c.caller || '?'} @ ${c.caller_file || '?'}:${c.caller_line || '?'} · 줄 ${c.file || '?'}:${c.line || '?'}`
+          + ` — 함수 ${yes(c.checks.function)} · 줄 ${yes(c.checks.line)} · 부른 줄 ${yes(c.checks.caller)}${c.skipped ? ' · 건너뜀' : ''}${c.below_min ? ' · 문턱 미만' : ''}`);
+      }
+      if (r.compare) say(`서버 시계 대조 — 시계 1위 ${r.compare.clock_top} · 표본 1위 ${r.compare.sampled_top}`);
+      for (const n of r.notes || []) say(n);
+      say(`결과 파일: ${file}`);
+      return exitOfFind(r.kind);
+    };
+    const analyzeFile = (samples, clockFile, src, extra) => {
+      let sample, clock = null;
+      try { sample = JSON.parse(fs.readFileSync(samples, 'utf8')); } catch (e) { return done(fail('unreadable', `표본 파일을 못 읽음 — ${e.message}`), extra); }
+      if (clockFile) { try { clock = JSON.parse(fs.readFileSync(clockFile, 'utf8')).self_clock || null; } catch (e) { return done(fail('unreadable', `시계(판 보고)를 못 읽음 — ${e.message}`), extra); } }
+      const r = analyze(sample, a.sampleTarget({ pid: sample.pid }), clock, { srcRoot: src, allow: a.allow, deny: a.deny, skip });
+      return done(r, Object.assign({ samples, self_clock_from: clockFile, src }, extra));
+    };
+    if (fromFile) return analyzeFile(path.resolve(opt.samples), typeof opt['self-clock'] === 'string' ? path.resolve(opt['self-clock']) : null, typeof opt.src === 'string' ? path.resolve(opt.src) : a.workDir, {});
+
+    // 표본 판 — 표본 도구는 공정의 도구다(묶음에 안 든다). 없으면 준비물 빠짐
+    const sampler = path.join(nativeBuildDir(root), 'Release', process.platform === 'win32' ? 'perf_sampler.exe' : 'perf_sampler');
+    if (!fs.existsSync(sampler)) { warn(`준비 안 됨 — 표본 도구 없음: ${sampler} (node Tools/PerfPipeline/native/check-sampler.js --build 로 짓는다)`); return EXIT.cannotStart; }
+    let gate;
+    try { gate = gateFromOptions(a.gateProfile, opt, { log: say, sample: true }); } catch (e) { warn(e.message); return EXIT.cannotStart; }
+    const owner = lock.hold(`perf find ${a.name} ${opt.scene}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      let bundle;
+      if (opt.bundle !== undefined) { const r = bundleArg(opt.bundle, 'bundle'); if (!r.bundle) { warn(r.why); return EXIT.cannotStart; } bundle = r.bundle; }
+      else {
+        const miss = await a.ready(null);
+        if (miss.length) { warn('준비 안 됨 — ' + miss.join(' · ')); return EXIT.cannotStart; }
+        try { bundle = await a.build(a.workDir); } catch (e) { warn('실행 묶음 빌드 실패 — ' + e.message); return EXIT.cannotStart; }
+      }
+      const seconds = opt.seconds !== undefined ? Number(opt.seconds) : cfg.find.sampleSeconds;
+      const timeoutMs = opt['timeout-sec'] !== undefined ? Number(opt['timeout-sec']) * 1000 : null;
+      say(`표본 판 — ${a.name} · ${opt.scene} · 묶음 ${bundle.hash.slice(0, 12)} · 표본 ${seconds}초 · ${opt.set}`);
+      let sp = null, endedAt = null, sampleFile = null;
+      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root, perRun: { seq: 1, role: 'sample' }, timeoutMs, gate, log: say,
+        onLaunch: (h, dir) => {
+          h.done.then(() => { endedAt = Date.now(); });
+          const t = a.sampleTarget(h);
+          sampleFile = path.join(dir, 'sample.json');
+          sp = new Promise(res => setTimeout(res, cfg.find.attachDelayMs)).then(() => runSampler(sampler, t.pid, seconds, sampleFile, cfg.find.sampleTop));
+        } });
+      const s = sp ? await sp : null;
+      const extra = { scene: opt.scene, bundle: { hash: bundle.hash, source: bundle.source || null, dir: bundle.dir }, run_dir: r.runDir, run_outcome: r.outcome, set: opt.set, seconds, sampler: s && { code: s.code, err: s.err } };
+      const src = bundle.built_from || a.workDir;
+      if (!s) return done(fail('unreadable', `표본 판을 못 띄움 — ${r.outcome}: ${r.why}`), extra);
+      if (s.code === 3) return done(fail('cannotAttach', `표본 도구가 표적에 못 붙음(관리자 창 우회는 안 함 — 플랜 8.1 ⑴) — ${s.err}`), extra);
+      if (s.code !== 0) return done(fail('unreadable', `표본 도구 끝 코드 ${s.code} — ${s.err}`), extra);
+      if (endedAt !== null && endedAt < s.at) return done(fail('unreadable', `표적이 표본 도중에 끝남 — find.sampleTicks(${cfg.find.sampleTicks})를 늘릴 것`), extra);
+      if (r.outcome !== 'ok') return done(fail('unreadable', `표본 판이 정상으로 안 끝남 — ${r.outcome}: ${r.why}`), extra);
+      return analyzeFile(sampleFile, path.join(r.runDir, 'report.json'), src, extra);
+    } finally {
+      lock.release();
+    }
+  },
   async measure(opt) {
     if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
     const root = repoRoot();
@@ -273,7 +355,7 @@ const COMMANDS = {
   },
 };
 // 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절)
-const LATER = { find: 9, round: 11, loop: 13, confirm: 13, check: 17, verify: 17 };
+const LATER = { round: 11, loop: 13, confirm: 13, check: 17, verify: 17 };
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);

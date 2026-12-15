@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) — 그 뒤 조각도 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) — 그 뒤 조각도 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -489,6 +489,68 @@ section('결과 같음', () => {
   const ex = ks => S.exitOfSame(ks.map(kind => ({ kind })));
   check(ex(['same', 'different', 'unreadable']) === EXIT.blocked && ex(['same', 'unreadable']) === EXIT.unreadable && ex(['same', 'same']) === EXIT.ok && ex([]) === EXIT.unreadable,
     '끝 코드 — 다름이 하나라도 1 · 못 읽음 4 · 전부 같음 0 · 장면 없음 4', [ex(['same', 'different', 'unreadable']), ex(['same', 'unreadable']), ex(['same', 'same']), ex([])].join(' · '));
+});
+
+// ── 원인 찾기(조각 9) — 꾸민 표본(진짜 표적 소스의 줄 번호로 만든 접은 스택). 진짜 표본 판(T1)은 answer-test
+//   몫 매기기(금지 경로 · 남의 모듈 시간은 부른 고칠 수 있는 함수 몫) · 분모 = 일한 표본 · 계측 불일치 · 표본 부족 · 줄 정보 없음 · 줄 · 부른 줄 어긋남 · 건너뜀 · 2% 미만
+section('원인 찾기', () => {
+  const F = require('./lib/find');
+  const SRC = path.join(TOOL, 'native', 'target');
+  const L = f => fs.readFileSync(path.join(SRC, f), 'utf8').split(/\r?\n/);
+  const tick = L('game/tick.cpp'), callOf = s => tick.findIndex(l => l.includes(s)) + 1;
+  const vr = F.bodyRange(L('game/view.cpp'), 'computeViews'), mr = F.bodyRange(L('game/move.cpp'), 'moveEntities'), br = F.bodyRange(L('game/notify.cpp'), 'prepareBatches');
+  const RUN = 'ntdll!RtlUserThreadStart;KERNEL32!BaseThreadInitThunk;perf_target!game::run@tick.cpp:';
+  // 일한 표본 = v + p + m + b — 시야(자기 v · core::posOf p) · 이동 m · 묶음(core::allocBatch → ntdll 힙) b
+  const mk = ({ v = 400, p = 300, m = 150, b = 150, waited = 0, noLine = false, vLine = vr[0] + 3, vCall = callOf('computeViews(st)') } = {}) => {
+    const st = [[`${RUN}${vCall};perf_target!game::computeViews@view.cpp:${vLine}`, v],
+      [`${RUN}${vCall};perf_target!game::computeViews@view.cpp:${vr[0] + 2};perf_target!core::posOf@world.cpp:310`, p],
+      [`${RUN}${callOf('moveEntities(st)')};perf_target!game::moveEntities@move.cpp:${mr[0] + 2}`, m],
+      [`${RUN}${callOf('prepareBatches(st)')};perf_target!game::prepareBatches@notify.cpp:${br[0] + 2};perf_target!core::allocBatch@world.cpp:386;ntdll!RtlAllocateHeap`, b]];
+    const strip = s => s.split(';').map(x => x.replace(/@[^@;]+:\d+$/, '')).join(';');
+    const worked = v + p + m + b;
+    return { threads: [{ tid: 1, name: 'perf-game', looks: worked + waited, worked, waited, waited_idle: waited, waited_in_call: 0, failed: 0, walk_failed: 0,
+      self: [{ function: 'perf_target!game::computeViews', samples: v }, { function: 'perf_target!core::posOf', samples: p }],
+      stacks: st.filter(x => x[1] > 0).map(([s, n]) => ({ stack: noLine ? strip(s) : s, samples: n })) }, { tid: 2, name: 'perf-send', looks: worked + waited, worked: 0, waited: worked + waited, stacks: [] }] };
+  };
+  const FUN = { input: 'game::handleInputs', move: 'game::moveEntities', view: 'game::computeViews', batch: 'game::prepareBatches', notify: 'game::buildNotifications', submit: 'game::submitBatches' };
+  const CLOCK = { unit: 'ms', shares: { input: 0.02, move: 0.15, view: 0.7, batch: 0.1, notify: 0.02, submit: 0.01 }, functions: FUN };
+  const TGT = { thread: { name: 'perf-game' }, module: 'perf_target' };
+  const OPT = { srcRoot: SRC, allow: ['game/'], deny: ['core/', 'fixes/'], minWorked: 1000, minSharePct: 2 };
+  const go = (s, clock = CLOCK, o = {}) => F.analyze(s, TGT, clock, Object.assign({}, OPT, o));
+  const fmt = r => (r.pick ? `${r.kind} · ${r.pick.function} ${(100 * r.pick.share).toFixed(1)}%` : `${r.kind} · ${r.why}`);
+
+  const a = go(mk()), byName = n => a.candidates.find(c => c.function === n) || {};
+  const ck = a.pick && a.pick.checks;
+  check(a.kind === 'ok' && a.pick.function === 'perf_target!game::computeViews' && a.pick.share === 0.7 && a.pick.self_share === 0.4 && a.pick.phase === 'view',
+    '1위 후보 = 시야 함수 · 몫 = 자기 400 + 그 함수가 부른 core::posOf 300(금지 경로) ÷ 일한 표본 1,000', fmt(a));
+  check(!a.candidates.some(c => /core::|ntdll!/.test(c.function)) && byName('perf_target!game::prepareBatches').share === 0.15,
+    '금지 경로(core/) · 남의 모듈(ntdll) 함수는 후보가 아니고 그 시간은 부른 고칠 수 있는 함수(prepareBatches)에 매김', a.candidates.map(c => `${c.function.split('::').pop()} ${c.share}`).join(' · '));
+  check(ck && ck.function.ok === true && ck.line.ok === true && ck.caller.ok === true && a.pick.line_verified && a.pick.caller === 'perf_target!game::run' && a.pick.caller_line === callOf('computeViews(st)') && a.pick.file === 'game/view.cpp',
+    '함수 이름 · 소스 줄 · 부른 쪽을 각각 확인 — view.cpp 정의 · 줄이 몸 안 · tick.cpp 부른 줄에 computeViews', ck && `${ck.function.why} · ${ck.line.why} · ${ck.caller.why}`);
+  check(a.compare && a.compare.ok && a.compare.clock_top === 'view' && a.compare.sampled.view === 0.7 && a.compare.sampled.move === 0.15,
+    '서버 시계 대조 — 구간마다 표본 몫을 모아 1위 구간(view)이 같음', a.compare && JSON.stringify(a.compare.sampled));
+  const w = go(mk({ waited: 3000 }));
+  check(w.kind === 'ok' && w.pick.share === 0.7 && w.counts.waited === 3000, '분모 = 일한 표본 — 기다린 표본 3,000 을 더해도 몫 70% 그대로(전체 표본이면 17.5%)', fmt(w));
+  const mis = go(mk(), Object.assign({}, CLOCK, { shares: Object.assign({}, CLOCK.shares, { move: 0.75, view: 0.1 }) }));
+  check(mis.kind === 'mismatch' && /move/.test(mis.why) && /view/.test(mis.why) && F.exitOfFind(mis.kind) === EXIT.stopped,
+    '구간 순위가 어긋나게 꾸민 시계(이동 1위) → 계측 불일치 · 멈춤 종료 5', `${mis.kind} · ${mis.why}`);
+  const few = go(mk({ v: 300, p: 249, m: 300, b: 150 })), enough = go(mk({ v: 300, p: 250, m: 300, b: 150 }));
+  check(few.kind === 'fewSamples' && F.exitOfFind(few.kind) === EXIT.cannotStart && enough.kind === 'ok',
+    '일한 표본 999 → 표본 부족 종료 2 · 1,000 이면 후보', `${few.kind} ${few.why} · ${enough.kind}`);
+  const nl = go(mk({ noLine: true }));
+  check(nl.kind === 'ok' && nl.pick.function === 'perf_target!game::computeViews' && !nl.pick.line_verified && nl.line_info === false && nl.notes.some(n => /소스 줄 미검증/.test(n)),
+    '줄 정보 없는 표본 → 후보는 냄(함수 단위) · 「소스 줄 미검증」', `${fmt(nl)} · ${nl.notes.join(' | ')}`);
+  const out = go(mk({ vLine: vr[1] + 5, v: 400 }));
+  check(out.pick && out.pick.checks.line.ok === false && !out.pick.line_verified && out.notes.some(n => /소스 줄 미검증/.test(n)),
+    '줄이 함수 몸 밖 → 줄 확인 어긋남 · 「소스 줄 미검증」(함수 · 부른 쪽은 따로 적음)', out.pick && out.pick.checks.line.why);
+  const wc = go(mk({ vCall: callOf('moveEntities(st)') }));
+  check(wc.pick && wc.pick.checks.caller.ok === false && wc.pick.checks.line.ok === true, '부른 줄에 그 함수 이름이 없음 → 부른 쪽 확인만 어긋남', wc.pick && wc.pick.checks.caller.why);
+  const sk = go(mk(), CLOCK, { skip: ['perf_target!game::computeViews'] });
+  check(sk.kind === 'ok' && sk.pick.function === 'perf_target!game::moveEntities' && sk.candidates[0].skipped, '건너뛸 후보(미결 · 이미 고친 것)를 주면 다음 후보', fmt(sk));
+  const lo = go(mk(), CLOCK, { minSharePct: 80 });
+  check(lo.kind === 'noCandidate' && F.exitOfFind(lo.kind) === EXIT.ok && lo.candidates.every(c => c.below_min), '남은 후보가 모두 문턱 미만 → 고칠 수 있는 후보 없음(정상 끝 · 8.2)', `${lo.kind} · ${lo.why}`);
+  const nt = F.analyze(mk(), { thread: { name: 'nobody' }, module: 'perf_target' }, CLOCK, OPT);
+  check(nt.kind === 'unreadable' && F.exitOfFind(nt.kind) === EXIT.unreadable && /perf-game/.test(nt.why), '볼 스레드가 표본에 없음 → 못 읽음 종료 4(있는 스레드 이름을 냄)', nt.why);
 });
 
 (async () => {
