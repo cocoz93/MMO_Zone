@@ -9,8 +9,14 @@ const cp = require('child_process');
 const { TOOL, runsDir, config } = require('../lib/paths');
 const { dirHash, fileSha } = require('../lib/srchash');
 const { writeBundle } = require('../lib/measure');
+const { parseBuildOut } = require('../lib/tsan');
 
 const SRC = path.join(TOOL, 'native', 'target');
+// 동시성 관문의 대상 구간 — 고친 파일 → 그 파일의 코드가 도는 구간(report.json phases 의 이름). 송신 스레드 코드는 그 스레드가 쓴 줄 수도 본다
+//   목록에 없는 파일(새로 만든 것 · 머리 파일 · 틱 고리)은 모든 구간
+const PHASES = ['input', 'move', 'view', 'batch', 'notify', 'submit'];
+const PHASES_OF = { 'game/move.cpp': ['input', 'move'], 'game/view.cpp': ['view'], 'game/notify.cpp': ['batch', 'notify', 'submit'], 'game/send.cpp': ['submit'] };
+const SENDER_FILES = ['game/send.cpp'];
 const WIN = process.platform === 'win32';
 const EXE = WIN ? 'perf_target.exe' : 'perf_target';
 const PDB = 'perf_target.pdb';
@@ -179,7 +185,35 @@ function create(ctx = {}) {
     },
     gateProfile: { mode: 'record', cooldown: false },   // 판정이 결정적 지표라 PC 상태로 판을 버리지 않는다(관문 시험만 enforce 로 강제 — T6)
     threadedPaths: ['game/send.cpp', 'game/tick.cpp'],   // 게임 스레드와 송신 스레드가 같이 만지는 코드
-    tsan: null,   // 조각 12 에서 붙는다(native/tsan.sh) — 그 전에는 동시성 관문 「미검증」
+    // 동시성 관문(플랜 4.7) — WSL 의 g++ -fsanitize=thread 로 작업 폴더를 짓고(native/tsan.sh build) 장면마다 짧은 판(target.tsanTicks)을 돈다
+    //   tools = { call(셸 인자) · wslPath } — 몸통(lib/tsan.js)이 넘긴다. 지은 것은 WSL 안 ~/perf-tsan/target/work — 같은 소스면 셸이 다시 안 짓는다
+    tsan: {
+      build: async (dir, tools) => {
+        const r = await tools.call(['build', tools.wslPath(dir), 'work']);
+        const p = parseBuildOut(r.out);
+        const last = String(r.text || '').trim().split(/\r?\n/).slice(-1)[0] || '(출력 없음)';
+        const ok = r.code === 0 && p.manifest.length > 0 && !!p.exe_sha256;
+        return Object.assign({ ok, why: ok ? null : `${r.error ? r.error + ' · ' : ''}tsan.sh build 끝 코드 ${r.code} — ${last}`, name: 'work', text: r.text }, p);
+      },
+      run: async (b, scene, outDir, tools) => {
+        fs.mkdirSync(outDir, { recursive: true });
+        const args = ['run', b.name, '--scene', scene, '--out-dir', tools.wslPath(outDir), '--ticks', String(config().target.tsanTicks), '--seed', String(BASE.seed), '--tick-ms', '0', '--segments', String(BASE.segments)];
+        const r = await tools.call(args);
+        const f = path.join(outDir, 'report.json');
+        let report = null, why = r.error || null;
+        if (fs.existsSync(f)) { try { report = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { why = `보고 파일이 깨짐 — ${e.message}`; } } else why = why || `보고 파일 없음: ${f}`;
+        return { code: r.code, text: r.text, report, why };
+      },
+      // 실행량 — 지나간 양 = 틱 수(완주 표시 · 기대 틱 수와 함께) · 대상 구간 = 고친 파일의 구간 work_units(+ 송신 스레드면 쓴 줄 수)
+      coverage: (rep, files) => {
+        const names = new Set(), all = files.some(f => !PHASES_OF[f.file]);
+        for (const f of files) for (const ph of (PHASES_OF[f.file] || PHASES)) names.add(ph);
+        const phases = Array.isArray(rep.phases) ? rep.phases : [];
+        const units = (all ? PHASES : PHASES.filter(n => names.has(n))).map(n => { const ph = phases.find(x => x.name === n); return { name: n, value: ph ? ph.work : null }; });
+        if (files.some(f => SENDER_FILES.includes(f.file))) units.push({ name: 'lines_written', value: rep.lines_written });
+        return { progress: { name: 'ticks', value: rep.ticks, expected: rep.ticks_expected, done: rep.done === true }, units };
+      },
+    },
     longrun: {
       scene: 'dense',
       length: config().longrun.minutes,

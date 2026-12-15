@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) · 한 바퀴(조각 11) — 그 뒤 조각도 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) · 한 바퀴(조각 11) · 동시성 관문(조각 12) — 그 뒤 조각도 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -664,6 +664,83 @@ section('한 바퀴', () => {
   const j = JSON.parse(fs.readFileSync(rec.file, 'utf8')), md = fs.readFileSync(rec.md, 'utf8');
   check(n0 === 0 && j.steps.length === 1 && j.final.kind === 'adopted' && j.ended && /\*\*잠정 채택\*\*/.test(md) && /범위 0\.0% ~ 40\.0%/.test(md) && /추정 거짓 채택률 1\.10% · 상한 3\.00%/.test(md) && /띄운 순서 옛 새/.test(md) && /다른 장면 s2: 안 짐/.test(md) && /\| 준비 확인 \| 됨 \| 다 \/ 있음 \|/.test(md),
     '기록기 — 단계마다 record.json · record.md 를 다시 씀 · md 에 끝 판정 · 기대 범위 · 문턱 · 추정 거짓 채택률 · 상한 · 띄운 순서 · 다른 장면 · 단계 표(칸 안 | 는 / 로)', md.split('\n').slice(2, 6).join(' | ').slice(0, 300));
+});
+
+// ── 동시성 관문(조각 12 · T9 가짜 출력 칸) — WSL 없이. 도는 조건(경로 · 동기화 낱말 여섯) · 바뀐 줄 · 판정 다섯 갈래(가짜 TSAN 출력) · 짓기 지문 · 표적 연결부의 실행량
+//   진짜 TSAN 칸(F5 경합 · 확인용 바꿔치기 · 통과 대조)은 answer-test 「한 바퀴」
+section('동시성 관문', () => {
+  const T = require('./lib/tsan');
+  const crypto = require('crypto');
+  // 동기화 낱말 — 여섯 낱말마다 한 줄 · 낱말 조각(clock · block)은 안 걸림 · unlock · 낙타 꼴 · 밑줄 경계
+  const pos = { atomic: 'std::atomic<std::uint64_t> g{0};', mutex: 'static std::mutex m;', lock: 'std::lock_guard<int> g(x);', thread: 'std::thread t(f);', interlocked: 'InterlockedIncrement(&v);', volatile: 'volatile int v = 0;' };
+  const hit = Object.entries(pos).filter(([w, l]) => T.syncWordsIn(l).includes(w)).map(([w]) => w);
+  check(hit.length === 6 && T.SYNC_WORDS.length === 6, '동기화 낱말 여섯(atomic · mutex · lock · thread · Interlocked · volatile)이 각자 한 줄에서 걸림', `${hit.length}/6 · ${hit.join(',')}`);
+  const neg = ['auto t = std::chrono::steady_clock::now();', 'int block = 0; // blocking', 'Clock c; unblocked();'];
+  const more = ['m.unlock();', 'bool threadSafe = true;', 'g_lock_count++;'];
+  check(neg.every(l => !T.syncWordsIn(l).length) && more.every(l => T.syncWordsIn(l).length === 1),
+    '낱말 단위 — clock · block · blocking · unblocked 는 안 걸림 · unlock · threadSafe · g_lock_count 는 걸림', `${neg.map(l => T.syncWordsIn(l).join('+') || '-').join(' | ')} / ${more.map(l => T.syncWordsIn(l).join('+')).join(' | ')}`);
+  // 바뀐 줄 — 지운 줄도 센다 · 같은 줄이 여러 번이면 개수로 · CRLF 와 LF 는 같은 줄
+  const bd = path.join(TMP, 'tsan-before'), ad = path.join(TMP, 'tsan-after');
+  put(path.join(bd, 'g', 's.cpp'), 'a\r\nstd::atomic<int> n{0};\r\nx\r\nx\r\n');
+  put(path.join(ad, 'g', 's.cpp'), 'a\nint n = 0;\nx\n');
+  put(path.join(bd, 'g', 'v.cpp'), 'same\r\nline\r\n');
+  put(path.join(ad, 'g', 'v.cpp'), 'same\nline\n');
+  const cl = T.changedLines(bd, ad, [{ file: 'g/s.cpp' }, { file: 'g/v.cpp' }]);
+  const sig = cl.map(l => `${l.sign}${l.text}`).sort().join('|');
+  check(sig === '+int n = 0;|-std::atomic<int> n{0};|-x', '바뀐 줄 — 더해진 줄 · 지운 줄(atomic 을 빼는 고침) · 두 번 있던 줄이 한 번 빠짐 · 줄 끝(CRLF/LF)만 다른 파일은 바뀐 줄 0', sig);
+  const A = (files, lines, tp = ['g/send.cpp', 'net/']) => T.appliesTo({ files: files.map(f => ({ file: f })), threadedPaths: tp, lines });
+  const a1 = A(['g/send.cpp'], []), a2 = A(['net/io.cpp'], []), a3 = A(['g/s.cpp'], cl), a4 = A(['g/view.cpp'], [{ file: 'g/view.cpp', sign: '+', text: 'auto t = steady_clock::now();' }]), a5 = A(['g/sender.cpp'], []);
+  check(a1.run && a2.run && a3.run && !a4.run && !a5.run && a3.words.length === 1 && /atomic/.test(a3.why),
+    '도는 조건 — threadedPaths 파일 · 폴더 패턴(net/) · 지운 줄의 atomic → 돎 / 낱말 조각만 있는 줄 · 이름 앞부분만 같은 파일(g/sender.cpp) → 해당 없음', [a1, a2, a3, a4, a5].map(x => (x.run ? '돎' : '없음')).join(' · '));
+  // 판정 다섯 갈래 — 가짜 TSAN 출력(4.7 의 표)
+  const RACE = '==================\nWARNING: ThreadSanitizer: data race (pid=7)\n  Read of size 8 at 0x1 by thread T2:\n    #0 f a.cpp:21\nSUMMARY: ThreadSanitizer: data race a.cpp:21 in f\n==================\nThreadSanitizer: reported 1 warnings\n';
+  const CHECK = { code: 66, text: RACE };
+  const cov = (over = {}) => Object.assign({ progress: { name: 'ticks', value: 20, expected: 20, done: true }, units: [{ name: 'p1', value: 100 }, { name: 'p2', value: 5 }] }, over);
+  const ok = { applies: { run: true, why: '경로' }, env: { ok: true }, check: CHECK, build: { ok: true, source: 'h1' }, now: 'h1' };
+  const J = (over, runs) => T.judge(Object.assign({}, ok, over, runs ? { runs } : {}));
+  const clean = sc => ({ scene: sc, code: 0, text: 'done\n', coverage: cov() });
+  const cases = [
+    ['na', J({ applies: { run: false, why: '안 고침' } }), '해당 없음 — 도는 조건이 아님'],
+    ['unverified', J({ env: { ok: false, why: 'wsl 없음' } }), '미검증 — 환경이 안 섬(WSL 없음)'],
+    ['unverified', J({ check: { code: 0, text: 'race_check 200000\n' } }), '미검증 — 확인용에서 경고가 안 남'],
+    ['pass', J({}, [clean('s1'), clean('s2')]), '통과 — 확인용 경고 있음 · 넷을 채움 · 경고 0건'],
+    ['race', J({}, [clean('s1'), { scene: 's2', code: 66, text: RACE, coverage: cov() }]), '경합 — 본 검사에서 경고 1건(장면 하나)'],
+    ['cannotCheck', J({}, [{ scene: 's1', code: 1, text: 'segfault\n', coverage: cov() }]), '검사 불능 — 경고 없이 끝 코드가 0 이 아님'],
+    ['cannotCheck', J({}, [{ scene: 's1', code: 0, text: '', coverage: cov({ progress: { name: 'ticks', value: 7, expected: 20, done: false } }) }]), '검사 불능 — 중간에 끝남(틱 7/20)'],
+    ['cannotCheck', J({}, [{ scene: 's1', code: 0, text: '', coverage: cov({ units: [{ name: 'p1', value: 100 }, { name: 'p2', value: 0 }] }) }]), '검사 불능 — 대상 구간 실행량 0'],
+    ['cannotCheck', J({ now: 'h2' }, [clean('s1')]), '검사 불능 — 빌드 지문 다름(지은 소스 ≠ 지금 작업 폴더)'],
+    ['cannotCheck', J({ build: { ok: false, why: 'g++ 오류' } }), '검사 불능 — TSAN 짓기 실패'],
+    ['cannotCheck', J({}, [{ scene: 's1', code: 0, text: '', coverage: null, why: '보고 없음' }]), '검사 불능 — 지나간 양을 못 읽음'],
+    ['cannotCheck', J({ now: 'h2' }, [{ scene: 's1', code: 66, text: RACE, coverage: cov() }]), '검사 불능 — 빌드 지문이 다르면 경고가 있어도 이 소스의 경합으로 안 셈'],
+    ['race', J({}, [{ scene: 's1', code: 66, text: RACE, coverage: cov({ progress: { name: 'ticks', value: 3, expected: 20, done: false } }) }]), '경합 — 경고가 났으면 중간에 끝났어도 경합'],
+  ];
+  for (const [want, got, text] of cases) check(got.kind === want && got.label === T.LABEL[want], `판정 ${text} → ${T.LABEL[want]}`, `${got.kind} — ${got.why}`);
+  const rc = J({}, [{ scene: 's1', code: 66, text: RACE, coverage: cov() }]);
+  check(rc.check_warning && rc.check_warning.startsWith(T.CHECK_WARNING) && rc.warnings.length === 1 && /data race/.test(rc.warnings[0].line) && rc.runs[0].units.length === 2,
+    '경합 판정의 기록 — 확인용 경고 줄 · 본 검사 경고 줄 · 장면별 실행량', `${rc.check_warning} · ${rc.warnings.map(w => w.line).join(' | ')}`);
+  // 짓기 지문 — 셸의 sha256sum 꼴 출력을 읽어 지금 작업 폴더와 같은 값 · 파일을 바꾸거나 새로 만들면 다름 · 다른 확장자는 안 셈
+  const wd = path.join(TMP, 'tsan-work');
+  put(path.join(wd, 'core', 'a.cpp'), 'int a;\r\n'); put(path.join(wd, 'game', 'b.h'), '#pragma once\n'); put(path.join(wd, 'game', 'notes.txt'), 'x');
+  const sha = f => crypto.createHash('sha256').update(fs.readFileSync(path.join(wd, f))).digest('hex');
+  const out = `build done\nsource ${sha('core/a.cpp')}  core/a.cpp\nsource ${sha('game/b.h')}  game/b.h\nexe-sha256 ${'e'.repeat(64)}\n`;
+  const pb = T.parseBuildOut(out);
+  const h0 = T.manifestHash(pb.manifest), n0 = T.manifestHash(T.sourceNow(wd, pb.manifest));
+  put(path.join(wd, 'game', 'b.h'), '#pragma once\n// 고침\n');
+  const n1 = T.manifestHash(T.sourceNow(wd, pb.manifest));
+  put(path.join(wd, 'game', 'b.h'), '#pragma once\n'); put(path.join(wd, 'game', 'c.cpp'), 'int c;\n');
+  const n2 = T.manifestHash(T.sourceNow(wd, pb.manifest));
+  check(pb.manifest.length === 2 && pb.exe_sha256 === 'e'.repeat(64) && pb.reused === false && h0 === n0 && n1 !== h0 && n2 !== h0,
+    '짓기 지문 — 셸 출력(source <sha>  <경로>)을 읽은 값 = 지금 작업 폴더 · 파일을 고치면 다름 · 새 .cpp 를 만들면 다름 · .txt 는 안 셈', `${h0.slice(0, 8)} · 지금 ${n0.slice(0, 8)} · 고침 ${n1.slice(0, 8)} · 새 파일 ${n2.slice(0, 8)}`);
+  check(T.decode(Buffer.from('배포판 없음\r\n', 'utf16le')).trim() === '배포판 없음' && T.decode(Buffer.from('There is no distribution\r\n', 'utf16le')).trim() === 'There is no distribution'
+    && T.decode(Buffer.from('g++ 13.3.0 · 경고\n', 'utf8')) === 'g++ 13.3.0 · 경고\n' && T.wslPath('C:\\a\\b c\\d.sh') === '/mnt/c/a/b c/d.sh',
+    'WSL 부르기 — wsl.exe 자신의 오류(UTF-16)와 리눅스 출력(UTF-8)을 둘 다 글자로 · 윈도 경로 → /mnt/<드라이브>/…', T.wslPath('C:\\a\\b c\\d.sh'));
+  // 표적 연결부의 실행량 — 고친 파일 → 구간(송신 스레드 파일은 쓴 줄 수까지) · 목록에 없는 파일은 모든 구간 · 없는 구간 값은 null(→ 실행량 0)
+  const tg = require('./adapters/target').create({ runRoot: path.join(TMP, 'tsan-adapter') });
+  const rep = { done: true, ticks: 20, ticks_expected: 20, lines_written: 99, phases: ['input', 'move', 'view', 'batch', 'notify', 'submit'].map((name, i) => ({ name, work: i + 1 })) };
+  const u = files => tg.tsan.coverage(rep, files.map(file => ({ file }))).units.map(x => `${x.name}=${x.value}`).join(',');
+  const c1 = u(['game/send.cpp']), c2 = u(['game/view.cpp']), c3 = u(['game/tick.cpp']), c4 = tg.tsan.coverage(Object.assign({}, rep, { phases: [] }), [{ file: 'game/view.cpp' }]);
+  check(c1 === 'submit=6,lines_written=99' && c2 === 'view=3' && c3.split(',').length === 6 && c4.units[0].value === null && T.judge(Object.assign({}, ok, { runs: [{ scene: 's', code: 0, text: '', coverage: c4 }] })).kind === 'cannotCheck',
+    '표적 실행량 — send.cpp → submit + 쓴 줄 수 · view.cpp → view · tick.cpp → 여섯 구간 · 구간이 보고에 없으면 null → 검사 불능', `${c1} / ${c2} / ${c3}`);
 });
 
 (async () => {

@@ -2,7 +2,8 @@
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
 //   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11) — 나머지 정답 심은 시험(동시성 · 반복 · 장시간)은 조각마다 더한다
+//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12) — 나머지 정답 심은 시험(반복 · 장시간)은 조각마다 더한다
+//   끝줄 「· 미검증 k」 = 환경 예외 칸(TSAN 환경 · 진짜 AI)이 환경이 안 서서 통과 · 실패로 안 센 수(정확한 오류 문구는 그 칸 줄에)
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
 const path = require('path');
@@ -19,8 +20,10 @@ const LOCKTMP = path.join(OUT, 'tmp');
 fs.mkdirSync(LOCKTMP, { recursive: true });
 const ENV = Object.assign({}, process.env, { TEMP: LOCKTMP, TMP: LOCKTMP });
 
-let total = 0, bad = 0;
+let total = 0, bad = 0, unverified = 0;
 const check = (ok, text, note) => { total++; if (!ok) bad++; console.log((ok ? '[ok]   ' : '[FAIL] ') + text + (note ? ` (${note})` : '')); };
+// 환경 예외 칸(플랜 1절 — TSAN 환경 · 진짜 AI 1건) — 환경이 안 서면 통과 · 실패로 안 세고 「미검증」으로 따로 센다(정확한 오류 문구를 같이)
+const unverifiedCell = (text, why) => { unverified++; console.log(`[미검증] ${text} — ${why}`); };
 const perf = (argv, env = {}) => spawnSync(process.execPath, [PERF, ...argv], { encoding: 'utf8', env: Object.assign({}, ENV, env), windowsHide: true, timeout: 600000 });
 const lastLine = s => (s || '').trim().split(/\r?\n/).pop() || '';
 const readJson = f => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
@@ -465,7 +468,8 @@ section('원인 찾기', async () => {
 });
 
 // ── 한 바퀴(조각 11) — perf.js round 를 가짜 수정기(selftest-fake.js · test/fake-ai.js)로 돌린다. 뿌리는 진짜 리포(guard 의 앞뒤 감사가 진짜 git 을 읽는다 — 바뀜 0 이어야 함)
-//   표적: 옛 묶음 하나 + 장면 셋 흔들림 표본 20쌍씩 → T2 F1(표본 판부터 끝까지 → 잠정 채택) · 이어 바퀴(채택한 묶음이 옛 것 — 장면마다 녹음 하나만 더) · F5(여러 스레드 코드 → 미결)
+//   표적: 옛 묶음 하나 + 장면 셋 흔들림 표본 20쌍씩 → T2 F1(표본 판부터 끝까지 → 잠정 채택 · T9 「해당 없음」) · 이어 바퀴(채택한 묶음이 옛 것 — 장면마다 녹음 하나만 더)
+//     T9 진짜 TSAN(WSL — 안 서면 그 칸만 미검증): F5 → 경합 기각 · 확인용 바꿔치기 → 미검증 채택 · 통과 대조(send.cpp 주석)
 //     T3 F2 차이 없음 · T4 F3 느려짐 · T5 F4a~d 결과 다름(비교 판 0) · T7 F6 다른 장면에서 기각 · T11 F8 · F10 범위 밖 · T16 F9 보조 지표 느려짐 — 기각 · 막힘 · 미결은 작업 폴더가 원본 바이트
 //   T6: compare 를 enforce + 판마다 가짜 PC(유휴 · 가동 · 잔열 · 전원) + 옛 판 하나 튐(표적 연결부의 시험 전용 spike_seq) → 버림 까닭 다섯 · record 면 관문으로는 안 버림
 //   T18 · T16 대본은 다음 묶음(한 바퀴 대본)
@@ -542,6 +546,9 @@ section('한 바퀴', async () => {
   const md = fs.existsSync(path.join(path.dirname(t2.file || ''), 'record.md')) ? fs.readFileSync(path.join(path.dirname(t2.file), 'record.md'), 'utf8') : '';
   check(!fs2.reused && fj.pick && /computeViews/.test(fj.pick.function) && /잠정 채택/.test(md) && /추정 거짓 채택률/.test(md) && /\| 동시성 관문 \| 됨 \|/.test(md),
     'T2 표본 판을 띄워 원인 찾기(1위 computeViews) · 사람이 읽는 record.md(끝 판정 · 추정 거짓 채택률 · 단계 표)', `${fj.pick && fj.pick.function} · md ${md.length}자`);
+  const g2 = t2.st['동시성 관문'] || {};
+  check(g2.kind === 'na' && g2.ok === true && (ad.concurrency || {}).kind === 'na' && !(g2.units || []).length,
+    'T9 F1(view.cpp — 여러 스레드 경로 아님 · 동기화 낱말 없음) → 동시성 관문 「해당 없음」 · TSAN 을 안 돌림', `${g2.kind} · ${g2.summary}`);
   if (!findFile) return;
 
   // 이어 바퀴 — T2 가 채택한 묶음을 옛 것으로(작업 폴더 w1 그대로) · 옛 녹음은 결과 같음 때 뜬 하나를 다시 쓰고 하나만 더
@@ -561,8 +568,22 @@ section('한 바퀴', async () => {
     check(x.r.status === want.code && x.kind === want.kind && (!want.cause || x.cause === want.cause) && restored && adoptedCount() === nAd && more(x), text, `${brief(x)} · 원본 바이트 ${restored ? '예' : '아니오'}`);
     return x;
   };
-  back('F5', [], { code: EXIT.ok, kind: 'undecided', cause: 'tsanUnverified' }, 'F5(view.cpp + send.cpp — 여러 스레드 코드) → 빨라짐이어도 동시성 관문 검사 불능 → 되돌리고 미결 종료 0',
-    x => x.st['교대 비교'] && x.st['교대 비교'].ok === true && x.st['동시성 관문'] && x.st['동시성 관문'].ok === false);
+  // T9 진짜 TSAN 칸 — 환경(WSL · 확인용 경고)부터 본다. 안 서면 그 칸만 「미검증」(정확한 오류 문구)
+  const TS = require('./lib/tsan');
+  const probe = await TS.runCheck({ dir: path.join(OUT, 'tsan-probe') });
+  const probeWarn = probe.check ? TS.warningsOf(probe.check.text).find(l => l.startsWith(TS.CHECK_WARNING)) : null;
+  const tsanWhy = !probe.env.ok ? `TSAN 환경이 안 섬 — ${probe.env.why}` : !probeWarn ? `확인용 프로그램에서 경고가 안 남(끝 코드 ${probe.check.code})` : null;
+  if (tsanWhy) unverifiedCell('T9 F5(view.cpp + send.cpp atomic 을 보통 정수로) → 속도 비교는 넘고 TSAN 경합으로 기각', tsanWhy);
+  else {
+    back('F5', [], { code: EXIT.ok, kind: 'rejected', cause: 'tsanRace' }, 'T9 F5(view.cpp + send.cpp atomic 을 보통 정수로) → 속도 비교는 넘고(빨라짐) TSAN 경합으로 기각 · 원복 · 기록에 확인용 경고 · 본 검사 경고 줄 · 실행량',
+      x => {
+        const g = x.st['동시성 관문'] || {}, ts = x.j.tsan || {};
+        return x.st['교대 비교'] && x.st['교대 비교'].ok === true && g.kind === 'race' && /^WARNING: ThreadSanitizer: data race/.test(g.check_warning || '')
+          && (ts.warnings || []).length >= 1 && (ts.warnings || []).every(w => /^WARNING: ThreadSanitizer: /.test(w.line))
+          && (ts.runs || []).length === 3 && ts.runs.every(r => r.coverage && r.coverage.progress.value === r.coverage.progress.expected && r.coverage.units.length >= 2 && r.coverage.units.every(u => u.value > 0))
+          && ts.build && ts.build.source === ts.build.now && /^[0-9a-f]{64}$/.test(ts.build.exe_sha256 || '');
+      });
+  }
   back('F2', [], { code: EXIT.ok, kind: 'rejected', cause: 'noDiff' }, 'T3 F2(줄 수 그대로) → 차이 없음 기각 · 원복');
   back('F3', [], { code: EXIT.ok, kind: 'rejected', cause: 'slower' }, 'T4 F3(일을 두 번) → 느려짐 기각 · 원복');
   for (const id of ['F4a', 'F4b', 'F4c', 'F4d']) {
@@ -578,6 +599,30 @@ section('한 바퀴', async () => {
       x => !x.steps.includes('빌드') && (x.j.files || []).some(f => f.file === 'core/world.cpp' && f.class === 'deny'));
   }
   back('F9', [], { code: EXIT.ok, kind: 'rejected', cause: 'secondarySlower' }, 'T16 F9(판정 지표는 줄고 busy_ms 는 늘어남) → 보조 지표 느려짐 기각 · 원복');
+
+  // T9 확인용 바꿔치기 — 경합 없는 확인용(atomic)으로 F5 를 돌리면 관문은 「미검증」 → 채택은 진행하고 기록에 「동시성 미검증」(플랜 4.7 표)
+  //   통과 대조 — 원본에 send.cpp 주석 한 줄(여러 스레드 경로라 관문이 돎) → 확인용 경고 있음 · 경고 0건 · 넷을 채움 → 통과(경합 칸의 반대 방향)
+  if (tsanWhy) {
+    unverifiedCell('T9 확인용 프로그램을 경합 없는 것으로 바꿔치기 → 관문 「미검증」 · 채택하고 기록에 「동시성 미검증」', tsanWhy);
+    unverifiedCell('T9 통과 대조 — 원본 + send.cpp 주석 한 줄 → TSAN 통과', tsanWhy);
+  } else {
+    const free = path.join(OUT, 'race_free.cpp');
+    fs.writeFileSync(free, '#include <atomic>\n#include <cstdio>\n#include <thread>\nstd::atomic<int> g{0};\nvoid bump() { for (int i = 0; i < 100000; ++i) ++g; }\nint main() { std::thread a(bump), b(bump); a.join(); b.join(); std::printf("race_free %d\\n", g.load()); return 0; }\n');
+    const ws = work();
+    const sw = round(['--scene', 'dense', '--work', ws, '--old', slow, '--find', findFile, '--tsan-check', free], { fix: path.join(FIXES, 'F5.json') });
+    const g = sw.st['동시성 관문'] || {}, ads = readJson(sw.j.adopted || '') || {};
+    check(sw.r.status === EXIT.ok && sw.kind === 'adopted' && g.kind === 'unverified' && g.ok === true && /확인용 프로그램에서/.test(g.summary || '') && (ads.concurrency || {}).label === '동시성 미검증'
+      && (sw.j.final || {}).concurrency === '동시성 미검증' && hashOf(ws) !== pristine,
+      'T9 확인용 프로그램을 경합 없는 것(atomic)으로 바꿔치기 → 관문 「미검증」 · F5 는 채택하고 기록(adopted · 끝 판정)에 「동시성 미검증」', `${brief(sw)} · ${g.summary}`);
+    const wp = work();
+    fs.appendFileSync(path.join(wp, 'game', 'send.cpp'), '// 통과 대조 — 주석 한 줄\r\n');
+    const bp = path.join(OUT, 'tsan-pass-before');
+    fs.cpSync(path.join(RR, 'work'), bp, { recursive: true });
+    const ta = require('./adapters/target').create({ runRoot: path.join(OUT, 'tsan-pass') });
+    const gp = await TS.runGate({ a: ta, files: [{ file: 'game/send.cpp', change: '바뀜' }], beforeDir: bp, workDir: wp, scenes: ['dense', 'sparse', 'churn'], dir: path.join(OUT, 'tsan-pass', 'gate') });
+    check(gp.kind === 'pass' && gp.check_warning && (gp.runs || []).length === 3 && gp.runs.every(r => r.code === 0 && !r.warnings.length && r.coverage.units.every(u => u.value > 0)),
+      'T9 통과 대조 — 원본 + send.cpp 주석 한 줄 → 확인용 경고 있음 · 세 장면 경고 0건 · 틱 완주 · 실행량 > 0 → 통과', `${gp.kind} — ${gp.why}`);
+  }
 
   // T6 — compare 를 enforce · 판마다 가짜 PC 값 · 옛 판 하나 튐(seq 3 = 첫 쌍 두 번째 시도의 옛 판)
   const R6 = path.join(OUT, 'round-t6');
@@ -606,7 +651,7 @@ section('한 바퀴', async () => {
 });
 
 // ── 한 바퀴 대본(조각 11 T18 · T16) — 대본 연결부로 같은 실행기가 끝까지 도나(몸통이 표적을 모름). 표적 묶음보다 빨라 일부러 틀리기도 여기서 돌린다
-//   채택 → 이어 바퀴(채택한 묶음이 옛 것 · 녹음 하나만 더) → 기각(느려짐) · 필수 조건만 어긴 새 것 셋(처리량 · 손실 · 지연) → 기각 · 머리에 여러 스레드 경로 → 미결
+//   채택 → 이어 바퀴(채택한 묶음이 옛 것 · 녹음 하나만 더) → 기각(느려짐) · 필수 조건만 어긴 새 것 셋(처리량 · 손실 · 지연) → 기각 · 머리에 여러 스레드 경로(tsan: null) → 미검증 채택
 //   기각 · 미결은 작업 폴더가 옛 대본 바이트 · 몸통(perf.js · lib/)에 서버 · 지표 이름 0건 · 커밋 0
 section('한 바퀴 대본', async () => {
   const { dirHash } = require('./lib/srchash');
@@ -687,8 +732,10 @@ section('한 바퀴 대본', async () => {
   const headF = path.join(RS, 'head-threaded.json');
   fs.writeFileSync(headF, JSON.stringify(Object.assign({}, base, { threadedPaths: ['script.json'] })));
   const tt = sround(d => { d.primary.base = 900; }, { extra: ['--script', headF] });
-  check(want(tt, EXIT.ok, 'undecided', 'tsanUnverified') && tt.h === sHash && tt.st['교대 비교'] && tt.st['교대 비교'].ok === true && tt.st['동시성 관문'] && tt.st['동시성 관문'].ok === false,
-    '대본 머리에 여러 스레드 경로(script.json) → 빨라짐이어도 동시성 관문 검사 불능 → 되돌리고 미결 종료 0', brief(tt));
+  const ttg = tt.st['동시성 관문'] || {}, tta = readJson(tt.j.adopted || '') || {};
+  check(want(tt, EXIT.ok, 'adopted') && tt.h !== sHash && tt.st['교대 비교'] && tt.st['교대 비교'].ok === true && ttg.kind === 'unverified' && /TSAN 약속이 없음/.test(ttg.summary || '')
+    && (tta.concurrency || {}).kind === 'unverified' && (tt.j.final || {}).concurrency === '동시성 미검증',
+    '대본 머리에 여러 스레드 경로(script.json) · 연결부 tsan: null → 동시성 관문 「미검증」 → 채택은 진행하고 기록에 「동시성 미검증」 종료 0', `${brief(tt)} · ${ttg.summary}`);
   const BODY = [path.join(TOOL, 'perf.js'), ...fs.readdirSync(path.join(TOOL, 'lib')).filter(f => f.endsWith('.js')).map(f => path.join(TOOL, 'lib', f))];
   const NAMES = /work_units|busy_ms|perf_target|\b(dense|sparse|churn)\b|computeViews|\bmmo_|MMO_Zone|GameServer/;
   const hits = BODY.flatMap(f => fs.readFileSync(f, 'utf8').split(/\r?\n/).map((l, i) => (NAMES.test(l) ? `${path.basename(f)}:${i + 1}` : null)).filter(Boolean));
@@ -704,6 +751,6 @@ section('한 바퀴 대본', async () => {
     console.log(`── ${s.name}`);
     try { await s.fn(); } catch (e) { check(false, `${s.name} 묶음이 도중에 죽음`, e.stack.split('\n').slice(0, 3).join(' | ')); }
   }
-  console.log(`== perf_answer_test ${total - bad}/${total}`);
+  console.log(`== perf_answer_test ${total - bad}/${total}${unverified ? ` · 미검증 ${unverified}` : ''}`);
   process.exitCode = bad ? 1 : 0;
 })();

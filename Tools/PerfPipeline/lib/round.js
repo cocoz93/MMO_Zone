@@ -18,6 +18,7 @@ const { compareCore, noiseKey } = require('./compare');
 const { findCore, exitOfFind } = require('./find');
 const { fixCore, restoreDir, fileMap } = require('./fix');
 const { createRecord } = require('./record');
+const { runGate } = require('./tsan');
 
 const LABEL = {
   adopted: '잠정 채택', rejected: '기각', undecided: '미결', fixFailed: '이 후보 실패', noCandidate: '고칠 후보 없음',
@@ -239,10 +240,22 @@ async function runRound(ctx) {
   const vk = roundOfVerdict(cr.final.kind);
   if (vk !== 'adopted') return finish(vk, cr.final.kind, cr.final.why || cr.final.label);
 
-  // 12. 동시성 관문 — 여러 스레드가 만지는 코드를 고쳤을 때만. 관문이 아직 없으면 「검사 불능」 → 되돌리고 미결(8.2)
-  const touched = f.files.map(x => x.file).filter(x => (a.threadedPaths || []).some(p => x === p || x.startsWith(p.endsWith('/') ? p : p + '/')));
-  R.step('동시성 관문', { ok: !touched.length, summary: touched.length ? `여러 스레드가 만지는 코드를 고침(${touched.join(' · ')}) — 검사 불능(관문은 조각 12)` : '해당 없음 — 여러 스레드가 만지는 코드를 안 고침' });
-  if (touched.length) return finish('undecided', 'tsanUnverified', `여러 스레드가 만지는 코드(${touched.join(' · ')})를 고침 — 동시성 관문이 아직 없어 검사 불능`);
+  // 12. 동시성 관문(4.7) — 여러 스레드가 만지는 경로를 고쳤거나 바뀐 줄에 동기화 낱말이 있을 때만 돈다(lib/tsan.js)
+  //   경합 → 기각 · 검사 불능 → 되돌리고 미결(8.2) · 미검증(환경이 안 섬 · 확인용에서 경고가 안 남) → 채택은 진행하고 기록에 「동시성 미검증」
+  const tg = await runGate({ a, files: f.files, beforeDir: pending.dir, workDir, scenes: [scene, ...others], dir: path.join(dir, 'tsan'),
+    checkSrc: typeof opt['tsan-check'] === 'string' ? path.resolve(opt['tsan-check']) : null, log });
+  const tsanRec = { kind: tg.kind, label: tg.label, why: tg.why, applies: tg.applies, env: tg.env || null, check: tg.check || null, build: tg.build || null,
+    check_warning: tg.check_warning || null, warnings: tg.warnings || [], runs: tg.runs || [], file: path.join(dir, 'tsan', 'tsan.json') };
+  R.set('tsan', tsanRec);
+  R.step('동시성 관문', { ok: ['na', 'pass', 'unverified'].includes(tg.kind), kind: tg.kind, summary: `${tg.label} — ${tg.why}`, check_warning: tsanRec.check_warning, warnings: tsanRec.warnings.slice(0, 10),
+    units: tsanRec.runs.map(r => ({ scene: r.scene, progress: r.coverage && r.coverage.progress, units: r.coverage && r.coverage.units })), file: tsanRec.file });
+  switch (tg.kind) {
+    case 'na': case 'pass': case 'unverified': break;
+    case 'race': return finish('rejected', 'tsanRace', tg.why);
+    case 'cannotCheck': return finish('undecided', 'tsanCannotCheck', tg.why);
+    default: return finish('stopped', 'tsan', `동시성 관문이 모르는 갈래 ${tg.kind}`);
+  }
+  const concurrency = { kind: tg.kind, label: tg.label, why: tg.why };
 
   // 13. 잠정 채택 — 앞 바이트 · 새 묶음 · 기록을 adopted/ 에. 커밋은 안 한다
   const adoptDir = path.join(runRoot, 'adopted');
@@ -259,6 +272,7 @@ async function runRound(ctx) {
     compare: { T: th.T, S: th.S, S2: th.S2, gains: cr.fixed.verdict.gains, median_gain: g, secondary_gains: cr.fixed.verdict.secondary_gains, launched_order: cr.fixed.launched_order,
       others: cr.others.map(o => ({ scene: o.scene, kind: o.verdict.kind, median_gain: o.verdict.median_gain, margin_worse: o.verdict.margin_worse, S: o.verdict.S })) },
     same: { mode: a.sameMode, not_seen: R.rec.not_seen },
+    concurrency,
     commit: { requested: !!opt['commit-on-adopt'], done: false, why: '잠정 채택은 커밋하지 않는다 — 장시간 판을 넘긴 확정 때만 커밋 인자가 듣는다(플랜 4.6)' },
     record: R.file,
   };
@@ -266,8 +280,8 @@ async function runRound(ctx) {
   fs.writeFileSync(adoptFile, JSON.stringify(adopted, null, 2) + '\n');
   pending = null;
   R.set('adopted', adoptFile);
-  R.step('잠정 채택', { ok: true, summary: `${adoptFile} · 작업 폴더 지문 ${adopted.source_after} · 커밋 안 함${opt['commit-on-adopt'] ? '(--commit-on-adopt 는 확정 때만)' : ''}` });
-  return finish('adopted', 'faster', null, { adopted: adoptFile });
+  R.step('잠정 채택', { ok: true, summary: `${adoptFile} · 작업 폴더 지문 ${adopted.source_after} · 동시성 ${concurrency.label} · 커밋 안 함${opt['commit-on-adopt'] ? '(--commit-on-adopt 는 확정 때만)' : ''}` });
+  return finish('adopted', 'faster', null, { adopted: adoptFile, concurrency: concurrency.label });
 }
 
 module.exports = { runRound, exitOfRound, roundOfVerdict, roundOfFix, LABEL, storedCaps, sampleSet };

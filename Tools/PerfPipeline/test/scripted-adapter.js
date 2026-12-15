@@ -125,7 +125,7 @@ function create(ctx = {}) {
       return { unit: 'ms', shares };
     },
     gateProfile: head.gateProfile || { mode: 'record', cooldown: false },
-    threadedPaths: Array.isArray(head.threadedPaths) ? head.threadedPaths : [],   // 한 바퀴의 동시성 관문 시험(조각 11) — 머리에 적으면 그 경로를 고친 바퀴가 「검사 불능 → 미결」
+    threadedPaths: Array.isArray(head.threadedPaths) ? head.threadedPaths : [],   // 한 바퀴의 동시성 관문 시험(조각 11 · 12) — 머리에 적으면 그 경로를 고친 바퀴가 관문을 돌고 tsan: null 이라 「미검증 → 채택」
     tsan: null,
     longrun: { scene: (head.scenes && head.scenes[0] && head.scenes[0].name) || 'a', length: 1, memory: rep => (rep && Array.isArray(rep.segments) ? rep.segments : []) },
     restore: () => ({ ok: true, killed: stop(), changed: [] }),
