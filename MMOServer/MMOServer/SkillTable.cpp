@@ -122,6 +122,7 @@ bool CSkillTable::Load(const std::string& path, const CLevelTable& levels, const
         const std::string areaText     = (cell.size() > 8) ? cell[8] : std::string();
         const std::string userText     = (cell.size() > 9) ? cell[9] : std::string();
         const std::string jobText      = (cell.size() > 10) ? cell[10] : std::string();   // 열한째 — 빈 칸 = 모든 직업(공용 기술)
+        const std::string castText     = (cell.size() > 11) ? cell[11] : std::string();   // 열두째 — 시전 시간(ms). 빈 칸 = 0 = 바로 나감(옛 꼴)
 
         int64_t skillId = 0, costHpPct = 0, power = 0, cooldownMs = 0, costMp = 0;
         if (!ParseInt(cell[0], skillId) || !ParseInt(cell[4], costHpPct) || !ParseInt(cell[5], power) || !ParseInt(cell[6], cooldownMs) ||
@@ -297,6 +298,25 @@ bool CSkillTable::Load(const std::string& path, const CLevelTable& levels, const
             return false;
         }
 
+        // ⑹-2 시전 시간(주문 외우는 시간, 12-09) — 빈 칸 = 0 · 0~MAX_CAST_MS. 몬스터 줄은 0 만 — 몬스터 AI(CMonsterManager::Think)는 시전 중 상태를 모른다
+        //   (시전 중에 걷거나 평타를 치면 끊겨야 하는데 AI 가 그걸 안 지킨다). 보스의 긴 주문은 AI 에 시전 중 상태를 붙일 때 연다
+        int64_t castMs = 0;
+        if (!castText.empty() && !ParseInt(castText, castMs))
+        {
+            SLOG_ERROR("[SkillTable] {}줄: castMs \"{}\" 가 숫자가 아닙니다 (스킬 {})", dl.fileLine, castText, skillId);
+            return false;
+        }
+        if (castMs < 0 || castMs > MAX_CAST_MS)
+        {
+            SLOG_ERROR("[SkillTable] {}줄: castMs {} 는 0~{} 여야 합니다 (스킬 {})", dl.fileLine, castMs, MAX_CAST_MS, skillId);
+            return false;
+        }
+        if (user == SkillUser::MONSTER && castMs != 0)
+        {
+            SLOG_ERROR("[SkillTable] {}줄: user monster 줄은 castMs 를 비우거나 0 이어야 합니다 (스킬 {})", dl.fileLine, skillId);
+            return false;
+        }
+
         // ⑺ 마력 비용 — 0~닿을 수 있는 최대 마력. 넘으면 어느 레벨에서도 못 쓰는 스킬이 된다(LOW_MP — ⑷ 의 99 와 같은 까닭)
         if (costMp < 0 || costMp > highestMaxMp)
         {
@@ -372,6 +392,8 @@ bool CSkillTable::Load(const std::string& path, const CLevelTable& levels, const
         d.cooldownMs     = static_cast<int32_t>(cooldownMs);
         // 올림 — 480ms 면 12틱(일반 공격 쿨타임과 같다). 내림이면 틱 주기를 바꿀 때 쿨타임이 짧아질 수 있다
         d.cooldownFrames = static_cast<uint64_t>((cooldownMs + FRAME_INTERVAL_MS - 1) / FRAME_INTERVAL_MS);
+        d.castMs         = static_cast<int32_t>(castMs);
+        d.castFrames     = static_cast<uint64_t>((castMs + FRAME_INTERVAL_MS - 1) / FRAME_INTERVAL_MS);   // 쿨타임과 같은 올림 — 짧아지지 않게
         d.shapeReach     = ShapeReach(shape);
         d.shape          = std::move(shape);
         d.aroundRadius   = static_cast<int32_t>(aroundRadius);

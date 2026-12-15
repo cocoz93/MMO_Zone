@@ -180,6 +180,8 @@ struct SkillDef
                                       //   REVIVE = 되살릴 몬스터 번호(몬스터 표 — 있는지·보스 아닌지는 몬스터 스킬 표 읽기가 본다. 이 표는 몬스터 표를 모른다)
     int32_t     cooldownMs     = 0;   // 파일에 적힌 값 그대로 — 로그용
     uint64_t    cooldownFrames = 0;   // 쿨타임(틱) — ms 를 올림해서 담는다(짧아지지 않게)
+    int32_t     castMs         = 0;   // 시전 시간(ms) — 표의 12번째 칸(빈 칸 = 0). 0 = 바로 나감 · 0 보다 크면 그만큼 주문을 외운 뒤 비용 · 효과(12-09). 웹이 같은 값으로 주문 그림 길이를 정한다
+    uint64_t    castFrames     = 0;   // 시전 시간(틱) — 쿨타임처럼 올림
     std::vector<ShapeCell> shape;     // SHAPE 의 칸 목록(다른 대상 종류는 빈 목록)
     float       shapeReach     = 0.0f;   // ShapeReach(shape) — 대상 찾기가 훑을 반경(몸 크기는 ShapeScanRadius 가 더한다). 표 읽기가 한 번 센다
     int32_t     aroundRadius   = 0;      // AROUND · AROUND_ALLY 의 반경 · TARGET 의 사거리(칸) — 1~MAX_AROUND_RADIUS. 다른 대상 종류는 0
@@ -190,6 +192,7 @@ class CSkillTable
 public:
     static constexpr int32_t MAX_POWER       = 1000;      // % — 체력 × power 를 int64 로 세지만 오타 하나가 값을 터뜨리지 않게
     static constexpr int32_t MAX_COOLDOWN_MS = 3600000;   // 1시간 — 그 위는 오타로 본다
+    static constexpr int32_t MAX_CAST_MS     = 10000;     // 10초 — 쿨타임(얼마나 자주)과 달리 「서서 기다리는 시간」이라 훨씬 짧게. 그 위는 오타로 본다(12-09)
 
     // 파일을 읽어 표를 세운다. 실패하면 false 이고 까닭을 로그로 남긴다 — main 이 서버를 안 띄운다.
     //   levels = 먼저 읽은 레벨 표 — costMp 가 닿을 수 있는 최대 마력을 넘는지 대조한다(드랍 표가 아이템 표를 받는 꼴).

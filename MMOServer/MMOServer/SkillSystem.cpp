@@ -65,21 +65,90 @@ SkillReject CSkillSystem::UseSkill(CZone* zone, CCharacter* caster, int32_t skil
         return reject;
     }
 
+    // ── 2-2) 시전 시간이 있으면 여기서 멈춘다 — 외우기 시작(12-09 skill-cast-time-plan.md). 비용 · 효과는 다 외운 틱의 FinishCast ──
+    //   「비용은 마지막에」를 그대로 잇는다 — 끊긴 주문은 아무것도 안 뗐다. 쿨타임도 다 외운 틱부터 돈다(화면도 SKILL_CAST + castMs 부터 센다).
+    if (def->castFrames > 0)
+    {
+        assert(!byMonster && "몬스터 줄은 castMs 0 만 허용 — SkillTable.cpp 가 읽을 때 막는다");
+        attack._cast = CAttackComponent::CastState{ def->skillId, targetActorId, frame + def->castFrames };
+        _targets.clear();   // 대상은 끝 검사가 다시 고른다 — 지금 고른 주소를 틱 너머로 들지 않는다(그새 죽어 지워진 몬스터)
+        counters._castStarted[def->index].Inc();
+        _events.OnCastStart(zone, caster, *def);
+        return SkillReject::COUNT;
+    }
+
+    Resolve(zone, caster, health, attack, *def, *entry, hpCost, frame, false);
+    return SkillReject::COUNT;
+}
+
+SkillReject CSkillSystem::FinishCast(CZone* zone, CCharacter* caster, uint64_t frame)
+{
+    assert(caster->Health() != nullptr && caster->Attack() != nullptr && "외우는 것은 사람뿐이다");
+    assert(!IsMonsterCaster(caster) && "몬스터 줄은 castMs 0 만 허용 — 몬스터는 외우지 않는다");
+    CHealthComponent& health = *caster->Health();
+    CAttackComponent& attack = *caster->Attack();
+    assert(attack.IsCasting() && "부르는 쪽(TickCasts)이 외우는 중인 것만 넘긴다");
+
+    // 시전 중 표시를 먼저 지운다 — 아래 CheckCaster 가 CASTING 으로 막지 않게, 그리고 효과 중에 끊기가 와도(CancelCast) 두 번 안 세게
+    const CAttackComponent::CastState cast = attack._cast;
+    attack._cast = CAttackComponent::CastState{};
+
+    // ── 끝 검사 — 시작 때와 같은 1 · 2. 그새 바뀌었을 수 있다(대상이 쓰러짐 · 멀어짐 · 마력을 다른 데 씀 · 운영자 /job 되돌리기) ──
+    const SkillDef* def = nullptr;
+    CAttackComponent::SkillBookEntry* entry = nullptr;
+    int32_t hpCost = 0;
+    SkillReject reject = CheckCaster(health, attack, cast.skillId, frame, def, entry, hpCost);
+    if (reject == SkillReject::COUNT)
+        reject = SelectTargets(zone, caster, *def, cast.targetActorId);
+
+    auto& counters = _gameMonitor._skill;
+    if (reject != SkillReject::COUNT)
+    {
+        // 거절 칸은 「SKILL_FAIL 을 보낸 수」다 — 요청 순간 거절과 끝 검사 거절을 같이 센다. 끝 검사 몫은 끊김 칸(END_CHECK)에도 따로 남는다
+        counters._rejected[static_cast<int>(reject)].Inc();
+        counters._castCancelled[static_cast<int>(CastCancel::END_CHECK)].Inc();
+        _events.OnCastCancel(caster, cast.skillId, CastCancel::END_CHECK);
+        return reject;
+    }
+
+    Resolve(zone, caster, health, attack, *def, *entry, hpCost, frame, true);
+    return SkillReject::COUNT;
+}
+
+void CSkillSystem::CancelCast(CCharacter* caster, CastCancel reason)
+{
+    CAttackComponent* attack = caster->Attack();   // NPC 는 공격 컴포넌트가 없다(존을 떠날 때 종류를 안 가리고 온다)
+    if (attack == nullptr || !attack->IsCasting())
+        return;
+
+    const int32_t skillId = attack->_cast.skillId;
+    attack->_cast = CAttackComponent::CastState{};
+    _gameMonitor._skill._castCancelled[static_cast<int>(reason)].Inc();
+    _events.OnCastCancel(caster, skillId, reason);
+}
+
+void CSkillSystem::Resolve(CZone* zone, CCharacter* caster, CHealthComponent& health, CAttackComponent& attack, const SkillDef& def,
+                           CAttackComponent::SkillBookEntry& entry, int32_t hpCost, uint64_t frame, bool chanted)
+{
+    auto& counters = _gameMonitor._skill;
+
     // ── 3) 시전 전 체력 — 피해 식의 바탕이라 떼기 전에 잡아 둔다 ──
     const int32_t hpBefore = health.Hp();
 
     // ── 4) 떼기 — 여기까지 왔으면 효과가 반드시 난다(모든 검사를 지났다) ──
     health.SpendHp(hpCost);       // 「떼고 1 이상」은 1) 의 LOW_HP 검사가 이미 봤다
-    attack.SpendMp(def->costMp);  // 모자라지 않음은 1) 의 LOW_MP 검사가 이미 봤다
-    entry->readyFrame = frame + def->cooldownFrames;   // 성공했을 때만 — 거절은 쿨타임을 안 건다. entry = 1) 이 찾은 기술 목록 항목
-    (byMonster ? counters._monsterCast : counters._cast)[def->index].Inc();
+    attack.SpendMp(def.costMp);   // 모자라지 않음은 1) 의 LOW_MP 검사가 이미 봤다
+    entry.readyFrame = frame + def.cooldownFrames;   // 성공했을 때만 — 거절은 쿨타임을 안 건다. entry = 1) 이 찾은 기술 목록 항목
+    (IsMonsterCaster(caster) ? counters._monsterCast : counters._cast)[def.index].Inc();
 
-    // ── 5) 시전 알림 — 방송과 시전자 체력·마력 알림은 받는 쪽(게임 서버) ──
-    _events.OnCast(zone, caster, *def);
+    // ── 5) 시전 알림 — 방송과 시전자 체력·마력 알림은 받는 쪽(게임 서버). 외운 주문은 시작 때 방송이 갔으니 비용 표시만 ──
+    if (chanted)
+        _events.OnCastDone(zone, caster, def);
+    else
+        _events.OnCast(zone, caster, def);
 
     // ── 6) 효과 ──
-    ApplyEffect(zone, caster, *def, hpBefore, frame);
-    return SkillReject::COUNT;
+    ApplyEffect(zone, caster, def, hpBefore, frame);
 }
 
 SkillReject CSkillSystem::CheckCaster(const CHealthComponent& health, CAttackComponent& attack,
@@ -101,6 +170,11 @@ SkillReject CSkillSystem::CheckCaster(const CHealthComponent& health, CAttackCom
 
     if (health.IsDead())
         return SkillReject::DEAD;
+
+    // 외우는 중이면 다른 스킬은 안 된다(12-09) — 같은 스킬을 다시 눌러도. 비용 · 쿨타임은 다 외운 뒤에 떼므로 이게 없으면 같은 주문을 겹쳐 걸 수 있다.
+    //   FinishCast 는 이 검사 전에 시전 중 표시를 지운다(끝 검사가 자기 자신에 걸리지 않게)
+    if (attack.IsCasting())
+        return SkillReject::CASTING;
 
     if (frame < outEntry->readyFrame)
         return SkillReject::COOLDOWN;

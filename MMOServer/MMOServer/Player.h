@@ -35,6 +35,7 @@ class CPlayer : public CCharacter
     friend class CChannelListFlow; // 채널 목록 — 월드 서버의 답이 올 때 세션으로 다시 찾으려고 세션 번호를 적어 둔다
     friend class CChannelMoveFlow; // 다른 존 서버로 채널 바꾸기 — 저장·답을 기다리는 동안 세션 번호로 사람을 다시 찾는다
     friend class CMailHandler;     // 우편 — 우편 잡에 세션 번호를 실어 회신이 오면 그 번호로 사람을 다시 찾는다(USE_MAIL)
+    friend class CCombatHandler;   // 외우는 주문 — 외우는 사람을 세션 번호로 들고 틱마다 그 번호로 다시 찾는다(TickCasts · USE_SKILL · 12-09)
 
 public:
     CPlayer();

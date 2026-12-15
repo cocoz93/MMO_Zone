@@ -5,6 +5,7 @@
 #include "Zone.h"
 #include "Player.h"           // CPlayer · 이동 상태 · 방향 검사(IsMoveDirection — Actor.h)
 #include "GameMonitor.h"
+#include "SkillSystem.h"      // USE_SKILL — 이동 시작이 외우던 주문을 끊는다(CancelCast · CastCancel)
 #include "PacketRoutes.h"
 #include "SerialBuffer.h"
 #include <Protocol/Protocol.h>
@@ -45,6 +46,12 @@ void CMoveHandler::RecvMoveStart(CPlayer* player, CSerialBuffer* pMsg)
     // Direction 범위 검증 — 유효 값은 Actor.h 한 곳(IsMoveDirection)
     if (!IsMoveDirection(recvMsg.direction))
         return;
+
+#if USE_SKILL
+    // 걸으면 외우던 주문이 끊긴다(12-09 skill-cast-time-plan.md) — 아래에서 벽 · 예산에 막혀 제자리여도 누른 것은 누른 것이다(평타와 같다).
+    //   걷는 채로 외우기 시작한 주문은 여기를 안 지난다 — 그건 틱이 끊는다(CCombatHandler::TickCasts)
+    _skillSystem.CancelCast(player, CastCancel::MOVE);
+#endif
 
     Direction dir = static_cast<Direction>(recvMsg.direction);
 

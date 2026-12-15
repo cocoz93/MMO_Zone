@@ -40,6 +40,11 @@
 #                A monster row needs costHpPct 0 and costMp 0 (monsters have no mana and must not pay hp) - MonsterSkill.csv checks it.
 #                The web must not show monster rows in the skill bar. A monster row without an area cell ends with ",,monster" (empty area cell, then user).
 #   job        : 11th cell - the job that has this skill (JobTable.csv), or empty = every job, even before picking one. Monster rows leave it empty.
+#   castMs     : 12th cell - chant time in ms before the skill takes effect, 0..10000 (MAX_CAST_MS). Empty or left out = 0 = takes effect at once (2026-12-09).
+#                Rounded UP to server ticks like cooldownMs. While chanting, moving or a normal attack cancels it, getting hit does not, and another skill
+#                is refused (CASTING). The cost (hp, mana, cooldown) is paid when the chant ends, after every check passes again - a cancelled chant costs nothing.
+#                Player rows only for now - a monster row must leave it empty or 0 (the monster AI has no chanting state yet).
+#                The web stretches the caster's chant picture to this length (taoist: the two hands-together frames are held longer).
 #   The first cell must be a number - GameDataCsv treats a line whose first cell is not a number as the header.
 #   5 Rage = first the boss Guryungi's (monster 2, 2026-10-15), now also the Snake King's (monster 3, 2026-10-18): attack x2 for 10s, cooldown 30s.
 #     ROUGH value carried over from the stage-1 test. When it is cast: MonsterSkill.csv.
@@ -48,11 +53,13 @@
 #   4 and 7 names are working names (2026-10-31) - to be decided with the skill rename. costMp 10 is a placeholder, same as the other skills.
 #   8 and 11-34 (2026-11-03): names and every number are PLACEHOLDERS - balance comes later. Warrior skills pay hp and scale with it (damage), the other jobs scale with attack (damage_attack).
 #   7 moved from warrior to taoist on 2026-11-03 and now also covers party members in range.
+#   34 Great Heal castMs 1500 (2026-12-09) = the first chant: the heaviest heal (cooldown 60s, mana 40), 1.5s as a starting value.
+#     Every other row stays 0 for now - only the taoist has a chant picture (skill-cast-time-plan decision 2). Monster rows must stay 0.
 #   41-44 field bosses (2026-11-23, hunting grounds piece 7) - only kinds that already exist (around damage_attack, revive). Who casts what: MonsterSkill.csv.
 #     41 Forepaw Slam (forest boss 129) = around 180% radius 3, 8s - the same as the taoist Thunder Burst 23 (the lightest around damage row in this table).
 #     42 Sweep (cave boss 139 and ruins boss 149) = around 150% radius 4, 6s - a little wider and weaker than 41. A boss normal hit is already 2 bites (MonsterTable.csv note).
 #     43 / 44 Revive minions = revive 138 (goblin lackey) / 148 (ghost soldier), 20s - the same cooldown as the Snake King's 6.
-skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job
+skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job,castMs
 1,백호참,front,damage,50,100,480,10,,player,1
 2,어검술,shape,damage,50,50,20000,10,1:0;2:-1;2:0;2:1,player,1
 3,이중공격,self,buff,0,1,60000,10,,player,1
@@ -73,7 +80,7 @@ skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job
 31,파사,target,damage_attack,0,100,480,5,5,player,4
 32,치유,around_ally,heal,0,30,1500,15,8,player,4
 33,속박,target,buff,0,6,10000,15,7,player,4
-34,대치유,around_ally,heal,0,70,60000,40,12,player,4
+34,대치유,around_ally,heal,0,70,60000,40,12,player,4,1500
 7,체력·마나 버프,around_ally,buff,0,3,180000,10,8,player,4
 41,앞발 내리치기,around,damage_attack,0,180,8000,0,3,monster
 42,둘레 치기,around,damage_attack,0,150,6000,0,4,monster

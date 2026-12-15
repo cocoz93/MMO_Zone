@@ -82,6 +82,7 @@ namespace
         case SkillReject::BAD_SKILL: return SkillFail::BAD_SKILL;
         case SkillReject::NOT_FOR_CASTER: return SkillFail::BAD_SKILL;   // 와이어 값을 늘리지 않는다 — 사람 눈에는 「없는 스킬」(몬스터 스킬은 사람 막대에도 안 나온다)
         case SkillReject::DEAD:      return SkillFail::DEAD;
+        case SkillReject::CASTING:   return SkillFail::CASTING;
         case SkillReject::COOLDOWN:  return SkillFail::COOLDOWN;
         case SkillReject::LOW_HP:    return SkillFail::LOW_HP;
         case SkillReject::LOW_MP:    return SkillFail::LOW_MP;
@@ -114,6 +115,34 @@ namespace
         *buf << static_cast<uint8_t>(reason);
         FinalizePacket(buf);
         assert(buf->GetDataSize() == sizeof(MSG_S2C_SKILL_FAIL));
+        return buf;
+    }
+
+    // 끊긴 까닭 → 와이어 값(12-09). LEFT 는 보내지 않으므로(OnCastCancel 이 먼저 거른다) 여기 올 일이 없다
+    SkillCancel ToSkillCancel(CastCancel reason)
+    {
+        switch (reason)
+        {
+        case CastCancel::MOVE:      return SkillCancel::MOVE;
+        case CastCancel::ATTACK:    return SkillCancel::ATTACK;
+        case CastCancel::DEAD:      return SkillCancel::DEAD;
+        case CastCancel::END_CHECK: return SkillCancel::END_CHECK;
+        case CastCancel::LEFT:      break;
+        case CastCancel::COUNT:     break;
+        }
+        assert(false && "보내지 않는 사유를 와이어로 바꾸려 했다");
+        return SkillCancel::END_CHECK;
+    }
+
+    CSerialBuffer* MakeSkillCancel(ActorId casterId, uint16_t skillId, SkillCancel reason)
+    {
+        CSerialBuffer* buf = CSerialBuffer::Alloc();
+        BeginPacket(buf, MSG_S2C_SKILL_CANCEL::TYPE);
+        *buf << static_cast<int>(casterId);
+        *buf << static_cast<uint16_t>(skillId);
+        *buf << static_cast<uint8_t>(reason);
+        FinalizePacket(buf);
+        assert(buf->GetDataSize() == sizeof(MSG_S2C_SKILL_CANCEL));
         return buf;
     }
 #endif // USE_SKILL
@@ -162,6 +191,10 @@ void CCombatHandler::RecvAttack(CPlayer* player, CSerialBuffer* pMsg)
     if (zone == nullptr)
         return;
 
+#if USE_SKILL
+    // 평타를 누르면 외우던 주문이 끊긴다(12-09) — 휘두름이 쿨타임에 막혀도 누른 것은 누른 것이다. 화면도 평타가 오면 주문 그림을 끊는다
+    _skillSystem.CancelCast(player, CastCancel::ATTACK);
+#endif
     _combatSystem.PerformAttack(zone, player, _frameCount, ActorId{ recvMsg.targetId });
 }
 
@@ -194,6 +227,10 @@ void CCombatHandler::OnDeath(CZone* zone, CCharacter* attacker, CCharacter* targ
     if (As<CPlayer>(target) != nullptr)
         _deadActors.push_back(target);
 
+#if USE_SKILL
+    // 쓰러지면 외우던 주문이 끊긴다(12-09) — DEATH 보다 먼저 보낸다(화면이 주문 그림을 멈추고 쓰러짐을 그린다). 외우는 중이 아니면 아무 일 없다
+    _skillSystem.CancelCast(target, CastCancel::DEAD);
+#endif
     _sightBroadcaster.BroadcastAroundSector(zone, attacker, MakeDeath(target->_actorId), false);
 
     // 죽으면 지속 효과가 풀린다(10-01) — 사람·몬스터 공통. 와이어 = DEATH → ACTOR_BUFF(0) → MY_STATS(바탕 공격력), 아래 레벨업 MY_STATS 보다 앞.
@@ -285,9 +322,52 @@ void CCombatHandler::RecvUseSkill(CPlayer* player, CSerialBuffer* pMsg)
 //   비용은 같은 틱 끝 스탯 알림(CStatSync)이 보낸다 — 같은 송신 묶음이라 화면엔 같은 순간이다(StatSync.h [언제 보내나]).
 void CCombatHandler::OnCast(CZone* zone, CCharacter* caster, const SkillDef& def)
 {
+    BroadcastCast(zone, caster, def);
+    MarkCastCost(caster, def);
+}
+
+// 외우기 시작했다(12-09) — 지금과 같은 SKILL_CAST 한 장(화면이 표의 castMs 만큼 그림을 늘린다) + 틱이 볼 목록에 넣기. 아무것도 안 뗐으니 비용 표시는 없다
+void CCombatHandler::OnCastStart(CZone* zone, CCharacter* caster, const SkillDef& def)
+{
+    BroadcastCast(zone, caster, def);
+
+    CPlayer* player = As<CPlayer>(caster);
+    assert(player != nullptr && "몬스터 줄은 castMs 0 만 허용 — 외우는 것은 사람뿐이다");
+    if (player == nullptr)
+        return;
+    // 이미 들어 있으면 그대로 — 끊긴 뒤 틱이 버리기 전에 다시 외우면 남아 있다(한 사람 한 칸)
+    if (std::find(_castingPlayers.begin(), _castingPlayers.end(), player->_sessionId) == _castingPlayers.end())
+        _castingPlayers.push_back(player->_sessionId);
+}
+
+// 다 외웠다 — 비용을 뗐다. 방송은 시작 때 갔다
+void CCombatHandler::OnCastDone(CZone* zone, CCharacter* caster, const SkillDef& def)
+{
+    (void)zone;
+    MarkCastCost(caster, def);
+}
+
+// 끊겼다 — 주변에 SKILL_CANCEL(본인 포함). 존을 떠남 · 나감(LEFT)은 안 보낸다 — 주변은 DELETE 를 받고, 본인은 새 존에서 쿨타임 상태를 다시 받는다.
+//   목록에서는 안 뺀다 — 다음 TickCasts 가 「외우는 중이 아님」을 보고 버린다(도는 중에 불려도 목록이 안 흔들린다)
+void CCombatHandler::OnCastCancel(CCharacter* caster, int32_t skillId, CastCancel reason)
+{
+    if (reason == CastCancel::LEFT)
+        return;
+    CZone* zone = _mapManager.GetZone(caster->_zoneId);
+    if (zone == nullptr)
+        return;
+    _sightBroadcaster.BroadcastAroundSector(zone, caster,
+        MakeSkillCancel(caster->_actorId, static_cast<uint16_t>(skillId), ToSkillCancel(reason)), false);
+}
+
+void CCombatHandler::BroadcastCast(CZone* zone, CCharacter* caster, const SkillDef& def)
+{
     _sightBroadcaster.BroadcastAroundSector(zone, caster,
         MakeSkillCast(caster->_actorId, static_cast<uint16_t>(def.skillId), static_cast<uint8_t>(caster->_direction)), false);
+}
 
+void CCombatHandler::MarkCastCost(CCharacter* caster, const SkillDef& def)
+{
     // 비용 표시 — 시전자가 사람일 때만이다(몬스터 스킬은 비용 0 만 허용 — MonsterSkillTable.cpp. 몬스터 시전도 이 함수를 지난다).
     //   체력 = 본인과 주변(남의 머리 위 막대도 줄어야 한다) · 마력 = 본인만(남의 마력은 화면에 안 그린다 — Protocol.h MSG_S2C_ACTOR_MP)
     if (CPlayer* player = As<CPlayer>(caster))
@@ -367,6 +447,43 @@ void CCombatHandler::OnHealed(CCharacter* target)
 #endif // USE_SKILL
 
 // 부활 대기자 훑기 — 틱마다 1회. 죽은 것만 따로 들고 있어 존 전체를 돌지 않는다.
+#if USE_SKILL
+void CCombatHandler::TickCasts()
+{
+    // 칸 번호로 돈다 — FinishCast 의 효과가 이 목록을 건드리지는 않지만(시작은 요청 처리에서만 온다), 덧붙어도 안 깨지게
+    for (size_t i = 0; i < _castingPlayers.size(); )
+    {
+        CPlayer* player = _sessionHub.FindPlayer(_castingPlayers[i]);
+        bool drop = true;
+        if (player != nullptr && player->_attack.IsCasting())
+        {
+            CZone* zone = _mapManager.GetZone(player->_zoneId);
+            if (zone == nullptr)
+                _skillSystem.CancelCast(player, CastCancel::LEFT);   // 존을 못 찾는 사람 — 떠나는 길이 이미 지웠어야 한다. 남기지 않는다
+            else if (player->_moveState == MoveState::MOVING)
+                _skillSystem.CancelCast(player, CastCancel::MOVE);   // 걸으며 누른 주문 — 웹은 걷는 채로 스킬을 보낸다(live.html sendSkill). 이동 시작은 RecvMoveStart 가 먼저 끊는다
+            else if (_frameCount < player->_attack._cast.endFrame)
+                drop = false;                                        // 아직 외우는 중
+            else
+            {
+                const int32_t skillId = player->_attack._cast.skillId;
+                const SkillReject reject = _skillSystem.FinishCast(zone, player, _frameCount);
+                if (reject != SkillReject::COUNT)
+                    _sessionHub.SendPacket(player, MakeSkillFail(static_cast<uint16_t>(skillId), ToSkillFail(reject)));
+            }
+        }
+
+        if (drop)
+        {
+            _castingPlayers[i] = _castingPlayers.back();   // 차례는 안 따진다 — 한 틱 안에서 다 본다
+            _castingPlayers.pop_back();
+        }
+        else
+            ++i;
+    }
+}
+#endif
+
 void CCombatHandler::TickRespawn()
 {
     if (_deadActors.empty())

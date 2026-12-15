@@ -653,18 +653,35 @@ inline const char* BuffEndName(BuffEnd e)
 //   ★ 위 USE_INVENTORY 블록 밖이어야 한다 — 스킬은 가방과 따로 켜고 끈다(가방을 끈 빌드에서 이름표가 사라졌던 판, 10-10 토글 빌드).
 inline const char* SkillRejectName(SkillReject r)
 {
-    static_assert(static_cast<int>(SkillReject::COUNT) == 8, "SkillReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(SkillReject::COUNT) == 9, "SkillReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case SkillReject::BAD_SKILL: return "bad_skill";
     case SkillReject::NOT_FOR_CASTER: return "not_for_caster";
     case SkillReject::DEAD:      return "dead";
+    case SkillReject::CASTING:   return "casting";
     case SkillReject::COOLDOWN:  return "cooldown";
     case SkillReject::LOW_HP:    return "low_hp";
     case SkillReject::LOW_MP:    return "low_mp";
     case SkillReject::NO_TARGET: return "no_target";
     case SkillReject::OUT_OF_RANGE: return "out_of_range";
     case SkillReject::COUNT:     break;
+    }
+    return "?";
+}
+
+// 주문이 끊긴 까닭의 지표 라벨(12-09) — 사유 enum 은 CSkillSystem 이 정한다(SkillSystem.h CastCancel)
+inline const char* CastCancelName(CastCancel c)
+{
+    static_assert(static_cast<int>(CastCancel::COUNT) == 5, "CastCancel 을 늘렸으면 이름도 붙일 것");
+    switch (c)
+    {
+    case CastCancel::MOVE:      return "move";
+    case CastCancel::ATTACK:    return "attack";
+    case CastCancel::DEAD:      return "dead";
+    case CastCancel::END_CHECK: return "end_check";
+    case CastCancel::LEFT:      return "left";
+    case CastCancel::COUNT:     break;
     }
     return "?";
 }
@@ -928,6 +945,9 @@ public:
     {
         Counter _cast[MAX_SKILL_ROWS];                              // 시전 성공, 스킬별(칸 = 안쪽 순번)
         Counter _rejected[static_cast<int>(SkillReject::COUNT)];    // 거절, 사유별
+        Counter _castStarted[MAX_SKILL_ROWS];                       // 외우기 시작, 스킬별(12-09 — 시전 시간이 있는 스킬만). 다 외워 비용을 뗀 것은 위 _cast 에 든다
+        Counter _castCancelled[static_cast<int>(CastCancel::COUNT)];   // 끊긴 주문, 사유별 — 끊는 자리마다 사유가 달라 한 자리를 빠뜨리면 그 칸만 0 이다.
+                                                                    //   등식(조용해진 뒤) = 외운 스킬의 _castStarted 합 = 그 스킬들의 _cast 합 + _castCancelled 합
         Counter _hits[MAX_SKILL_ROWS];                              // 스킬로 맞힌 대상 수, 스킬별 — 범위 스킬은 한 시전에 여럿. 피해 스킬만(지속 효과는 _buff 가 센다)
 
         // 몬스터(보스)가 쓴 몫 — 위 셋과 같은 칸 모양이다. 위 셋은 **사람 몫** 그대로 두고(이름·뜻 불변 — 대시보드 호환) 몬스터 것은 따로 센다.
