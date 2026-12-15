@@ -9,7 +9,7 @@
     C2S_CHAR_DELETE:2105, S2C_CHAR_DELETE:2106,
     C2S_CHAR_RESTORE:2107, S2C_CHAR_RESTORE:2108,
     C2S_CHAR_SELECT:2109, S2C_CHAR_SELECT:2110,
-    C2S_CHAR_HEARTBEAT:2111,
+    C2S_CHAR_HEARTBEAT:2111, S2C_CHAR_RECOVERY:2112, C2S_CHAR_RECOVER:2113, S2C_CHAR_RESUME_DONE:2114,
   };
   // 결과 값 — 서버 enum 과 같은 순서. 지표 라벨과 같은 이름을 쓴다
   const ACCOUNT_LOGIN = ['OK','BAD_FORM','LOGIN_DISABLED','BUSY','DB_FAIL'];
@@ -56,6 +56,11 @@
     charDelete(id) { return idPacket(MSG.C2S_CHAR_DELETE, id); },
     charRestore(id) { return idPacket(MSG.C2S_CHAR_RESTORE, id); },
     charSelect(id) { return idPacket(MSG.C2S_CHAR_SELECT, id); },
+    recover(id,key,wave) {
+      const {b,d,u}=hdr(84,MSG.C2S_CHAR_RECOVER);
+      d.setBigInt64(4,BigInt(id),true); u.set(key,12); d.setBigInt64(76,BigInt(wave),true);
+      return b;
+    },
     heartbeat() { return hdr(4, MSG.C2S_CHAR_HEARTBEAT).b; },
   };
   function idPacket(type, id) { const { b, d } = hdr(12, type); d.setBigInt64(4, BigInt(id), true); return b; }
@@ -86,6 +91,8 @@
       case MSG.S2C_CHAR_CREATE: return { type, result: CHAR_CREATE[dv.getUint8(o)], characterId: dv.getBigInt64(o + 1, true).toString() };
       case MSG.S2C_CHAR_DELETE: return { type, result: CHAR_DELETE[dv.getUint8(o)] };
       case MSG.S2C_CHAR_RESTORE: return { type, result: CHAR_RESTORE[dv.getUint8(o)] };
+      case MSG.S2C_CHAR_RESUME_DONE: return {type,wave:Number(dv.getBigInt64(o,true))};
+      case MSG.S2C_CHAR_RECOVERY: return {type,id:dv.getBigInt64(o,true).toString(),key:u8.slice(12,76)};
       case MSG.S2C_CHAR_SELECT: return { type, result: CHAR_SELECT[dv.getUint8(o)], enterCode: u8.slice(5, 5 + CODE_BYTES), zoneWs: readText(u8.subarray(5 + CODE_BYTES, 5 + CODE_BYTES + WS_ADDR_BYTES)) };
       default: return { type };
     }
