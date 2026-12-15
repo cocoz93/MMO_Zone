@@ -152,7 +152,7 @@ function render() {
   };
   for (const b of $('flow').querySelectorAll('[data-ok]')) b.onclick = () => {
     const i = Number(b.dataset.ok);
-    act(`/api/runs/${r.id}/stages/${i}/approve`, { plan: DEF.stages[r.stages[i].key].plan ? $('plan').value : '', note: $('note').value });
+    act(`/api/runs/${r.id}/stages/${i}/approve`, { plan: DEF.stages[r.stages[i].key].plan ? $('plan').value : '', note: $('note').value, auditNote: $('auditNote').value });
   };
   renderDetail();
 }
@@ -167,6 +167,7 @@ function renderForm() {
       <td><select><option value="">안 정함</option><option value="1" ${c.need === true ? 'selected' : ''}>필요</option><option value="0" ${c.need === false ? 'selected' : ''}>해당 없음</option></select></td>
       <td><input class="why" value="${esc(c.why)}"></td><td><input class="file" placeholder="build-vs/…/result-….json" value="${esc(c.file)}"></td></tr>`; }).join('') + `</table>
     <label>승인 메모 (시험을 보강했으면 무엇을 왜 — 구현 단계 승인 때 쓰인다)</label><input id="note">
+    <label>감사 메모 (AI 단계의 폴더 밖 감사에 걸렸는데 같은 때 다른 작업이 한 것이면 무엇인지 — AI 가 한 것이면 적지 말고 되돌린 뒤 다시)</label><input id="auditNote">
     <label>돌려보낼 때 고칠 것 (승인하지 않고 「다시」를 누를 때 — 지난 답과 함께 AI 에 넘어간다)</label><textarea id="feedback" rows="2"></textarea>
     <button class="primary" id="saveForm">저장</button>`;
   $('saveForm').onclick = async () => {

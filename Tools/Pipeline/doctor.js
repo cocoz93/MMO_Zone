@@ -2,7 +2,7 @@
 // 설치 점검 — 이 공정을 처음 돌리는 PC 에 있어야 할 것을 한 번에 본다. 빠진 것마다 「무엇이 없다 · 어떻게 받는다」 한 줄
 //   쓰는 법(리포 뿌리에서): node Tools/Pipeline/doctor.js
 //   두 층을 본다(공정 다지기 플랜 1절)
-//     기계 층 = PC 에 깔려 있어야 하는 것: Node.js · git · CMake · Visual Studio 2022 C++ · MySQL 8.0(+ root 로그인 경로) · Claude Code · 크롬
+//     기계 층 = PC 에 깔려 있어야 하는 것: Node.js · git · CMake · Visual Studio 2022 C++ · MySQL 8.0(+ root 로그인 경로) · Claude Code · 폴더 밖 쓰기 차단(Codex CLI) · 크롬
 //     리포 층 = git 에 없는데 실행에 필요한 것: 서브모듈 둘 · Run/bin 의 암호 파일과 DLL 셋 · 시험 DB 둘 · 빌드 폴더
 //   서버 · DB 에 쓰지 않는다(읽기만). 시험 DB 를 만드는 것은 make-test-db.js
 //   종료 값 = 0 다 있음 · 1 하나라도 빠짐
@@ -65,6 +65,20 @@ if (mysqlOk) {
   const r = run('claude', ['--version']);   // server.js 와 같은 식(셸 없이 이름만)으로 부른다
   if (r && r.status === 0) ok('기계', 'Claude Code', r.stdout.trim());
   else miss('기계', 'Claude Code', 'AI 단계가 claude -p 를 부른다. https://code.claude.com 의 설치 안내대로 깔고(Anthropic · 유료 계정) 한 번 claude 로 로그인한다. 미리보기만 볼 거면 없어도 된다');
+}
+{
+  // 폴더 밖 쓰기 차단(guard.js) — AI 단계가 쓰는 샌드박스를 진짜로 띄워 리포 밖(리포의 부모 폴더) · 안(build-vs)에 한 번씩 써 보고 바로 지운다
+  const guard = require('./guard.js');
+  const DEF = JSON.parse(fs.readFileSync(path.join(__dirname, 'pipeline.json'), 'utf8'));
+  let w = null, why = null;
+  try { w = guard.wrap(DEF, ROOT); } catch (e) { why = e.message; }
+  if (w) {
+    fs.mkdirSync(path.join(ROOT, 'build-vs'), { recursive: true });
+    const r = run(w.probeArgv[0], w.probeArgv.slice(1), { cwd: ROOT, timeout: 60000 });
+    why = guard.probeProblem({ code: r ? r.status : -1, said: r ? r.stdout : '' }, w);
+  }
+  if (!why) ok('기계', '폴더 밖 쓰기 차단', `${w.argv[0]} — 리포 밖 쓰기 거절 · 안 쓰기 됨`);
+  else miss('기계', '폴더 밖 쓰기 차단', `${why} — AI 단계는 이 샌드박스 안에서만 AI 를 부른다. OpenAI Codex CLI(무료 공개 소스)를 깔고 codex.exe 를 PATH 에 두거나 PIPELINE_CODEX 환경 변수에 경로를 준다. 미리보기만 볼 거면 없어도 된다`);
 }
 {
   if (fs.existsSync(CHROME)) ok('기계', '크롬', CHROME);

@@ -84,7 +84,8 @@ async function main() {
     fs.writeFileSync(path.join(WEB, COPY_PROTO), proto);
     const port = await freePort();
     serve = spawn(process.execPath, [path.join(WEB, 'serve.js'), '--port', String(port)], { stdio: 'ignore' });
-    chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', `--window-size=${W},${H}`, '--user-data-dir=' + prof, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+    // --no-sandbox — AI 단계는 Codex 샌드박스 안에서 돈다(Tools/Pipeline/guard.js). 그 안에서는 크롬 자체 샌드박스가 못 떠 몇 초 만에 죽는다(12-15 실측 · 끝 코드 0x80000003). 여는 것은 우리 로컬 페이지뿐
+    chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox', `--window-size=${W},${H}`, '--user-data-dir=' + prof, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
     await run(prof, `http://127.0.0.1:${port}/${COPY}?account=2147489999&ui=1`);
   } finally {
     if (serve) serve.kill();

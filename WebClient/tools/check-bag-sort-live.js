@@ -61,7 +61,8 @@ async function main() {
     for (let i = 0; i < 50 && !relayOut.includes('[relay] WS'); i++) await wait(100);
     if (!relayOut.includes('[relay] WS')) throw new Error('중계가 안 떴다' + (relayOut.includes("Cannot find module 'ws'") ? ' — ws 꾸러미 없음(WebClient 에서 npm ci)' : '') + ' — ' + relayOut.replace(/\s+/g, ' ').trim().slice(0, 200));   // 한 줄로 — 실패 까닭은 칸의 첫 줄만 남는다
     serve = spawn(process.execPath, [path.join(WEB, 'serve.js'), '--port', String(httpPort)], { stdio: 'ignore' });
-    chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', `--window-size=${W},${H}`, '--user-data-dir=' + prof, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+    // --no-sandbox — AI 단계는 Codex 샌드박스 안에서 돈다(Tools/Pipeline/guard.js). 그 안에서는 크롬 자체 샌드박스가 못 떠 몇 초 만에 죽는다(12-15 실측 · 끝 코드 0x80000003). 여는 것은 우리 로컬 페이지뿐
+    chrome = spawn(CHROME, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-sandbox', `--window-size=${W},${H}`, '--user-data-dir=' + prof, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
     await run(prof, `http://127.0.0.1:${httpPort}/${COPY}?ws=ws://127.0.0.1:${wsPort}&account=${account}&ui=1`);
   } finally {
     for (const p of [relay, serve]) if (p) p.kill();

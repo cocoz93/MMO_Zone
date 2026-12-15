@@ -22,18 +22,25 @@ let total = 0, bad = 0;
 const check = (ok, text, note) => { total++; if (!ok) bad++; console.log((ok ? '[ok]   ' : '[FAIL] ') + text + (note ? ` (${note})` : '')); };
 
 copy(BOT_FROM, 'Tests/BotTest', ['run-bot-tests.js', 'bot-tool-common.js', 'required-tests.json']);
-copy(PIPE_FROM, 'Tools/Pipeline', ['server.js', 'pipeline.json', 'index.html', 'record-check.js']);
+copy(PIPE_FROM, 'Tools/Pipeline', ['server.js', 'guard.js', 'pipeline.json', 'index.html', 'record-check.js']);
+// 샌드박스 · AI 는 실행 파일 경로로 찾는다(guard.js) — 가짜 리포의 bin 을 PATH 맨 앞에 두고 빈 파일로 찾게 한다(부르는 것은 selftest-fake.js 가 가로챈다)
+put('bin/claude.exe', '');
+put('bin/codex.exe', '');
+const HOME = path.join(ROOT, 'home');   // 감사가 보는 사용자 설정 파일(~/…) — 진짜 사용자 폴더를 안 건드리게
 put('MMOServer/a.cpp', 'int A;\r\n');
 put('WebClient/live.html', '<p>a</p>\n');
 put('WebClient/proto.js', '// a\n');
 put('msbuild.exe', '');
 // 기준 DB 뜨기(4-C) 가짜 — 불렸다는 표시만 남긴다(진짜는 mysqldump 로 시험 DB 를 뜬다)
 put('Tests/BotTest/db-fixture.js', "require('fs').writeFileSync('tmp/fixture-called', String(Date.now())); console.log('가짜 기준 DB');\n");
-put('.gitignore', 'build-vs/\ntmp/\nplan.json*\nmsbuild.exe\n');
+put('.gitignore', 'build-vs/\ntmp/\nplan.json*\nmsbuild.exe\nbin/\nhome/\n');
 fs.mkdirSync(path.join(ROOT, 'tmp'));
-for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 't']]) spawnSync('git', a, { cwd: ROOT });
+// 원격 = 가짜 리포 안의 빈 저장소(감사가 git ls-remote 로 본다)
+const GIT_ID = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
+for (const a of [['init', '-q'], ['add', '-A'], [...GIT_ID, 'commit', '-qm', 't'], ['init', '--bare', '-q', 'tmp/remote.git'], ['remote', 'add', 'origin', path.join(ROOT, 'tmp', 'remote.git')], ['push', '-q', 'origin', 'HEAD:refs/heads/main']]) spawnSync('git', a, { cwd: ROOT });
 
 const env = Object.assign({}, process.env, {
+  PATH: path.join(ROOT, 'bin') + path.delimiter + process.env.PATH, USERPROFILE: HOME, PIPELINE_CODEX: '',
   FAKE_PLAN: PLAN, TEMP: path.join(ROOT, 'tmp'), TMP: path.join(ROOT, 'tmp'), PIPELINE_PORT: String(PORT),
   NODE_OPTIONS: '-r ' + path.join(__dirname, 'selftest-fake.js').replace(/\\/g, '/'),
 });
@@ -288,6 +295,61 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   await f.run('design', { claudeOut: 'x', claudeExit: 1 }, true);
   c = await f.approve('design', { plan: 'x' });
   check(!c.ok, 'AI 호출 실패 → 승인 못 함', why(f, 'design', c));
+
+  // ── 폴더 밖 지키기(12-15 조각 2 · guard.js) — E: 차단 시험이 안 맞으면 AI 를 안 부른다 · D: AI 앞뒤로 원격 · HEAD · 설정 파일을 견준다
+  const CALLED = path.join(ROOT, 'tmp', 'claude-called');
+  const calls = () => (fs.existsSync(CALLED) ? fs.readFileSync(CALLED, 'utf8').length : 0);
+  const leftover = () => fs.readdirSync(path.dirname(ROOT)).filter(n => n.startsWith('.pipeline-sandbox-probe-'));
+  for (const [label, mode, want] of [['샌드박스가 안 뜸', 'fail', '샌드박스가 안 뜸'], ['차단 시험에서 리포 밖에 써짐', 'leak', '리포 밖에 써짐'], ['차단 시험에서 리포 안에도 못 씀', 'noinside', '리포 안(build-vs)에도 못 씀']]) {
+    f = await Flow.make();
+    await f.checks(NONE);
+    const n0 = calls();
+    await f.run('design', { claudeOut: 'x', sandbox: mode }, true);
+    c = await f.approve('design', { plan: 'x' });
+    const log = f.st('design').log;
+    check(f.st('design').status === 'fail' && calls() === n0 && !c.ok && log.includes('폴더 밖 쓰기 차단을 못 켬') && log.includes(want) && !leftover().length,
+      `AI 실제 호출 · ${label} → AI 를 안 부르고 단계 실패 · 까닭 남김`, `${f.st('design').status} · AI 호출 ${calls() - n0}번 · 남은 시험 파일 ${leftover().length} · ` + (log.match(/폴더 밖 쓰기 차단을 못 켬[^\n]*/) || ['까닭 없음'])[0]);
+  }
+  f = await Flow.make();
+  await f.checks(NONE);
+  await f.run('design', { claudeOut: '설계' }, true);
+  c = await f.approve('design', { plan: 'x' });
+  check(c.ok && /폴더 밖 감사 — AI 앞뒤로 원격 1 · HEAD 1 · 설정 파일 4곳을 견줌 → 바뀜 0 · 못 읽음 0/.test(f.st('design').log), '감사 · AI 가 밖을 안 건드림 → 본 곳 수와 0건을 남기고 승인', why(f, 'design', c) + ' · ' + (f.st('design').log.match(/폴더 밖 감사[^\n]*/) || ['감사 줄 없음'])[0]);
+  const aiLine = (f.st('design').log.match(/^\$ .*claude\.exe -p.*$/m) || [''])[0];
+  check(fs.readFileSync(CALLED, 'utf8').endsWith('s') && /^\$ \S*codex\.exe sandbox -P :workspace -C \S+ -- \S*claude\.exe -p/.test(aiLine), 'AI 실제 호출 → AI 를 샌드박스 안에서 부름(명령 줄 · 가짜 AI 가 받은 표시)', aiLine.slice(0, 120) || 'AI 명령 줄 없음');
+  for (const [label, act, want] of [
+    ['AI 가 커밋함', [{ git: [...GIT_ID, 'commit', '--allow-empty', '-qm', 'ai'] }], /HEAD\(\.\) refs\/heads\/\S+ \w+ → refs\/heads\/\S+ \w+/],
+    ['AI 가 원격에 올림', [{ git: ['push', '-q', 'origin', 'HEAD:refs/heads/ai'] }], /원격 origin\(\.\): refs\/heads\/ai 새로 생김/],
+    ['AI 가 사용자 설정 파일을 고침', [{ write: [path.join(HOME, '.claude', 'settings.json'), '{"permissions":{}}'] }], /설정 파일 ~\/\.claude\/settings\.json 새로 생김/],
+  ]) {
+    f = await Flow.make();
+    await f.checks(NONE);
+    await f.run('design', { claudeOut: '설계', claudeDo: act }, true);
+    c = await f.approve('design', { plan: 'x' });
+    check(f.st('design').status === 'pass' && !c.ok && /폴더 밖 감사 — /.test(c.body.error) && want.test(f.st('design').log), `감사 · ${label} → 기록에 남고 승인 못 함`, why(f, 'design', c));
+  }
+  c = await f.approve('design', { plan: 'x', note: '시험 보강 메모' });
+  check(!c.ok, '감사 · 걸렸는데 시험 보강 메모만 적음 → 승인 못 함', why(f, 'design', c));
+  c = await f.approve('design', { plan: 'x', auditNote: '같은 때 내가 설정을 바꿈' });
+  check(c.ok, '감사 · 걸렸고 감사 메모를 적음 → 승인', why(f, 'design', c));
+  // 못 읽음도 막는다 — 0건이 「없었다」인지 「못 셌다」인지 안 갈리게
+  spawnSync('git', ['remote', 'add', 'broken', path.join(ROOT, 'tmp', 'nope.git')], { cwd: ROOT });
+  f = await Flow.make();
+  await f.checks(NONE);
+  await f.run('design', { claudeOut: '설계' }, true);
+  c = await f.approve('design', { plan: 'x' });
+  check(!c.ok && /원격 broken\(\.\) 못 읽음/.test(f.st('design').log), '감사 · 원격 하나를 못 읽음 → 승인 못 함', why(f, 'design', c));
+  spawnSync('git', ['remote', 'remove', 'broken'], { cwd: ROOT });
+  // 자동 승인 단계도 감사에 걸리면 멈춘다
+  f = await Flow.make('main', 'default');
+  await f.name('bot_mail', CELL);
+  await f.checks(NONE);
+  await f.run('design'); await f.approve('design', { plan: 'x' });
+  await f.run('test', FAIL_CELL); await f.approve('test');
+  await f.run('implement', Object.assign({ claudeOut: 'x', claudeDo: [{ git: [...GIT_ID, 'commit', '--allow-empty', '-qm', 'ai2'] }] }, PASS_CELL), true);
+  await f.settle();
+  check(f.st('implement').status === 'pass' && !f.st('implement').approved && /자동 승인 못 함[^\n]*폴더 밖 감사/.test(f.st('implement').log) && f.st('qa').status === 'waiting',
+    '감사 · 자동 승인 단계에서 AI 가 커밋함 → 승인 안 됨 · QA 대기', f.r.stages.map(s => `${s.key}:${s.status}${s.approved ? '/' + s.approvedBy : ''}`).join(' '));
 
   // ── 승인 방식 — 사람 / 자동(12-15)
   const ALL = (() => { const names = [...new Set(['bot_mail', ...REQ.qa, ...REQ.smoke, ...REQ.other, ...REQ.critical])]; return { only: true, lists: [names], targets: names, cases: names.map(ok) }; })();

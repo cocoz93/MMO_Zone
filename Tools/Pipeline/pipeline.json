@@ -1,10 +1,12 @@
 {
-  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서. 단계 하나 = 툴 화면 카드 하나. approve = 기본 승인 방식(human = 사람이 누름 · auto = 기계 판정이 통과면 스스로 승인하고 다음 단계로) · fixed = 사람 승인을 끌 수 없음 · 요청마다 화면에서 바꾼다. repeat = 실행기에 같은 시험을 N번 돌리게 해 한 번이라도 판정이 다르면 「흔들림」으로 실패(12-15 4-D · N=3 은 이동 치트 채점 때 숨긴 시험을 판마다 3번씩 돌린 관행). fixtureCmd = 마지막 단계를 승인하면 부르는 기준 DB 뜨기(12-15 4-C) — 다음 건의 DB 업그레이드 시험(bot_db_upgrade)이 「옛 버전」으로 쓴다. 통과 판정은 여기서 안 하고 실행기(Tests/BotTest/run-bot-tests.js)의 결과 파일을 받는다",
+  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서. 단계 하나 = 툴 화면 카드 하나. approve = 기본 승인 방식(human = 사람이 누름 · auto = 기계 판정이 통과면 스스로 승인하고 다음 단계로) · fixed = 사람 승인을 끌 수 없음 · 요청마다 화면에서 바꾼다. repeat = 실행기에 같은 시험을 N번 돌리게 해 한 번이라도 판정이 다르면 「흔들림」으로 실패(12-15 4-D · N=3 은 이동 치트 채점 때 숨긴 시험을 판마다 3번씩 돌린 관행). fixtureCmd = 마지막 단계를 승인하면 부르는 기준 DB 뜨기(12-15 4-C) — 다음 건의 DB 업그레이드 시험(bot_db_upgrade)이 「옛 버전」으로 쓴다. sandboxCommand = AI 명령 앞에 붙이는 샌드박스(12-15 조각 2 · guard.js) — Codex CLI 의 윈도 샌드박스가 리포 밖 쓰기를 운영체제에서 거절한다. 안에 넣는 AI 도구는 aiCommand 로 바꾼다. audit.files = AI 앞뒤로 내용을 견줄 설정 파일(~ = 사용자 폴더) — 원격 브랜치 · HEAD 는 늘 본다. 통과 판정은 여기서 안 하고 실행기(Tests/BotTest/run-bot-tests.js)의 결과 파일을 받는다",
   "lines": {
     "main": { "title": "본 줄기 (새 기능 · 스킬 · 맵 · 테이블)", "stages": ["design", "test", "implement", "qa", "regression", "critical"] },
     "bug": { "title": "버그 가지", "stages": ["reproduce", "test", "fix", "qa", "regression", "critical"] }
   },
   "aiCommand": ["claude", "-p", "--append-system-prompt", "공정의 단계 하나만 맡는다. 이 리포 폴더 안에서만 읽고 고친다. 커밋하지 않고 원격에 올리지 않는다. 되묻지 않고 끝까지 하고, 띄운 프로세스는 pid 로 끈다."],
+  "sandboxCommand": ["codex", "sandbox", "-P", ":workspace", "-C", "{root}", "--"],
+  "audit": { "files": ["~/.claude/settings.json", "~/.claude/settings.local.json", "~/.codex/config.toml", "~/.gitconfig"] },
   "fixtureCmd": ["node", "Tests/BotTest/db-fixture.js"],
   "checks": {
     "mutation": { "title": "구현 변이", "stages": ["implement", "fix"], "how": "node Tests/BotTest/mutate.js --test {testName} --base <구현 전 커밋>" },

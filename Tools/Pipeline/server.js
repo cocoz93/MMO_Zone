@@ -15,11 +15,16 @@
 //     auto 도 같은 승인 함수를 거친다 — 거절되면 까닭을 남기고 사람 차례로 멈춘다. 설계 · 재현(fixed)은 늘 사람
 //     스스로 승인했거나 다음 단계가 auto 면 다음 단계를 바로 시작한다 — 사람이 볼 단계 사이는 지금처럼 손으로 누른다
 //       AI 단계는 그 실행이 「AI 실제 호출」로 돌았을 때만(미리보기면 사람이 손으로 할 차례)
+//
+//   폴더 밖 지키기(12-15 공정 다지기 조각 2 · guard.js) — 「리포 안만 고쳐라」는 지시만으로는 셸 · node 쓰기를 못 막았다(12-14 시험)
+//     E: AI 는 샌드박스(pipeline.json sandboxCommand) 안에서만 부른다. 부르기 전마다 차단 시험 — 못 켜면 AI 를 안 부르고 단계 실패
+//     D: AI 앞뒤로 원격 브랜치 · HEAD · 설정 파일을 견준다. 바뀐 것 · 못 읽은 것이 있으면 감사 메모 없이는 승인 안 됨(자동 승인도 멈춘다)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { sourceHash, WEB_FILES } = require('../../Tests/BotTest/bot-tool-common.js');
+const guard = require('./guard.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const DEF = JSON.parse(fs.readFileSync(path.join(__dirname, 'pipeline.json'), 'utf8'));
@@ -81,7 +86,7 @@ function newRun(line, request, testName, cell, gates) {
 }
 
 // 결과를 비운 단계 — 몇 번 돌았나 · 걸린 시간은 남긴다
-const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', note: '', feedback: '' });
+const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', note: '', feedback: '', audit: null, auditNote: '' });
 // i 단계부터 뒤를 전부 푼다. why = 화면에 남길 까닭
 function resetFrom(r, i, why) {
   for (const s of r.stages.slice(i)) {
@@ -182,11 +187,19 @@ async function runStage(r, i, liveAi, feedback = '') {
         + `\n\n사람이 승인하지 않고 돌려보냈다. 아래를 반영해 다시 하고, 안 바뀐 부분도 빼지 말고 전부 다시 적는다.\n${feedback}`);
       if (liveAi) {
         st.log += `\n[AI 에 보낸 글 ${prompt.length}자]\n${prompt}\n`;
-        const a = await exec(DEF.aiCommand, st, r, prompt);
-        if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
-        else if (def.plan) st.plan = a.said.trim();
+        const g = guard.wrap(DEF, ROOT);   // 샌드박스 · AI 실행 파일을 못 찾으면 던진다 → 단계 실패
+        const why = guard.probeProblem(await exec(g.probeArgv, st, r), g);
+        if (why) bad.push(`폴더 밖 쓰기 차단을 못 켬 — ${why} — AI 를 안 불렀다`);
+        else {
+          const before = await guard.snapshot(ROOT, DEF.audit);
+          const a = await exec(g.argv, st, r, prompt);
+          st.audit = guard.compare(before, await guard.snapshot(ROOT, DEF.audit));
+          st.log += '\n' + guard.auditLine(st.audit) + '\n';
+          if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
+          else if (def.plan) st.plan = a.said.trim();
+        }
       } else {
-        st.log += `[미리보기] AI 를 부르지 않았다. 보낼 명령: ${DEF.aiCommand.join(' ')} <아래 글>\n${prompt}\n(사람이 직접 했으면 「승인」 · AI 에 시키려면 「AI 실제 호출」을 켜고 「다시」)\n`;
+        st.log += `[미리보기] AI 를 부르지 않았다. 보낼 명령: ${[...(DEF.sandboxCommand || []).map(a => a.replace(/\{root\}/g, ROOT)), ...DEF.aiCommand].join(' ')} <아래 글>\n${prompt}\n(사람이 직접 했으면 「승인」 · AI 에 시키려면 「AI 실제 호출」을 켜고 「다시」)\n`;
         manual = !def.check;
       }
       if (!bad.length && def.check) {
@@ -314,6 +327,10 @@ function approve(r, i, body, by = 'human') {
   }
   if (st.sourceHash && st.sourceHash !== sourceHash(ROOT)) bad.push('이 단계를 돌린 뒤 소스가 바뀜 — 다시 실행할 것');
   if (typeof body.note === 'string' && body.note.trim()) st.note = body.note.trim();
+  // 폴더 밖 감사(D) — 시험 보강 메모와 칸을 나눈다(한 메모가 둘을 같이 풀면 안 된다)
+  if (typeof body.auditNote === 'string' && body.auditNote.trim()) st.auditNote = body.auditNote.trim();
+  const found = guard.auditProblem(st.audit);
+  if (found && !st.auditNote) bad.push(`폴더 밖 감사 — ${found} — AI 가 한 것이면 되돌리고 이 단계부터 다시, 같은 때 다른 작업이 한 것이면 무엇인지 감사 메모에 적을 것`);
   if (def.base) {
     const t = r.stages.find(s => s.key === 'test');
     if (t.testHash !== st.testHash && !st.note) bad.push('테스트 단계 뒤에 시험 파일이 바뀜 — 시험을 보강한 것이면 무엇을 왜 바꿨는지 메모에 적을 것');

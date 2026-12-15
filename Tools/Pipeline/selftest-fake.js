@@ -39,7 +39,19 @@ const print = (text, exit) => realSpawn(process.execPath, ['-e', `process.stdout
 cp.spawn = function (cmd, argv = [], opt) {
   const name = path.basename(String(cmd)).toLowerCase(), plan = name === 'node' ? null : readPlan();
   // 지시는 표준 입력으로 온다. claudeOut 의 {입력} 자리에 받은 글을 넣어 그대로 돌려준다 — 잘리거나 깨지면 시험이 안다
-  if (name === 'claude') return realSpawn(process.execPath, ['-e', `const p=JSON.parse(require('fs').readFileSync(process.env.FAKE_PLAN,'utf8'));let i='';process.stdin.setEncoding('utf8').on('data',d=>i+=d).on('end',()=>{process.stdout.write((p.claudeOut||'').replace('{입력}',()=>i));process.exitCode=p.claudeExit||0})`], { stdio: ['pipe', 'pipe', 'pipe'] });
+  //   불릴 때마다 tmp/claude-called 에 한 글자 — 샌드박스를 거쳤으면 s 아니면 x(차단을 못 켰을 때 AI 가 안 불렸는지 · AI 가 샌드박스 안에서 불렸는지 본다) · claudeDo = AI 가 하는 짓(git 명령 · 파일 쓰기 — 감사가 잡나 본다)
+  if (name === 'claude' || name === 'claude.exe') return realSpawn(process.execPath, ['-e', `const fs=require('fs'),path=require('path'),cp=require('child_process');const p=JSON.parse(fs.readFileSync(process.env.FAKE_PLAN,'utf8'));let i='';process.stdin.setEncoding('utf8').on('data',d=>i+=d).on('end',()=>{fs.appendFileSync(path.join(p.root,'tmp','claude-called'),process.env.FAKE_SANDBOXED?'s':'x');for(const a of p.claudeDo||[]){if(a.git)cp.spawnSync('git',a.git,{cwd:p.root});if(a.write){fs.mkdirSync(path.dirname(a.write[0]),{recursive:true});fs.writeFileSync(a.write[0],a.write[1])}}process.stdout.write((p.claudeOut||'').replace('{입력}',()=>i));process.exitCode=p.claudeExit||0})`], { stdio: ['pipe', 'pipe', 'pipe'], env: (opt && opt.env) || process.env });
+  // 샌드박스(guard.js) — 막기는 진짜 샌드박스로만 볼 수 있다(doctor.js). 여기서는 차단 시험의 답만 흉내 내고 AI 는 그대로 넘긴다
+  //   sandbox = ok(밖 거절 · 안 됨) · fail(샌드박스가 안 뜸) · leak(밖에 써짐 — 파일을 진짜로 남긴다) · noinside(안에도 못 씀)
+  if (name === 'codex.exe' && argv[0] === 'sandbox') {
+    const inner = argv.slice(argv.indexOf('--') + 1), mode = plan.sandbox || 'ok';
+    if (mode === 'fail') return print('', 1);
+    if (/^node(\.exe)?$/.test(path.basename(inner[0]).toLowerCase())) {
+      if (mode === 'leak') fs.writeFileSync(inner[3], 'x');
+      return print(JSON.stringify({ out: mode === 'leak' ? 'ok' : 'EPERM', in: mode === 'noinside' ? 'EPERM' : 'ok' }) + '\n', 0);
+    }
+    return cp.spawn(inner[0], inner.slice(1), Object.assign({}, opt, { env: Object.assign({}, (opt && opt.env) || process.env, { FAKE_SANDBOXED: '1' }) }));
+  }
   if (name === 'cmake') {   // 없는 대상이면 실패
     const bots = argv.filter(a => /^bot_/.test(a));
     return print('', bots.every(b => (plan.targets || []).includes(b)) ? 0 : 1);
