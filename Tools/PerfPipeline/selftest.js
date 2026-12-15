@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) — 판정기(조각 6) 등은 조각마다 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) — 그 뒤 조각도 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -260,6 +260,127 @@ section('관문', async () => {
   }
   const med = [...deltas].sort((a, b) => a - b)[1];
   check(med >= want * 0.5 && med <= want * 1.6, `바쁜 고리 ${K}개를 2초 → CPU 가 100 × ${K} ÷ ${cores} = ${want.toFixed(1)}% 만큼 오름(가운데 값 · 0.5 ~ 1.6배)`, `오른 값 ${deltas.join(' · ')} → 가운데 ${med}`);
+});
+
+// ── 판정기(조각 6) — 프로세스 없이. 대조식 값 · 대칭 표본 · 뒤 판 치우친 표본 · 문턱용/검증용 표본 나누기 · 여섯 갈래 · 흐름(drift)
+section('판정기', () => {
+  const J = require('./lib/judge');
+  const jcfg = require('./lib/paths').config().judge;
+  const pct = x => +(x * 100).toFixed(2);
+  // 대조식 · 이항 상한 — 플랜 4.3 의 값
+  check(pct(J.refFormula(3, 8 / 32)) === 1.95, '대조식 N=3 · q=8/32 → 1.95%', `${pct(J.refFormula(3, 8 / 32))}%`);
+  check(pct(J.refFormula(4, 8 / 32)) === 0.32, '대조식 N=4 · q=8/32 → 0.32%', `${pct(J.refFormula(4, 8 / 32))}%`);
+  check(+J.clopperPearsonUpper(12, 20).toFixed(2) === 0.78 && +J.clopperPearsonUpper(24, 40).toFixed(2) === 0.73, '이항 상한 — 20쌍 중 12 → 0.78 · 40쌍 중 24 → 0.73', `${J.clopperPearsonUpper(12, 20).toFixed(4)} · ${J.clopperPearsonUpper(24, 40).toFixed(4)}`);
+  check(+(J.refFormula(4, J.clopperPearsonUpper(12, 20)) * 100).toFixed(1) === 5.0 && +(J.refFormula(4, J.clopperPearsonUpper(24, 40)) * 100).toFixed(1) === 4.4, '상한을 대조식에 넣으면 20쌍 약 5.0% · 40쌍 약 4.4%', '');
+  check(+(J.refSlow(4, 0.6) * 100).toFixed(1) === 8.4, '느려짐 대조식(q/2 · (1/2)^N 없음) N=4 · q=0.6 → 8.4%(4.4)', `${pct(J.refSlow(4, 0.6))}%`);
+
+  // 대칭 표본 — 크기마다 앞보다 뒤가 높은 쌍 하나 · 낮은 쌍 하나. 크기는 격자(0.5 단위)에서 0.2 넘게 떨어뜨림(앞 기준 · 옛 기준 차가 격자를 넘나들지 않게)
+  const MAG = [0.3, 0.7, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.3, 5.2];
+  const sym = MAG.flatMap(m => [{ front: 1000, back: 1000 * (1 + m / 100) }, { front: 1000, back: 1000 * (1 - m / 100) }]);
+  const ss = J.simulate(sym, { R: jcfg.resamples, seed: jcfg.seed });
+  const gaps = [1, 1.5, 2, 3].map(T => { const q = sym.filter(p => Math.abs(J.noiseD(p)) >= T).length / sym.length; return { T, sim: J.rateAt(ss, T), ref: J.refFormula(4, q) }; });
+  check(gaps.every(g => Math.abs(g.sim - g.ref) <= 0.002), '대칭 표본 — 모의값과 대조값이 0.2%p 안(T = 1 · 1.5 · 2 · 3)', gaps.map(g => `${g.T}: ${pct(g.sim)} · ${pct(g.ref)}`).join(' / '));
+
+  // 뒤 판이 열에 여덟 낮은 표본 — 대조식으로 정한 문턱에서 옛새만 입힌 모의는 목표의 2배 넘게 · 균형 배정은 목표 이하
+  const r = J.rng(11), skew = [];
+  for (let i = 0; i < 20; i++) { const m = 0.5 + r() * 4.5, sg = i % 5 === 0 ? 1 : -1; skew.push({ front: 1000, back: 1000 * (1 + sg * m / 100) }); }
+  const backLower = skew.filter(p => p.back < p.front).length;
+  const tRef = J.gridSearch(T => J.refFormula(4, skew.filter(p => Math.abs(J.noiseD(p)) >= T).length / skew.length), { stepPct: jcfg.stepPct, floorPct: jcfg.floorPct, target: jcfg.falseAdoptTarget });
+  const oldFirst = J.rateAt(J.simulate(skew, { order: ['옛새'], R: jcfg.resamples, seed: jcfg.seed }), tRef.T);
+  const balanced = J.rateAt(J.simulate(skew, { R: jcfg.resamples, seed: jcfg.seed }), tRef.T);
+  check(backLower === 16 && tRef.rate <= jcfg.falseAdoptTarget && oldFirst >= 2 * jcfg.falseAdoptTarget && balanced <= jcfg.falseAdoptTarget,
+    `뒤 판이 열에 여덟 낮은 표본 — 대조식 문턱 ${tRef.T}% 에서 대조식 ${pct(tRef.rate)}% · 옛새만 모의 목표의 2배 넘게 · 균형 모의 목표 이하`, `옛새만 ${pct(oldFirst)}% · 균형 ${pct(balanced)}% (뒤가 낮은 쌍 ${backLower}/20)`);
+  // 가장 작은 값인지는 문턱이 하한 위에 놓이는 대칭 표본으로 본다(치우친 표본은 하한 1% 에 붙어 「한 칸 아래」가 없다)
+  const thS = J.thresholds({ primary: sym, cfg: jcfg });
+  check(thS.ok && thS.T.value > jcfg.floorPct && thS.T.rate <= jcfg.falseAdoptTarget && (thS.T.value - jcfg.floorPct) / jcfg.stepPct % 1 === 0 && J.rateAt(ss, thS.T.value - jcfg.stepPct) > jcfg.falseAdoptTarget,
+    '모의 문턱 — 하한 위 · 0.5% 격자 · 그 자리 거짓 채택 3% 이하 · 한 칸 아래는 3% 초과(가장 작은 값)', `T ${thS.T.value}% · 모의 ${pct(thS.T.rate)}% · 한 칸 아래 ${pct(J.rateAt(ss, thS.T.value - jcfg.stepPct))}% · 대조 ${pct(thS.T.ref)}% · 상한 ${pct(thS.T.upper)}%`);
+
+  // 문턱용 · 검증용 표본 나누기 — 분포마다 20쌍짜리 문턱용 표본 200벌로 문턱을 정하고, 겹치지 않게 새로 뽑은 쌍으로 그 문턱의 거짓 채택률을 다시 센다
+  const gauss = rr => { let u = 0; while (!u) u = rr(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rr()); };
+  const DISTS = {
+    '대칭 정규(σ 2%)': rr => gauss(rr) * 2,
+    '뒤가 열에 여덟 낮음(|정규| σ 2%)': rr => (rr() < 0.8 ? -1 : 1) * Math.abs(gauss(rr) * 2),
+    '대칭 두꺼운 꼬리(라플라스 b 1.5%)': rr => { const u = rr() - 0.5; return -1.5 * Math.sign(u) * Math.log(1 - 2 * Math.abs(u)); },
+  };
+  const pairOf = (rr, d) => { const f = 1000 * (1 + gauss(rr) * 0.05); return { front: f, back: f * (1 + d(rr) / 100) }; };
+  const split = {};
+  let splitOk = true;
+  const ord = J.orderOf(4);
+  for (const [name, d] of Object.entries(DISTS)) {
+    const rr = J.rng(jcfg.seed + name.length), sets = [], vcache = new Map();
+    const validRate = T => {   // 겹치지 않는 새 쌍(다른 씨앗)으로 판정 함수 그대로 — 균형 배정 · N=4
+      if (vcache.has(T)) return vcache.get(T);
+      const vr = J.rng(987654321 + Math.round(T * 1000)), g = [0, 0, 0, 0];
+      let hit = 0;
+      for (let i = 0; i < jcfg.resamples; i++) {
+        for (let k = 0; k < 4; k++) { const p = pairOf(vr, d); g[k] = ord[k] === '옛새' ? J.gainOf(p.front, p.back) : J.gainOf(p.back, p.front); }
+        if (J.fasterMargin(g) >= T) hit++;
+      }
+      vcache.set(T, hit / jcfg.resamples);
+      return hit / jcfg.resamples;
+    };
+    for (let k = 0; k < 200; k++) {
+      const sample = Array.from({ length: jcfg.minNoisePairs }, () => pairOf(rr, d));
+      const th = J.thresholds({ primary: sample, cfg: Object.assign({}, jcfg, { seed: jcfg.seed + k }) }).T;
+      sets.push({ T: th.value, rate: th.rate, ref: th.ref, upper: th.upper, valid: validRate(th.value) });
+    }
+    const med = J.median(sets.map(x => x.valid)), medUp = J.median(sets.map(x => x.upper));
+    const sum = { sets: sets.length, median_valid: med, max_valid: Math.max(...sets.map(x => x.valid)), median_upper: medUp, over_own_upper: sets.filter(x => x.valid > x.upper).length,
+      T_counts: sets.reduce((a, x) => (a[x.T] = (a[x.T] || 0) + 1, a), {}) };
+    split[name] = { summary: sum, sets };
+    const ok = med < medUp;
+    splitOk = splitOk && ok;
+    check(ok, `나눠 확인 · ${name} — 검증용 거짓 채택의 가운데 값이 기록된 상한(가운데) 아래`, `가운데 ${pct(med)}% · 최대 ${pct(sum.max_valid)}% · 상한 가운데 ${pct(medUp)}% · 제 상한 넘은 벌 ${sum.over_own_upper}/200 · 문턱 ${JSON.stringify(sum.T_counts)}`);
+  }
+  const outDir = path.join(require('./lib/paths').runsDir(repoRoot()), 'selftest');
+  fs.mkdirSync(outDir, { recursive: true });
+  const outFile = path.join(outDir, `judge-split-${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}.json`);
+  fs.writeFileSync(outFile, JSON.stringify({ at: new Date().toISOString(), cfg: jcfg, N: 4, order: ord, dists: split }, null, 1) + '\n');
+  check(fs.existsSync(outFile), '나눠 확인 분포(중앙 · 최대 · 상한을 넘은 벌 수 · 벌마다 값)를 결과 파일에 적음', outFile);
+
+  // 여섯 갈래 — 값을 돌려주는 함수 하나(verdict)로
+  const P = (olds, news) => ({ better: 'lower', pairs: olds.map((o, i) => ({ old: o, new: news[i] })) });
+  const V = (p, extra = {}) => J.verdict(Object.assign({ primary: p, T: 2, S2: 2, noisePairs: 20 }, extra)).kind;
+  const A = [100, 100, 100, 100];
+  const cases = [
+    ['faster', V(P(A, [90, 90, 90, 90])), '전 쌍 10% 빠름'],
+    ['slower', V(P(A, [110, 110, 110, 110])), '전 쌍 10% 느림'],
+    ['noDiff', V(P(A, [90, 90, 110, 90])), '방향이 섞임'],
+    ['noDiff', V(P(A, [90, 90, 90, 100.5])), '한 쌍이 반대(0.5% 느림)면 차이 없음'],
+    ['noDiff', V(P(A, [90, 90, 99, 99])), '두 쌍만 문턱 이상(절반 넘지 않음)'],
+    ['faster', V(P(A, [90, 90, 90, 99])), '세 쌍이 문턱 이상 · 한 쌍은 문턱 밑이어도 같은 방향'],
+    ['noDiff', V(P(A, [99, 99, 99, 99])), '전 쌍 같은 방향이지만 1% — 문턱(2%) 밑'],
+    ['secondarySlower', V(P(A, [90, 90, 90, 90]), { secondary: P(A, [110, 110, 110, 95]) }), '판정 지표는 빨라짐 · 보조 지표 세 쌍이 10% 나빠짐'],
+    ['faster', V(P(A, [90, 90, 90, 90]), { secondary: P(A, [110, 110, 95, 95]) }), '보조 지표가 두 쌍만 나빠짐 → 빨라짐 그대로'],
+    ['unreadable', V(P(A, [90, 0, 90, 90])), '값 하나가 0'],
+    ['unreadable', V(P(A, [90, null, 90, 90])), '값 하나가 비었음'],
+    ['unreadable', V(P(A, [90, 90, 90, 90]), { secondary: P(A, [90, NaN, 90, 90]) }), '보조 지표 값 하나가 수가 아님'],
+    ['insufficient', V(P(A, [90, 90, 90, 90]), { noisePairs: 19 }), '흔들림 표본 19쌍'],
+  ];
+  const kinds = new Set();
+  for (const [want, got, what] of cases) { check(got === want, `판정 ${J.LABEL[want]} — ${what}`, got); if (got === want) kinds.add(want); }
+  check(kinds.size === 6, '판정기 여섯 갈래가 전부 한 번 이상 나옴', [...kinds].join(' · '));
+  const hi = J.verdict({ primary: { better: 'higher', pairs: A.map(o => ({ old: o, new: 110 })) }, T: 2, noisePairs: 20 }).kind;
+  check(hi === 'faster', '높을수록 좋은 지표(처리량 꼴)는 새 것이 높을 때 빨라짐', hi);
+  const O = (news, S = 2) => J.otherSceneVerdict({ metric: P(A, news), S, noisePairs: 20 }).kind;
+  check(O([110, 110, 110, 90]) === 'rejected' && O([110, 110, 90, 90]) === 'ok' && O([101, 101, 101, 101]) === 'ok', '다른 장면 — 세 쌍이 문턱 이상 나빠지면 한 쌍이 빨라도 기각 · 두 쌍이면 통과 · 문턱 밑이면 통과', `${O([110, 110, 110, 90])} · ${O([110, 110, 90, 90])} · ${O([101, 101, 101, 101])}`);
+
+  // 흐름(--drift-pct 꼴) — 판 순번에 비례해 빨라지는 같은 묶음. 균형 배정이면 차이 없음 · 옛새 되풀이면 오판(빨라짐)
+  const T0 = jcfg.floorPct, drift = -2 * T0, val = seq => 1000 * (1 + drift / 100 * seq);
+  const assign = order => ({ better: 'lower', pairs: order.map((o, i) => { const a = val(2 * i + 1), b = val(2 * i + 2); return o === '옛새' ? { old: a, new: b } : { old: b, new: a }; }) });
+  const bal = J.verdict({ primary: assign(J.orderOf(4)), T: T0, noisePairs: 20 }).kind;
+  const rep = J.verdict({ primary: assign(['옛새', '옛새', '옛새', '옛새']), T: T0, noisePairs: 20 }).kind;
+  check(bal === 'noDiff' && rep === 'faster', `흐름 ${drift}%/판 · 같은 묶음 — 균형 배정이면 차이 없음 · 옛새 되풀이면 오판(빨라짐)`, `균형 ${bal} · 옛새 되풀이 ${rep}`);
+
+  // 모의가 판정 함수 그대로인가 — 모의 몫 ≥ T 와 verdict 의 빨라짐이 같은 판을 가리킴(뽑은 2,000번)
+  const rr2 = J.rng(3);
+  let agree = 0;
+  for (let i = 0; i < 2000; i++) {
+    const pairs = J.orderOf(4).map(o => { const p = sym[Math.floor(rr2() * sym.length)]; return o === '옛새' ? { old: p.front, new: p.back } : { old: p.back, new: p.front }; });
+    const m = J.fasterMargin(J.gains(pairs)), k = J.verdict({ primary: { better: 'lower', pairs }, T: 2, noisePairs: 20 }).kind;
+    if ((m >= 2) === (k === 'faster')) agree++;
+  }
+  check(agree === 2000, '모의 몫(≥ T)과 판정 함수의 빨라짐이 뽑은 2,000번 모두 같음', `${agree}/2000`);
 });
 
 (async () => {
