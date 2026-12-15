@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -54,6 +55,7 @@ namespace
         std::shared_ptr<const Respawns> bosses, incoming;
         int64_t bossRevision=0;
         std::vector<std::string> commands;
+        unsigned lockTimeouts=0; // 제어 스레드 전용
         Sample sample;
         std::mutex mutex;
         std::atomic<bool> stop{ false }, emergency{ false };
@@ -420,6 +422,7 @@ namespace
             if (v.phase == Moving && h.fresh && h.aligned && !h.slow && h.room >= h.remaining)
                 v.budget = 1;
             if (v.phase==Moving && !AdjustPace(state,db,v,quota)) return false;
+            if (state.lockTimeouts) v.budget=0;
             if (state.role == Character && !Advance(state, db, v, r, h)) return false;
         }
         // 배포 종료와 역방향 준비 때만 읽는다. 새 버전에서 출현을 풀기 전에 시각까지 함께 공개한다.
@@ -455,8 +458,20 @@ namespace
             std::lock_guard<std::mutex> lock(state.mutex);
             jobs.swap(state.commands);
         }
-        for (const auto& sql : jobs)
-            if (state.frozen || Stopped() || mysql_query(db, sql.c_str())) return false;
+        for (auto it=jobs.begin();it!=jobs.end();++it)
+        {
+            if (state.frozen || Stopped()) return false;
+            if (!mysql_query(db,it->c_str())) continue;
+            // 자동 커밋 문장이 취소된 경우만 재시도한다. 이미 성공한 앞부분은 다시 보내지 않는다.
+            const auto err=mysql_errno(db);
+            if (err!=1205 && err!=1213) return false;
+            std::lock_guard<std::mutex> lock(state.mutex);
+            state.commands.insert(state.commands.begin(),std::make_move_iterator(it),std::make_move_iterator(jobs.end()));
+            ++state.lockTimeouts;
+            return true;
+        }
+        // 지속 경합을 알렸다면 같은 행의 잠금이 풀린 뒤 일시정지까지 신호를 유지한다.
+        if (state.lockTimeouts<3 || state.next.phase!=Moving) state.lockTimeouts=0;
         if (state.role == Account) return true;
         auto moves = std::make_shared<State::Moves>();
         const auto r = Query(db,"SELECT char_id,wave,dst,stage,(stage=1 OR (stage=2 AND NOT EXISTS (SELECT 1 FROM zone_lease l WHERE l.char_id=t.char_id))) FROM zone_transfer t WHERE deployment="
@@ -482,6 +497,7 @@ namespace
                 std::lock_guard<std::mutex> lock(state.mutex);
                 copy = state.sample;
                 if (!state.commands.empty()) ++copy.counts.work;
+                if (state.lockTimeouts>=3) copy.counts.slow=1;
             }
             if (!Read(state, db, false) || !Publish(state, db, copy) || (!Stopped() && !state.frozen && !Refresh(state, db)))
             {
@@ -594,28 +610,35 @@ bool CanWrite(void* connection, int64_t account)
     if (Halted() || !connection) return false;
     // 이 잠금은 최종 확인부터 커밋까지만 잡는다. 점검이 먼저 확정됐다면 앞선 쓰기를 전부 되돌린다.
     auto* db=static_cast<MYSQL*>(connection);
-    if (primary.fleet)
-    {
-        const auto global=Query(db,globalCheck);
-        if (global.size()!=1 || Number(global,0)) { Trip(); return false; }
-    }
+    // DB 소켓 시한에 걸리기 전에 잠금 경합을 구분한다. 대기로 실패한 거래는 호출자가
+    // 전부 되돌린다. 공유 잠금을 얻은 뒤에는 COMMIT까지 유지한다.
+    const auto allowed=[db](const std::string& sql,bool fleet) {
+        for (unsigned wait=1;;wait*=2)
+        {
+            const auto row=Query(db,sql);
+            if (row.size()==1)
+            {
+                const auto value=Number(row,0);
+                if (fleet ? value!=0 : value==Emergency) { Trip(); return false; }
+                return fleet || value!=Isolated;
+            }
+            const auto err=mysql_errno(db);
+            if (err==1205 || err==1213) return false;
+            if (err!=3572) { Trip(); return false; } // ER_LOCK_NOWAIT
+            if (wait>16 || Halted()) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(wait));
+        }
+    };
+    if (primary.fleet && !allowed(globalCheck,true)) return false;
     const auto& group=GroupFor(account);
     if (group.frozen) return false;
     if (account==0 && groups.size()>1)
     {
         // 전체 우편 등 공용 쓰기는 묶음 하나라도 격리됐으면 되돌린다.
         for (const auto* entry:groups)
-        {
-            const auto check=Query(db,entry->writeCheck);
-            if (check.size()!=1 || Number(check,0)==Emergency) { Trip(); return false; }
-            if (Number(check,0)==Isolated) return false;
-        }
-        return !Halted();
+            if (!allowed(entry->writeCheck,false)) return false;
     }
-    const auto r=Query(db,group.writeCheck);
-    if (r.size()==1 && Number(r,0)==Isolated) return false;
-    if (r.size()!=1 && (mysql_errno(db)==1205 || mysql_errno(db)==1213)) return false;
-    if (r.size()!=1 || Number(r,0)==Emergency) { Trip(); return false; }
+    else if (!allowed(group.writeCheck,false)) return false;
     return !Halted();
 }
 
@@ -844,7 +867,7 @@ static bool OpenGroup(State& state, const DBConfig& config, std::vector<std::uni
     state.build = primary.build;
     // 계정 DB에서도 같은 인스턴스의 게임 DB 장부를 잠근다.
     if (config.database.find('`')!=std::string::npos) return false;
-    state.writeCheck="SELECT phase FROM `"+config.database+"`.zone_rollout"+Key(state)+" FOR SHARE";
+    state.writeCheck="SELECT phase FROM `"+config.database+"`.zone_rollout"+Key(state)+" FOR SHARE NOWAIT";
     auto connection = std::make_unique<CDbConnection>(config);
     if (!connection->Open()) return false;
     auto db = static_cast<MYSQL*>(connection->Handle());
@@ -916,7 +939,9 @@ bool Start(int role, unsigned build)
         || primary.id <= 0 || role == 0) return false;
     input.ignore(4096, '\n');
     if (!std::getline(input, config.password) || config.password.empty()) return false;
-    config.connectTimeoutSec = config.rwTimeoutSec = 2;
+    config.connectTimeoutSec = 2;
+    // 1초로 설정한 행 잠금 만료 응답이 2초에 걸치는 경우에도 소켓 오류와 구분한다.
+    config.rwTimeoutSec = 3;
     primary.role=role;
     primary.build=build;
     std::string marker;
@@ -977,7 +1002,7 @@ bool Start(int role, unsigned build)
                 std::find(probes.begin(),probes.end(),account)!=probes.end()) return false;
             affinity.emplace(account,static_cast<int>(slot));
         }
-        globalCheck="SELECT halted FROM `"+config.database+"`.zone_fleet WHERE id="+to_string(primary.fleet)+" FOR SHARE";
+        globalCheck="SELECT halted FROM `"+config.database+"`.zone_fleet WHERE id="+to_string(primary.fleet)+" FOR SHARE NOWAIT";
     }
     std::vector<std::unique_ptr<CDbConnection>> connections;
     for (auto* group:groups)
