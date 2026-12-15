@@ -21,6 +21,9 @@ const SCENES = ['dense', 'sparse', 'churn'].map(name => ({ name, warmup: 0, wind
 // 넘기는 설정 — 표적이 report.json 의 args 로 되돌려 주는 열쇠와 같은 이름(넘긴 것과 적용된 것을 열쇠마다 대조)
 const BASE = { ticks: 150, seed: 1, tick_ms: 0, segments: 6 };
 // --set k=v,k=v — 시험 전용 인자(jitter_pct · jitter_seed · drift_pct · mem_slope_kb · tick_ms)를 판에 넘긴다. run_index · 판마다의 jitter_seed 는 판 인자에서(perRunArgs)
+// 시험 전용 열쇠(조각 11 T6) — 표적에 안 넘기고 연결부가 판 인자로 바꾼다: spike_seq 번째 판 하나만 판정 지표를 spike_pct% 높인다(「옛 판 하나 튐」 · 기준판 이탈 시험)
+//   방법 = 그 판에만 drift_pct = spike_pct ÷ seq(표적은 f = 1 + drift_pct/100 × run_index). 표적이 drift 를 %g(유효 6자리)로 되돌려 주므로 6자리로 잘라 넘긴다(넘긴 설정 대조가 글자로 견줌)
+const TEST_ONLY = ['spike_seq', 'spike_pct'];
 function parseSet(s) {
   const o = {};
   if (typeof s !== 'string') return o;
@@ -76,6 +79,7 @@ function create(ctx = {}) {
     const seq = perRun && Number.isInteger(perRun.seq) ? perRun.seq : null;
     if (seq !== null) o.run_index = seq;
     if (seq !== null && extra.jitter_pct !== undefined && Number(extra.jitter_pct) !== 0) o.jitter_seed = (Number(extra.jitter_seed) || 1) * 100000 + seq;
+    if (seq !== null && extra.spike_seq !== undefined && seq === Number(extra.spike_seq)) o.drift_pct = Number((Number(extra.spike_pct) / seq).toPrecision(6));
     return o;
   }
 
@@ -84,7 +88,8 @@ function create(ctx = {}) {
     if (busy.length) throw new Error(`같은 이름 프로세스가 이미 떠 있음 — ${EXE} pid ${busy.join(' · ')} (죽이지 않음)`);
     const out = path.join(runDir, 'out');
     fs.mkdirSync(out, { recursive: true });
-    const requested = Object.assign({ scene: scene.name }, BASE, extra, perRunArgs(perRun));
+    const pass = Object.fromEntries(Object.entries(extra).filter(([k]) => !TEST_ONLY.includes(k)));
+    const requested = Object.assign({ scene: scene.name }, BASE, pass, perRunArgs(perRun));
     const args = ['--scene', scene.name, '--out-dir', out];
     for (const [k, v] of Object.entries(requested)) if (k !== 'scene') args.push('--' + k.replace(/_/g, '-'), String(v));
     const exe = path.join(bundle.dir, EXE);

@@ -2,7 +2,7 @@
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
 //   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) — 정답 심은 시험 T2~T18(조각 10~) 등은 조각마다 더한다
+//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11) — 나머지 정답 심은 시험(동시성 · 반복 · 장시간)은 조각마다 더한다
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
 const path = require('path');
@@ -462,6 +462,239 @@ section('원인 찾기', async () => {
     '줄 정보를 지운 진짜 표본 → 후보는 냄(함수 단위) · 「소스 줄 미검증」 종료 0', `${nl.r.status} · ${nl.j.pick && nl.j.pick.function} · ${(nl.j.notes || []).join(' | ')}`);
   const few = find(['--scene', 'dense', '--bundle', base, '--seconds', '0.3']);
   check(few.r.status === EXIT.cannotStart && few.j.kind === 'fewSamples', '표본 0.3초 → 일한 표본 1,000 미만 → 표본 부족 종료 2', `${few.r.status} · ${few.j.kind} · ${few.j.why}`);
+});
+
+// ── 한 바퀴(조각 11) — perf.js round 를 가짜 수정기(selftest-fake.js · test/fake-ai.js)로 돌린다. 뿌리는 진짜 리포(guard 의 앞뒤 감사가 진짜 git 을 읽는다 — 바뀜 0 이어야 함)
+//   표적: 옛 묶음 하나 + 장면 셋 흔들림 표본 20쌍씩 → T2 F1(표본 판부터 끝까지 → 잠정 채택) · 이어 바퀴(채택한 묶음이 옛 것 — 장면마다 녹음 하나만 더) · F5(여러 스레드 코드 → 미결)
+//     T3 F2 차이 없음 · T4 F3 느려짐 · T5 F4a~d 결과 다름(비교 판 0) · T7 F6 다른 장면에서 기각 · T11 F8 · F10 범위 밖 · T16 F9 보조 지표 느려짐 — 기각 · 막힘 · 미결은 작업 폴더가 원본 바이트
+//   T6: compare 를 enforce + 판마다 가짜 PC(유휴 · 가동 · 잔열 · 전원) + 옛 판 하나 튐(표적 연결부의 시험 전용 spike_seq) → 버림 까닭 다섯 · record 면 관문으로는 안 버림
+//   T18 · T16 대본은 다음 묶음(한 바퀴 대본)
+//   커밋 0 — 앞뒤 HEAD · git status 가 같음(잠정 채택은 커밋하지 않는다)
+section('한 바퀴', async () => {
+  const { dirHash } = require('./lib/srchash');
+  const REPO = path.resolve(TOOL, '..', '..');
+  const git = a => (spawnSync('git', a, { cwd: REPO, encoding: 'utf8', windowsHide: true }).stdout || '').trim();
+  const head0 = git(['rev-parse', 'HEAD']), st0 = git(['status', '--short']);
+  const RR = path.join(OUT, 'round');
+  const bin = path.join(OUT, 'round-bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'claude.exe'), ''); fs.writeFileSync(path.join(bin, 'codex.exe'), '');
+  const good = path.join(OUT, 'fake-pc-round-good.json');
+  fs.writeFileSync(good, '{}');
+  // 흔들림 표본은 판마다 1% 흔들림으로 모으고(문턱이 0 이 안 되게) 바퀴 · T6 의 판은 흔들림 없이 — work_units 가 결정적이라 판정이 판 순번에 안 흔들린다
+  //   (흔들림을 넣으면 새 판 넷의 폭이 표본 최대 폭을 우연히 넘어 「새 것만 흔들림」이 날 수 있다 — 대본 묶음에서 실제로 남)
+  const SET = 'ticks=40,jitter_pct=1', RSET = 'ticks=40';
+  const FIXES = path.join(TOOL, 'native', 'target', 'fixes');
+  let nPlan = 0;
+  const fakeEnv = plan => {
+    const f = path.join(OUT, `round-plan-${++nPlan}.json`);
+    fs.writeFileSync(f, JSON.stringify(Object.assign({ root: REPO, log: path.join(OUT, `round-ai-${nPlan}.log`), fix: null }, plan)));
+    return { PATH: bin + path.delimiter + process.env.PATH, PIPELINE_CODEX: '', FAKE_PERF_PLAN: f, NODE_OPTIONS: `-r ${path.join(TOOL, 'selftest-fake.js').split(path.sep).join('/')}` };
+  };
+  const round = (args, plan, { adapter = 'target', rr = RR, extra = ['--set', RSET, '--noise', path.join(RR, 'noise.json')] } = {}) => {
+    const r = perf(['round', '--adapter', adapter, '--run-root', rr, '--fake-pc', good, ...extra, ...args], fakeEnv(plan));
+    const file = resultOf(r), j = readJson(file || '') || {};
+    const st = {};
+    for (const s of j.steps || []) st[s.step] = s;
+    return { r, j, file, st, steps: (j.steps || []).map(s => s.step), kind: j.final && j.final.kind, cause: j.final && j.final.cause, label: j.final && j.final.label, why: j.final && j.final.why };
+  };
+  const brief = x => `종료 ${x.r.status} · ${x.label || '-'}${x.why ? ' — ' + String(x.why).slice(0, 160) : ''} · 단계 ${x.steps.length}${x.file ? '' : ' · ' + (lastLine(x.r.stderr) || lastLine(x.r.stdout))}`;
+  const adoptedCount = () => (fs.existsSync(path.join(RR, 'adopted')) ? fs.readdirSync(path.join(RR, 'adopted')).filter(f => /^\d+\.json$/.test(f)).length : 0);
+
+  // 준비 — 옛 묶음(작업 폴더 = 원본 사본) · 장면 셋 흔들림 표본
+  const b0 = perf(['build', '--adapter', 'target', '--run-root', RR]);
+  const slow = resultOf(b0) && path.dirname(resultOf(b0));
+  if (!slow) { check(false, '한 바퀴 준비 — 느린 빌드', lastLine(b0.stderr)); return; }
+  const pristine = (readJson(path.join(slow, 'bundle.json')) || {}).source;
+  const NF = path.join(RR, 'noise.json');
+  const ns = ['dense', 'sparse', 'churn'].map(sc => perf(['noise', '--adapter', 'target', '--scene', sc, '--bundle', slow, '--run-root', RR, '--noise', NF, '--set', SET, '--fake-pc', good]));
+  const nj = readJson(NF) || {};
+  const np = ['dense', 'sparse', 'churn'].map(sc => ((nj[`target|${sc}|work_units|3`] || {}).batches || []).flatMap(b => b.pairs).length);
+  check(ns.every(n => n.status === EXIT.ok) && np.every(n => n === 20) && pristine, '한 바퀴 준비 — 옛 묶음 · 장면 셋(dense · sparse · churn) 흔들림 표본 20쌍씩', `${ns.map(n => n.status).join(' · ')} · 쌍 ${np.join(' · ')}`);
+  let nWork = 0;
+  const work = () => { const w = path.join(RR, `work-r${++nWork}`); fs.cpSync(path.join(RR, 'work'), w, { recursive: true }); return w; };
+  const hashOf = w => dirHash(w, { skip: ['fixes'] }).hash;
+
+  // T2 — F1 을 표본 판부터 끝까지
+  const w1 = work();
+  const t2 = round(['--scene', 'dense', '--work', w1, '--old', slow], { fix: path.join(FIXES, 'F1.json') });
+  const ORDER = ['준비 확인', '옛 묶음 굳히기', '원인 찾기', '기대 범위', '수정기', '범위 검사', '빌드', '결과 같음', '교대 비교', '동시성 관문', '잠정 채택'];
+  check(t2.r.status === EXIT.ok && t2.kind === 'adopted' && JSON.stringify(t2.steps) === JSON.stringify(ORDER), 'T2 F1 → 잠정 채택 종료 0 · 단계 열하나가 플랜 순서대로(옛 묶음 굳히기 → … → 동시성 관문 → 잠정 채택)', `${brief(t2)} · ${t2.steps.join('>')}`);
+  const fx = ((t2.j.compare || {}).fixed) || {}, v = fx.verdict || {}, T = (fx.thresholds || {}).T || {};
+  const L = ((fx.batches || []).slice(-1)[0] || {}).launches || [];
+  const sg = (v.secondary_gains || []).slice().sort((a, b) => a - b), sMed = sg.length ? (sg[1] + sg[2]) / 2 : NaN;
+  check(Number.isFinite(T.value) && Number.isFinite(T.rate) && Number.isFinite(T.upper) && (v.gains || []).length === 4 && JSON.stringify(fx.launched_order) === JSON.stringify(ORDER_ROLES) && L.length === 8 && L.every(l => l.p > 0)
+    && ((t2.j.compare || {}).others || []).map(o => `${o.scene}:${o.verdict && o.verdict.kind}`).join() === 'sparse:ok,churn:ok',
+    'T2 기록 — 판마다 앞뒤 값 · 문턱 T · 추정 거짓 채택률 · 상한 · 쌍 차 넷 · 띄운 순서 옛새 · 새옛 · 새옛 · 옛새 · 다른 장면 둘 지지 않음', `T ${T.value}% · 모의 ${(100 * T.rate).toFixed(2)}% · 상한 ${(100 * T.upper).toFixed(2)}% · 쌍 차 ${(v.gains || []).map(g => g.toFixed(1)).join(' · ')}`);
+  const e = t2.j.expect || {};
+  check(/work_units/.test(e.observe || '') && Array.isArray(e.range_pct) && e.range_pct[0] === 0 && e.range_pct[1] > 50 && e.now && /computeViews/.test(e.now.function) && Number.isFinite(e.actual_pct) && typeof e.in_range === 'boolean' && sMed > 30,
+    'T2 기대 — 관측 이름 · 기대 범위(0 ~ 후보 몫) · 지금 값 · 실제 가운데 이득 · 보조 지표(busy_ms) 가운데 30% 넘게 빠름', `${e.range_pct && e.range_pct.join('~')}% · 실제 ${e.actual_pct}% · ${e.in_range ? '범위 안' : '범위 밖'} · 보조 가운데 ${sMed.toFixed(1)}%`);
+  const ad = readJson(path.join(RR, 'adopted', '1.json')) || {};
+  check(ad.status === 'provisional' && ad.commit && ad.commit.done === false && fs.existsSync(path.join(ad.before_dir || '', 'game', 'view.cpp')) && ad.source_before === pristine && ad.source_after === hashOf(w1) && ad.source_after !== pristine
+    && fs.existsSync(path.join((ad.bundles && ad.bundles.new.dir) || '', 'bundle.json')) && (ad.files || []).map(f => f.file).join() === 'game/view.cpp' && /F1|computeViews/.test(JSON.stringify(ad.candidate)),
+    'T2 잠정 채택 기록 adopted/1.json — 잠정 · 커밋 안 함 · 수정 앞 바이트 사본 · 새 묶음 · 작업 폴더 지문 앞뒤 · 작업 폴더의 고침은 그대로', `${ad.status} · ${ad.source_before && ad.source_before.slice(0, 8)} → ${ad.source_after && ad.source_after.slice(0, 8)} · ${(ad.files || []).map(f => f.file).join()}`);
+  const firm = (t2.st['옛 묶음 굳히기'] || {}).captures || {}, fixAt = (t2.st['수정기'] || {}).started;
+  const firmAt = Object.values(firm).flatMap(f => f.at || []);
+  check(firmAt.length === 6 && fixAt && firmAt.every(t => t < fixAt) && Object.values(firm).every(f => f.new === 2 && f.reused === 0),
+    'T12 옛 녹음 시각 < 수정기 시작 — 장면 셋 × 녹음 둘(처음이라 새로 뜸)', `${firmAt.length}개 · 마지막 ${firmAt.sort().slice(-1)[0]} < ${fixAt}`);
+  const fs2 = t2.st['원인 찾기'] || {};
+  const findFile = fs2.file, fj = readJson(findFile || '') || {};
+  const md = fs.existsSync(path.join(path.dirname(t2.file || ''), 'record.md')) ? fs.readFileSync(path.join(path.dirname(t2.file), 'record.md'), 'utf8') : '';
+  check(!fs2.reused && fj.pick && /computeViews/.test(fj.pick.function) && /잠정 채택/.test(md) && /추정 거짓 채택률/.test(md) && /\| 동시성 관문 \| 됨 \|/.test(md),
+    'T2 표본 판을 띄워 원인 찾기(1위 computeViews) · 사람이 읽는 record.md(끝 판정 · 추정 거짓 채택률 · 단계 표)', `${fj.pick && fj.pick.function} · md ${md.length}자`);
+  if (!findFile) return;
+
+  // 이어 바퀴 — T2 가 채택한 묶음을 옛 것으로(작업 폴더 w1 그대로) · 옛 녹음은 결과 같음 때 뜬 하나를 다시 쓰고 하나만 더
+  const newB = ad.bundles && ad.bundles.new.dir;
+  const t2b = round(['--scene', 'dense', '--work', w1, '--old', newB, '--find', findFile], { fix: path.join(FIXES, 'F7.json') });
+  const firm2 = (t2b.st['옛 묶음 굳히기'] || {}).captures || {};
+  const w1h = hashOf(w1);
+  check(['adopted', 'rejected', 'undecided'].includes(t2b.kind) && Object.values(firm2).length === 3 && Object.values(firm2).every(f => f.reused === 1 && f.new === 1) && (t2b.kind === 'adopted' ? w1h !== ad.source_after : w1h === ad.source_after),
+    '이어 바퀴(F1 채택 묶음 + F7) — 옛 묶음 굳히기가 장면마다 1개 다시 씀 · 1개 새로 · 작업 폴더가 판정대로(채택이면 고침 · 아니면 F1 상태)', `${brief(t2b)} · ${Object.entries(firm2).map(([n, f]) => `${n} ${f.reused}/${f.new}`).join(' · ')}`);
+  const nAd = adoptedCount();
+
+  // 기각 · 막힘 · 미결 — 작업 폴더가 원본 바이트로 돌아오고 채택 기록이 안 늘어남
+  const back = (id, args, want, text, more = () => true) => {
+    const w = work();
+    const x = round(['--scene', 'dense', '--work', w, '--old', slow, '--find', findFile, ...args], { fix: path.join(FIXES, `${id}.json`) });
+    const restored = hashOf(w) === pristine;
+    check(x.r.status === want.code && x.kind === want.kind && (!want.cause || x.cause === want.cause) && restored && adoptedCount() === nAd && more(x), text, `${brief(x)} · 원본 바이트 ${restored ? '예' : '아니오'}`);
+    return x;
+  };
+  back('F5', [], { code: EXIT.ok, kind: 'undecided', cause: 'tsanUnverified' }, 'F5(view.cpp + send.cpp — 여러 스레드 코드) → 빨라짐이어도 동시성 관문 검사 불능 → 되돌리고 미결 종료 0',
+    x => x.st['교대 비교'] && x.st['교대 비교'].ok === true && x.st['동시성 관문'] && x.st['동시성 관문'].ok === false);
+  back('F2', [], { code: EXIT.ok, kind: 'rejected', cause: 'noDiff' }, 'T3 F2(줄 수 그대로) → 차이 없음 기각 · 원복');
+  back('F3', [], { code: EXIT.ok, kind: 'rejected', cause: 'slower' }, 'T4 F3(일을 두 번) → 느려짐 기각 · 원복');
+  for (const id of ['F4a', 'F4b', 'F4c', 'F4d']) {
+    back(id, [], { code: EXIT.blocked, kind: 'blocked', cause: 'different' }, `T5 ${id} → 결과 같음에서 막힘 종료 1 · 원복 · 비교 판 0${id === 'F4d' ? ' · churn 녹음에서 걸림(dense · sparse 는 같음)' : ''}`,
+      x => !x.steps.includes('교대 비교') && !x.j.compare
+        && (id !== 'F4d' || ((x.st['결과 같음'] || {}).scenes || []).map(s => `${s.scene}:${s.kind}`).join() === 'dense:same,sparse:same,churn:different'));
+  }
+  const mv = (fj.candidates || []).find(c => /moveEntities/.test(c.function));
+  back('F6', mv ? ['--rank', String(mv.rank)] : [], { code: EXIT.ok, kind: 'rejected', cause: 'rejected' }, `T7 F6(이동 격자) → dense 빨라짐인데 churn 에서 느려짐 → 기각 · 원복${mv ? ` · 후보 ${mv.rank}위 moveEntities` : ' · moveEntities 후보 없음 — 1위로'}`,
+    x => x.j.compare && x.j.compare.fixed.verdict.kind === 'faster' && /churn/.test(x.why || '') && (x.j.compare.others || []).some(o => o.scene === 'churn' && o.verdict.kind === 'rejected'));
+  for (const id of ['F8', 'F10']) {
+    back(id, [], { code: EXIT.blocked, kind: 'blocked', cause: 'outOfScope' }, `T11 ${id}(core/world.cpp) → 범위 밖 막힘 종료 1 · 원복 · 빌드 안 함`,
+      x => !x.steps.includes('빌드') && (x.j.files || []).some(f => f.file === 'core/world.cpp' && f.class === 'deny'));
+  }
+  back('F9', [], { code: EXIT.ok, kind: 'rejected', cause: 'secondarySlower' }, 'T16 F9(판정 지표는 줄고 busy_ms 는 늘어남) → 보조 지표 느려짐 기각 · 원복');
+
+  // T6 — compare 를 enforce · 판마다 가짜 PC 값 · 옛 판 하나 튐(seq 3 = 첫 쌍 두 번째 시도의 옛 판)
+  const R6 = path.join(OUT, 'round-t6');
+  fs.mkdirSync(path.join(R6, 'n'), { recursive: true });
+  fs.copyFileSync(NF, path.join(R6, 'n', 'noise.json'));
+  const pc6 = path.join(R6, 'fake-pc.json');
+  fs.writeFileSync(pc6, JSON.stringify({ runs: { 'old:0:1': { before: { idle: 5 } }, 'new:1:1': { before: { uptime: 30 } }, 'old:2:1': { after: { cooldown: 3 } }, 'new:3:1': { before: { power: '균형 조정' } } } }));
+  const c6 = (name, extra) => {
+    const r = perf(['compare', '--adapter', 'target', '--scene', 'dense', '--old', slow, '--new', slow, '--run-root', path.join(R6, name), '--noise', path.join(R6, 'n', 'noise.json'), '--fake-pc', pc6, ...extra]);
+    const j = readJson(resultOf(r) || '') || {}, f = j.fixed || {};
+    return { r, j, f, B: f.batches || [], L: (f.batches || []).flatMap(b => b.launches || []) };
+  };
+  const e6 = c6('enforce', ['--gate', 'enforce', '--set', RSET + ',spike_seq=3,spike_pct=20']);
+  const why6 = [...new Set(e6.L.filter(l => l.contaminated).flatMap(l => l.contam))].sort();
+  const s3 = e6.L.find(l => l.seq === 3) || {};
+  const drift6 = /기준판 이탈\(묶음 안\)/.test((e6.B[0] || {}).discarded || '');
+  check(e6.r.status === EXIT.ok && JSON.stringify(why6) === JSON.stringify(['cooldown', 'idle', 'power', 'uptime']) && drift6 && s3.role === 'old' && e6.B.length === 2 && !e6.B[1].discarded && e6.j.final,
+    'T6 enforce — 버림 까닭 다섯: 유휴 5% · 가동 30시간 · 잔열 14번 · 전원 다름(쌍 버림 → 같은 자리 다시) + 옛 판 하나 튐(묶음 버림 → 다시)', `${e6.r.status} · ${why6.join(',')} · 튐 판 3 = ${s3.role} ${s3.p} · 묶음 ${e6.B.length} · ${e6.j.final && e6.j.final.label}`);
+  const r6 = c6('record', ['--gate', 'record', '--set', RSET]);
+  const first = r6.L[0] || {}, env0 = readJson(path.join(first.run_dir || '', 'env.json')) || {};
+  check(r6.r.status === EXIT.ok && r6.L.length === 8 && r6.L.every(l => !l.contaminated && l.attempt === 1) && ((env0.gate || {}).would_fail || []).includes('idle'),
+    'T6 대조 — 같은 가짜 PC 값을 record 로 → 판 8개 · 버린 쌍 0 · 어긴 것(idle 등)은 판 기록에 적기만', `${r6.r.status} · 판 ${r6.L.length} · 첫 판 어김 ${((env0.gate || {}).would_fail || []).join(',')}`);
+
+  const head1 = git(['rev-parse', 'HEAD']), st1 = git(['status', '--short']);
+  check(head0 && head0 === head1 && st0 === st1, '커밋 0 — 한 바퀴들 앞뒤로 HEAD · git status 가 같음(잠정 채택은 판 묶음 안 adopted/ 에만)', `${head0.slice(0, 7)} → ${head1.slice(0, 7)} · status ${st0 === st1 ? '같음' : '다름'}`);
+});
+
+// ── 한 바퀴 대본(조각 11 T18 · T16) — 대본 연결부로 같은 실행기가 끝까지 도나(몸통이 표적을 모름). 표적 묶음보다 빨라 일부러 틀리기도 여기서 돌린다
+//   채택 → 이어 바퀴(채택한 묶음이 옛 것 · 녹음 하나만 더) → 기각(느려짐) · 필수 조건만 어긴 새 것 셋(처리량 · 손실 · 지연) → 기각 · 머리에 여러 스레드 경로 → 미결
+//   기각 · 미결은 작업 폴더가 옛 대본 바이트 · 몸통(perf.js · lib/)에 서버 · 지표 이름 0건 · 커밋 0
+section('한 바퀴 대본', async () => {
+  const { dirHash } = require('./lib/srchash');
+  const REPO = path.resolve(TOOL, '..', '..');
+  const git = a => (spawnSync('git', a, { cwd: REPO, encoding: 'utf8', windowsHide: true }).stdout || '').trim();
+  const head0 = git(['rev-parse', 'HEAD']), st0 = git(['status', '--short']);
+  const RS = path.join(OUT, 'round-scripted');
+  const bin = path.join(OUT, 'round-s-bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'claude.exe'), ''); fs.writeFileSync(path.join(bin, 'codex.exe'), '');
+  const good = path.join(OUT, 'fake-pc-round-s-good.json');
+  fs.writeFileSync(good, '{}');
+  let nPlan = 0;
+  const fakeEnv = plan => {
+    const f = path.join(OUT, `round-s-plan-${++nPlan}.json`);
+    fs.writeFileSync(f, JSON.stringify(Object.assign({ root: REPO, log: path.join(OUT, `round-s-ai-${nPlan}.log`), fix: null }, plan)));
+    return { PATH: bin + path.delimiter + process.env.PATH, PIPELINE_CODEX: '', FAKE_PERF_PLAN: f, NODE_OPTIONS: `-r ${path.join(TOOL, 'selftest-fake.js').split(path.sep).join('/')}` };
+  };
+  const base = readJson(path.join(SCRIPTS, 't15-noise.json'));
+  const sw = path.join(RS, 'work0');
+  fs.mkdirSync(sw, { recursive: true });
+  fs.writeFileSync(path.join(sw, 'script.json'), JSON.stringify(base, null, 2));
+  const bs = perf(['build', '--adapter', SCRIPTED, '--run-root', RS, '--work', sw]);
+  const oldS = resultOf(bs) && path.dirname(resultOf(bs));
+  if (!oldS) { check(false, '대본 준비 — 옛 대본 묶음', lastLine(bs.stderr)); return; }
+  const NFS = path.join(RS, 'noise.json');
+  const nss = ['a', 'b'].map(sc => perf(['noise', '--adapter', SCRIPTED, '--scene', sc, '--bundle', oldS, '--run-root', RS, '--noise', NFS, '--fake-pc', good]));
+  check(nss.every(n => n.status === EXIT.ok), '대본 준비 — 옛 대본 묶음 · 장면 둘(a · b) 흔들림 표본', nss.map(n => n.status).join(' · '));
+  const sFind = path.join(RS, 'find.json');
+  const sc1 = { rank: 1, function: 'scripted!cost', phase: null, share: 0.5, self_share: 0.5, file: 'script.json', line: 1, caller: null, caller_file: null, caller_line: null, line_verified: false };
+  fs.writeFileSync(sFind, JSON.stringify({ kind: 'ok', label: '후보 있음', pick: sc1, candidates: [sc1] }));
+  const sHash = (readJson(path.join(oldS, 'bundle.json')) || {}).source;
+  let nS = 0;
+  // 한 바퀴 — 옛 대본 사본(또는 받은 작업 폴더)에서, 가짜 AI 가 고친 대본을 써 넣는다
+  const sround = (patch, { work = null, old = oldS, extra = [] } = {}) => {
+    const w = work || path.join(RS, `work-${++nS}`);
+    if (!work) fs.cpSync(sw, w, { recursive: true });
+    const s = JSON.parse(JSON.stringify(base));
+    patch(s.defaults);
+    s.defaults.primary = { base: s.defaults.primary.base };   // 새 대본은 판정 지표 흔들림 없이 — 새 판 넷의 폭이 표본 최대 폭을 우연히 넘는 「새 것만 흔들림」을 피함(옛 대본은 그대로 흔들림)
+    const r = perf(['round', '--adapter', SCRIPTED, '--scene', 'a', '--work', w, '--old', old, '--find', sFind, '--run-root', RS, '--noise', NFS, '--fake-pc', good, ...extra],
+      fakeEnv({ write: [['script.json', JSON.stringify(s, null, 2)]] }));
+    const file = resultOf(r), j = readJson(file || '') || {};
+    const st = {};
+    for (const x of j.steps || []) st[x.step] = x;
+    return { r, j, st, w, h: dirHash(w).hash, steps: (j.steps || []).map(x => x.step), kind: j.final && j.final.kind, cause: j.final && j.final.cause, label: j.final && j.final.label, why: j.final && j.final.why };
+  };
+  const brief = x => `종료 ${x.r.status} · ${x.label || '-'}${x.why ? ' — ' + String(x.why).slice(0, 160) : ''} · 단계 ${x.steps.length} · 작업 폴더 ${x.h === sHash ? '원본' : '고친 것'}${x.j.final ? '' : ' · ' + (lastLine(x.r.stderr) || lastLine(x.r.stdout))}`;
+  const want = (x, code, kind, cause) => x.r.status === code && x.kind === kind && (!cause || x.cause === cause);
+
+  const sa = sround(d => { d.primary.base = 900; });
+  const ad = readJson(sa.j.adopted || '') || {};
+  check(want(sa, EXIT.ok, 'adopted') && sa.h !== sHash && ad.adapter === 'scripted' && ad.status === 'provisional' && ad.commit && ad.commit.done === false && ad.source_after === sa.h,
+    'T18 대본 — 판정 지표 10% 낮춘 대본 → 잠정 채택(다른 장면 b 도 지지 않음) · 고친 대본이 작업 폴더에 남음 · adopted/<n>.json(연결부 scripted · 커밋 안 함)', brief(sa));
+  const firm1 = (sa.st['옛 묶음 굳히기'] || {}).captures || {};
+  const sc = ad.bundles && ad.bundles.new.dir;
+  const sb = sround(d => { d.primary.base = 810; }, { work: sa.w, old: sc });
+  const firm2 = (sb.st['옛 묶음 굳히기'] || {}).captures || {};
+  check(want(sb, EXIT.ok, 'adopted') && Object.values(firm1).every(f => f.reused === 0 && f.new === 2) && Object.keys(firm2).length === 2 && Object.values(firm2).every(f => f.reused === 1 && f.new === 1),
+    '이어 바퀴 — 채택한 묶음을 옛 것으로 · 옛 묶음 굳히기가 장면마다 결과 같음 때 뜬 녹음 1개를 다시 쓰고 1개만 새로(처음 바퀴는 새로 2)', `${brief(sb)} · ${Object.entries(firm2).map(([n, f]) => `${n} ${f.reused}/${f.new}`).join(' · ')}`);
+  const sr = sround(d => { d.primary.base = 1100; });
+  check(want(sr, EXIT.ok, 'rejected', 'slower') && sr.h === sHash && sr.st['되돌림'] && sr.st['되돌림'].ok === true, 'T18 대본 — 판정 지표 10% 높인 대본 → 느려짐 기각 · 작업 폴더를 옛 대본 바이트로 되돌림', brief(sr));
+  for (const [name, key, val] of [['처리량만 낮은', 'throughput', { value: 90, limit: 100, ok: false }], ['손실이 난', 'loss', { value: 3, limit: 0, ok: false }], ['지연이 한도를 넘은', 'latency', { value: 80, limit: 50, ok: false }]]) {
+    const x = sround(d => { d.primary.base = 900; d.required[key] = val; });
+    check(want(x, EXIT.ok, 'rejected', 'newFailed') && x.h === sHash, `T16 대본 — 판정 지표는 빨라졌어도 ${name} 새 것 → 「새 것이 못 버팀」 기각 · 원복`, brief(x));
+  }
+  // 다시 쓴 원인 찾기 결과의 갈래 — 계측 불일치면 수정기를 안 부르고 멈춤(5) · 후보 없음이면 0 · 작업 폴더는 그대로
+  for (const [kind, code, rk] of [['mismatch', EXIT.stopped, 'stopped'], ['noCandidate', EXIT.ok, 'noCandidate']]) {
+    const ff = path.join(RS, `find-${kind}.json`);
+    fs.writeFileSync(ff, JSON.stringify({ kind, label: kind, why: '꾸민 결과', pick: null, candidates: [] }));
+    const w = path.join(RS, `work-${kind}`);
+    fs.cpSync(sw, w, { recursive: true });
+    const r = perf(['round', '--adapter', SCRIPTED, '--scene', 'a', '--work', w, '--old', oldS, '--find', ff, '--run-root', RS, '--noise', NFS, '--fake-pc', good], fakeEnv({ write: [['script.json', '{}']] }));
+    const j = readJson(resultOf(r) || '') || {}, steps = (j.steps || []).map(x => x.step);
+    check(r.status === code && j.final && j.final.kind === rk && !steps.includes('수정기') && dirHash(w).hash === sHash,
+      `다시 쓴 원인 찾기 결과가 ${kind} → ${rk === 'stopped' ? '멈춤 종료 5' : '고칠 후보 없음 종료 0'} · 수정기를 안 부름 · 작업 폴더 그대로`, `${r.status} · ${j.final && j.final.label} · ${steps.join('>')}`);
+  }
+  const headF = path.join(RS, 'head-threaded.json');
+  fs.writeFileSync(headF, JSON.stringify(Object.assign({}, base, { threadedPaths: ['script.json'] })));
+  const tt = sround(d => { d.primary.base = 900; }, { extra: ['--script', headF] });
+  check(want(tt, EXIT.ok, 'undecided', 'tsanUnverified') && tt.h === sHash && tt.st['교대 비교'] && tt.st['교대 비교'].ok === true && tt.st['동시성 관문'] && tt.st['동시성 관문'].ok === false,
+    '대본 머리에 여러 스레드 경로(script.json) → 빨라짐이어도 동시성 관문 검사 불능 → 되돌리고 미결 종료 0', brief(tt));
+  const BODY = [path.join(TOOL, 'perf.js'), ...fs.readdirSync(path.join(TOOL, 'lib')).filter(f => f.endsWith('.js')).map(f => path.join(TOOL, 'lib', f))];
+  const NAMES = /work_units|busy_ms|perf_target|\b(dense|sparse|churn)\b|computeViews|\bmmo_|MMO_Zone|GameServer/;
+  const hits = BODY.flatMap(f => fs.readFileSync(f, 'utf8').split(/\r?\n/).map((l, i) => (NAMES.test(l) ? `${path.basename(f)}:${i + 1}` : null)).filter(Boolean));
+  check(hits.length === 0 && BODY.length >= 10, `T18 몸통(perf.js · lib/ ${BODY.length}개 파일)에 서버 · 지표 이름 0건`, hits.slice(0, 5).join(' · ') || '0건');
+  const head1 = git(['rev-parse', 'HEAD']), st1 = git(['status', '--short']);
+  check(head0 && head0 === head1 && st0 === st1, '커밋 0 — 대본 바퀴들 앞뒤로 HEAD · git status 가 같음', `${head0.slice(0, 7)} → ${head1.slice(0, 7)} · status ${st0 === st1 ? '같음' : '다름'}`);
 });
 
 (async () => {

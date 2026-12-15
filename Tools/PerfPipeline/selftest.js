@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) — 그 뒤 조각도 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) · 한 바퀴(조각 11) — 그 뒤 조각도 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -86,7 +86,7 @@ section('약속 검사', () => {
   }
   const none = perf(['adapter', '--adapter', path.join(dir, 'no-such.js')]);
   check(none.status === EXIT.cannotStart && /연결부를 못 찾음/.test(none.stderr), '없는 연결부 파일 → 「연결부를 못 찾음」 종료 2', `끝 코드 ${none.status}`);
-  const later = perf(['round', '--adapter', path.join(dir, 'full.js')]);
+  const later = perf(['loop', '--adapter', path.join(dir, 'full.js')]);
   check(later.status === EXIT.cannotStart && /아직 없다/.test(later.stderr), '아직 안 붙은 명령 → 종료 2 와 붙는 조각 번호', `끝 코드 ${later.status}`);
 });
 
@@ -622,6 +622,48 @@ section('수정기', () => {
   check(ans.code === EXIT.cannotStart && ans.rec && ans.rec.kind === 'answerVisible' && ans.calls.length === 0, '작업 폴더에 답안(fixes/)이 보임 → AI 를 안 부름 종료 2', brief(ans));
   const r2 = go({ fix: 'F6' }, { args: ['--rank', '2'] });
   check(r2.code === EXIT.ok && r2.rec && r2.rec.kind === 'changed' && r2.rec.candidate.function === 'perf_target!game::moveEntities' && /고칠 후보: 2\./.test(r2.rec.prompt), '--rank 2 → 둘째 후보를 맡김', brief(r2));
+});
+
+// ── 한 바퀴(조각 11) — 갈래 함수를 판정 이름 전부로 돌려 갈래마다 개수를 센다(값 하나가 아니라 개수 — 갈래가 하나 새면 개수가 바뀐다) · 기록기 · 녹음 자리
+section('한 바퀴', () => {
+  const R = require('./lib/round');
+  const C = require('./lib/compare');
+  const F = require('./lib/fix');
+  const { createRecord } = require('./lib/record');
+  // 없는 갈래는 빈 목록으로 읽힘 — 갈래 하나가 통째로 비어도(빨라짐을 기각으로 바꾼 돌연변이 등) 묶음이 죽지 않고 그 칸만 틀림
+  const tally = (keys, fn) => { const o = {}; for (const k of keys) { const v = String(fn(k)); (o[v] = o[v] || []).push(k); } return new Proxy(o, { get: (t, k) => (typeof k === 'string' && !(k in t) ? [] : t[k]) }); };
+  const show = o => Object.entries(o).map(([v, ks]) => `${v}←${ks.join('/')}`).join(' · ');
+  const ev = tally([...Object.keys(R.LABEL), 'zzz'], R.exitOfRound);
+  check(ev[EXIT.ok].length === 5 && ev[EXIT.blocked].join() === 'blocked' && ev[EXIT.cannotStart].join() === 'cannotStart' && ev[EXIT.unreadable].join() === 'unreadable' && ev[EXIT.stopped].join() === 'stopped,zzz' && Object.keys(ev).length === 5,
+    '한 바퀴 끝 코드 — 채택 · 기각 · 미결 · 후보 실패 · 후보 없음 0(다섯) · 막힘 1 · 시작 못 함 2 · 못 읽음 4 · 멈춤과 모르는 갈래 5', show(ev));
+  const vk = tally(Object.keys(C.LABEL), R.roundOfVerdict);
+  check(vk.adopted.join() === 'faster' && vk.rejected.length === 5 && vk.undecided.join() === 'newNoisy,cantBlame' && vk.cannotStart.join() === 'insufficient' && vk.unreadable.join() === 'unreadable'
+    && vk.stopped.length === 5 && Object.keys(vk).length === 6 && Object.keys(vk).every(k => R.LABEL[k]),
+    '교대 비교 판정 열다섯 → 한 바퀴 갈래 — 빨라짐만 채택 · 기각 다섯 · 미결 둘 · 근거 부족은 시작 못 함 · 못 읽음 · 멈춤 다섯(ok 는 다른 장면 판정이라 끝 판정으로 안 옴)', show(vk));
+  const fk = tally(Object.keys(F.LABEL), R.roundOfFix);
+  check(fk.null.join() === 'changed' && fk.fixFailed.join() === 'noChange,failed' && fk.blocked.join() === 'outOfScope' && fk.cannotStart.join() === 'noGuard,answerVisible' && fk.stopped.join() === 'audit,restoreFailed' && Object.keys(fk).length === 5,
+    '수정기 갈래 여덟 → 한 바퀴 갈래 — 고침만 계속 · 수정 없음 · AI 실패는 이 후보 실패 · 범위 밖은 막힘 · 차단 못 켬 · 답안 보임은 시작 못 함 · 감사 · 되돌리기 실패는 멈춤', show(fk));
+  const xv = tally([...Object.keys(C.LABEL), 'zzz'], C.exitOfVerdict);
+  check(xv[EXIT.ok].length === 9 && xv[EXIT.unreadable].join() === 'unreadable' && xv[EXIT.cannotStart].join() === 'insufficient' && xv[EXIT.stopped].length === 5 && Object.keys(xv).length === 4,
+    '교대 비교 끝 코드(perf.js 에서 lib/compare.js 로 옮김) — 판정 · 미결 아홉 0 · 못 읽음 4 · 근거 부족 2 · 멈춤 넷과 모르는 갈래 5', show(xv));
+  check(R.sampleSet('ticks=40,jitter_pct=1', 2000) === 'jitter_pct=1,ticks=2000' && R.sampleSet('', 2000) === 'ticks=2000' && R.sampleSet(undefined, 7) === 'ticks=7',
+    '표본 판 설정 — 사람이 준 --set 에서 ticks 만 표본 판 길이로 바꿈', R.sampleSet('ticks=40,jitter_pct=1', 2000));
+  const cd = path.join(TMP, 'caps');
+  const cap = (n, ok) => put(path.join(cd, String(n), 'cap.json'), JSON.stringify({ at: `t${n}`, ok }));
+  cap(10, true); cap(9, true); cap(2, false); cap(1, true);
+  put(path.join(cd, 'x', 'cap.json'), JSON.stringify({ at: 'tx', ok: true }));
+  const got = R.storedCaps(cd).map(c => c.at).join();
+  check(got === 't1,t9,t10' && R.storedCaps(path.join(TMP, 'no-caps')).length === 0, '옛 녹음 읽기 — 뜬 차례(숫자 순 · 10 이 9 뒤) · 실패한 녹음과 숫자 아닌 폴더는 뺌 · 없는 폴더는 빈 목록', got);
+  const rd = path.join(TMP, 'rec');
+  const rec = createRecord(rd, { adapter: 'x', scene: 's1', others: ['s2'], run_root: rd });
+  const n0 = JSON.parse(fs.readFileSync(rec.file, 'utf8')).steps.length;
+  rec.step('준비 확인', { ok: true, summary: '다 | 있음' });
+  rec.set('expect', { observe: '지표 m', range_pct: [0, 40], now: { share_pct: 40, old_median: 100 }, actual_pct: 12.5, in_range: true });
+  rec.set('compare', { fixed: { verdict: { kind: 'faster', label: '빨라짐', gains: [12, 13, 11, 14], secondary_gains: [3, 4, 5, 6] }, thresholds: { T: { value: 2, rate: 0.011, upper: 0.03 } }, launched_order: ['old', 'new'] }, others: [{ scene: 's2', verdict: { label: '안 짐' } }] });
+  rec.end({ kind: 'adopted', label: '잠정 채택' });
+  const j = JSON.parse(fs.readFileSync(rec.file, 'utf8')), md = fs.readFileSync(rec.md, 'utf8');
+  check(n0 === 0 && j.steps.length === 1 && j.final.kind === 'adopted' && j.ended && /\*\*잠정 채택\*\*/.test(md) && /범위 0\.0% ~ 40\.0%/.test(md) && /추정 거짓 채택률 1\.10% · 상한 3\.00%/.test(md) && /띄운 순서 옛 새/.test(md) && /다른 장면 s2: 안 짐/.test(md) && /\| 준비 확인 \| 됨 \| 다 \/ 있음 \|/.test(md),
+    '기록기 — 단계마다 record.json · record.md 를 다시 씀 · md 에 끝 판정 · 기대 범위 · 문턱 · 추정 거짓 채택률 · 상한 · 띄운 순서 · 다른 장면 · 단계 표(칸 안 | 는 / 로)', md.split('\n').slice(2, 6).join(' | ').slice(0, 300));
 });
 
 (async () => {

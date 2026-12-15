@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { measureOne } = require('./measure');
 const J = require('./judge');
+const { EXIT } = require('./paths');
 
 const LABEL = Object.assign({}, J.LABEL, {
   newFailed: '새 것이 못 버팀', oldFailed: '옛 것이 못 버팀', newNoisy: '새 것만 흔들림', cantBlame: '탓을 못 가름',
@@ -211,4 +212,36 @@ async function collectNoise({ adapter, scene, bundle, pairs, noiseFile, cfg, run
   return { ok: true, key, added: done.length * N, total: entry.pairs.length, maxWidth: entry.maxWidth, thresholds: th };
 }
 
-module.exports = { LABEL, classOf, failKind, skewed, width, noiseKey, nextSeq, runBatch, compareScene, collectNoise, noiseEntry, thresholdsOf, loadNoise, batchToNoise };
+// 교대 비교 판정 → 끝 코드. 판정 · 미결은 0(공정이 다음으로 간다), 못 읽음 4, 근거 부족 2, 멈춤 5 — 모르는 갈래도 0 으로 새지 않게 멈춤
+//   (perf.js compare 에 있던 것을 옮김 — 한 바퀴도 같은 갈래를 쓴다)
+function exitOfVerdict(kind) {
+  switch (kind) {
+    case 'faster': case 'slower': case 'noDiff': case 'secondarySlower': case 'rejected': case 'ok':
+    case 'newFailed': case 'newNoisy': case 'cantBlame': return EXIT.ok;
+    case 'unreadable': return EXIT.unreadable;
+    case 'insufficient': return EXIT.cannotStart;
+    case 'oldFailed': case 'noRun': case 'contam2': case 'stopped': return EXIT.stopped;
+    default: return EXIT.stopped;
+  }
+}
+
+// 교대 비교 한 번 — 고친 장면을 판정하고, 빨라짐이면 다른 장면(둘까지)에서 지지 않았나 본다(4.4). perf.js compare 와 한 바퀴(10·11단계)가 같이 쓴다
+//   base = compareScene 의 인자(장면 · mode 빼고). 돌려주는 것 = { fixed, others, final }
+async function compareCore({ scene, others = [], base, log = () => {} }) {
+  const fixed = await compareScene(Object.assign({ scene, mode: 'fixed' }, base));
+  const otherRecs = [];
+  let final = fixed.verdict;
+  if (fixed.verdict.kind === 'faster') {
+    for (const o of others) {
+      log(`다른 장면 ${o}`);
+      const r = await compareScene(Object.assign({ scene: o, mode: 'other' }, base));
+      otherRecs.push(r);
+      log(`  ${o}: ${r.verdict.label}${r.verdict.why ? ' — ' + r.verdict.why : ''}`);
+      if (r.verdict.kind === 'rejected') { final = { kind: 'rejected', label: LABEL.rejected, why: `${o} 장면에서 느려짐` }; break; }
+      if (r.verdict.kind !== 'ok') { final = Object.assign({}, r.verdict, { why: `${o} 장면 — ${r.verdict.why || r.verdict.label}` }); break; }
+    }
+  }
+  return { fixed, others: otherRecs, final };
+}
+
+module.exports = { LABEL, exitOfVerdict, compareCore, classOf, failKind, skewed, width, noiseKey, nextSeq, runBatch, compareScene, collectNoise, noiseEntry, thresholdsOf, loadNoise, batchToNoise };

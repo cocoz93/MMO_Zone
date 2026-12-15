@@ -3,7 +3,7 @@
 //   표적과 이름이 다른 연결부가 같은 실행기로 끝까지 도는지 보는 대상이다(C12). 실서버 연결부 목록에 끼지 않게 adapters/ 가 아니라 test/ 에 둔다
 //   쓰는 법: perf.js <명령> --adapter Tools/PerfPipeline/test/scripted-adapter.js --script <대본.json> …
 //   대본 = 판마다 낼 값(판정 지표 · 보조 지표 · 통제 · 필수 조건 · 지나간 양)과 끝나는 꼴(정상 · 죽음 · 시간 초과) — 값 꼴은 scripted-child.js 머리 주석
-//     대본 머리에 scenes · metrics · gateProfile · sameMode 를 적으면 그것을 약속 값으로 쓴다(없으면 장면 a · b, 지표 cost · cpu, 관문 record)
+//     대본 머리에 scenes · metrics · gateProfile · sameMode · threadedPaths 를 적으면 그것을 약속 값으로 쓴다(없으면 장면 a · b, 지표 cost · cpu, 관문 record, 여러 스레드 코드 없음)
 //     관문 값(가짜 PC 값)은 같은 대본의 gate 칸 — 연결부가 아니라 실행기가 --fake-pc <대본> 으로 읽는다(몸통이 시험을 모르게)
 //   작업 폴더 = <판 묶음>/work/ 에 대본 사본 script.json · 실행 묶음 = scripted-child.js + script.json — 새 것은 작업 폴더의 대본을 바꿔 만든다
 const fs = require('fs');
@@ -125,7 +125,7 @@ function create(ctx = {}) {
       return { unit: 'ms', shares };
     },
     gateProfile: head.gateProfile || { mode: 'record', cooldown: false },
-    threadedPaths: [],
+    threadedPaths: Array.isArray(head.threadedPaths) ? head.threadedPaths : [],   // 한 바퀴의 동시성 관문 시험(조각 11) — 머리에 적으면 그 경로를 고친 바퀴가 「검사 불능 → 미결」
     tsan: null,
     longrun: { scene: (head.scenes && head.scenes[0] && head.scenes[0].name) || 'a', length: 1, memory: rep => (rep && Array.isArray(rep.segments) ? rep.segments : []) },
     restore: () => ({ ok: true, killed: stop(), changed: [] }),

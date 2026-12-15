@@ -19,21 +19,27 @@
 //     fix       수정기 한 번 — --find <find-N.json>(그 결과의 pick 을 맡김) [--rank <순위>](다른 후보) [--work <작업 폴더>](없으면 연결부의 작업 폴더)
 //               AI 는 Tools/Pipeline/guard.js 로 감싼다(차단 시험 · 앞뒤 감사). 바뀐 파일은 앞뒤 바이트로 세고 범위 검사(허용 경로)까지 — 빌드 · 판정은 안 한다
 //               고침 · 수정 없음 · AI 실패 0 · 범위 밖(되돌림) 1 · 차단을 못 켬 · 답안이 보임 2 · 감사 걸림 · 되돌리기 실패 5 · 끝줄 「결과 파일: <판 묶음>/fix-<n>.json」
-//     round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
+//     round     한 바퀴(플랜 2.2) — --scene <고친 장면> [--others <장면,장면>](없으면 연결부의 다른 장면 둘까지) [--old <묶음>](없으면 작업 폴더에서 지음)
+//               [--work <작업 폴더>] [--find <find-N.json>](표본 판을 건너뛰고 그 결과를 씀) [--rank <순위>] [--noise <파일>] [--set …] [--gate …] [--fake-pc …]
+//               옛 묶음 굳히기 → 표본 판 · 원인 찾기 → 기대 범위 → 수정기 → 범위 검사 → 빌드 → 결과 같음 → 교대 비교(고친 장면 · 다른 장면) → 동시성 관문 → 잠정 채택 · 되돌림
+//               채택 · 기각 · 미결 · 후보 실패 · 후보 없음 0 · 막힘(범위 밖 · 결과 다름) 1 · 시작 못 함 2 · 못 읽음 4 · 멈춤 5 · 끝줄 「결과 파일: <판 묶음>/round-<n>/record.json」
+//               잠정 채택은 <판 묶음>/adopted/<n>.json 에 남고 커밋하지 않는다(--commit-on-adopt 는 확정 때만 — 조각 13)
+//     loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
 const fs = require('fs');
 const path = require('path');
-const { EXIT, repoRoot, runsDir, nativeBuildDir } = require('./lib/paths');
+const { EXIT, repoRoot, runsDir } = require('./lib/paths');
 const { loadAdapter, AdapterError } = require('./lib/adapter');
 const { perfHash } = require('./lib/srchash');
 const lock = require('./lib/lock');
 const { measureOne, newRunRoot, readBundle, exitOf } = require('./lib/measure');
-const { compareScene, collectNoise, LABEL } = require('./lib/compare');
+const { collectNoise, compareCore, exitOfVerdict } = require('./lib/compare');
 const { judgeScene, loadCapture, exitOfSame } = require('./lib/same');
 const { config } = require('./lib/paths');
 const { gateFromOptions } = require('./lib/gate');
-const { analyze, runSampler, exitOfFind, LABEL: FIND_LABEL } = require('./lib/find');
-const { runFix, scopeProblem, restoreDir, fileMap, exitOfFix, LABEL: FIX_LABEL } = require('./lib/fix');
+const { findCore } = require('./lib/find');
+const { fixCore } = require('./lib/fix');
+const { runRound } = require('./lib/round');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -73,17 +79,6 @@ function bundleArg(p, name) {
   if (typeof p !== 'string') return { why: `--${name} <실행 묶음 폴더> 를 안 줌` };
   const rb = readBundle(path.resolve(p));
   return rb.ok ? { bundle: rb.bundle } : { why: rb.why };
-}
-// 교대 비교 판정 → 끝 코드. 판정 · 미결은 0(공정이 다음으로 간다), 못 읽음 4, 근거 부족 2, 멈춤 5 — 모르는 갈래도 0 으로 새지 않게 멈춤
-function exitOfVerdict(kind) {
-  switch (kind) {
-    case 'faster': case 'slower': case 'noDiff': case 'secondarySlower': case 'rejected': case 'ok':
-    case 'newFailed': case 'newNoisy': case 'cantBlame': return EXIT.ok;
-    case 'unreadable': return EXIT.unreadable;
-    case 'insufficient': return EXIT.cannotStart;
-    case 'oldFailed': case 'noRun': case 'contam2': case 'stopped': return EXIT.stopped;
-    default: return EXIT.stopped;
-  }
 }
 
 const COMMANDS = {
@@ -165,19 +160,7 @@ const COMMANDS = {
     try {
       const base = { adapter: a, oldB: ob.bundle, newB: nb.bundle, noiseFile, cfg, runRoot, root, gate, timeoutMs, log: say, set };
       say(`교대 비교 — ${a.name} · 고친 장면 ${opt.scene} · 옛 ${ob.bundle.hash.slice(0, 12)} · 새 ${nb.bundle.hash.slice(0, 12)}`);
-      const fixed = await compareScene(Object.assign({ scene: opt.scene, mode: 'fixed' }, base));
-      const otherRecs = [];
-      let final = fixed.verdict;
-      if (fixed.verdict.kind === 'faster') {
-        for (const o of others) {
-          say(`다른 장면 ${o}`);
-          const r = await compareScene(Object.assign({ scene: o, mode: 'other' }, base));
-          otherRecs.push(r);
-          say(`  ${o}: ${r.verdict.label}${r.verdict.why ? ' — ' + r.verdict.why : ''}`);
-          if (r.verdict.kind === 'rejected') { final = { kind: 'rejected', label: LABEL.rejected, why: `${o} 장면에서 느려짐` }; break; }
-          if (r.verdict.kind !== 'ok') { final = Object.assign({}, r.verdict, { why: `${o} 장면 — ${r.verdict.why || r.verdict.label}` }); break; }
-        }
-      }
+      const { fixed, others: otherRecs, final } = await compareCore({ scene: opt.scene, others, base, log: say });
       const out = { at: new Date().toISOString(), adapter: a.name, fixed, others: otherRecs, final };
       let k = 1;
       while (fs.existsSync(path.join(runRoot, `compare-${k}.json`))) k++;
@@ -239,124 +222,45 @@ const COMMANDS = {
     }
   },
   // 원인 찾기(플랜 2.1 · 2.4) — 표본 판은 판정에 안 쓰는 판이다(관문은 가동 시간만 풂). 표본은 판 폴더의 sample.json, 시계는 그 판의 report.json self_clock
+  //   몸은 lib/find.js findCore(한 바퀴와 같이 씀). 잠금은 표본 판 동안만 core 가 쥔다
   async find(opt) {
-    const cfg = config();
-    const fromFile = typeof opt.samples === 'string';
-    if (!fromFile && typeof opt.scene !== 'string') { warn('표본 파일이나 장면을 안 줌 — --samples <파일> 또는 --scene <이름>'); return EXIT.cannotStart; }
-    // 표본 판의 틱 수 — 표적이 표본 도구보다 먼저 끝나지 않게(find.sampleTicks). 사람이 ticks 를 줬으면 그 값
-    if (!fromFile && !/(^|,)\s*ticks=/.test(typeof opt.set === 'string' ? opt.set : '')) opt.set = [typeof opt.set === 'string' ? opt.set : '', `ticks=${cfg.find.sampleTicks}`].filter(Boolean).join(',');
     const root = repoRoot();
     const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
     fs.mkdirSync(runRoot, { recursive: true });
-    const a = adapterOf(opt, { runRoot });
-    const skip = typeof opt.skip === 'string' ? opt.skip.split(',').filter(Boolean) : [];
-    let k = 1;
-    while (fs.existsSync(path.join(runRoot, `find-${k}.json`))) k++;
-    const file = path.join(runRoot, `find-${k}.json`);
-    const fail = (kind, why) => ({ kind, label: FIND_LABEL[kind], why });
-    const done = (r, extra) => {
-      fs.writeFileSync(file, JSON.stringify(Object.assign({ at: new Date().toISOString(), adapter: a.name }, extra, r), null, 2) + '\n');
-      say(`원인 찾기: ${r.label}${r.why ? ' — ' + r.why : ''}`);
-      if (r.counts) say(`일한 표본 ${r.counts.worked} · 기다린 표본 ${r.counts.waited} · 본 횟수 ${r.counts.looks} · 스택이 덮은 몫 ${(100 * r.stack_coverage).toFixed(1)}%`);
-      const yes = x => (x.ok === true ? '맞음' : x.ok === false ? '어긋남' : '미검증');
-      for (const c of (r.candidates || []).slice(0, 5)) {
-        say(`  ${c.rank}. ${c.function} ${(100 * c.share).toFixed(1)}% (자기 ${(100 * c.self_share).toFixed(1)}%)${c.phase ? ' · 구간 ' + c.phase : ''} · 부른 쪽 ${c.caller || '?'} @ ${c.caller_file || '?'}:${c.caller_line || '?'} · 줄 ${c.file || '?'}:${c.line || '?'}`
-          + ` — 함수 ${yes(c.checks.function)} · 줄 ${yes(c.checks.line)} · 부른 줄 ${yes(c.checks.caller)}${c.skipped ? ' · 건너뜀' : ''}${c.below_min ? ' · 문턱 미만' : ''}`);
-      }
-      if (r.compare) say(`서버 시계 대조 — 시계 1위 ${r.compare.clock_top} · 표본 1위 ${r.compare.sampled_top}`);
-      for (const n of r.notes || []) say(n);
-      say(`결과 파일: ${file}`);
-      return exitOfFind(r.kind);
-    };
-    const analyzeFile = (samples, clockFile, src, extra) => {
-      let sample, clock = null;
-      try { sample = JSON.parse(fs.readFileSync(samples, 'utf8')); } catch (e) { return done(fail('unreadable', `표본 파일을 못 읽음 — ${e.message}`), extra); }
-      if (clockFile) { try { clock = JSON.parse(fs.readFileSync(clockFile, 'utf8')).self_clock || null; } catch (e) { return done(fail('unreadable', `시계(판 보고)를 못 읽음 — ${e.message}`), extra); } }
-      const r = analyze(sample, a.sampleTarget({ pid: sample.pid }), clock, { srcRoot: src, allow: a.allow, deny: a.deny, skip });
-      return done(r, Object.assign({ samples, self_clock_from: clockFile, src }, extra));
-    };
-    if (fromFile) return analyzeFile(path.resolve(opt.samples), typeof opt['self-clock'] === 'string' ? path.resolve(opt['self-clock']) : null, typeof opt.src === 'string' ? path.resolve(opt.src) : a.workDir, {});
-
-    // 표본 판 — 표본 도구는 공정의 도구다(묶음에 안 든다). 없으면 준비물 빠짐
-    const sampler = path.join(nativeBuildDir(root), 'Release', process.platform === 'win32' ? 'perf_sampler.exe' : 'perf_sampler');
-    if (!fs.existsSync(sampler)) { warn(`준비 안 됨 — 표본 도구 없음: ${sampler} (node Tools/PerfPipeline/native/check-sampler.js --build 로 짓는다)`); return EXIT.cannotStart; }
-    let gate;
-    try { gate = gateFromOptions(a.gateProfile, opt, { log: say, sample: true }); } catch (e) { warn(e.message); return EXIT.cannotStart; }
-    const owner = lock.hold(`perf find ${a.name} ${opt.scene}`);
-    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
-    try {
-      let bundle;
-      if (opt.bundle !== undefined) { const r = bundleArg(opt.bundle, 'bundle'); if (!r.bundle) { warn(r.why); return EXIT.cannotStart; } bundle = r.bundle; }
-      else {
-        const miss = await a.ready(null);
-        if (miss.length) { warn('준비 안 됨 — ' + miss.join(' · ')); return EXIT.cannotStart; }
-        try { bundle = await a.build(a.workDir); } catch (e) { warn('실행 묶음 빌드 실패 — ' + e.message); return EXIT.cannotStart; }
-      }
-      const seconds = opt.seconds !== undefined ? Number(opt.seconds) : cfg.find.sampleSeconds;
-      const timeoutMs = opt['timeout-sec'] !== undefined ? Number(opt['timeout-sec']) * 1000 : null;
-      say(`표본 판 — ${a.name} · ${opt.scene} · 묶음 ${bundle.hash.slice(0, 12)} · 표본 ${seconds}초 · ${opt.set}`);
-      let sp = null, endedAt = null, sampleFile = null;
-      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root, perRun: { seq: 1, role: 'sample' }, timeoutMs, gate, log: say,
-        onLaunch: (h, dir) => {
-          h.done.then(() => { endedAt = Date.now(); });
-          const t = a.sampleTarget(h);
-          sampleFile = path.join(dir, 'sample.json');
-          sp = new Promise(res => setTimeout(res, cfg.find.attachDelayMs)).then(() => runSampler(sampler, t.pid, seconds, sampleFile, cfg.find.sampleTop));
-        } });
-      const s = sp ? await sp : null;
-      const extra = { scene: opt.scene, bundle: { hash: bundle.hash, source: bundle.source || null, dir: bundle.dir }, run_dir: r.runDir, run_outcome: r.outcome, set: opt.set, seconds, sampler: s && { code: s.code, err: s.err } };
-      const src = bundle.built_from || a.workDir;
-      if (!s) return done(fail('unreadable', `표본 판을 못 띄움 — ${r.outcome}: ${r.why}`), extra);
-      if (s.code === 3) return done(fail('cannotAttach', `표본 도구가 표적에 못 붙음(관리자 창 우회는 안 함 — 플랜 8.1 ⑴) — ${s.err}`), extra);
-      if (s.code !== 0) return done(fail('unreadable', `표본 도구 끝 코드 ${s.code} — ${s.err}`), extra);
-      if (endedAt !== null && endedAt < s.at) return done(fail('unreadable', `표적이 표본 도중에 끝남 — find.sampleTicks(${cfg.find.sampleTicks})를 늘릴 것`), extra);
-      if (r.outcome !== 'ok') return done(fail('unreadable', `표본 판이 정상으로 안 끝남 — ${r.outcome}: ${r.why}`), extra);
-      return analyzeFile(sampleFile, path.join(r.runDir, 'report.json'), src, extra);
-    } finally {
-      lock.release();
-    }
+    const r = await findCore({ opt, root, runRoot, adapterOf: o => adapterOf(o, { runRoot }), log: say, warn, holdLock: true });
+    return r.code;
   },
   // 수정기 한 번(플랜 2.1 · 7절 조각 10) — 원인 찾기 결과의 후보 하나를 AI 에게 맡기고, 바뀐 파일을 앞뒤 바이트로 세어 범위 검사(실행기 몫)까지
-  //   빌드 · 결과 같음 · 판정은 한 바퀴(조각 11)가 한다. 공정은 커밋하지 않는다
+  //   빌드 · 결과 같음 · 판정은 한 바퀴(round)가 한다. 공정은 커밋하지 않는다. 몸은 lib/fix.js fixCore(한 바퀴와 같이 씀)
   async fix(opt) {
     if (typeof opt.find !== 'string') { warn('원인 찾기 결과를 안 줌 — --find <find-N.json>'); return EXIT.cannotStart; }
-    let fr;
-    try { fr = JSON.parse(fs.readFileSync(path.resolve(opt.find), 'utf8')); } catch (e) { warn(`원인 찾기 결과를 못 읽음 — ${e.message}`); return EXIT.cannotStart; }
-    const cands = Array.isArray(fr.candidates) ? fr.candidates : [];
-    const cand = opt.rank !== undefined ? cands.find(c => c.rank === Number(opt.rank)) : fr.pick;
-    if (!cand) { warn(`고칠 후보가 없음 — ${opt.rank !== undefined ? `순위 ${opt.rank} 없음` : `원인 찾기 판정 ${fr.label || fr.kind}`}`); return EXIT.cannotStart; }
     const root = repoRoot();
     const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
     fs.mkdirSync(runRoot, { recursive: true });
     const a = adapterOf(opt, { runRoot });
     const workDir = typeof opt.work === 'string' ? path.resolve(opt.work) : a.workDir;
-    if (!fs.existsSync(workDir)) { warn(`작업 폴더가 없음: ${workDir} — build 로 먼저 뜨거나 --work 로 줄 것`); return EXIT.cannotStart; }
-    let k = 1;
-    while (fs.existsSync(path.join(runRoot, `fix-${k}.json`))) k++;
-    const file = path.join(runRoot, `fix-${k}.json`);
     const owner = lock.hold(`perf fix ${a.name}`);
     if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
     try {
-      say(`수정기 — ${a.name} · 후보 ${cand.rank}. ${cand.function} · 작업 폴더 ${workDir}`);
-      const r = await runFix({ root, adapter: a, workDir, candidate: cand, candidates: cands, recordDir: path.join(runRoot, `fix-${k}`), log: say });
-      // 범위 검사 — 실행기 몫(수정기는 자기 수정을 채점하지 않는다 · 플랜 2.1). 밖이면 AI 앞 바이트로 되돌리고 막힘
-      let scope = null;
-      if (r.kind === 'changed') {
-        const why = scopeProblem(r.files, a.allow, a.deny);
-        scope = { ok: !why, problem: why };
-        if (why) {
-          const back = restoreDir(workDir, r.before.dir, fileMap(r.before.dir));
-          r.restored = back;
-          Object.assign(r, back.ok ? { kind: 'outOfScope', label: FIX_LABEL.outOfScope, why }
-            : { kind: 'restoreFailed', label: FIX_LABEL.restoreFailed, why: `${why} — 되돌렸는데 앞과 다른 파일이 남음: ${back.left.map(x => x.file).join(' · ')}` });
-        }
-      }
-      fs.writeFileSync(file, JSON.stringify(Object.assign({ at: new Date().toISOString(), adapter: a.name, find: path.resolve(opt.find) }, r, { scope }), null, 2) + '\n');
-      for (const f of r.files) say(`  ${f.change} ${f.file} — ${f.class === 'allow' ? '허용' : f.class === 'deny' ? '금지' : '그 밖'}`);
-      if (r.restored) say(`되돌림 — ${r.restored.ok ? 'AI 앞 바이트와 같음' : '앞과 다른 파일이 남음'}`);
-      say(`수정기: ${r.label}${r.why ? ' — ' + r.why : ''}`);
-      say(`결과 파일: ${file}`);
-      return exitOfFix(r.kind);
+      const r = await fixCore({ root, a, runRoot, findFile: opt.find, rank: opt.rank, workDir, log: say, warn });
+      return r.code;
+    } finally {
+      lock.release();
+    }
+  },
+  // 한 바퀴(플랜 2.2 · 7절 조각 11) — 순서는 lib/round.js. 잠금은 처음부터 끝까지 여기서 쥔다(표본 판 · 비교 판 · 녹음 모두 그 안)
+  async round(opt) {
+    if (typeof opt.scene !== 'string') { warn('고친 장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
+    let st;
+    try { st = setup(opt); } catch (e) { if (e instanceof AdapterError) throw e; warn(e.message); return EXIT.cannotStart; }
+    const { root, runRoot, a, gate, cfg, noiseFile, timeoutMs, set } = st;
+    const owner = lock.hold(`perf round ${a.name} ${opt.scene}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      say(`한 바퀴 — ${a.name} · 고친 장면 ${opt.scene}`);
+      const r = await runRound({ opt, root, runRoot, a, adapterOf: o => adapterOf(o, { runRoot }), cfg, gate, noiseFile, timeoutMs, set, log: say, warn });
+      say(`결과 파일: ${r.file}`);
+      return r.code;
     } finally {
       lock.release();
     }
@@ -404,7 +308,7 @@ const COMMANDS = {
   },
 };
 // 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절)
-const LATER = { round: 11, loop: 13, confirm: 13, check: 17, verify: 17 };
+const LATER = { loop: 13, confirm: 13, check: 17, verify: 17 };
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);

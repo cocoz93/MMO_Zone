@@ -176,4 +176,39 @@ async function runFix({ root, adapter, workDir, candidate, candidates, recordDir
   return end('changed', null);
 }
 
-module.exports = { runFix, promptOf, scopeProblem, restoreDir, fileMap, diffFiles, classOf, exitOfFix, LABEL };
+// 수정기 한 번 + 범위 검사 — perf.js fix 와 한 바퀴(lib/round.js 6·7단계)가 같이 쓴다. 잠금은 부르는 쪽이 쥔다
+//   범위 검사는 수정기가 아니라 실행기 몫이라(플랜 2.1 — 자기 수정을 채점하지 않는다) runFix 밖에서 본다. 걸리면 AI 앞 바이트로 되돌리고 막힘
+//   돌려주는 것 = { code, file(<판 묶음>/fix-<n>.json), result, why }
+async function fixCore({ root, a, runRoot, findFile, rank, workDir, log = () => {}, warn = log }) {
+  let fr;
+  try { fr = JSON.parse(fs.readFileSync(path.resolve(findFile), 'utf8')); } catch (e) { warn(`원인 찾기 결과를 못 읽음 — ${e.message}`); return { code: 2, why: e.message }; }
+  const cands = Array.isArray(fr.candidates) ? fr.candidates : [];
+  const cand = rank !== undefined && rank !== null ? cands.find(c => c.rank === Number(rank)) : fr.pick;
+  if (!cand) { const why = `고칠 후보가 없음 — ${rank !== undefined && rank !== null ? `순위 ${rank} 없음` : `원인 찾기 판정 ${fr.label || fr.kind}`}`; warn(why); return { code: 2, why }; }
+  if (!fs.existsSync(workDir)) { const why = `작업 폴더가 없음: ${workDir} — build 로 먼저 뜨거나 --work 로 줄 것`; warn(why); return { code: 2, why }; }
+  let k = 1;
+  while (fs.existsSync(path.join(runRoot, `fix-${k}.json`))) k++;
+  const file = path.join(runRoot, `fix-${k}.json`);
+  log(`수정기 — ${a.name} · 후보 ${cand.rank}. ${cand.function} · 작업 폴더 ${workDir}`);
+  const r = await runFix({ root, adapter: a, workDir, candidate: cand, candidates: cands, recordDir: path.join(runRoot, `fix-${k}`), log });
+  let scope = null;
+  if (r.kind === 'changed') {
+    const why = scopeProblem(r.files, a.allow, a.deny);
+    scope = { ok: !why, problem: why };
+    if (why) {
+      const back = restoreDir(workDir, r.before.dir, fileMap(r.before.dir));
+      r.restored = back;
+      Object.assign(r, back.ok ? { kind: 'outOfScope', label: LABEL.outOfScope, why }
+        : { kind: 'restoreFailed', label: LABEL.restoreFailed, why: `${why} — 되돌렸는데 앞과 다른 파일이 남음: ${back.left.map(x => x.file).join(' · ')}` });
+    }
+  }
+  r.scope = scope;
+  fs.writeFileSync(file, JSON.stringify(Object.assign({ at: new Date().toISOString(), adapter: a.name, find: path.resolve(findFile) }, r), null, 2) + '\n');
+  for (const f of r.files) log(`  ${f.change} ${f.file} — ${f.class === 'allow' ? '허용' : f.class === 'deny' ? '금지' : '그 밖'}`);
+  if (r.restored) log(`되돌림 — ${r.restored.ok ? 'AI 앞 바이트와 같음' : '앞과 다른 파일이 남음'}`);
+  log(`수정기: ${r.label}${r.why ? ' — ' + r.why : ''}`);
+  log(`결과 파일: ${file}`);
+  return { code: exitOfFix(r.kind), file, result: r };
+}
+
+module.exports = { runFix, fixCore, promptOf, scopeProblem, restoreDir, fileMap, diffFiles, classOf, exitOfFix, LABEL };

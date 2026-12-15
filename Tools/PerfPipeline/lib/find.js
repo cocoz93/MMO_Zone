@@ -176,4 +176,92 @@ function runSampler(exe, pid, seconds, out, top) {
   });
 }
 
-module.exports = { analyze, runSampler, exitOfFind, parseFrame, bodyRange, LABEL };
+// 원인 찾기 한 번 — perf.js find 와 한 바퀴(lib/round.js 3·4단계)가 같이 쓴다. 돌려주는 것 = { code, file, result, why }
+//   --samples 면 파일만 읽고, 아니면 표본 판을 띄워 표본 도구를 붙인다. holdLock = 표본 판 동안 PC 잠금을 여기서 쥘지(한 바퀴는 이미 쥐고 부른다)
+//   adapterOf(opt) = 연결부를 만드는 함수 — 표본 판의 틱 수(find.sampleTicks)를 넣은 설정으로 따로 만든다(사람이 ticks 를 줬으면 그 값)
+async function findCore({ opt, root, runRoot, adapterOf, log = () => {}, warn = log, holdLock = true }) {
+  const { nativeBuildDir } = require('./paths');
+  const { gateFromOptions } = require('./gate');
+  const { measureOne, readBundle } = require('./measure');
+  const lock = require('./lock');
+  const cfg = config();
+  const fromFile = typeof opt.samples === 'string';
+  if (!fromFile && typeof opt.scene !== 'string') { warn('표본 파일이나 장면을 안 줌 — --samples <파일> 또는 --scene <이름>'); return { code: EXIT.cannotStart, why: '사용법' }; }
+  const o = Object.assign({}, opt);
+  // 표본 판의 틱 수 — 표적이 표본 도구보다 먼저 끝나지 않게(find.sampleTicks). 사람이 ticks 를 줬으면 그 값
+  if (!fromFile && !/(^|,)\s*ticks=/.test(typeof o.set === 'string' ? o.set : '')) o.set = [typeof o.set === 'string' ? o.set : '', `ticks=${cfg.find.sampleTicks}`].filter(Boolean).join(',');
+  const a = adapterOf(o);
+  const skip = typeof o.skip === 'string' ? o.skip.split(',').filter(Boolean) : [];
+  let k = 1;
+  while (fs.existsSync(path.join(runRoot, `find-${k}.json`))) k++;
+  const file = path.join(runRoot, `find-${k}.json`);
+  const fail = (kind, why) => ({ kind, label: LABEL[kind], why });
+  const done = (r, extra) => {
+    fs.writeFileSync(file, JSON.stringify(Object.assign({ at: new Date().toISOString(), adapter: a.name }, extra, r), null, 2) + '\n');
+    log(`원인 찾기: ${r.label}${r.why ? ' — ' + r.why : ''}`);
+    if (r.counts) log(`일한 표본 ${r.counts.worked} · 기다린 표본 ${r.counts.waited} · 본 횟수 ${r.counts.looks} · 스택이 덮은 몫 ${(100 * r.stack_coverage).toFixed(1)}%`);
+    const yes = x => (x.ok === true ? '맞음' : x.ok === false ? '어긋남' : '미검증');
+    for (const c of (r.candidates || []).slice(0, 5)) {
+      log(`  ${c.rank}. ${c.function} ${(100 * c.share).toFixed(1)}% (자기 ${(100 * c.self_share).toFixed(1)}%)${c.phase ? ' · 구간 ' + c.phase : ''} · 부른 쪽 ${c.caller || '?'} @ ${c.caller_file || '?'}:${c.caller_line || '?'} · 줄 ${c.file || '?'}:${c.line || '?'}`
+        + ` — 함수 ${yes(c.checks.function)} · 줄 ${yes(c.checks.line)} · 부른 줄 ${yes(c.checks.caller)}${c.skipped ? ' · 건너뜀' : ''}${c.below_min ? ' · 문턱 미만' : ''}`);
+    }
+    if (r.compare) log(`서버 시계 대조 — 시계 1위 ${r.compare.clock_top} · 표본 1위 ${r.compare.sampled_top}`);
+    for (const n of r.notes || []) log(n);
+    log(`결과 파일: ${file}`);
+    return { code: exitOfFind(r.kind), file, result: r };
+  };
+  const analyzeFile = (samples, clockFile, src, extra) => {
+    let sample, clock = null;
+    try { sample = JSON.parse(fs.readFileSync(samples, 'utf8')); } catch (e) { return done(fail('unreadable', `표본 파일을 못 읽음 — ${e.message}`), extra); }
+    if (clockFile) { try { clock = JSON.parse(fs.readFileSync(clockFile, 'utf8')).self_clock || null; } catch (e) { return done(fail('unreadable', `시계(판 보고)를 못 읽음 — ${e.message}`), extra); } }
+    const r = analyze(sample, a.sampleTarget({ pid: sample.pid }), clock, { srcRoot: src, allow: a.allow, deny: a.deny, skip });
+    return done(r, Object.assign({ samples, self_clock_from: clockFile, src }, extra));
+  };
+  if (fromFile) return analyzeFile(path.resolve(o.samples), typeof o['self-clock'] === 'string' ? path.resolve(o['self-clock']) : null, typeof o.src === 'string' ? path.resolve(o.src) : a.workDir, {});
+
+  // 표본 판 — 표본 도구는 공정의 도구다(묶음에 안 든다). 없으면 준비물 빠짐
+  const sampler = path.join(nativeBuildDir(root), 'Release', process.platform === 'win32' ? 'perf_sampler.exe' : 'perf_sampler');
+  if (!fs.existsSync(sampler)) { warn(`준비 안 됨 — 표본 도구 없음: ${sampler} (node Tools/PerfPipeline/native/check-sampler.js --build 로 짓는다)`); return { code: EXIT.cannotStart, why: `표본 도구 없음: ${sampler}` }; }
+  let gate;
+  try { gate = gateFromOptions(a.gateProfile, o, { log, sample: true }); } catch (e) { warn(e.message); return { code: EXIT.cannotStart, why: e.message }; }
+  if (holdLock) {
+    const owner = lock.hold(`perf find ${a.name} ${o.scene}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return { code: EXIT.locked, why: '잠금' }; }
+  }
+  try {
+    let bundle;
+    if (o.bundle !== undefined) {
+      const rb = typeof o.bundle === 'string' ? readBundle(path.resolve(o.bundle)) : { ok: false, why: '--bundle <실행 묶음 폴더> 를 안 줌' };
+      if (!rb.ok) { warn(rb.why); return { code: EXIT.cannotStart, why: rb.why }; }
+      bundle = rb.bundle;
+    } else {
+      const miss = await a.ready(null);
+      if (miss.length) { warn('준비 안 됨 — ' + miss.join(' · ')); return { code: EXIT.cannotStart, why: miss.join(' · ') }; }
+      try { bundle = await a.build(a.workDir); } catch (e) { warn('실행 묶음 빌드 실패 — ' + e.message); return { code: EXIT.cannotStart, why: e.message }; }
+    }
+    const seconds = o.seconds !== undefined ? Number(o.seconds) : cfg.find.sampleSeconds;
+    const timeoutMs = o['timeout-sec'] !== undefined ? Number(o['timeout-sec']) * 1000 : null;
+    log(`표본 판 — ${a.name} · ${o.scene} · 묶음 ${bundle.hash.slice(0, 12)} · 표본 ${seconds}초 · ${o.set}`);
+    let sp = null, endedAt = null, sampleFile = null;
+    const r = await measureOne({ adapter: a, bundle, scene: o.scene, runRoot, root, perRun: { seq: 1, role: 'sample' }, timeoutMs, gate, log,
+      onLaunch: (h, dir) => {
+        h.done.then(() => { endedAt = Date.now(); });
+        const t = a.sampleTarget(h);
+        sampleFile = path.join(dir, 'sample.json');
+        sp = new Promise(res => setTimeout(res, cfg.find.attachDelayMs)).then(() => runSampler(sampler, t.pid, seconds, sampleFile, cfg.find.sampleTop));
+      } });
+    const s = sp ? await sp : null;
+    const extra = { scene: o.scene, bundle: { hash: bundle.hash, source: bundle.source || null, dir: bundle.dir }, run_dir: r.runDir, run_outcome: r.outcome, set: o.set, seconds, sampler: s && { code: s.code, err: s.err } };
+    const src = bundle.built_from || a.workDir;
+    if (!s) return done(fail('unreadable', `표본 판을 못 띄움 — ${r.outcome}: ${r.why}`), extra);
+    if (s.code === 3) return done(fail('cannotAttach', `표본 도구가 표적에 못 붙음(관리자 창 우회는 안 함 — 플랜 8.1 ⑴) — ${s.err}`), extra);
+    if (s.code !== 0) return done(fail('unreadable', `표본 도구 끝 코드 ${s.code} — ${s.err}`), extra);
+    if (endedAt !== null && endedAt < s.at) return done(fail('unreadable', `표적이 표본 도중에 끝남 — find.sampleTicks(${cfg.find.sampleTicks})를 늘릴 것`), extra);
+    if (r.outcome !== 'ok') return done(fail('unreadable', `표본 판이 정상으로 안 끝남 — ${r.outcome}: ${r.why}`), extra);
+    return analyzeFile(sampleFile, path.join(r.runDir, 'report.json'), src, extra);
+  } finally {
+    if (holdLock) lock.release();
+  }
+}
+
+module.exports = { analyze, runSampler, findCore, exitOfFind, parseFrame, bodyRange, LABEL };
