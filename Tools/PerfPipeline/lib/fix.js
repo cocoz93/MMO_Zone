@@ -1,0 +1,179 @@
+'use strict';
+// 수정기(플랜 2.1 · 7절 조각 10) — 후보 하나를 AI 에게 맡겨 작업 폴더를 고친다. 자기 수정의 채점(범위 검사 · 판정)은 안 한다 — 실행기 몫
+//   감싸기는 컨텐츠 공정의 Tools/Pipeline/guard.js 를 그대로 쓴다 — 샌드박스(리포 밖 쓰기를 운영체제가 거절) · 부르기 전 차단 시험 · 앞뒤 감사(원격 · HEAD · 설정 파일)
+//   AI 명령 · 샌드박스 · 감사 파일은 Tools/Pipeline/pipeline.json 의 aiCommand · sandboxCommand · audit — 한 곳에서만 고친다
+//   뿌리는 리포 뿌리로 넘긴다 — guard 의 차단 시험 「안쪽」 자리가 <뿌리>/build-vs 로 박혀 있다(guard.js:44)
+//   지시문은 표준 입력으로(Tools/Pipeline/server.js:190-197 과 같게). 바뀐 파일 목록은 AI 의 말이 아니라 앞뒤 바이트를 견줘 만든다(플랜 2.1)
+//   되돌리기는 AI 를 부르기 전에 떠 둔 작업 폴더 사본(<기록 폴더>/before/)으로 — 되돌린 뒤 파일마다 sha256 이 앞과 같은지 다시 본다
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { pipelineDir, config } = require('./paths');
+
+const LABEL = {
+  changed: '고침', noChange: '수정 없음', failed: 'AI 실패', outOfScope: '범위 밖 — 막힘', noGuard: '폴더 밖 쓰기 차단을 못 켬',
+  answerVisible: '작업 폴더에 답안이 보임', audit: '폴더 밖 감사 걸림', restoreFailed: '되돌리기 실패',
+};
+// 수정기 갈래 → 끝 코드. 고침 · 수정 없음 · AI 실패는 0(공정이 다음 시도로 간다 — 8.2 한 후보 3번 실패), 범위 밖 1(막힘),
+//   차단을 못 켬 · 답안이 보임 2(시작 못 함 — 준비물 빠짐), 감사 걸림 · 되돌리기 실패 5(멈춤) — 모르는 갈래는 멈춤
+function exitOfFix(kind) {
+  switch (kind) {
+    case 'changed': case 'noChange': case 'failed': return 0;
+    case 'outOfScope': return 1;
+    case 'noGuard': case 'answerVisible': return 2;
+    case 'audit': case 'restoreFailed': return 5;
+    default: return 5;
+  }
+}
+
+// 폴더 안 파일마다 sha256 — 열쇠는 「/」 로 쓴 상대 경로
+function fileMap(dir) {
+  const m = new Map();
+  const walk = rel => {
+    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      const r = rel ? rel + '/' + e.name : e.name;
+      if (e.isDirectory()) walk(r);
+      else if (e.isFile()) m.set(r, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, r))).digest('hex'));
+    }
+  };
+  walk('');
+  return m;
+}
+// 앞뒤 견주기 — [{ file, change: 바뀜 | 새로 생김 | 지워짐 }]
+function diffFiles(a, b) {
+  const out = [];
+  for (const [f, h] of b) if (!a.has(f)) out.push({ file: f, change: '새로 생김' }); else if (a.get(f) !== h) out.push({ file: f, change: '바뀜' });
+  for (const f of a.keys()) if (!b.has(f)) out.push({ file: f, change: '지워짐' });
+  return out.sort((x, y) => (x.file < y.file ? -1 : 1));
+}
+// 경로 갈래 — 금지가 먼저(허용 안에 금지가 겹쳐도 금지) · 허용 · 그 밖
+const under = (f, p) => { const q = p.replace(/\\/g, '/'); return q.endsWith('/') ? f.startsWith(q) : f === q || f.startsWith(q + '/'); };
+function classOf(file, allow, deny) {
+  if ((deny || []).some(p => under(file, p))) return 'deny';
+  if ((allow || []).some(p => under(file, p))) return 'allow';
+  return 'outside';
+}
+// 범위 검사(실행기가 부른다) — 바뀐 파일이 전부 허용 경로 안이면 null, 아니면 까닭
+function scopeProblem(files, allow, deny) {
+  const bad = files.map(f => Object.assign({ class: classOf(f.file, allow, deny) }, f)).filter(f => f.class !== 'allow');
+  return bad.length ? `허용 경로(${allow.join(' · ')}) 밖을 고침 — ${bad.map(f => `${f.file}(${f.class === 'deny' ? '금지' : '그 밖'} · ${f.change})`).join(' · ')}` : null;
+}
+
+// 되돌리기 — 사본에 없는 파일은 지우고, 사본과 다른 파일은 사본 바이트로. 그 뒤 파일마다 sha256 을 앞과 다시 견줌
+function restoreDir(workDir, backupDir, before) {
+  const now = fileMap(workDir);
+  for (const f of now.keys()) if (!before.has(f)) fs.unlinkSync(path.join(workDir, f));
+  for (const [f, h] of before) if (now.get(f) !== h) { fs.mkdirSync(path.dirname(path.join(workDir, f)), { recursive: true }); fs.copyFileSync(path.join(backupDir, f), path.join(workDir, f)); }
+  // AI 가 만든 빈 폴더 — 앞에 없던 것만, 깊은 것부터(비어 있지 않으면 그대로)
+  const dirsBefore = new Set([...before.keys()].flatMap(f => f.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))));
+  const walkDirs = rel => fs.readdirSync(path.join(workDir, rel), { withFileTypes: true }).filter(e => e.isDirectory()).flatMap(e => { const r = rel ? rel + '/' + e.name : e.name; return [...walkDirs(r), r]; });
+  for (const d of walkDirs('')) if (!dirsBefore.has(d)) { try { fs.rmdirSync(path.join(workDir, d)); } catch { /* 비어 있지 않음 */ } }
+  const left = diffFiles(before, fileMap(workDir));
+  return { ok: left.length === 0, left };
+}
+
+// 지시문 — 후보 표 + 규칙 넷 + 연결부 fixRules(플랜 7절 조각 10)
+function promptOf({ candidate, candidates = [], workDir, adapter }) {
+  const pct = x => (Number.isFinite(x) ? (100 * x).toFixed(1) + '%' : '-');
+  const row = c => `| ${c.rank} | ${c.function} | ${pct(c.share)} | ${pct(c.self_share)} | ${c.file || '?'}:${c.line == null ? '?' : c.line} | ${c.caller || '?'} @ ${c.caller_file || '?'}:${c.caller_line == null ? '?' : c.caller_line} |`;
+  return [
+    '성능 공정의 수정 단계다. 아래 후보 하나만 고친다. 빌드 · 측정 · 판정은 공정이 한다 — 공정은 네 말을 믿지 않고 바이트와 측정으로 본다.',
+    '',
+    `작업 폴더: ${workDir}`,
+    '이 폴더 안의 파일만 고친다. 빌드 산출물 · 메모 파일을 이 폴더에 남기지 않는다.',
+    '',
+    '후보 표(표본 판 — 몫의 분모는 게임 스레드가 일한 표본)',
+    '| 순위 | 함수 | 몫 | 자기 몫 | 파일:줄 | 부른 쪽 |',
+    '|---|---|---|---|---|---|',
+    ...candidates.slice(0, 10).map(row),
+    '',
+    `고칠 후보: ${candidate.rank}. ${candidate.function} — ${candidate.file || '?'}:${candidate.line == null ? '?' : candidate.line}${candidate.line_verified === false ? ' (소스 줄 미검증 — 함수 단위로 찾을 것)' : ''}`,
+    '',
+    '규칙',
+    '1. 클라에 나가는 내용과 순서를 바꾸지 않는다 — 고친 뒤 출력이 바이트까지 같아야 한다.',
+    '2. 이 후보 하나만 고치고 구조를 키우지 않는다.',
+    `3. 금지 경로를 건드리지 않는다 — 금지: ${(adapter.deny || []).join(' · ') || '(없음)'} · 허용: ${(adapter.allow || []).join(' · ')}`,
+    '4. 커밋 · push 하지 않는다.',
+    '',
+    '서버별 지침',
+    ...(adapter.fixRules || []).map(r => `- ${r}`),
+    '',
+  ].join('\n');
+}
+
+// 명령 하나 — 표준 입력으로 글을 넘기고 끝 코드 · 말한 것을 받는다. 시간 한도를 넘으면 끊고 끝 코드 null
+function exec(argv, { cwd, input, timeoutMs }) {
+  return new Promise(res => {
+    const t0 = Date.now();
+    let p;
+    try { p = spawn(argv[0], argv.slice(1), { cwd, shell: false, windowsHide: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] }); }
+    catch (e) { res({ code: -1, said: '', err: '실행 못 함: ' + e.message, ms: 0 }); return; }
+    let said = '', err = '', timedOut = false;
+    p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8');
+    p.stdout.on('data', d => { said = (said + d).slice(-262144); });
+    p.stderr.on('data', d => { err = (err + d).slice(-65536); });
+    const timer = timeoutMs ? setTimeout(() => { timedOut = true; try { p.kill(); } catch { /* 끝남 */ } }, timeoutMs) : null;
+    p.on('error', e => { if (timer) clearTimeout(timer); res({ code: -1, said, err: err + '실행 못 함: ' + e.message, ms: Date.now() - t0 }); });
+    p.on('close', code => { if (timer) clearTimeout(timer); res({ code: timedOut ? null : code, said, err, timedOut, ms: Date.now() - t0 }); });
+    if (input !== undefined) { p.stdin.on('error', () => {}); p.stdin.end(input); }
+  });
+}
+
+// 한 번 고치기 — 돌려주는 것 = { kind, label, why, files, probe, audit, ai, prompt, before: { dir, files } }
+//   kind: changed · noChange · failed · noGuard · answerVisible · audit · restoreFailed(실패 갈래는 되돌린 뒤에 낸다)
+async function runFix({ root, adapter, workDir, candidate, candidates, recordDir, log = () => {} }) {
+  const cfg = config().fix;
+  const out = { kind: null, label: null, why: null, work_dir: workDir, candidate: candidate && { rank: candidate.rank, function: candidate.function, file: candidate.file, line: candidate.line },
+    files: [], probe: null, audit: null, ai: null, prompt: null, before: null, restored: null };
+  const end = (kind, why) => Object.assign(out, { kind, label: LABEL[kind], why: why || null });
+  // 답안이 보이면 안 부른다 — 가짜 수정기의 답안(fixes/) 같은 것. 연결부가 사본을 뜰 때 빼야 하는데 빠지지 않은 것
+  const seen = (cfg.hiddenDirs || []).filter(d => fs.existsSync(path.join(workDir, d)));
+  if (seen.length) return end('answerVisible', `작업 폴더에 ${seen.join(' · ')} 이 있음 — AI 가 답을 본다(연결부가 사본을 뜰 때 빼야 함)`);
+  if (!fs.existsSync(workDir)) return end('noGuard', `작업 폴더가 없음: ${workDir}`);
+
+  const pdir = pipelineDir(root);
+  let guard, def;
+  try { guard = require(path.join(pdir, 'guard.js')); def = JSON.parse(fs.readFileSync(path.join(pdir, 'pipeline.json'), 'utf8')); }
+  catch (e) { return end('noGuard', `컨텐츠 공정의 guard.js · pipeline.json 을 못 읽음(${pdir}) — ${e.message.split('\n')[0]}`); }
+  let w;
+  try { w = guard.wrap(def, root); } catch (e) { return end('noGuard', e.message); }
+  // 차단 시험 — 같은 샌드박스에서 리포 밖 · 안(build-vs)에 써 본다. 안 걸리면 AI 를 안 부른다
+  fs.mkdirSync(path.join(root, 'build-vs'), { recursive: true });
+  const pr = await exec(w.probeArgv, { cwd: root, timeoutMs: 60000 });
+  const probeWhy = guard.probeProblem(pr, w);
+  out.probe = { code: pr.code, said: String(pr.said || '').trim().split(/\r?\n/).pop() || '', problem: probeWhy };
+  log(`차단 시험 — ${probeWhy || '밖 거절 · 안 됨'}`);
+  if (probeWhy) return end('noGuard', `${probeWhy} — AI 를 안 불렀다`);
+
+  // 앞 — 작업 폴더 사본과 파일마다 지문, 폴더 밖 감사의 앞 모습
+  const backupDir = path.join(recordDir, 'before');
+  fs.mkdirSync(recordDir, { recursive: true });
+  fs.cpSync(workDir, backupDir, { recursive: true });
+  const before = fileMap(workDir);
+  out.before = { dir: backupDir, files: before.size };
+  const prompt = promptOf({ candidate, candidates, workDir, adapter });
+  out.prompt = prompt;
+  const snapA = await guard.snapshot(root, def.audit);
+  log(`AI 에 보냄 — ${prompt.length}자 · 후보 ${candidate.rank}. ${candidate.function}`);
+  const ai = await exec(w.argv, { cwd: workDir, input: prompt, timeoutMs: cfg.timeoutSec * 1000 });
+  const snapB = await guard.snapshot(root, def.audit);
+  const v = guard.compare(snapA, snapB);
+  out.audit = { line: guard.auditLine(v), problem: guard.auditProblem(v), seen: v.seen, changed: v.changed, unread: v.unread };
+  out.ai = { argv: w.argv, code: ai.code, timed_out: !!ai.timedOut, ms: ai.ms, said_tail: String(ai.said || '').slice(-4000), err_tail: String(ai.err || '').slice(-2000) };
+  log(out.audit.line);
+  const files = diffFiles(before, fileMap(workDir)).map(f => Object.assign(f, { class: classOf(f.file, adapter.allow, adapter.deny) }));
+  out.files = files;
+
+  const back = (kind, why) => {
+    const r = restoreDir(workDir, backupDir, before);
+    out.restored = r;
+    return r.ok ? end(kind, why) : end('restoreFailed', `${why} — 되돌렸는데 앞과 다른 파일이 남음: ${r.left.map(x => x.file).join(' · ')}`);
+  };
+  if (ai.code !== 0) return back('failed', ai.timedOut ? `AI 가 ${cfg.timeoutSec}초 안에 안 끝남` : `AI 끝 코드 ${ai.code}`);
+  if (out.audit.problem) return back('audit', out.audit.problem);
+  if (!files.length) return end('noChange', '작업 폴더의 바이트가 앞과 같음');
+  return end('changed', null);
+}
+
+module.exports = { runFix, promptOf, scopeProblem, restoreDir, fileMap, diffFiles, classOf, exitOfFix, LABEL };

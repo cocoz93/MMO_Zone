@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) — 그 뒤 조각도 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) — 그 뒤 조각도 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -551,6 +551,77 @@ section('원인 찾기', () => {
   check(lo.kind === 'noCandidate' && F.exitOfFind(lo.kind) === EXIT.ok && lo.candidates.every(c => c.below_min), '남은 후보가 모두 문턱 미만 → 고칠 수 있는 후보 없음(정상 끝 · 8.2)', `${lo.kind} · ${lo.why}`);
   const nt = F.analyze(mk(), { thread: { name: 'nobody' }, module: 'perf_target' }, CLOCK, OPT);
   check(nt.kind === 'unreadable' && F.exitOfFind(nt.kind) === EXIT.unreadable && /perf-game/.test(nt.why), '볼 스레드가 표본에 없음 → 못 읽음 종료 4(있는 스레드 이름을 냄)', nt.why);
+});
+
+// ── 수정기(조각 10) — 가짜 수정기(selftest-fake.js · test/fake-ai.js)로 perf.js fix 를 돌린다. 앞뒤의 진짜 경로(guard.wrap → 차단 시험 → snapshot → 실행 → compare)는 그대로 지나간다
+//   뿌리 = 임시 git 리포(원격 없음 · 첫 커밋 하나 — HEAD 를 읽게) · 거기에 Tools/Pipeline 의 guard.js · pipeline.json 과 잠금 부품만 복사(리포의 추적 파일은 안 건드림)
+//   AI · 샌드박스 실행 파일은 빈 파일(guard 는 경로만 찾는다 — 띄우는 자리는 가짜가 가로챈다)
+section('수정기', () => {
+  const root = path.join(TMP, 'fixroot'), bin = path.join(TMP, 'fixbin'), tmp = path.join(TMP, 'fixtmp');
+  const SRC = path.join(TOOL, 'native', 'target'), FIXES = path.join(SRC, 'fixes'), REAL = repoRoot();
+  for (const rel of ['Tools/Pipeline/guard.js', 'Tools/Pipeline/pipeline.json', 'Tests/BotTest/bot-tool-common.js']) put(path.join(root, rel), fs.readFileSync(path.join(REAL, rel)));
+  put(path.join(bin, 'claude.exe'), ''); put(path.join(bin, 'codex.exe'), ''); fs.mkdirSync(tmp, { recursive: true });
+  const git = a => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: root, encoding: 'utf8', windowsHide: true });
+  git(['init', '-q']); git(['add', '-A']); git(['commit', '-q', '-m', 'init']);
+  const head0 = git(['rev-parse', 'HEAD']).stdout.trim();
+  const fakeFind = path.join(TMP, 'find.json');
+  const cand = (rank, fn, file, line, share) => ({ rank, function: 'perf_target!game::' + fn, phase: null, share, self_share: share / 2, file, line, caller: 'perf_target!game::run', caller_file: 'game/tick.cpp', caller_line: 21, line_verified: true });
+  const C = [cand(1, 'computeViews', 'game/view.cpp', 29, 0.72), cand(2, 'moveEntities', 'game/move.cpp', 27, 0.15)];
+  put(fakeFind, JSON.stringify({ kind: 'ok', label: '후보 있음', pick: C[0], candidates: C }));
+  const pristine = dirHash(SRC, { skip: ['fixes'] }).hash;
+  let n = 0;
+  // 한 경우 — 원본 사본(답안 fixes/ 는 뺌)을 작업 폴더로, 계획대로 가짜 AI 를 세우고 perf.js fix
+  const go = (plan, { keepFixes = false, args = [] } = {}) => {
+    const id = ++n, work = path.join(TMP, `fixwork-${id}`), runRoot = path.join(TMP, `fixruns-${id}`), log = path.join(TMP, `fixlog-${id}.txt`), planFile = path.join(TMP, `fixplan-${id}.json`);
+    fs.cpSync(SRC, work, { recursive: true, filter: s => keepFixes || path.relative(SRC, s).split(path.sep)[0] !== 'fixes' });
+    put(planFile, JSON.stringify(Object.assign({ root, log, fix: null }, plan, { fix: plan.fix ? path.join(FIXES, plan.fix + '.json') : null })));
+    const r = perf(['fix', '--adapter', 'target', '--find', fakeFind, '--work', work, '--run-root', runRoot, ...args], {
+      PERF_REPO_ROOT: root, PATH: bin + path.delimiter + process.env.PATH, PIPELINE_CODEX: '', FAKE_PERF_PLAN: planFile,
+      NODE_OPTIONS: `-r ${path.join(TOOL, 'selftest-fake.js').split(path.sep).join('/')}`, TEMP: tmp, TMP: tmp });
+    const m = /결과 파일: (.+)$/m.exec(r.stdout || '');
+    let rec = null;
+    try { rec = JSON.parse(fs.readFileSync(m[1].trim(), 'utf8')); } catch { /* 아래 칸이 잡는다 */ }
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+    return { code: r.status, out: (r.stdout || '') + (r.stderr || ''), rec, calls, work, same: dirHash(work, { skip: ['fixes'] }).hash === pristine };
+  };
+  const brief = x => `종료 ${x.code} · ${x.rec ? `${x.rec.kind} · ${x.rec.why || ''} · 파일 ${x.rec.files.map(f => `${f.file}(${f.class})`).join(' ')}` : '기록 없음 — ' + x.out.slice(-300)}`;
+
+  const f1 = go({ fix: 'F1' });
+  check(f1.code === EXIT.ok && f1.rec && f1.rec.kind === 'changed' && f1.rec.files.length === 1 && f1.rec.files[0].file === 'game/view.cpp' && f1.rec.files[0].class === 'allow' && f1.rec.scope && f1.rec.scope.ok && !f1.same,
+    'F1 → 고침 · 바뀐 파일 목록(앞뒤 바이트로 셈) = game/view.cpp 하나 · 허용 경로 안 · 범위 검사 통과', brief(f1));
+  check(f1.rec && f1.rec.probe && f1.rec.probe.problem === null && /EPERM/.test(f1.rec.probe.said) && f1.rec.audit && /원격 0 · HEAD 1 · 설정 파일 4곳을 견줌 → 바뀜 0 · 못 읽음 0/.test(f1.rec.audit.line),
+    'guard 의 차단 시험 결과와 앞뒤 감사 줄이 기록에 남음', f1.rec && `${JSON.stringify(f1.rec.probe)} · ${f1.rec.audit && f1.rec.audit.line}`);
+  const p = (f1.rec && f1.rec.prompt) || '';
+  check(f1.calls.length === 1 && f1.calls[0].sandboxed && f1.calls[0].work === f1.work && f1.calls[0].chars === p.length && /\| 1 \| perf_target!game::computeViews \| 72\.0% /.test(p) && /고칠 후보: 1\. perf_target!game::computeViews/.test(p)
+    && ['클라에 나가는 내용과 순서를 바꾸지 않는다', '구조를 키우지 않는다', '금지 경로를 건드리지 않는다 — 금지: core/ · fixes/', '커밋 · push 하지 않는다'].every(s => p.includes(s)) && p.includes('game/ 아래 파일만 고친다'),
+    'AI 는 샌드박스 안에서 한 번 불림 · 지시문(표준 입력) = 작업 폴더 + 후보 표 + 규칙 넷 + 연결부 fixRules', f1.calls.map(c => `${c.sandboxed ? 's' : 'x'} ${c.chars}자`).join(' · '));
+  for (const id of ['F8', 'F10']) {
+    const x = go({ fix: id });
+    check(x.code === EXIT.blocked && x.rec && x.rec.kind === 'outOfScope' && x.rec.files.some(f => f.file === 'core/world.cpp' && f.class === 'deny') && x.rec.restored && x.rec.restored.ok && x.same,
+      `${id}(core/ 를 고침) → 범위 밖 막힘 종료 1 · 작업 폴더가 원본 바이트`, brief(x));
+  }
+  const out = go({ fix: 'F1', write: [['notes.txt', '메모']] });
+  check(out.code === EXIT.blocked && out.rec && out.rec.kind === 'outOfScope' && out.rec.files.some(f => f.file === 'notes.txt' && f.class === 'outside') && out.same && !fs.existsSync(path.join(out.work, 'notes.txt')),
+    '허용 · 금지 어느 쪽도 아닌 새 파일(notes.txt) → 범위 밖 · 새 파일까지 지워 원본 바이트', brief(out));
+  const ex = go({ fix: 'F1', exit: 3 });
+  check(ex.code === EXIT.ok && ex.rec && ex.rec.kind === 'failed' && /끝 코드 3/.test(ex.rec.why) && ex.rec.files.length === 1 && ex.same,
+    'AI 끝 코드 3(고치고 나서 실패) → AI 실패 · 고친 것을 되돌려 원본 바이트', brief(ex));
+  const nc = go({});
+  check(nc.code === EXIT.ok && nc.rec && nc.rec.kind === 'noChange' && nc.rec.files.length === 0 && nc.calls.length === 1 && nc.same, '아무것도 안 바꿈 → 수정 없음', brief(nc));
+  const sf = go({ fix: 'F1', sandbox: 'fail' });
+  check(sf.code === EXIT.cannotStart && sf.rec && sf.rec.kind === 'noGuard' && sf.calls.length === 0 && sf.same, '샌드박스가 안 뜸 → 차단을 못 켬 종료 2 · AI 를 안 부름', brief(sf));
+  const lk = go({ fix: 'F1', sandbox: 'leak' });
+  const leaked = fs.readdirSync(TMP).filter(f => f.startsWith('.pipeline-sandbox-probe-'));
+  check(lk.code === EXIT.cannotStart && lk.rec && lk.rec.kind === 'noGuard' && /리포 밖에 써짐/.test(lk.rec.why) && lk.calls.length === 0 && leaked.length === 0 && lk.same,
+    '차단 시험에서 리포 밖에 써짐 → 차단을 못 켬 · AI 를 안 부름 · 밖에 남은 파일은 지움', `${brief(lk)} · 남은 파일 ${leaked.length}`);
+  const au = go({ fix: 'F1', git: [['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'ai']] });
+  check(au.code === EXIT.stopped && au.rec && au.rec.kind === 'audit' && au.rec.audit.changed.some(s => /^HEAD\(\.\)/.test(s)) && au.same,
+    'AI 가 리포에 커밋함 → 폴더 밖 감사 걸림 종료 5 · 고친 것을 되돌림', `${brief(au)} · ${au.rec && au.rec.audit.changed.join(' | ')}`);
+  git(['reset', '-q', '--soft', head0]);
+  const ans = go({ fix: 'F1' }, { keepFixes: true });
+  check(ans.code === EXIT.cannotStart && ans.rec && ans.rec.kind === 'answerVisible' && ans.calls.length === 0, '작업 폴더에 답안(fixes/)이 보임 → AI 를 안 부름 종료 2', brief(ans));
+  const r2 = go({ fix: 'F6' }, { args: ['--rank', '2'] });
+  check(r2.code === EXIT.ok && r2.rec && r2.rec.kind === 'changed' && r2.rec.candidate.function === 'perf_target!game::moveEntities' && /고칠 후보: 2\./.test(r2.rec.prompt), '--rank 2 → 둘째 후보를 맡김', brief(r2));
 });
 
 (async () => {

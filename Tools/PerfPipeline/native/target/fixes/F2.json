@@ -1,0 +1,14 @@
+{
+  "id": "F2",
+  "kind": "효과 없는 수정",
+  "target": "S1 computeViews — 지역 변수 이름과 줄 배치만 바꿈",
+  "why": "읽기 쉽게 이름만 다듬는다(n → count · i → self · j → other …) — 부르는 기본 연산 · 순서 · 식이 그대로라 work_units 가 한 단위도 안 바뀐다",
+  "expect": "판정 지표 같음 → 차이 없음으로 기각 · 출력 같음",
+  "edits": [
+    {
+      "file": "game/view.cpp",
+      "find": "// S1 — 개체마다 개체 전부를 훑는 이중 고리\nPERF_NOINLINE void computeViews(State& st) {\n    const int n = core::slotCount();\n    const double r = core::viewRadius();\n    for (int i = 0; i < n; ++i) {\n        std::vector<Seen>& v = st.views[static_cast<size_t>(i)];\n        v.clear();\n        int xi = 0, yi = 0;\n        if (!core::posOf(i, xi, yi)) continue;\n        const int f = core::facing(i);\n        for (int j = 0; j < n; ++j) {\n            int xj = 0, yj = 0;\n            if (j == i || !core::posOf(j, xj, yj)) continue;\n            const double dx = static_cast<double>(xj - xi), dy = static_cast<double>(yj - yi);\n            const double d = std::sqrt(dx * dx + dy * dy);\n            if (d > r) continue;\n            if (d > 0.0 && dx * kFx[f] + dy * kFy[f] < kConeCos * d) continue;\n            v.push_back({core::idOf(j), j});\n        }\n        std::sort(v.begin(), v.end(), [](const Seen& a, const Seen& b) { return a.id < b.id; });\n    }\n}\n\n",
+      "replace": "// S1 — 개체마다 개체 전부를 훑는 이중 고리(이름만 다듬음)\nPERF_NOINLINE void computeViews(State& st) {\n    const int count = core::slotCount();\n    const double radius = core::viewRadius();\n\n    for (int self = 0; self < count; ++self) {\n        std::vector<Seen>& seen = st.views[static_cast<size_t>(self)];\n        seen.clear();\n\n        int selfX = 0, selfY = 0;\n        if (!core::posOf(self, selfX, selfY)) continue;\n        const int face = core::facing(self);\n\n        for (int other = 0; other < count; ++other) {\n            int otherX = 0, otherY = 0;\n            if (other == self || !core::posOf(other, otherX, otherY)) continue;\n            const double dx = static_cast<double>(otherX - selfX), dy = static_cast<double>(otherY - selfY);\n            const double dist = std::sqrt(dx * dx + dy * dy);\n            if (dist > radius) continue;\n            if (dist > 0.0 && dx * kFx[face] + dy * kFy[face] < kConeCos * dist) continue;\n            seen.push_back({core::idOf(other), other});\n        }\n\n        std::sort(seen.begin(), seen.end(), [](const Seen& a, const Seen& b) { return a.id < b.id; });\n    }\n}\n\n"
+    }
+  ]
+}

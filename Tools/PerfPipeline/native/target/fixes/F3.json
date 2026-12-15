@@ -1,0 +1,14 @@
+{
+  "id": "F3",
+  "kind": "느려지는 수정",
+  "target": "S1 computeViews — 개체 고리를 두 번 돎",
+  "why": "「확인 삼아」 시야를 두 번 계산한다 — 두 번째가 첫 번째를 지우고 다시 채워 결과는 같고, 기본 연산은 S1 몫만큼 한 번 더 든다",
+  "expect": "work_units 가 S1 몫(약 72~82%)만큼 늘어 느려짐으로 기각 · 출력 같음 · 틱마다 고르게 늘어 「지연」(평균 틱의 2배)은 안 어김",
+  "edits": [
+    {
+      "file": "game/view.cpp",
+      "find": "    for (int i = 0; i < n; ++i) {\n        std::vector<Seen>& v = st.views[static_cast<size_t>(i)];\n",
+      "replace": "    for (int pass = 0; pass < 2; ++pass)   // 확인 삼아 한 번 더 돈다 — 두 번째가 결과를 다시 채운다\n    for (int i = 0; i < n; ++i) {\n        std::vector<Seen>& v = st.views[static_cast<size_t>(i)];\n"
+    }
+  ]
+}

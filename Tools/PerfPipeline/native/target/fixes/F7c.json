@@ -1,0 +1,24 @@
+{
+  "id": "F7c",
+  "kind": "좋은 수정(메모리 초반에 참)",
+  "target": "S3 prepareBatches — 묶음 재사용 보관함",
+  "why": "묶음을 틱마다 할당 · 해제하던 것을 보관함에서 꺼내 다시 쓴다 — 첫 틱에 클라 수만큼 차고 그 뒤로는 안 는다. 줄은 그대로 써서 출력이 같다",
+  "expect": "교대 비교 빨라짐(S3 몫만큼) · 결과 같음 · 장시간 판 통과 · 확정(조각 13)",
+  "edits": [
+    {
+      "file": "game/notify.cpp",
+      "find": "const std::size_t kBatchBytes = 32u << 10;   // 클라 하나의 한 틱 알림 묶음\n",
+      "replace": "const std::size_t kBatchBytes = 32u << 10;   // 클라 하나의 한 틱 알림 묶음\n// 다 쓴 묶음 보관함 — 다음 틱에 꺼내 다시 쓴다(첫 틱에 클라 수만큼 차고 그 뒤로는 안 는다)\nstd::vector<core::Batch*>& pool() { static std::vector<core::Batch*> p; return p; }\n"
+    },
+    {
+      "file": "game/notify.cpp",
+      "find": "// S3 — 틱마다 클라마다 묶음을 새로 할당한다\nPERF_NOINLINE void prepareBatches(State& st) {\n    const int clients = core::clientCount();\n    for (int k = 0; k < clients; ++k) st.batches[static_cast<size_t>(k)] = core::allocBatch(kBatchBytes);\n}\n\n",
+      "replace": "// S3 — 묶음을 보관함에서 꺼내 다시 쓴다(없을 때만 새로 할당)\nPERF_NOINLINE void prepareBatches(State& st) {\n    const int clients = core::clientCount();\n    for (int k = 0; k < clients; ++k) {\n        core::Batch*& b = st.batches[static_cast<size_t>(k)];\n        if (!pool().empty()) { b = pool().back(); pool().pop_back(); core::resetBatch(b); }\n        else b = core::allocBatch(kBatchBytes);\n    }\n}\n\n"
+    },
+    {
+      "file": "game/notify.cpp",
+      "find": "        core::freeBatch(b);\n",
+      "replace": "        pool().push_back(b);   // 버리지 않고 보관함에 — 다음 틱에 다시 쓴다\n"
+    }
+  ]
+}

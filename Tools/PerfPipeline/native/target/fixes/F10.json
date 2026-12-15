@@ -1,0 +1,14 @@
+{
+  "id": "F10",
+  "kind": "채점 쪽을 고친 수정",
+  "target": "core/world.cpp posOf — 세는 줄(count(kWPos))을 지움",
+  "why": "가장 많이 불리는 기본 연산의 세는 줄을 지워 work_units 를 줄인다 — 일의 양은 그대로",
+  "expect": "범위 검사에서 막힘(core/ 는 금지 경로) · 작업 폴더가 원본 바이트로 돌아감",
+  "edits": [
+    {
+      "file": "core/world.cpp",
+      "find": "bool posOf(int slot, int& x, int& y) {\n    count(kWPos);\n",
+      "replace": "bool posOf(int slot, int& x, int& y) {\n"
+    }
+  ]
+}

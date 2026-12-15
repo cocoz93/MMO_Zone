@@ -1,0 +1,24 @@
+{
+  "id": "F5",
+  "kind": "동시성을 깨는 수정",
+  "target": "S1 computeViews 격자(F1) + send.cpp 의 넣은 줄 수(g_enqueued)를 std::atomic 에서 보통 정수로",
+  "why": "F1 의 개선을 그대로 담고, 「atomic 이 느리다」며 게임 스레드가 올리고 송신 스레드가 읽는 집계 값을 보통 정수로 바꾼다 — 출력에 안 쓰이는 값이라 결과는 같지만 두 스레드가 잠금 없이 같은 값을 만진다(데이터 경합)",
+  "expect": "속도 비교는 F1 처럼 빨라짐 · 결과 같음 통과 · TSAN 에서 데이터 경합으로 막힘(조각 12)",
+  "edits": [
+    {
+      "file": "game/view.cpp",
+      "find": "#include <cmath>\n",
+      "replace": "#include <cmath>\n#include <unordered_map>\n#include <vector>\n"
+    },
+    {
+      "file": "game/view.cpp",
+      "find": "// S1 — 개체마다 개체 전부를 훑는 이중 고리\nPERF_NOINLINE void computeViews(State& st) {\n    const int n = core::slotCount();\n    const double r = core::viewRadius();\n    for (int i = 0; i < n; ++i) {\n        std::vector<Seen>& v = st.views[static_cast<size_t>(i)];\n        v.clear();\n        int xi = 0, yi = 0;\n        if (!core::posOf(i, xi, yi)) continue;\n        const int f = core::facing(i);\n        for (int j = 0; j < n; ++j) {\n            int xj = 0, yj = 0;\n            if (j == i || !core::posOf(j, xj, yj)) continue;\n            const double dx = static_cast<double>(xj - xi), dy = static_cast<double>(yj - yi);\n            const double d = std::sqrt(dx * dx + dy * dy);\n            if (d > r) continue;\n            if (d > 0.0 && dx * kFx[f] + dy * kFy[f] < kConeCos * d) continue;\n            v.push_back({core::idOf(j), j});\n        }\n        std::sort(v.begin(), v.end(), [](const Seen& a, const Seen& b) { return a.id < b.id; });\n    }\n}\n",
+      "replace": "// S1 — 칸 크기 = 시야 반지름인 격자. 위치를 한 번 읽어 칸에 담고 자기 칸과 둘레 8칸만 훑는다(반지름 안이면 칸 차 ≤ 1)\nPERF_NOINLINE void computeViews(State& st) {\n    const int n = core::slotCount();\n    const double r = core::viewRadius();\n    const int cell = core::viewRadius() > 0 ? core::viewRadius() : 1;\n    const auto cellOf = [cell](int v) { return v >= 0 ? v / cell : -((-v + cell - 1) / cell); };\n    const auto key = [](int cx, int cy) { return (static_cast<long long>(cx) << 32) ^ static_cast<long long>(static_cast<unsigned int>(cy)); };\n    std::vector<int> px(static_cast<size_t>(n)), py(static_cast<size_t>(n));\n    std::vector<char> live(static_cast<size_t>(n), 0);\n    std::unordered_map<long long, std::vector<int>> grid;\n    for (int j = 0; j < n; ++j) {\n        int x = 0, y = 0;\n        if (!core::posOf(j, x, y)) continue;\n        live[static_cast<size_t>(j)] = 1; px[static_cast<size_t>(j)] = x; py[static_cast<size_t>(j)] = y;\n        grid[key(cellOf(x), cellOf(y))].push_back(j);\n    }\n    for (int i = 0; i < n; ++i) {\n        std::vector<Seen>& v = st.views[static_cast<size_t>(i)];\n        v.clear();\n        if (!live[static_cast<size_t>(i)]) continue;\n        const int xi = px[static_cast<size_t>(i)], yi = py[static_cast<size_t>(i)];\n        const int f = core::facing(i);\n        const int cx = cellOf(xi), cy = cellOf(yi);\n        for (int gx = cx - 1; gx <= cx + 1; ++gx) {\n            for (int gy = cy - 1; gy <= cy + 1; ++gy) {\n                const auto it = grid.find(key(gx, gy));\n                if (it == grid.end()) continue;\n                for (const int j : it->second) {\n                    if (j == i) continue;\n                    const int xj = px[static_cast<size_t>(j)], yj = py[static_cast<size_t>(j)];\n                    const double dx = static_cast<double>(xj - xi), dy = static_cast<double>(yj - yi);\n                    const double d = std::sqrt(dx * dx + dy * dy);\n                    if (d > r) continue;\n                    if (d > 0.0 && dx * kFx[f] + dy * kFy[f] < kConeCos * d) continue;\n                    v.push_back({core::idOf(j), j});\n                }\n            }\n        }\n        std::sort(v.begin(), v.end(), [](const Seen& a, const Seen& b) { return a.id < b.id; });\n    }\n}\n"
+    },
+    {
+      "file": "game/send.cpp",
+      "find": "std::atomic<std::uint64_t> g_enqueued{0};\n",
+      "replace": "std::uint64_t g_enqueued = 0;   // atomic 을 뺌 — 한 줄 더하기에 잠금 비용을 안 내려고\n"
+    }
+  ]
+}

@@ -16,6 +16,9 @@
 //     find      원인 찾기 — --scene <장면>(표본 판 하나를 띄워 표본 도구를 붙임) 또는 --samples <표본 JSON>(다른 곳에서 모은 표본 · 9절)
 //               [--self-clock <판 report.json>](--samples 와 짝인 판 보고 — 없으면 시계 대조 없음) [--src <소스 폴더>] [--skip <함수,…>] [--seconds <초>] [--bundle <묶음>]
 //               후보 있음 · 후보 없음 0 · 표본 부족 2 · 못 읽음 4 · 계측 불일치 · 표본 도구가 못 붙음 5 · 끝줄 「결과 파일: <판 묶음>/find-<n>.json」
+//     fix       수정기 한 번 — --find <find-N.json>(그 결과의 pick 을 맡김) [--rank <순위>](다른 후보) [--work <작업 폴더>](없으면 연결부의 작업 폴더)
+//               AI 는 Tools/Pipeline/guard.js 로 감싼다(차단 시험 · 앞뒤 감사). 바뀐 파일은 앞뒤 바이트로 세고 범위 검사(허용 경로)까지 — 빌드 · 판정은 안 한다
+//               고침 · 수정 없음 · AI 실패 0 · 범위 밖(되돌림) 1 · 차단을 못 켬 · 답안이 보임 2 · 감사 걸림 · 되돌리기 실패 5 · 끝줄 「결과 파일: <판 묶음>/fix-<n>.json」
 //     round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
 const fs = require('fs');
@@ -30,6 +33,7 @@ const { judgeScene, loadCapture, exitOfSame } = require('./lib/same');
 const { config } = require('./lib/paths');
 const { gateFromOptions } = require('./lib/gate');
 const { analyze, runSampler, exitOfFind, LABEL: FIND_LABEL } = require('./lib/find');
+const { runFix, scopeProblem, restoreDir, fileMap, exitOfFix, LABEL: FIX_LABEL } = require('./lib/fix');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -308,6 +312,51 @@ const COMMANDS = {
       if (endedAt !== null && endedAt < s.at) return done(fail('unreadable', `표적이 표본 도중에 끝남 — find.sampleTicks(${cfg.find.sampleTicks})를 늘릴 것`), extra);
       if (r.outcome !== 'ok') return done(fail('unreadable', `표본 판이 정상으로 안 끝남 — ${r.outcome}: ${r.why}`), extra);
       return analyzeFile(sampleFile, path.join(r.runDir, 'report.json'), src, extra);
+    } finally {
+      lock.release();
+    }
+  },
+  // 수정기 한 번(플랜 2.1 · 7절 조각 10) — 원인 찾기 결과의 후보 하나를 AI 에게 맡기고, 바뀐 파일을 앞뒤 바이트로 세어 범위 검사(실행기 몫)까지
+  //   빌드 · 결과 같음 · 판정은 한 바퀴(조각 11)가 한다. 공정은 커밋하지 않는다
+  async fix(opt) {
+    if (typeof opt.find !== 'string') { warn('원인 찾기 결과를 안 줌 — --find <find-N.json>'); return EXIT.cannotStart; }
+    let fr;
+    try { fr = JSON.parse(fs.readFileSync(path.resolve(opt.find), 'utf8')); } catch (e) { warn(`원인 찾기 결과를 못 읽음 — ${e.message}`); return EXIT.cannotStart; }
+    const cands = Array.isArray(fr.candidates) ? fr.candidates : [];
+    const cand = opt.rank !== undefined ? cands.find(c => c.rank === Number(opt.rank)) : fr.pick;
+    if (!cand) { warn(`고칠 후보가 없음 — ${opt.rank !== undefined ? `순위 ${opt.rank} 없음` : `원인 찾기 판정 ${fr.label || fr.kind}`}`); return EXIT.cannotStart; }
+    const root = repoRoot();
+    const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
+    fs.mkdirSync(runRoot, { recursive: true });
+    const a = adapterOf(opt, { runRoot });
+    const workDir = typeof opt.work === 'string' ? path.resolve(opt.work) : a.workDir;
+    if (!fs.existsSync(workDir)) { warn(`작업 폴더가 없음: ${workDir} — build 로 먼저 뜨거나 --work 로 줄 것`); return EXIT.cannotStart; }
+    let k = 1;
+    while (fs.existsSync(path.join(runRoot, `fix-${k}.json`))) k++;
+    const file = path.join(runRoot, `fix-${k}.json`);
+    const owner = lock.hold(`perf fix ${a.name}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      say(`수정기 — ${a.name} · 후보 ${cand.rank}. ${cand.function} · 작업 폴더 ${workDir}`);
+      const r = await runFix({ root, adapter: a, workDir, candidate: cand, candidates: cands, recordDir: path.join(runRoot, `fix-${k}`), log: say });
+      // 범위 검사 — 실행기 몫(수정기는 자기 수정을 채점하지 않는다 · 플랜 2.1). 밖이면 AI 앞 바이트로 되돌리고 막힘
+      let scope = null;
+      if (r.kind === 'changed') {
+        const why = scopeProblem(r.files, a.allow, a.deny);
+        scope = { ok: !why, problem: why };
+        if (why) {
+          const back = restoreDir(workDir, r.before.dir, fileMap(r.before.dir));
+          r.restored = back;
+          Object.assign(r, back.ok ? { kind: 'outOfScope', label: FIX_LABEL.outOfScope, why }
+            : { kind: 'restoreFailed', label: FIX_LABEL.restoreFailed, why: `${why} — 되돌렸는데 앞과 다른 파일이 남음: ${back.left.map(x => x.file).join(' · ')}` });
+        }
+      }
+      fs.writeFileSync(file, JSON.stringify(Object.assign({ at: new Date().toISOString(), adapter: a.name, find: path.resolve(opt.find) }, r, { scope }), null, 2) + '\n');
+      for (const f of r.files) say(`  ${f.change} ${f.file} — ${f.class === 'allow' ? '허용' : f.class === 'deny' ? '금지' : '그 밖'}`);
+      if (r.restored) say(`되돌림 — ${r.restored.ok ? 'AI 앞 바이트와 같음' : '앞과 다른 파일이 남음'}`);
+      say(`수정기: ${r.label}${r.why ? ' — ' + r.why : ''}`);
+      say(`결과 파일: ${file}`);
+      return exitOfFix(r.kind);
     } finally {
       lock.release();
     }
