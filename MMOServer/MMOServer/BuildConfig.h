@@ -93,7 +93,9 @@
 //   바깥에서 시각을 맞출 수도 없어서 코드 안에 둔다(save-unify-plan.md 「실패 주입」).
 //   1: DB 워커가 기동 때 환경 변수 MMO_DB_FAULT 를 한 번 읽어 그대로 주입 — 시험 묶음이 이 줄을 바꿔 빌드하고 끝에 되돌린다
 //   0: 주입 코드가 컴파일에서 빠짐 [기본 — 서버 빌드는 늘 0]
+#ifndef USE_DB_FAULT_INJECT
 #define USE_DB_FAULT_INJECT 0
+#endif
 #if USE_DB_FAULT_INJECT && !USE_DB_WORKER
 	#error "USE_DB_FAULT_INJECT requires USE_DB_WORKER=1"
 #endif
