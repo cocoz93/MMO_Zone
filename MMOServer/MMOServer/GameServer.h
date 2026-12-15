@@ -433,7 +433,11 @@ private:
 
     // 이동 — 이동 시작·멈춤 요청 · 좌표 수용 예산 · 틱 끝 거부 건수(MoveHandler.h).
     //   ★ _sightBroadcaster · _mapManager · _gameMonitor · _frameCount 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
-    CMoveHandler _moveHandler{ _sightBroadcaster, _mapManager, _gameMonitor, _frameCount };
+    CMoveHandler _moveHandler{ _sightBroadcaster, _mapManager, _gameMonitor, _frameCount
+#if USE_SKILL
+                               , _skillSystem   // 이동 시작이 외우던 주문을 끊는다(12-09) — _skillSystem 이 위에 선언돼 있다
+#endif
+                             };
 
     // 입장·존 이동 요청 — 접속 · 대기표 · 불러오기 결과(ICharacterLoadEvents) · 스폰 · 같은 캐릭터 걷어내기 · 존 이동 · 포털(EntryHandler.h).
     //   ★ _sessionHub · _placement · _characterStore · _mailHandler · _partyHandler · _statSystem · _mapManager · _gameMonitor · _gameDataFiles

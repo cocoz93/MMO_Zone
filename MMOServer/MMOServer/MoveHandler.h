@@ -25,14 +25,24 @@ class CPacketRoutes;
 class CSightBroadcaster;
 class CMapManager;
 class CGameMonitor;
+class CSkillSystem;
 
 class CMoveHandler
 {
 public:
     // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 넷(CSightBroadcaster · 맵 관리자 · 게임 지표 · 틱 번호)보다 뒤에 이것을 선언해야 한다
     //   (멤버는 선언 순서로 세워진다). 생성 중엔 쓰지 않는다.
-    CMoveHandler(CSightBroadcaster& sightBroadcaster, CMapManager& mapManager, CGameMonitor& gameMonitor, const uint64_t& frameCount)
-        : _sightBroadcaster(sightBroadcaster), _mapManager(mapManager), _gameMonitor(gameMonitor), _frameCount(frameCount) {}
+    //   스킬 규칙(USE_SKILL)도 그보다 앞에 — 이동 시작이 외우던 주문을 끊는다(12-09)
+    CMoveHandler(CSightBroadcaster& sightBroadcaster, CMapManager& mapManager, CGameMonitor& gameMonitor, const uint64_t& frameCount
+#if USE_SKILL
+                 , CSkillSystem& skillSystem
+#endif
+                 )
+        : _sightBroadcaster(sightBroadcaster), _mapManager(mapManager), _gameMonitor(gameMonitor), _frameCount(frameCount)
+#if USE_SKILL
+        , _skillSystem(skillSystem)
+#endif
+    {}
 
     // 받은 패킷 등록 — 이동 시작 · 멈춤. 게임 서버의 등록(RegisterRoutes)이 부른다. false = 등록 실패(기동 거절).
     bool RegisterRoutes(CPacketRoutes& routes);
@@ -68,6 +78,9 @@ private:
     CMapManager&       _mapManager;         // 존 찾기
     CGameMonitor&      _gameMonitor;        // 이동 예산 거부 지표(틱 끝)
     const uint64_t&    _frameCount;         // 게임 루프의 틱 번호 — 빌린 것, 읽기만(예산 적립)
+#if USE_SKILL
+    CSkillSystem&      _skillSystem;        // 이동 시작이 외우던 주문을 끊는다(CancelCast — 12-09) — 빌린 것
+#endif
 
     // 비용종류별 계측 — 틱 내 누적 후 틱 끝 1회 모니터 반영 (단일 게임루프 스레드 전용 → 누적 자체엔 원자연산 불필요)
     int64_t _tickMoveBudgetRejects = 0;   // 이동 예산 초과로 거부한 좌표 수용 수 — 틱 끝 _moveBudgetRejects로 반영

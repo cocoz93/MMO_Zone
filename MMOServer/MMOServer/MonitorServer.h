@@ -706,6 +706,20 @@ private:
         for (int i = 0; i < sk._skillRows; ++i)
             ss << "mmo_skill_hits_total{skill=\"" << sk._skillIdOf[i] << "\"} " << sk._hits[i] << "\n";
         ss << "\n";
+        // 시전 시간(12-09) — 외우기 시작은 스킬마다(시전 시간이 있는 스킬만 0 이 아니다), 끊김은 사유마다. 다 외워 비용을 뗀 수는 위 mmo_skill_cast_total
+        ss << "# HELP mmo_skill_cast_started_total Chants started (skills with a cast time; nothing paid yet - the finished ones count in mmo_skill_cast_total), split by skill id\n";
+        ss << "# TYPE mmo_skill_cast_started_total counter\n";
+        for (int i = 0; i < sk._skillRows; ++i)
+            ss << "mmo_skill_cast_started_total{skill=\"" << sk._skillIdOf[i] << "\"} " << sk._castStarted[i] << "\n";
+        ss << "\n";
+        ss << "# HELP mmo_skill_cast_cancelled_total Chants cancelled (nothing paid), split by reason\n";
+        ss << "# TYPE mmo_skill_cast_cancelled_total counter\n";
+        for (int i = 0; i < static_cast<int>(CastCancel::COUNT); ++i)
+        {
+            ss << "mmo_skill_cast_cancelled_total{reason=\"" << CastCancelName(static_cast<CastCancel>(i))
+               << "\"} " << sk._castCancelled[i] << "\n";
+        }
+        ss << "\n";
         ss << "# HELP mmo_skill_rejected_total Skill casts refused (nothing paid), split by reason\n";
         ss << "# TYPE mmo_skill_rejected_total counter\n";
         for (int i = 0; i < static_cast<int>(SkillReject::COUNT); ++i)

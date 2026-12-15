@@ -87,6 +87,12 @@ public:
     //   마을(기본 맵)이 아닌 맵에서 죽었으면 마을 시작 구역으로 옮겨 되살린다(배치의 TransferPlayer, ArrivalKind::RESPAWN) — 대기열을 다 돈 뒤에.
     void TickRespawn();
 
+#if USE_SKILL
+    // 외우는 주문 훑기 — 틱마다 1회(12-09). 외우는 사람 목록만 돈다(비면 바로 끝 — 부하 시험의 더미는 스킬을 안 쓴다).
+    //   걷는 중이면 끊고(MOVE — 걸으며 누른 주문 · 같은 틱에 온 이동 시작), endFrame 이 된 사람은 CSkillSystem::FinishCast — 거절이면 본인에게 SKILL_FAIL.
+    void TickCasts();
+#endif
+
     // 부활 대기열에서 빼기 — 퇴장 경로가 반드시 부른다(배치의 「존에서 빠짐 · 떠남」 알림을 받는 게임 서버의 OnLeavingZone · OnLeavingGame). 안 부르면 다음 틱이 해제된 포인터를 밟는다.
     void RemoveFromDeadActors(CCharacter* player);
 
@@ -117,6 +123,15 @@ private:
 
     // 시전 알림 (ISkillEvents) — 뜻과 순서는 SkillSystem.h. 시전자 주변 9섹터에 방송한다(본인 포함). 마력은 본인에게만.
     void OnCast(CZone* zone, CCharacter* caster, const SkillDef& def) override;
+
+    // 시전 시간 알림 셋 (ISkillEvents · 12-09) — 외우기 시작(SKILL_CAST 방송 + 목록에 넣기) · 다 외움(비용 표시) · 끊김(SKILL_CANCEL 방송, LEFT 면 안 보냄)
+    void OnCastStart(CZone* zone, CCharacter* caster, const SkillDef& def) override;
+    void OnCastDone(CZone* zone, CCharacter* caster, const SkillDef& def) override;
+    void OnCastCancel(CCharacter* caster, int32_t skillId, CastCancel reason) override;
+
+    // 시전 방송 · 비용 표시 — OnCast(둘 다) · OnCastStart(방송) · OnCastDone(표시)가 나눠 쓴다
+    void BroadcastCast(CZone* zone, CCharacter* caster, const SkillDef& def);
+    void MarkCastCost(CCharacter* caster, const SkillDef& def);
 
     // 되살려라 (ISkillEvents) — 존의 몬스터 관리자에 요청만 넘긴다(RequestRevive — 깔기는 다음 틱 리젠 · 등장 알림은 OnMonsterSpawn 그대로).
     void OnRevive(CZone* zone, CCharacter* caster, int32_t monsterId) override;
@@ -149,6 +164,13 @@ private:
     // 마을 부활로 옮길 사람과 목적지 채널 — TickRespawn 이 대기열을 다 돈 뒤에 옮긴다(도는 중에 옮기면 퇴장이 대기열을 지운다).
     //   틱 너머로 안 든다(그 함수 안에서 채우고 비운다) — 멤버인 까닭은 틱마다 할당하지 않으려는 것뿐(CSightBroadcaster 의 _eventAroundBuffer 와 같은 꼴)
     std::vector<std::pair<CPlayer*, CZone*>> _respawnTransferBuffer;
+
+#if USE_SKILL
+    // 외우는 사람 — 세션 번호로 든다(주소를 틱 너머로 안 든다 — 12-09 skill-cast-time-plan.md). TickCasts 가 매번 세션 허브에서 다시 찾고,
+    //   없거나(나감) 외우는 중이 아니면(끊김 · 존 이동) 그 자리에서 버린다. 그래서 퇴장 경로가 따로 빼 줄 약속이 없다(위 _deadActors 와 다르다).
+    //   외우는 상태 자체는 공격 컴포넌트(_cast)에 있다 — 이 목록은 「누구를 볼까」만이다. 사람만 들어온다(몬스터는 외우지 않는다).
+    std::vector<SessionId> _castingPlayers;
+#endif
 };
 
 #endif // USE_COMBAT

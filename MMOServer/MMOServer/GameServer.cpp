@@ -306,6 +306,12 @@ void CGameServer::GameLoopThread()
         _buffSystem.Tick(_frameCount);
 #endif
 
+#if USE_SKILL
+        // 3-2b2) 외우는 주문 — 다 외운 사람은 끝 검사 → 비용 → 효과, 걷는 사람은 끊는다(12-09). 외우는 사람 목록만 돈다(비면 바로 끝).
+        //   요청 처리(1) 뒤라 같은 틱에 온 이동 시작 · 평타가 먼저 끊는다
+        _combatHandler.TickCasts();
+#endif
+
 #if USE_PARTY
         // 3-2c) 파티 — 요청 시간 지남 · 파티원 상태 비교(약 0.5초마다). 파티·요청이 없으면 바로 끝난다(부하 시험엔 파티가 없다).
         //   존마다 돌지 않는다 — 파티는 존을 넘는다(사본이 게임 서버에 하나, PartyCopy.h).
@@ -486,6 +492,10 @@ void CGameServer::OnDisconnected(SessionId sessionId)
 // 존에서 빠짐 — 시야 몫 뒤 · CZone::LeaveZone 앞(CPlayerPlacement::RemoveFromZone). 종류를 안 가린다(플레이어·몬스터).
 void CGameServer::OnLeavingZone(CCharacter* player)
 {
+#if USE_SKILL
+    // 외우던 주문 끊기(12-09) — 존을 넘으면 주문도 끝난다. 알림은 안 간다(LEFT — 주변은 DELETE 를 받는다). 비용을 안 뗐으니 잃는 것이 없다
+    _skillSystem.CancelCast(player, CastCancel::LEFT);
+#endif
 #if USE_COMBAT
     // 부활 대기열에서도 제거 — 위 이동 묶음·아래 LeaveZone 의 섹터 이동 대기열과 같은 이유다(틱 끝 TickRespawn dangling 방지).
     //   죽은 채로 퇴장·존이동하는 경우가 실제 경로다(부활 3초 안에 창을 닫으면 여기로 온다).
@@ -514,6 +524,11 @@ void CGameServer::OnLeavingGame(CPlayer* player)
 
     // 지속 효과 목록도 같은 까닭으로 여기서 뺀다(알림 없음 — 세션이 없다). RemoveFromZone 에서는 안 뺀다 — 존 이동이 그 길을 지난다.
     _buffSystem.Forget(player);
+
+#if USE_SKILL
+    // 외우던 주문도 — 존을 못 찾은 분기는 위 OnLeavingZone 을 건너뛴다(두 번 불러도 무해). 틱의 목록은 세션 번호라 따로 안 빼도 된다
+    _skillSystem.CancelCast(player, CastCancel::LEFT);
+#endif
 
     // 스탯 알림 목록도 같은 까닭으로 — 표시된 뒤 같은 틱에 떠나면 틱 끝 Flush 가 해제된 주소를 밟는다(StatSync.h [수명])
     _statSync.Forget(player);

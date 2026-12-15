@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <vector>          // 기술 목록(USE_SKILL)
+#include <Identity/GameIds.h>   // ActorId — 외우는 주문의 대상 번호(USE_SKILL)
 
 #include "BuildConfig.h"   // USE_SKILL · USE_COMBAT — 안 읽으면 아래 #if 가 조용히 0 이 된다
 #include "Buff.h"          // USE_COMBAT — ActiveBuff(걸린 버프 목록). 같은 규칙
@@ -110,6 +111,20 @@ public:
         if (FindSkill(skillId) == nullptr)
             _skillBook.push_back(SkillBookEntry{ skillId, 0 });
     }
+
+    // 외우는 중인 주문 한 벌(12-09 skill-cast-time-plan.md) — 시전 시간이 있는 스킬(SkillDef::castFrames > 0)을 쓰면 여기 적고,
+    //   endFrame 이 된 틱에 CSkillSystem::FinishCast 가 끝 검사 → 비용 → 효과를 낸다. skillId 0 = 안 외운다.
+    //   넣고 지우는 자리는 CSkillSystem(UseSkill · FinishCast · CancelCast)뿐이다. 사람만 외운다 — 몬스터 줄은 castMs 0 만 허용(SkillTable.cpp).
+    //   한 사람에 한 벌이다 — 외우는 중에 다른 스킬은 거절(SkillReject::CASTING). 저장하지 않는다(나가면 끊긴다 — 비용을 안 뗐으니 잃는 것이 없다).
+    struct CastState
+    {
+        int32_t  skillId       = 0;
+        ActorId  targetActorId = NO_ACTOR;   // 대상 지정 기술(SkillTarget::TARGET)이 고른 대상 — 끝 검사가 다시 찾는다(그새 쓰러졌거나 멀어졌으면 거절)
+        uint64_t endFrame      = 0;          // 이 틱이 되면 끝 검사(시작 틱 + castFrames)
+    };
+    CastState _cast;
+
+    bool IsCasting() const { return _cast.skillId != 0; }
 
     // 마력 — 스킬 비용(SkillDef::costMp)으로 쓰고 마력 물약으로만 찬다(자연 회복 없음 — 체력과 같다, 10-01).
     //   플레이어는 CStatSystem::RecalcStats 가 레벨 표 maxMp 로 세운다. 몬스터는 0 이다(몬스터 스킬은 비용 0 만 허용 — 마력 칸은 몬스터 표에 없다).

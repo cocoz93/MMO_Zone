@@ -64,7 +64,9 @@
     C2S_CHANNEL_LIST_REQ:1093, S2C_CHANNEL_LIST:1094, C2S_CHANNEL_MOVE_REQ:1095, S2C_CHANNEL_MOVE:1096,
     // 퀘스트 (USE_QUEST) — 말 걸기 · 대사는 웹 혼자(QuestDialog.csv). 받기 · 완료 · 포기만 서버가 본다. STATE 는 최종값(본인)
     C2S_QUEST_ACCEPT:1097, C2S_QUEST_COMPLETE:1098, C2S_QUEST_ABANDON:1099, S2C_QUEST_STATE:1100, S2C_QUEST_FAIL:1101,
-    // 귓속말 — 이름으로 한 사람에게만. 1102~1109 는 다른 작업 몫이라 1110 부터(Protocol.h 와 같은 번호)
+    // 스킬 시전 시간 (USE_SKILL · 12-09) — 외우던 주문이 끊겼다(주변 방송). 시작은 지금처럼 SKILL_CAST 한 장
+    S2C_SKILL_CANCEL:1102,
+    // 귓속말 — 이름으로 한 사람에게만. 1102 는 스킬 시전 시간 · 1103~1109 는 다른 작업 몫이라 1110 부터(Protocol.h 와 같은 번호)
     C2S_WHISPER:1110, S2C_WHISPER:1111, S2C_WHISPER_FAIL:1112,
     // 아이템 버리기 (USE_DROP) — 가방 칸 → 내 발밑 땅. 1113~1119 는 비워 둔다(Protocol.h 와 같은 번호)
     C2S_ITEM_DISCARD:1120, S2C_ITEM_DISCARD_FAIL:1121,
@@ -126,7 +128,9 @@
   // 끼우기·빼기 거절 사유 — Protocol.h EquipFail 순서 그대로(값이 와이어에 실린다)
   const EQUIP_FAIL = ['BAD_SLOT','EMPTY','NOT_EQUIPPABLE','DEAD','COOLDOWN','TAB_FULL','IN_TRADE','ITEM_CHANGED'];
   // 스킬 거절 사유 — Protocol.h SkillFail 순서 그대로(값이 와이어에 실린다). 거절이면 체력·마력·쿨타임이 그대로다
-  const SKILL_FAIL = ['BAD_SKILL','DEAD','COOLDOWN','LOW_HP','NO_TARGET','LOW_MP','OUT_OF_RANGE'];
+  const SKILL_FAIL = ['BAD_SKILL','DEAD','COOLDOWN','LOW_HP','NO_TARGET','LOW_MP','OUT_OF_RANGE','CASTING'];
+  // 주문이 끊긴 까닭 — Protocol.h SkillCancel 순서 그대로(12-09). 맞는 것으로는 안 끊긴다
+  const SKILL_CANCEL = ['MOVE','ATTACK','DEAD','END_CHECK'];
   // 맵 이동 실패 사유 — Protocol.h MSG_S2C_ZONE_CHANGE_FAIL 의 reason 주석 순서 그대로(존 이동 요청 · 포털 공통)
   const ZONE_FAIL = ['NOT_FOUND','FULL','SAME_ZONE','NOT_ALLOWED','TOO_FAR','NO_PORTAL','BUSY','DEAD','NOT_HERE','SAVE_FAILED','ZONE_DOWN'];
   // 표시 문자의 부류 값 — Protocol.h DISPLAY_MONSTER · DISPLAY_NPC 사본. 0x20 미만이면 사람이 아니고, 어느 몬스터·NPC 인지는 등장 엔트리의 defId
@@ -347,6 +351,9 @@
       //   SKILL_FAIL 7B = skillId u16 · reason u8 (요청에 실린 번호 그대로)
       case MSG.S2C_SKILL_FAIL:
         p.skillId=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=SKILL_FAIL[p.reason] || ('?'+p.reason); break;
+      //   SKILL_CANCEL 11B = casterId i32 · skillId u16 · reason u8 (SKILL_CANCEL) — 시전자 주변 방송(본인 포함). 끊긴 주문은 비용을 안 뗐다
+      case MSG.S2C_SKILL_CANCEL:
+        p.casterId=dv.getInt32(o,true); p.skillId=dv.getUint16(o+4,true); p.reason=dv.getUint8(o+6); p.reasonName=SKILL_CANCEL[p.reason] || ('?'+p.reason); break;
       //   ACTOR_MP 16B = actorId i32 · mp i32 · maxMp i32 — 본인에게만(접속·존 이동·레벨업·스킬 소모·마력 물약)
       case MSG.S2C_ACTOR_MP:
         p.actorId=dv.getInt32(o,true); p.mp=dv.getInt32(o+4,true); p.maxMp=dv.getInt32(o+8,true); break;
@@ -620,7 +627,7 @@
     }
   };
 
-  const API = { MSG, NAME, DIR, MOVE, INV_TAB_RANGES, EQUIP_SLOT, USE_FAIL, EQUIP_FAIL, SKILL_FAIL, ZONE_FAIL, GROUND_APPEAR, GROUND_GONE, PICKUP_FAIL,
+  const API = { MSG, NAME, DIR, MOVE, INV_TAB_RANGES, EQUIP_SLOT, USE_FAIL, EQUIP_FAIL, SKILL_FAIL, SKILL_CANCEL, ZONE_FAIL, GROUND_APPEAR, GROUND_GONE, PICKUP_FAIL,
                 PARTY_ASK_KIND, PARTY_NOTICE, PARTY_MAX_MEMBERS, DISPLAY_MONSTER, DISPLAY_NPC, CREATE_ENTRY_BYTES, SHOP_FAIL,
                 TRADE_FAIL, TRADE_END, TRADE_MAX_ITEMS,
                 MAIL_TAB, MAIL_ACTION, MAIL_RESULT, MAIL_COUNT_KIND, MAIL_MAX_ITEMS, MAIL_TITLE_MAX, MAIL_BODY_MAX, MAIL_LINE_READ, MAIL_LINE_CLAIMING,

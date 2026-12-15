@@ -249,8 +249,13 @@ enum class MsgType : uint16_t
     S2C_QUEST_FAIL,              // 서버 → 클라이언트: 받기 · 완료 · 포기 거절 + 사유 (본인 — 아무것도 안 바뀌었다)
 
     //--------------------------------------------------
+    // 스킬 시전 시간 (USE_SKILL · 12-09 skill-cast-time-plan.md) — 스킬 무리(1042~1044) 옆이 비어 있지 않아 퀘스트 뒤(1102)에 붙인다(번호를 안 민다)
+    //--------------------------------------------------
+    S2C_SKILL_CANCEL,            // 서버 → 클라이언트: 외우던 주문이 끊겼다 (시전자 주변, 본인 포함 — 비용은 안 뗐다)
+
+    //--------------------------------------------------
     // 귓속말 — 이름으로 한 사람에게만. 받는 사람이 다른 존 서버여도 월드 서버가 이름 장부로 찾아 넘긴다
-    //   1102~1109 는 비워 둔다(다른 작업이 뒤에 잇는 자리) — 번호를 못박는다
+    //   1103~1109 는 비워 둔다(1102 는 스킬 시전 시간 · 다른 작업이 뒤에 잇는 자리) — 번호를 못박는다
     //--------------------------------------------------
     C2S_WHISPER = 1110,          // 클라이언트 → 서버: 이 이름에게 이 말을
     S2C_WHISPER,                 // 서버 → 클라이언트: 귓속말 한 줄 — 받음(보낸 사람 이름) 또는 보냄 확인(받는 사람 이름)
@@ -1143,6 +1148,18 @@ enum class SkillFail : uint8_t
     NO_TARGET,   // 맞을 몬스터가 없다(사람은 스킬에 안 맞는다) — 대상 지정 기술이면 그 대상이 없거나 쓰러졌다
     LOW_MP,      // 마력이 비용보다 적다 — 판정은 LOW_HP 다음, NO_TARGET 앞이다(와이어 값만 끝에 붙였다)
     OUT_OF_RANGE, // 대상 지정 기술의 대상이 사거리 밖이다(11-03)
+    CASTING,     // 다른 주문을 외우는 중이다 — 시전 시간이 있는 스킬(SkillTable.csv castMs)을 외우는 동안 다른 스킬은 거절(12-09)
+    COUNT
+};
+
+// 주문이 끊긴 까닭 — S2C_SKILL_CANCEL 에 싣는다(12-09). 맞는 것으로는 안 끊긴다(skill-cast-time-plan.md 「정한 규칙」)
+//   존을 떠나거나 나갈 때는 이 장을 안 보낸다 — 주변은 그 캐릭터를 지우는 장(DELETE)을 받으니 그릴 것이 없다
+enum class SkillCancel : uint8_t
+{
+    MOVE,        // 걷기 시작
+    ATTACK,      // 평타
+    DEAD,        // 쓰러짐
+    END_CHECK,   // 다 외운 순간의 검사에서 걸림(대상이 쓰러졌거나 사거리 밖 · 마력 모자람 …) — 본인에게는 까닭이 SKILL_FAIL 로 따로 간다
     COUNT
 };
 
@@ -1182,8 +1199,22 @@ struct MSG_S2C_SKILL_FAIL
     MSG_S2C_SKILL_FAIL() : header{ sizeof(*this), TYPE }, skillId(0), reason(0) {}
 };
 
+// S2C: 외우던 주문이 끊겼다 — 시전자 주변(본인 포함)에 방송(12-09). 시작 때 간 SKILL_CAST 의 그림을 멈춘다.
+//   비용(체력 · 마력 · 쿨타임)은 다 외운 순간에만 떼므로 끊긴 주문은 아무것도 안 뗐다 — 본인 화면은 쿨타임 표시를 지운다.
+struct MSG_S2C_SKILL_CANCEL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_SKILL_CANCEL;
+    MsgHeader header;
+    int32_t   casterId;
+    uint16_t  skillId;     // 외우던 스킬 — 본인 화면이 어느 칸의 쿨타임 표시를 지울지 안다
+    uint8_t   reason;      // SkillCancel
+
+    MSG_S2C_SKILL_CANCEL() : header{ sizeof(*this), TYPE }, casterId(0), skillId(0), reason(0) {}
+};
+
 static_assert(sizeof(MSG_C2S_USE_SKILL)  == 10, "C2S_USE_SKILL 은 10B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_SKILL_CAST) == 11, "SKILL_CAST 는 11B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_SKILL_CANCEL) == 11, "SKILL_CANCEL 은 11B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_SKILL_FAIL) == 7,  "SKILL_FAIL 은 7B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_SKILL_FAIL) == 1044, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
