@@ -32,6 +32,7 @@ function summarize(d){
         ++counts.total;
         if(stage===3){labels.set(id,'도착 확인');++counts.arrived;}
         else if(stage>=0 && stage<3){labels.set(id,['예약','저장 확정','인수 완료'][stage]);++counts.moving;}
+        else if((stage===5 || stage===6) && !member.logged_out){labels.set(id,'정산 대조 필요');++counts.unknown;}
         else if(member.logged_out){labels.set(id,owners.get(id)===r.target_id?'저장 후 재접속':'저장 후 종료');++counts.logout;}
         else if(owners.get(id)===r.source_id){labels.set(id,'출발지 대기');++counts.waiting;}
         else{labels.set(id,'대조 필요');++counts.unknown;}
@@ -61,16 +62,16 @@ function controller(sql,id){
         const row=await read();
         const nodes=await sql('SELECT *,heartbeat>NOW(3)-INTERVAL 3 SECOND live FROM zone_member WHERE deployment=? ORDER BY node',[id]);
         // 한 문장으로 조회해 퇴장·인수 중 서로 다른 시점의 세 명단을 비교하지 않는다.
-        const entries=await sql(`SELECT 0 kind,char_id,node,logged_out,NULL wave,NULL src,NULL dst,NULL stage,NULL ms
+        const entries=await sql(`SELECT 0 kind,char_id,node,logged_out,NULL wave,NULL src,NULL dst,NULL stage,NULL ownerSeq,NULL ms
             FROM zone_cohort WHERE deployment=? AND node=?
-            UNION ALL SELECT 1,char_id,node,NULL,NULL,NULL,NULL,NULL,NULL FROM zone_lease WHERE deployment=?
-            UNION ALL SELECT 2,char_id,NULL,NULL,wave,src,dst,stage,TIMESTAMPDIFF(MICROSECOND,started,updated)/1000
+            UNION ALL SELECT 1,char_id,node,NULL,NULL,NULL,NULL,NULL,NULL,NULL FROM zone_lease WHERE deployment=?
+            UNION ALL SELECT 2,char_id,NULL,NULL,wave,src,dst,stage,owner_seq,TIMESTAMPDIFF(MICROSECOND,started,updated)/1000
             FROM zone_transfer WHERE deployment=?`,[id,row.source_id,id,id]);
         const leases=[],roster=[],moves=[];
-        for(const {kind,char_id,node,logged_out,wave,src,dst,stage,ms} of entries){
+        for(const {kind,char_id,node,logged_out,wave,src,dst,stage,ownerSeq,ms} of entries){
             if(kind===0)roster.push({char_id,logged_out});
             if(kind===1)leases.push({char_id,node});
-            if(kind===2)moves.push({wave,char_id,src,dst,stage,ms});
+            if(kind===2)moves.push({wave,char_id,src,dst,stage,ownerSeq,ms});
         }
         if((await read()).revision!==row.revision)throw Error('전환 중입니다. 다시 조회해 주세요.');
         return summarize({row,nodes,leases,moves,roster,observed:Date.now()});

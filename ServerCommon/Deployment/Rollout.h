@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <cstdint>
+#include <vector>
 #include <Identity/GameIds.h>
 
 class CSerialBuffer;
@@ -36,7 +37,7 @@ namespace Rollout
     };
 
     // Start/Stop은 서버 수명과 같다. 게임/로비 스레드가 틱 경계에서만 View 교체.
-    enum Step { Absent = -1, Reserved = 0, Saved, Claimed, Arrived, Cancelled };
+    enum Step { Absent = -1, Reserved = 0, Saved, Claimed, Arrived, Cancelled, SettledSource, SettledTarget };
     struct Move { int64_t wave = 0; int dst = 0; Step step = Absent; bool recoverable = false; };
     Move Lookup(CharacterId id);
     void Reserve(CharacterId id, AccountId account, uint64_t seq);
@@ -87,7 +88,7 @@ namespace Rollout
     const View& ForAccount(int64_t account);
     int GroupCount();
     int SourceAt(int slot);
-    void Tick(Status status = {}, int slot = 0);
+    void Tick(Status status = {}, int slot = 0, std::vector<CharacterId>* settled = nullptr);
     bool Accepts(int zone, int64_t account = 0);
     bool Registered(int zone);
     void Disconnected(SessionId session);

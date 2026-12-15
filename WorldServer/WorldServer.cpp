@@ -161,7 +161,16 @@ void CWorldServer::Stop()
 void CWorldServer::Periodic(int64_t nowMs)
 {
     if (Rollout::Enabled()) for (int slot=0;slot<Rollout::GroupCount();++slot)
-        Rollout::Tick({0,0,_presence.OnlineOn(Rollout::SourceAt(slot))},slot);
+    {
+        std::vector<CharacterId> settled;
+        Rollout::Tick({0,0,_presence.OnlineOn(Rollout::SourceAt(slot))},slot,&settled);
+        for (const auto id:settled)
+        {
+            const auto* person=_presence.Find(id);
+            if (person && ToInt(person->zoneId)==Rollout::SourceAt(slot) && _presence.Leave(person->zoneSession,id))
+                _partyFlow.Offline(id);
+        }
+    }
     _account.Tick(nowMs);
     _peers.Tick(nowMs);
     _partyFlow.Tick(nowMs);

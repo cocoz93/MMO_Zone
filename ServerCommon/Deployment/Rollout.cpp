@@ -53,7 +53,8 @@ namespace
         std::shared_ptr<const Moves> moves, published;
         using Respawns=std::vector<Respawn>;
         std::shared_ptr<const Respawns> bosses, incoming;
-        int64_t bossRevision=0;
+        int64_t bossRevision=0, settlementRevision=0;
+        std::vector<CharacterId> settled;
         std::vector<std::string> commands;
         unsigned lockTimeouts=0; // 제어 스레드 전용
         Sample sample;
@@ -437,7 +438,23 @@ namespace
                     static_cast<int>(Number(rows,i+2)),Number(rows,i+3)});
             state.bossRevision=v.revision;
         }
+        // 정상 이전 때는 파티 유지를 위해 출발지의 월드 퇴장을 보내지 않는다.
+        // 운영자가 저장 후 이탈을 확정한 건만 같은 공지의 출발지에서 정리한다.
+        std::vector<CharacterId> settled;
+        const bool check=state.role==World && state.settlementRevision!=v.revision &&
+            (v.phase==Paused || v.phase==Moving);
+        if (check)
+        {
+            const auto ids=Query(db,"SELECT t.char_id FROM zone_transfer t JOIN zone_cohort c ON "
+                "c.deployment=t.deployment AND c.char_id=t.char_id AND c.node=t.src AND c.logged_out=1 "
+                "WHERE t.deployment="+to_string(v.id)+" AND t.wave="+to_string(v.announced)+
+                " AND t.src="+to_string(v.source)+" AND t.src_boot="+r[8]+" AND t.stage IN(5,6)");
+            if (mysql_errno(db)) return false;
+            for (size_t i=0;i<ids.size();++i) settled.push_back(CharacterId{Number(ids,i)});
+            state.settlementRevision=v.revision;
+        }
         std::lock_guard<std::mutex> lock(state.mutex);
+        if (check || (v.phase!=Paused && v.phase!=Moving)) state.settled.swap(settled);
         if (times) state.incoming=times;
         state.announcedNodes=state.configured;
         state.next = v;
@@ -1020,7 +1037,7 @@ void Stop()
     for (auto* group:groups) if (group->worker.joinable()) group->worker.join();
 }
 
-void Tick(Status status, int slot)
+void Tick(Status status, int slot, std::vector<CharacterId>* settled)
 {
     if (!Enabled()) return;
     auto& state=*groups[slot];
@@ -1032,6 +1049,7 @@ void Tick(Status status, int slot)
     const int synced = (state.nodes[0].synced ? 1 : 0) | (state.nodes[1].synced ? 2 : 0);
     state.game = state.next;
     state.moves = state.published;
+    if (settled) state.settled.swap(*settled);
     state.bosses = state.incoming;
     state.sample = {status, synced, state.game.revision, Now()};
 }

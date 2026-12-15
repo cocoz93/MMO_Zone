@@ -145,7 +145,7 @@ async function main(){
         const op={role:'operator',actor,request:request.request,reason:request.reason,evidence:request.evidence};
         const r=await issue(sql,fleet,deployment,request.action,request.revision,op);
         console.log(JSON.stringify({deployment,r:r.revision,result:r.result}));
-        if(!['emergency','approved','ok','prepared'].includes(r.result))process.exitCode=2;
+        if(!['emergency','approved','ok','prepared','settled'].includes(r.result))process.exitCode=2;
     });
 }
 module.exports={watch,html,recovery};
