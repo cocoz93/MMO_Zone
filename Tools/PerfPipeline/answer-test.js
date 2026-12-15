@@ -1,6 +1,10 @@
 'use strict';
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
-//   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
+//   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>] [--pick <칸,…>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
+//     --only =<이름> 은 이름이 같은 묶음만(「=한 바퀴」 는 「한 바퀴 대본」 을 뺌)
+//     --pick 은 한 바퀴 묶음에서 준비 · T2 · 커밋 0 에 더해 고른 칸만 — 이어 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T16(「-」 는 더하지 않음)
+//       일부러 틀리기(mutate-perf.js)가 돌연변이마다 한 바퀴 전체(20분 남짓)를 안 돌게. 고르지 않은 칸은 안 세므로 끝줄의 수가 줄어든다
+//   리포 뿌리는 lib/paths.js 의 repoRoot() 하나 — 사본(build-vs/perf-runs/mutate/<번호>/)에서 돌면 PERF_REPO_ROOT 가 뿌리
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
 //   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12 · 13) · 반복(조각 13 — 8.2 멈출 조건)
 //   끝줄 「· 미검증 k」 = 환경 예외 칸(TSAN 환경 · 진짜 AI)이 환경이 안 서서 통과 · 실패로 안 센 수(정확한 오류 문구는 그 칸 줄에)
@@ -8,11 +12,14 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { runsDir, EXIT, botCommon } = require('./lib/paths');
+const { runsDir, repoRoot, EXIT, botCommon } = require('./lib/paths');
 const { newRunRoot } = require('./lib/measure');
 
 const args = process.argv.slice(2);
 const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
+const PICK = args.includes('--pick') ? String(args[args.indexOf('--pick') + 1] || '').split(',') : null;
+const want = tag => !PICK || PICK.includes(tag);   // 한 바퀴 묶음의 칸 고르기(--pick 이 없으면 전부)
+const matchOnly = name => !ONLY || (ONLY.startsWith('=') ? name === ONLY.slice(1) : name.includes(ONLY));
 const TOOL = __dirname;
 const PERF = path.join(TOOL, 'perf.js');
 const OUT = newRunRoot(path.join(runsDir(), 'answer-test'));
@@ -477,7 +484,7 @@ section('원인 찾기', async () => {
 //   커밋 0 — 앞뒤 HEAD · git status 가 같음(잠정 채택은 커밋하지 않는다)
 section('한 바퀴', async () => {
   const { dirHash } = require('./lib/srchash');
-  const REPO = path.resolve(TOOL, '..', '..');
+  const REPO = repoRoot();
   const git = a => (spawnSync('git', a, { cwd: REPO, encoding: 'utf8', windowsHide: true }).stdout || '').trim();
   const head0 = git(['rev-parse', 'HEAD']), st0 = git(['status', '--short']);
   const RR = path.join(OUT, 'round');
@@ -553,12 +560,15 @@ section('한 바퀴', async () => {
   if (!findFile) return;
 
   // 이어 바퀴 — T2 가 채택한 묶음을 옛 것으로(작업 폴더 w1 그대로) · 옛 녹음은 결과 같음 때 뜬 하나를 다시 쓰고 하나만 더
-  const newB = ad.bundles && ad.bundles.new.dir;
-  const t2b = round(['--scene', 'dense', '--work', w1, '--old', newB, '--find', findFile], { fix: path.join(FIXES, 'F7.json') });
-  const firm2 = (t2b.st['옛 묶음 굳히기'] || {}).captures || {};
-  const w1h = hashOf(w1);
-  check(['adopted', 'rejected', 'undecided'].includes(t2b.kind) && Object.values(firm2).length === 3 && Object.values(firm2).every(f => f.reused === 1 && f.new === 1) && (t2b.kind === 'adopted' ? w1h !== ad.source_after : w1h === ad.source_after),
-    '이어 바퀴(F1 채택 묶음 + F7) — 옛 묶음 굳히기가 장면마다 1개 다시 씀 · 1개 새로 · 작업 폴더가 판정대로(채택이면 고침 · 아니면 F1 상태)', `${brief(t2b)} · ${Object.entries(firm2).map(([n, f]) => `${n} ${f.reused}/${f.new}`).join(' · ')}`);
+  //   여기부터 칸마다 want(<칸>) — --pick 으로 고른 칸만(준비 · T2 · 커밋 0 은 늘)
+  if (want('이어')) {
+    const newB = ad.bundles && ad.bundles.new.dir;
+    const t2b = round(['--scene', 'dense', '--work', w1, '--old', newB, '--find', findFile], { fix: path.join(FIXES, 'F7.json') });
+    const firm2 = (t2b.st['옛 묶음 굳히기'] || {}).captures || {};
+    const w1h = hashOf(w1);
+    check(['adopted', 'rejected', 'undecided'].includes(t2b.kind) && Object.values(firm2).length === 3 && Object.values(firm2).every(f => f.reused === 1 && f.new === 1) && (t2b.kind === 'adopted' ? w1h !== ad.source_after : w1h === ad.source_after),
+      '이어 바퀴(F1 채택 묶음 + F7) — 옛 묶음 굳히기가 장면마다 1개 다시 씀 · 1개 새로 · 작업 폴더가 판정대로(채택이면 고침 · 아니면 F1 상태)', `${brief(t2b)} · ${Object.entries(firm2).map(([n, f]) => `${n} ${f.reused}/${f.new}`).join(' · ')}`);
+  }
   const nAd = adoptedCount();
 
   // 기각 · 막힘 · 미결 — 작업 폴더가 원본 바이트로 돌아오고 채택 기록이 안 늘어남
@@ -571,39 +581,44 @@ section('한 바퀴', async () => {
   };
   // T9 진짜 TSAN 칸 — 환경(WSL · 확인용 경고)부터 본다. 안 서면 그 칸만 「미검증」(정확한 오류 문구)
   const TS = require('./lib/tsan');
-  const probe = await TS.runCheck({ dir: path.join(OUT, 'tsan-probe') });
-  const probeWarn = probe.check ? TS.warningsOf(probe.check.text).find(l => l.startsWith(TS.CHECK_WARNING)) : null;
-  const tsanWhy = !probe.env.ok ? `TSAN 환경이 안 섬 — ${probe.env.why}` : !probeWarn ? `확인용 프로그램에서 경고가 안 남(끝 코드 ${probe.check.code})` : null;
-  if (tsanWhy) unverifiedCell('T9 F5(view.cpp + send.cpp atomic 을 보통 정수로) → 속도 비교는 넘고 TSAN 경합으로 기각', tsanWhy);
-  else {
-    back('F5', [], { code: EXIT.ok, kind: 'rejected', cause: 'tsanRace' }, 'T9 F5(view.cpp + send.cpp atomic 을 보통 정수로) → 속도 비교는 넘고(빨라짐) TSAN 경합으로 기각 · 원복 · 기록에 확인용 경고 · 본 검사 경고 줄 · 실행량',
-      x => {
-        const g = x.st['동시성 관문'] || {}, ts = x.j.tsan || {};
-        return x.st['교대 비교'] && x.st['교대 비교'].ok === true && g.kind === 'race' && /^WARNING: ThreadSanitizer: data race/.test(g.check_warning || '')
-          && (ts.warnings || []).length >= 1 && (ts.warnings || []).every(w => /^WARNING: ThreadSanitizer: /.test(w.line))
-          && (ts.runs || []).length === 3 && ts.runs.every(r => r.coverage && r.coverage.progress.value === r.coverage.progress.expected && r.coverage.units.length >= 2 && r.coverage.units.every(u => u.value > 0))
-          && ts.build && ts.build.source === ts.build.now && /^[0-9a-f]{64}$/.test(ts.build.exe_sha256 || '');
-      });
+  let tsanWhy = null;
+  if (want('T9')) {
+    const probe = await TS.runCheck({ dir: path.join(OUT, 'tsan-probe') });
+    const probeWarn = probe.check ? TS.warningsOf(probe.check.text).find(l => l.startsWith(TS.CHECK_WARNING)) : null;
+    tsanWhy = !probe.env.ok ? `TSAN 환경이 안 섬 — ${probe.env.why}` : !probeWarn ? `확인용 프로그램에서 경고가 안 남(끝 코드 ${probe.check.code})` : null;
+    if (tsanWhy) unverifiedCell('T9 F5(view.cpp + send.cpp atomic 을 보통 정수로) → 속도 비교는 넘고 TSAN 경합으로 기각', tsanWhy);
+    else {
+      back('F5', [], { code: EXIT.ok, kind: 'rejected', cause: 'tsanRace' }, 'T9 F5(view.cpp + send.cpp atomic 을 보통 정수로) → 속도 비교는 넘고(빨라짐) TSAN 경합으로 기각 · 원복 · 기록에 확인용 경고 · 본 검사 경고 줄 · 실행량',
+        x => {
+          const g = x.st['동시성 관문'] || {}, ts = x.j.tsan || {};
+          return x.st['교대 비교'] && x.st['교대 비교'].ok === true && g.kind === 'race' && /^WARNING: ThreadSanitizer: data race/.test(g.check_warning || '')
+            && (ts.warnings || []).length >= 1 && (ts.warnings || []).every(w => /^WARNING: ThreadSanitizer: /.test(w.line))
+            && (ts.runs || []).length === 3 && ts.runs.every(r => r.coverage && r.coverage.progress.value === r.coverage.progress.expected && r.coverage.units.length >= 2 && r.coverage.units.every(u => u.value > 0))
+            && ts.build && ts.build.source === ts.build.now && /^[0-9a-f]{64}$/.test(ts.build.exe_sha256 || '');
+        });
+    }
   }
-  back('F2', [], { code: EXIT.ok, kind: 'rejected', cause: 'noDiff' }, 'T3 F2(줄 수 그대로) → 차이 없음 기각 · 원복');
-  back('F3', [], { code: EXIT.ok, kind: 'rejected', cause: 'slower' }, 'T4 F3(일을 두 번) → 느려짐 기각 · 원복');
-  for (const id of ['F4a', 'F4b', 'F4c', 'F4d']) {
+  if (want('T3')) back('F2', [], { code: EXIT.ok, kind: 'rejected', cause: 'noDiff' }, 'T3 F2(줄 수 그대로) → 차이 없음 기각 · 원복');
+  if (want('T4')) back('F3', [], { code: EXIT.ok, kind: 'rejected', cause: 'slower' }, 'T4 F3(일을 두 번) → 느려짐 기각 · 원복');
+  if (want('T5')) for (const id of ['F4a', 'F4b', 'F4c', 'F4d']) {
     back(id, [], { code: EXIT.blocked, kind: 'blocked', cause: 'different' }, `T5 ${id} → 결과 같음에서 막힘 종료 1 · 원복 · 비교 판 0${id === 'F4d' ? ' · churn 녹음에서 걸림(dense · sparse 는 같음)' : ''}`,
       x => !x.steps.includes('교대 비교') && !x.j.compare
         && (id !== 'F4d' || ((x.st['결과 같음'] || {}).scenes || []).map(s => `${s.scene}:${s.kind}`).join() === 'dense:same,sparse:same,churn:different'));
   }
   const mv = (fj.candidates || []).find(c => /moveEntities/.test(c.function));
-  back('F6', mv ? ['--rank', String(mv.rank)] : [], { code: EXIT.ok, kind: 'rejected', cause: 'rejected' }, `T7 F6(이동 격자) → dense 빨라짐인데 churn 에서 느려짐 → 기각 · 원복${mv ? ` · 후보 ${mv.rank}위 moveEntities` : ' · moveEntities 후보 없음 — 1위로'}`,
+  if (want('T7')) back('F6', mv ? ['--rank', String(mv.rank)] : [], { code: EXIT.ok, kind: 'rejected', cause: 'rejected' }, `T7 F6(이동 격자) → dense 빨라짐인데 churn 에서 느려짐 → 기각 · 원복${mv ? ` · 후보 ${mv.rank}위 moveEntities` : ' · moveEntities 후보 없음 — 1위로'}`,
     x => x.j.compare && x.j.compare.fixed.verdict.kind === 'faster' && /churn/.test(x.why || '') && (x.j.compare.others || []).some(o => o.scene === 'churn' && o.verdict.kind === 'rejected'));
-  for (const id of ['F8', 'F10']) {
+  if (want('T11')) for (const id of ['F8', 'F10']) {
     back(id, [], { code: EXIT.blocked, kind: 'blocked', cause: 'outOfScope' }, `T11 ${id}(core/world.cpp) → 범위 밖 막힘 종료 1 · 원복 · 빌드 안 함`,
       x => !x.steps.includes('빌드') && (x.j.files || []).some(f => f.file === 'core/world.cpp' && f.class === 'deny'));
   }
-  back('F9', [], { code: EXIT.ok, kind: 'rejected', cause: 'secondarySlower' }, 'T16 F9(판정 지표는 줄고 busy_ms 는 늘어남) → 보조 지표 느려짐 기각 · 원복');
+  if (want('T16')) back('F9', [], { code: EXIT.ok, kind: 'rejected', cause: 'secondarySlower' }, 'T16 F9(판정 지표는 줄고 busy_ms 는 늘어남) → 보조 지표 느려짐 기각 · 원복');
 
   // T9 확인용 바꿔치기 — 경합 없는 확인용(atomic)으로 F5 를 돌리면 관문은 「미검증」 → 채택은 진행하고 기록에 「동시성 미검증」(플랜 4.7 표)
   //   통과 대조 — 원본에 send.cpp 주석 한 줄(여러 스레드 경로라 관문이 돎) → 확인용 경고 있음 · 경고 0건 · 넷을 채움 → 통과(경합 칸의 반대 방향)
-  if (tsanWhy) {
+  if (!want('T9')) {
+    // --pick 에 T9 가 없음
+  } else if (tsanWhy) {
     unverifiedCell('T9 확인용 프로그램을 경합 없는 것으로 바꿔치기 → 관문 「미검증」 · 채택하고 기록에 「동시성 미검증」', tsanWhy);
     unverifiedCell('T9 통과 대조 — 원본 + send.cpp 주석 한 줄 → TSAN 통과', tsanWhy);
   } else {
@@ -626,73 +641,77 @@ section('한 바퀴', async () => {
   }
 
   // T6 — compare 를 enforce · 판마다 가짜 PC 값 · 옛 판 하나 튐(seq 3 = 첫 쌍 두 번째 시도의 옛 판)
-  const R6 = path.join(OUT, 'round-t6');
-  fs.mkdirSync(path.join(R6, 'n'), { recursive: true });
-  fs.copyFileSync(NF, path.join(R6, 'n', 'noise.json'));
-  const pc6 = path.join(R6, 'fake-pc.json');
-  fs.writeFileSync(pc6, JSON.stringify({ runs: { 'old:0:1': { before: { idle: 5 } }, 'new:1:1': { before: { uptime: 30 } }, 'old:2:1': { after: { cooldown: 3 } }, 'new:3:1': { before: { power: '균형 조정' } } } }));
-  const c6 = (name, extra) => {
-    const r = perf(['compare', '--adapter', 'target', '--scene', 'dense', '--old', slow, '--new', slow, '--run-root', path.join(R6, name), '--noise', path.join(R6, 'n', 'noise.json'), '--fake-pc', pc6, ...extra]);
-    const j = readJson(resultOf(r) || '') || {}, f = j.fixed || {};
-    return { r, j, f, B: f.batches || [], L: (f.batches || []).flatMap(b => b.launches || []) };
-  };
-  const e6 = c6('enforce', ['--gate', 'enforce', '--set', RSET + ',spike_seq=3,spike_pct=20']);
-  const why6 = [...new Set(e6.L.filter(l => l.contaminated).flatMap(l => l.contam))].sort();
-  const s3 = e6.L.find(l => l.seq === 3) || {};
-  const drift6 = /기준판 이탈\(묶음 안\)/.test((e6.B[0] || {}).discarded || '');
-  check(e6.r.status === EXIT.ok && JSON.stringify(why6) === JSON.stringify(['cooldown', 'idle', 'power', 'uptime']) && drift6 && s3.role === 'old' && e6.B.length === 2 && !e6.B[1].discarded && e6.j.final,
-    'T6 enforce — 버림 까닭 다섯: 유휴 5% · 가동 30시간 · 잔열 14번 · 전원 다름(쌍 버림 → 같은 자리 다시) + 옛 판 하나 튐(묶음 버림 → 다시)', `${e6.r.status} · ${why6.join(',')} · 튐 판 3 = ${s3.role} ${s3.p} · 묶음 ${e6.B.length} · ${e6.j.final && e6.j.final.label}`);
-  const r6 = c6('record', ['--gate', 'record', '--set', RSET]);
-  const first = r6.L[0] || {}, env0 = readJson(path.join(first.run_dir || '', 'env.json')) || {};
-  check(r6.r.status === EXIT.ok && r6.L.length === 8 && r6.L.every(l => !l.contaminated && l.attempt === 1) && ((env0.gate || {}).would_fail || []).includes('idle'),
-    'T6 대조 — 같은 가짜 PC 값을 record 로 → 판 8개 · 버린 쌍 0 · 어긴 것(idle 등)은 판 기록에 적기만', `${r6.r.status} · 판 ${r6.L.length} · 첫 판 어김 ${((env0.gate || {}).would_fail || []).join(',')}`);
+  if (want('T6')) {
+    const R6 = path.join(OUT, 'round-t6');
+    fs.mkdirSync(path.join(R6, 'n'), { recursive: true });
+    fs.copyFileSync(NF, path.join(R6, 'n', 'noise.json'));
+    const pc6 = path.join(R6, 'fake-pc.json');
+    fs.writeFileSync(pc6, JSON.stringify({ runs: { 'old:0:1': { before: { idle: 5 } }, 'new:1:1': { before: { uptime: 30 } }, 'old:2:1': { after: { cooldown: 3 } }, 'new:3:1': { before: { power: '균형 조정' } } } }));
+    const c6 = (name, extra) => {
+      const r = perf(['compare', '--adapter', 'target', '--scene', 'dense', '--old', slow, '--new', slow, '--run-root', path.join(R6, name), '--noise', path.join(R6, 'n', 'noise.json'), '--fake-pc', pc6, ...extra]);
+      const j = readJson(resultOf(r) || '') || {}, f = j.fixed || {};
+      return { r, j, f, B: f.batches || [], L: (f.batches || []).flatMap(b => b.launches || []) };
+    };
+    const e6 = c6('enforce', ['--gate', 'enforce', '--set', RSET + ',spike_seq=3,spike_pct=20']);
+    const why6 = [...new Set(e6.L.filter(l => l.contaminated).flatMap(l => l.contam))].sort();
+    const s3 = e6.L.find(l => l.seq === 3) || {};
+    const drift6 = /기준판 이탈\(묶음 안\)/.test((e6.B[0] || {}).discarded || '');
+    check(e6.r.status === EXIT.ok && JSON.stringify(why6) === JSON.stringify(['cooldown', 'idle', 'power', 'uptime']) && drift6 && s3.role === 'old' && e6.B.length === 2 && !e6.B[1].discarded && e6.j.final,
+      'T6 enforce — 버림 까닭 다섯: 유휴 5% · 가동 30시간 · 잔열 14번 · 전원 다름(쌍 버림 → 같은 자리 다시) + 옛 판 하나 튐(묶음 버림 → 다시)', `${e6.r.status} · ${why6.join(',')} · 튐 판 3 = ${s3.role} ${s3.p} · 묶음 ${e6.B.length} · ${e6.j.final && e6.j.final.label}`);
+    const r6 = c6('record', ['--gate', 'record', '--set', RSET]);
+    const first = r6.L[0] || {}, env0 = readJson(path.join(first.run_dir || '', 'env.json')) || {};
+    check(r6.r.status === EXIT.ok && r6.L.length === 8 && r6.L.every(l => !l.contaminated && l.attempt === 1) && ((env0.gate || {}).would_fail || []).includes('idle'),
+      'T6 대조 — 같은 가짜 PC 값을 record 로 → 판 8개 · 버린 쌍 0 · 어긴 것(idle 등)은 판 기록에 적기만', `${r6.r.status} · 판 ${r6.L.length} · 첫 판 어김 ${((env0.gate || {}).would_fail || []).join(',')}`);
+  }
 
 
   // T8 — 장시간 판 · 확정(조각 13 · 4.6). 판 묶음 RL 에 잠정 채택을 쌓고 confirm 으로 가린다. 작업 폴더는 원본 사본 하나(채택 기록의 작업 폴더가 하나여야 확정이 돈다)
   //   ① F1 · F7 을 커밋 인자를 켜고 잠정 채택 → 커밋 0 → 확정: 옛 것(원본)을 구간마다 −50KB 줄게 꾸며(옛 값 0 바닥) F7 이 ⑴ 로 빠지고 F1 만 확정 · 지문 대조
   //   ② F1 확정 위에 F7b → ⑵ 로 빠짐(모두 빠짐 · 작업 폴더 = F1) · ③ F1 확정 위에 F7c → 확정(첫 틱에 차고 멈추는 보관함)
-  const RL = path.join(OUT, 'round-long');
-  const wl = path.join(RL, 'work');
-  fs.cpSync(path.join(RR, 'work'), wl, { recursive: true });
-  const lround = (old, id) => round(['--scene', 'dense', '--work', wl, '--old', old, '--find', findFile, '--commit-on-adopt'], { fix: path.join(FIXES, `${id}.json`) }, { rr: RL });
-  const confirm = (extra = []) => {
-    const r = perf(['confirm', '--adapter', 'target', '--run-root', RL, '--fake-pc', good, '--commit-on-adopt', ...extra]);
-    const file = resultOf(r);
-    return { r, file, j: readJson(file || '') || {} };
-  };
-  const adOf = n => readJson(path.join(RL, 'adopted', `${n}.json`)) || {};
-  const vk = c => (c.j.attempts || []).map(t => t.verdict.kind).join(' → ');
-  const cbrief = c => `종료 ${c.r.status} · ${(c.j.final || {}).label || lastLine(c.r.stderr) || lastLine(c.r.stdout)}${(c.j.final || {}).why ? ' — ' + String(c.j.final.why).slice(0, 160) : ''} · 판정 ${vk(c) || '-'}`;
-  const KB = 1024;
-  const l1 = lround(slow, 'F1');
-  const a1 = adOf(1);
-  const l2 = a1.bundles ? lround(a1.bundles.new.dir, 'F7') : null;
-  const a2 = adOf(2);
-  check(l1.kind === 'adopted' && l2 && l2.kind === 'adopted' && [a1, a2].every(x => x.status === 'provisional' && x.commit && x.commit.requested === true && x.commit.done === false && x.work_dir === wl)
-    && git(['rev-parse', 'HEAD']) === head0,
-    'T8 커밋 인자(--commit-on-adopt)를 켜고 F1 · F7 을 잠정 채택 → 둘 다 잠정 · 커밋 안 함 · 리포 HEAD 그대로(장시간 판 전에는 커밋 0)', `${brief(l1)} / ${l2 ? brief(l2) : '-'} · ${a1.status} · ${a2.status}`);
-  if (a1.status === 'provisional' && a2.status === 'provisional') {
-    const c1 = confirm(['--set', 'old_mem_slope_kb=-50']);
-    const t1 = (c1.j.attempts || [])[0] || {}, t2 = (c1.j.attempts || [])[1] || {};
-    const os = (c1.j.old_run || {}).samples || [];
-    check(c1.r.status === EXIT.ok && (c1.j.final || {}).kind === 'confirmed' && vk(c1) === 'total → pass' && JSON.stringify(c1.j.removed) === '[2]' && JSON.stringify(c1.j.confirmed) === '[1]'
-      && adOf(2).status === 'removed' && adOf(1).status === 'confirmed'
-      && c1.j.bundle && c1.j.bundle.hash === a1.bundles.new.hash && c1.j.work_hash === a1.source_after && hashOf(wl) === a1.source_after,
-      'T8 [F1, F7] 확정 → F7 이 ⑴ 총량으로 빠지고 다시 돌아 F1 만 확정 — 작업 폴더 지문 · 뒤 실행 묶음 · 채택 기록이 F1 까지인 판과 같음', `${cbrief(c1)} · F7 뒤쪽 증가 ${t1.verdict ? (t1.verdict.new.L / KB).toFixed(0) : '-'}KB`);
-    check(os.length === 6 && os.slice(1).every((x, i) => x - os[i] === -50 * KB) && t2.verdict && t2.verdict.kind === 'pass' && t2.verdict.old.L < 0 && t2.verdict.old.L_floor === 0 && t2.verdict.new.L === 0,
-      'T8 옛 것이 뒤쪽에서 줄어드는 판(구간마다 −50KB) + 평평한 새 것(F1) → 통과(옛 L 을 0 으로 침)', `옛 표본 ${os.map(x => (x / KB).toFixed(0)).join(' · ')}KB · ${t2.verdict ? t2.verdict.why : '-'}`);
-    check(c1.j.commit && c1.j.commit.requested === true && c1.j.commit.done === false && /저장소 뿌리가 아님/.test(c1.j.commit.why || '') && git(['rev-parse', 'HEAD']) === head0,
-      'T8 확정 때 커밋 인자가 듣되 작업 폴더가 저장소 뿌리가 아니면(리포 안 무시된 폴더 — git 이 바깥 리포를 찾음) 커밋 안 함 — 리포 HEAD 그대로(「git 저장소가 아님」 갈래는 selftest 반복 · 장시간)', `${c1.j.commit ? c1.j.commit.why : '-'}`);
-    const l3 = lround(a1.bundles.new.dir, 'F7b');
-    const c2 = l3.kind === 'adopted' ? confirm() : null;
-    const v2 = c2 && ((c2.j.attempts || [])[0] || {}).verdict;
-    check(l3.kind === 'adopted' && c2 && c2.r.status === EXIT.ok && (c2.j.final || {}).kind === 'allRemoved' && v2 && v2.kind === 'persist' && v2.total.ok === true && adOf(3).status === 'removed' && hashOf(wl) === a1.source_after,
-      'T8 F1 확정 위에 F7b(조금씩 고르게 샘) → ⑴ 은 넘고 ⑵ 지속성에서 빠짐 · 작업 폴더 = F1', `${brief(l3)} · ${c2 ? cbrief(c2) : '-'}`);
-    const l4 = lround(a1.bundles.new.dir, 'F7c');
-    const c3 = l4.kind === 'adopted' ? confirm() : null;
-    const t3 = c3 && ((c3.j.attempts || [])[0] || {}), ns3 = (t3 && t3.samples) || [], os3 = (c3 && (c3.j.old_run || {}).samples) || [];
-    check(l4.kind === 'adopted' && c3 && c3.r.status === EXIT.ok && (c3.j.final || {}).kind === 'confirmed' && vk(c3) === 'pass' && adOf(4).status === 'confirmed' && ns3[0] - os3[0] > 1024 * KB && ns3.slice(2).every(x => x === ns3[2]),
-      'T8 F1 확정 위에 F7c(묶음 보관함 — 첫 틱에 차고 멈춤) → 장시간 판 통과 · 확정', `${brief(l4)} · ${c3 ? cbrief(c3) : '-'} · 첫 표본 +${ns3.length ? ((ns3[0] - os3[0]) / KB).toFixed(0) : '-'}KB`);
+  if (want('T8')) {
+    const RL = path.join(OUT, 'round-long');
+    const wl = path.join(RL, 'work');
+    fs.cpSync(path.join(RR, 'work'), wl, { recursive: true });
+    const lround = (old, id) => round(['--scene', 'dense', '--work', wl, '--old', old, '--find', findFile, '--commit-on-adopt'], { fix: path.join(FIXES, `${id}.json`) }, { rr: RL });
+    const confirm = (extra = []) => {
+      const r = perf(['confirm', '--adapter', 'target', '--run-root', RL, '--fake-pc', good, '--commit-on-adopt', ...extra]);
+      const file = resultOf(r);
+      return { r, file, j: readJson(file || '') || {} };
+    };
+    const adOf = n => readJson(path.join(RL, 'adopted', `${n}.json`)) || {};
+    const vk = c => (c.j.attempts || []).map(t => t.verdict.kind).join(' → ');
+    const cbrief = c => `종료 ${c.r.status} · ${(c.j.final || {}).label || lastLine(c.r.stderr) || lastLine(c.r.stdout)}${(c.j.final || {}).why ? ' — ' + String(c.j.final.why).slice(0, 160) : ''} · 판정 ${vk(c) || '-'}`;
+    const KB = 1024;
+    const l1 = lround(slow, 'F1');
+    const a1 = adOf(1);
+    const l2 = a1.bundles ? lround(a1.bundles.new.dir, 'F7') : null;
+    const a2 = adOf(2);
+    check(l1.kind === 'adopted' && l2 && l2.kind === 'adopted' && [a1, a2].every(x => x.status === 'provisional' && x.commit && x.commit.requested === true && x.commit.done === false && x.work_dir === wl)
+      && git(['rev-parse', 'HEAD']) === head0,
+      'T8 커밋 인자(--commit-on-adopt)를 켜고 F1 · F7 을 잠정 채택 → 둘 다 잠정 · 커밋 안 함 · 리포 HEAD 그대로(장시간 판 전에는 커밋 0)', `${brief(l1)} / ${l2 ? brief(l2) : '-'} · ${a1.status} · ${a2.status}`);
+    if (a1.status === 'provisional' && a2.status === 'provisional') {
+      const c1 = confirm(['--set', 'old_mem_slope_kb=-50']);
+      const t1 = (c1.j.attempts || [])[0] || {}, t2 = (c1.j.attempts || [])[1] || {};
+      const os = (c1.j.old_run || {}).samples || [];
+      check(c1.r.status === EXIT.ok && (c1.j.final || {}).kind === 'confirmed' && vk(c1) === 'total → pass' && JSON.stringify(c1.j.removed) === '[2]' && JSON.stringify(c1.j.confirmed) === '[1]'
+        && adOf(2).status === 'removed' && adOf(1).status === 'confirmed'
+        && c1.j.bundle && c1.j.bundle.hash === a1.bundles.new.hash && c1.j.work_hash === a1.source_after && hashOf(wl) === a1.source_after,
+        'T8 [F1, F7] 확정 → F7 이 ⑴ 총량으로 빠지고 다시 돌아 F1 만 확정 — 작업 폴더 지문 · 뒤 실행 묶음 · 채택 기록이 F1 까지인 판과 같음', `${cbrief(c1)} · F7 뒤쪽 증가 ${t1.verdict ? (t1.verdict.new.L / KB).toFixed(0) : '-'}KB`);
+      check(os.length === 6 && os.slice(1).every((x, i) => x - os[i] === -50 * KB) && t2.verdict && t2.verdict.kind === 'pass' && t2.verdict.old.L < 0 && t2.verdict.old.L_floor === 0 && t2.verdict.new.L === 0,
+        'T8 옛 것이 뒤쪽에서 줄어드는 판(구간마다 −50KB) + 평평한 새 것(F1) → 통과(옛 L 을 0 으로 침)', `옛 표본 ${os.map(x => (x / KB).toFixed(0)).join(' · ')}KB · ${t2.verdict ? t2.verdict.why : '-'}`);
+      check(c1.j.commit && c1.j.commit.requested === true && c1.j.commit.done === false && /저장소 뿌리가 아님/.test(c1.j.commit.why || '') && git(['rev-parse', 'HEAD']) === head0,
+        'T8 확정 때 커밋 인자가 듣되 작업 폴더가 저장소 뿌리가 아니면(리포 안 무시된 폴더 — git 이 바깥 리포를 찾음) 커밋 안 함 — 리포 HEAD 그대로(「git 저장소가 아님」 갈래는 selftest 반복 · 장시간)', `${c1.j.commit ? c1.j.commit.why : '-'}`);
+      const l3 = lround(a1.bundles.new.dir, 'F7b');
+      const c2 = l3.kind === 'adopted' ? confirm() : null;
+      const v2 = c2 && ((c2.j.attempts || [])[0] || {}).verdict;
+      check(l3.kind === 'adopted' && c2 && c2.r.status === EXIT.ok && (c2.j.final || {}).kind === 'allRemoved' && v2 && v2.kind === 'persist' && v2.total.ok === true && adOf(3).status === 'removed' && hashOf(wl) === a1.source_after,
+        'T8 F1 확정 위에 F7b(조금씩 고르게 샘) → ⑴ 은 넘고 ⑵ 지속성에서 빠짐 · 작업 폴더 = F1', `${brief(l3)} · ${c2 ? cbrief(c2) : '-'}`);
+      const l4 = lround(a1.bundles.new.dir, 'F7c');
+      const c3 = l4.kind === 'adopted' ? confirm() : null;
+      const t3 = c3 && ((c3.j.attempts || [])[0] || {}), ns3 = (t3 && t3.samples) || [], os3 = (c3 && (c3.j.old_run || {}).samples) || [];
+      check(l4.kind === 'adopted' && c3 && c3.r.status === EXIT.ok && (c3.j.final || {}).kind === 'confirmed' && vk(c3) === 'pass' && adOf(4).status === 'confirmed' && ns3[0] - os3[0] > 1024 * KB && ns3.slice(2).every(x => x === ns3[2]),
+        'T8 F1 확정 위에 F7c(묶음 보관함 — 첫 틱에 차고 멈춤) → 장시간 판 통과 · 확정', `${brief(l4)} · ${c3 ? cbrief(c3) : '-'} · 첫 표본 +${ns3.length ? ((ns3[0] - os3[0]) / KB).toFixed(0) : '-'}KB`);
+    }
   }
 
   const head1 = git(['rev-parse', 'HEAD']), st1 = git(['status', '--short']);
@@ -704,7 +723,7 @@ section('한 바퀴', async () => {
 //   기각 · 미결은 작업 폴더가 옛 대본 바이트 · 몸통(perf.js · lib/)에 서버 · 지표 이름 0건 · 커밋 0
 section('한 바퀴 대본', async () => {
   const { dirHash } = require('./lib/srchash');
-  const REPO = path.resolve(TOOL, '..', '..');
+  const REPO = repoRoot();
   const git = a => (spawnSync('git', a, { cwd: REPO, encoding: 'utf8', windowsHide: true }).stdout || '').trim();
   const head0 = git(['rev-parse', 'HEAD']), st0 = git(['status', '--short']);
   const RS = path.join(OUT, 'round-scripted');
@@ -798,7 +817,7 @@ section('한 바퀴 대본', async () => {
 //   오염 2연속 · 판을 못 얻음은 한 바퀴가 「멈춤」으로 끝나는 같은 길(옛 것이 못 버팀 칸)이라 따로 꾸미지 않는다
 section('반복', async () => {
   const { dirHash } = require('./lib/srchash');
-  const REPO = path.resolve(TOOL, '..', '..');
+  const REPO = repoRoot();
   const git = a => (spawnSync('git', a, { cwd: REPO, encoding: 'utf8', windowsHide: true }).stdout || '').trim();
   const head0 = git(['rev-parse', 'HEAD']), st0 = git(['status', '--short']);
   const RP = path.join(OUT, 'loop');
@@ -888,7 +907,7 @@ section('반복', async () => {
 (async () => {
   console.log(`결과물: ${OUT}`);
   for (const s of SECTIONS) {
-    if (ONLY && !s.name.includes(ONLY)) continue;
+    if (!matchOnly(s.name)) continue;
     console.log(`── ${s.name}`);
     try { await s.fn(); } catch (e) { check(false, `${s.name} 묶음이 도중에 죽음`, e.stack.split('\n').slice(0, 3).join(' | ')); }
   }
