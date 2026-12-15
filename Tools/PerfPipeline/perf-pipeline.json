@@ -1,0 +1,51 @@
+{
+  "comment": "서버 성능 공정의 문턱과 까닭 — 숫자는 여기 한 곳에만 적는다(플랜 3절). 잎이 { value, why } 이면 lib/paths.js 의 config() 가 value 로 편다. why 의 '기록' = 측정 기록 · 도구 원본에 적힌 값, '계산' = 그 값에서 셈한 것, '가정' = 근거 측정이 없는 값(플랜 머리말). 채택 문턱 자체는 적지 않는다 — 흔들림 표본에서 판정기가 계산한다(4.3)",
+  "gate": {
+    "idleCpuPct": { "value": 1, "why": "기록 MMO_Zone/CLAUDE.md:32 — 유휴 CPU 1% 미만이어야 측정 시작" },
+    "idleReads": { "value": 3, "why": "1초씩 3번 전부 — 녹스 pc_gate.ps1:14 관행" },
+    "uptimeHours": { "value": 18, "why": "기록 MMO_Zone/CLAUDE.md:37 — 0.5~18시간 정상 · 26시간 +16% · 105시간 +70~94%. 경계가 18~26 사이라 아래쪽 값" },
+    "cooldownPct": { "value": 2.5, "why": "기록 MMO_Zone/CLAUDE.md:36 — 대량 세션 판 뒤 커널 잔열, 2연속 2.5% 미만이면 발사" },
+    "cooldownEverySec": { "value": 25, "why": "같은 줄 — 25초 간격 폴링" },
+    "cooldownStreak": { "value": 2, "why": "같은 줄 — 2연속" },
+    "cooldownMaxReads": { "value": 14, "why": "14번 = 350초 = 잔열 270초 + 두 번 읽을 50초 + 조금(녹스 pc_gate.ps1:15-16)" },
+    "powerPlan": { "value": "고성능", "why": "녹스 pc_gate.ps1:17" },
+    "updateService": { "value": "멈춤", "why": "녹스 pc_gate.ps1:18 — 윈도 업데이트 서비스(wuauserv)" }
+  },
+  "compare": {
+    "pairs": { "value": 4, "why": "균형 배정이 되는 가장 작은 짝수(플랜 4.2). 3 은 순서 효과가 한 쌍만큼 남고, 2 는 달라진 게 없어도 두 쌍 다 새 것이 낮을 확률 25%(계산)" },
+    "order": { "value": ["옛새", "새옛", "새옛", "옛새"], "why": "판 순번에 비례하는 흐름이 쌍 차에 +a · −a · −a · +a 로 실려 방향이 갈린다(계산 — 4.2). N 쌍이면 이 줄을 되풀이한 앞 N개" },
+    "retriesPerSlot": { "value": 3, "why": "쌍 자리 하나에 다시 재기 세 번까지 — 녹스 관행 load_compare.ps1:213" },
+    "skewOneSide": { "value": 2, "why": "가정 — 바깥 오염이 한쪽 조건에만 2번 · 다른 쪽 0번이면 「탓을 못 가름」. 1번은 늘 한쪽이고 3번이면 이미 「판을 못 얻음」(4.5)" }
+  },
+  "judge": {
+    "falseAdoptTarget": { "value": 0.03, "why": "판정 한 번에 3% 이하 — 녹스가 굴린 2.0 · 2.5 · 2.8% 의 바로 위(기록 load_compare.ps1:103-104)" },
+    "resamples": { "value": 200000, "why": "3% 근처에서 세는 오차(표준 오차의 2배)가 0.08%p 라 0.5% 단위 문턱을 못 옮긴다. 2,000번이면 0.76%p(계산)" },
+    "seed": { "value": 20261215, "why": "모의를 다시 돌려도 같은 문턱이 나오게 씨앗 고정" },
+    "minNoisePairs": { "value": 20, "why": "가정 — N=4 에서 대조식 3% 는 q≈0.60 자리라 20쌍이면 문턱 위에 표본이 열둘쯤(계산). 그 대가가 상한 약 5%" },
+    "stepPct": { "value": 0.5, "why": "문턱은 0.5% 단위로 올림(4.3)" },
+    "floorPct": { "value": 1, "why": "가정 — 결정적 지표는 흔들림 0 이라 계산만으로는 어떤 차이든 채택된다" },
+    "upperConf": { "value": 0.95, "why": "가정 — q 의 한쪽 95% 상한(클로퍼–피어슨). 관행 값" }
+  },
+  "longrun": {
+    "minutes": { "value": 60, "why": "사용자 확정 — 캐시 · 재사용 버퍼는 5분 판에 안 보인다. 녹스 60분 판의 10분 기울기 +12.7 → +0.4MB(기록 nox-optimize-loop-progress.md:240)" },
+    "segments": { "value": 6, "why": "여섯 구간으로 나눠 뒤쪽 셋(30분)으로 판정(4.6)" },
+    "totalFactor": { "value": 2, "why": "가정 — L새 ≤ 2 × L옛 + 끝 메모리의 0.5%. 근거는 녹스 정상 판도 뒤쪽 30분에 끝 메모리의 약 1% 가 늘었다는 것뿐(계산)" },
+    "totalSlackPct": { "value": 0.5, "why": "가정 — 같은 줄" },
+    "persistFloorPct": { "value": 0.05, "why": "가정 — 녹스 정상 판의 마지막 두 구간 기울기 차 0.1MB = 판 끝의 0.036%(계산)의 바로 위" },
+    "halfRatio": { "value": 0.5, "why": "가정 — 녹스 정상 판 g4 → g6 이 1.0 → 0.4MB(0.4배, 기록 :240)" }
+  },
+  "stop": {
+    "minSharePct": { "value": 2, "why": "남은 후보가 모두 일한 시간의 2% 미만이면 멈춤 — 녹스 MO_OPTIMIZE_PLAN_1114.md:35 · 분모는 일한 표본(플랜 2.4)" },
+    "rejectStreak": { "value": 3, "why": "연속 3번 기각이면 멈춤 — 같은 문서 :38" },
+    "candidateFails": { "value": 3, "why": "한 후보가 3번 실패하면 그 후보는 미결 — 같은 문서 :47" }
+  },
+  "find": {
+    "minWorkedSamples": { "value": 1000, "why": "가정 — 일한 표본이 이보다 적으면 「표본 부족」(플랜 7절 조각 3 · 9)" }
+  },
+  "perfHash": {
+    "dropDirs": { "value": ["Tests"], "why": "컨텐츠 공정이 시험 단계마다 Tests/BotTest 에 시험을 쓴다(pipeline.json:32) — 그대로 두면 기계의 「해당 없음」이 한 번도 안 걸린다(플랜 조각 17)" },
+    "cmakeFile": { "value": "CMakeLists.txt", "why": "같은 까닭 — 봇 시험 등록이 이 파일 끝에 붙는다" },
+    "cmakeMarker": { "value": "enable_testing()", "why": "이 줄 뒤는 봇 시험 등록뿐(CMakeLists.txt:556-602 — 12-15 확인). 표식을 못 찾으면 지문 읽기 실패" },
+    "required": { "value": ["MMOServer", "CMakeLists.txt"], "why": "서버 소스와 빌드 정의가 목록에 없으면 엉뚱한 폴더를 센 것 — 값을 내지 않는다" }
+  }
+}
