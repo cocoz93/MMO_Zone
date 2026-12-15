@@ -42,6 +42,16 @@
   "find": {
     "minWorkedSamples": { "value": 1000, "why": "가정 — 일한 표본이 이보다 적으면 「표본 부족」(플랜 7절 조각 3 · 9)" }
   },
+  "target": {
+    "shares": {
+      "value": {
+        "dense": { "S1": { "ms": 71.0, "work": 72.2 }, "S2": { "ms": 15.6, "work": 15.9 }, "S3": { "ms": 9.7, "work": 8.4 } },
+        "sparse": { "S1": { "ms": 78.4, "work": 81.1 }, "S2": { "ms": 5.8, "work": 5.7 }, "S3": { "ms": 11.4, "work": 9.5 } },
+        "churn": { "S1": { "ms": 81.2, "work": 81.8 }, "S2": { "ms": 7.0, "work": 7.2 }, "S3": { "ms": 8.2, "work": 7.7 } }
+      },
+      "why": "기록 — 12-15 조각 2 의 native/check-target.js 한 판씩(Release · 기본 인자 150틱). 게임 스레드 구간별 서버 시계(ms) 몫 / work_units 몫, %. S1 = view · S2 = move · S3 = batch 구간. 플랜 6.2 의 목표 몫(약 60 · 15 · 10)은 가정이었고 이것이 잰 값 — S2 는 dense 에서만 15% 꼴(sparse · churn 은 이웃이 적어 6~7%). 유휴 CPU 관문 없이 잰 판이라 몫만 쓰고 절대 시간은 인용하지 않는다"
+    }
+  },
   "perfHash": {
     "dropDirs": { "value": ["Tests"], "why": "컨텐츠 공정이 시험 단계마다 Tests/BotTest 에 시험을 쓴다(pipeline.json:32) — 그대로 두면 기계의 「해당 없음」이 한 번도 안 걸린다(플랜 조각 17)" },
     "cmakeFile": { "value": "CMakeLists.txt", "why": "같은 까닭 — 봇 시험 등록이 이 파일 끝에 붙는다" },
