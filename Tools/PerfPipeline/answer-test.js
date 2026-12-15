@@ -2,7 +2,7 @@
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
 //   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 대본 연결부(조각 19) · 관문(조각 5) — 교대 비교(조각 7) · 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
+//   묶음: 측정기(조각 4) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) — 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
 const path = require('path');
@@ -188,6 +188,134 @@ section('관문', async () => {
     '연결부 기본(record) · 진짜 PC 값 — 값이 env.json 에 적히고 판은 안 버림 · 잠금은 공정이 쥠', JSON.stringify({ idle: rb.idle, power: rb.power_plan, update: rb.update_service, lock: rb.lock_held, wf: real.env.gate.would_fail }));
   const bad = perf(['measure', '--adapter', SCRIPTED, '--script', path.join(SCRIPTS, 'basic.json'), '--scene', 'a', '--run-root', path.join(OUT, 'gate-bad'), '--gate', 'loose']);
   check(bad.status === EXIT.cannotStart && /--gate 는 enforce · record/.test(bad.stderr), '모르는 --gate 값 → 시작 안 함 종료 2', `${bad.status} · ${lastLine(bad.stderr)}`);
+});
+
+// ── 교대 비교(조각 7) — 표적. 느린 빌드 · F1 을 손으로 넣은 빌드 · noise 20쌍 · compare 빨라짐 · 띄운 순서 · T14(순서 효과) · 흐름이 없는 표본 + 흐름 → 오염 2연속
+const resultOf = r => { const m = /결과 파일: (.+)$/.exec(lastLine(r.stdout)); return m ? m[1].trim() : null; };
+const ORDER_ROLES = ['old', 'new', 'new', 'old', 'new', 'old', 'old', 'new'];
+section('교대 비교', async () => {
+  const { applyFix } = require('./test/apply-fix');
+  const RR = path.join(OUT, 'cmp');
+  const good = path.join(OUT, 'fake-pc-cmp-good.json');
+  fs.writeFileSync(good, '{}');
+  const b1 = perf(['build', '--adapter', 'target', '--run-root', RR]);
+  const slowF = resultOf(b1), slow = slowF && path.dirname(slowF);
+  fs.cpSync(path.join(RR, 'work'), path.join(RR, 'work-F1'), { recursive: true });
+  const fx = applyFix(path.join(TOOL, 'native', 'target', 'fixes', 'F1.json'), path.join(RR, 'work-F1'));
+  const b2 = perf(['build', '--adapter', 'target', '--run-root', RR, '--work', path.join(RR, 'work-F1')]);
+  const f1F = resultOf(b2), f1 = f1F && path.dirname(f1F);
+  const sb = readJson(slowF) || {}, fb = readJson(f1F) || {};
+  check(b1.status === EXIT.ok && b2.status === EXIT.ok && fx.ok && sb.source && fb.source && sb.source !== fb.source, 'perf.js build — 느린 빌드와 F1 을 손으로 넣은 빌드가 서로 다른 소스 지문의 묶음', `${b1.status} · ${b2.status} · ${fx.ok ? fx.files : fx.why} · ${String(sb.source).slice(0, 12)} / ${String(fb.source).slice(0, 12)}`);
+
+  // noise 20쌍 — 판마다 1% 흔들림(--jitter-pct · 판마다 씨앗이 다름). 문턱 · 추정 거짓 채택률 · 상한이 찍혀야 함
+  const NF = path.join(RR, 'noise.json');
+  const SET = 'ticks=40,jitter_pct=1';
+  const n = perf(['noise', '--adapter', 'target', '--scene', 'dense', '--bundle', slow, '--run-root', RR, '--noise', NF, '--set', SET, '--fake-pc', good]);
+  const nj = readJson(NF) || {};
+  const key = 'target|dense|work_units|3', ne = nj[key] || {};
+  const nb = ne.batches || [];
+  const allPairs = nb.flatMap(b => b.pairs);
+  check(n.status === EXIT.ok && nb.length === 5 && allPairs.length === 20 && allPairs.every(p => p.front.p > 0 && p.back.p > 0 && Number.isFinite(p.front.s)), 'noise 20쌍 → noise.json 에 쌍마다 앞 · 뒤 값(판정 · 보조 지표) 20쌍 · 묶음 다섯', `${n.status} · 묶음 ${nb.length} · 쌍 ${allPairs.length} · ${lastLine(n.stderr)}`);
+  const distinct = new Set(allPairs.flatMap(p => [p.front.p, p.back.p])).size;
+  check(distinct >= 35, '흔들림이 실제로 들어감 — 판 40개의 판정 값이 거의 다 다름(판마다 다른 씨앗)', `서로 다른 값 ${distinct}/40`);
+  const th = ne.thresholds || {};
+  check(th.T && th.T.value >= 1 && Number.isFinite(th.T.rate) && Number.isFinite(th.T.ref) && Number.isFinite(th.T.upper) && th.S && th.S2 && /채택 문턱 T .*모의 .*대조 .*상한/.test(n.stdout),
+    'noise — 계산된 채택 문턱 · 추정 거짓 채택률(모의) · 대조값 · 상한이 기록과 화면에 찍힘(S · S2 도)', `T ${th.T && th.T.value}% · 모의 ${th.T && (th.T.rate * 100).toFixed(2)}% · 상한 ${th.T && (th.T.upper * 100).toFixed(2)}% · S ${th.S && th.S.value} · S2 ${th.S2 && th.S2.value}`);
+
+  // 느린 빌드 대 F1 — 진짜 PC 값(record) · 빨라짐 · 띄운 순서
+  const c = perf(['compare', '--adapter', 'target', '--scene', 'dense', '--old', slow, '--new', f1, '--run-root', RR, '--noise', NF, '--set', SET]);
+  const cj = readJson(resultOf(c) || '') || {}, fx1 = cj.fixed || {};
+  const lo = fx1.launched_order || [];
+  check(c.status === EXIT.ok && cj.final && cj.final.kind === 'faster', '느린 빌드 대 F1 compare → 빨라짐(종료 0)', `${c.status} · ${cj.final && cj.final.label} · 쌍 차 ${fx1.verdict && (fx1.verdict.gains || []).map(g => g.toFixed(1)).join(' · ')}`);
+  check(JSON.stringify(lo) === JSON.stringify(ORDER_ROLES) && JSON.stringify(fx1.order) === JSON.stringify(['옛새', '새옛', '새옛', '옛새']), '판 기록의 띄운 순서가 옛새 · 새옛 · 새옛 · 옛새(옛 새 새 옛 새 옛 옛 새)', lo.join(' '));
+  const L = ((fx1.batches || [])[0] || {}).launches || [];
+  check(L.length === 8 && L.every(l => l.outcome === 'ok') && fx1.thresholds && fx1.thresholds.T.value === th.T.value && fx1.verdict.secondary_gains && fx1.verdict.secondary_gains.every(g => g > 0),
+    'compare 기록 — 판 8개 · 문턱(noise 와 같은 값) · 보조 지표(busy_ms)도 새 것이 나음', `판 ${L.length} · T ${fx1.thresholds && fx1.thresholds.T.value} · 보조 ${fx1.verdict && (fx1.verdict.secondary_gains || []).map(g => g.toFixed(0)).join(' · ')}`);
+
+  // T14 — 같은 묶음을 옛 · 새 양쪽에, 흐름 2%/판(= 문턱 1% 의 2배). 흔들림 표본도 같은 흐름에서 모은다(4.5 기준판 이탈이 표본의 폭으로 재므로)
+  const R14 = path.join(OUT, 'cmp-t14'), NF14 = path.join(R14, 'noise.json'), SET14 = 'drift_pct=2,ticks=40';
+  const n14 = perf(['noise', '--adapter', 'target', '--scene', 'dense', '--bundle', slow, '--run-root', R14, '--noise', NF14, '--set', SET14, '--fake-pc', good]);
+  const t14th = ((readJson(NF14) || {})[key] || {}).thresholds || {};
+  const t14 = perf(['compare', '--adapter', 'target', '--scene', 'dense', '--old', slow, '--new', slow, '--run-root', R14, '--noise', NF14, '--set', SET14, '--fake-pc', good]);
+  const tj = readJson(resultOf(t14) || '') || {}, tf = tj.fixed || {};
+  const tl = (((tf.batches || []).slice(-1)[0]) || {}).launches || [];
+  const vals = tl.map(l => l.p);
+  const rising = vals.every((v, i) => i === 0 || v > vals[i - 1]);
+  check(n14.status === EXIT.ok && t14th.T && t14th.T.value === 1 && rising && tl.length === 8, 'T14 준비 — 흐름 표본의 문턱이 하한 1%(흐름 2% = 문턱의 2배) · 흐름이 실제로 들어감(판 순번대로 값이 오름)', `T ${t14th.T && t14th.T.value} · 값 ${vals.join(' · ')}`);
+  check(t14.status === EXIT.ok && tj.final && tj.final.kind === 'noDiff' && JSON.stringify(tf.launched_order) === JSON.stringify(ORDER_ROLES), 'T14 — 같은 묶음 + 흐름 → 차이 없음 · 띄운 순서 옛새 · 새옛 · 새옛 · 옛새', `${t14.status} · ${tj.final && tj.final.label} · ${(tf.launched_order || []).join(' ')} · 쌍 차 ${tf.verdict && (tf.verdict.gains || []).map(g => g.toFixed(2)).join(' · ')}`);
+
+  // 흐름이 없는 표본(위 noise — 1% 흔들림만)에 흐름 2%/판을 넣으면 옛 폭이 표본 최대 폭을 넘어 → 한 번 다시 → 또 넘어 「오염 2연속」 멈춤
+  const RD = path.join(OUT, 'cmp-drift'), NFD = path.join(RD, 'noise.json');
+  fs.mkdirSync(RD, { recursive: true });
+  fs.copyFileSync(NF, NFD);
+  const d = perf(['compare', '--adapter', 'target', '--scene', 'dense', '--old', slow, '--new', slow, '--run-root', RD, '--noise', NFD, '--set', 'drift_pct=2,jitter_pct=1,ticks=40', '--fake-pc', good]);
+  const dj = readJson(resultOf(d) || '') || {}, df = dj.fixed || {};
+  check(d.status === EXIT.stopped && df.verdict && df.verdict.kind === 'contam2' && (df.batches || []).length === 2 && df.batches.every(b => /기준판 이탈\(묶음 안\)/.test(b.discarded || '')),
+    '흐름 없는 표본 + 흐름 → 묶음 안 기준판 이탈 두 번 → 「오염 2연속」 종료 5', `${d.status} · ${df.verdict && df.verdict.label} · 묶음 ${(df.batches || []).length} · ${(df.batches || []).map(b => b.widths && b.widths.old && b.widths.old.toFixed(1)).join(' / ')}% > ${df.noise && df.noise.max_width && df.noise.max_width.toFixed(2)}%`);
+});
+
+// ── T15(조각 7) — 대본 연결부로. 수정 탓일 수 있는 실패는 오염으로 버리지 않는다(4.5)
+section('T15', async () => {
+  const R = path.join(OUT, 't15');
+  const NF = path.join(R, 'noise.json');
+  const fakeFile = (name, obj) => { const f = path.join(R, `fake-${name}.json`); fs.mkdirSync(R, { recursive: true }); fs.writeFileSync(f, JSON.stringify(obj)); return f; };
+  const good = fakeFile('good', {});
+  const n = perf(['noise', '--adapter', SCRIPTED, '--script', path.join(SCRIPTS, 't15-noise.json'), '--scene', 'a', '--run-root', path.join(R, 'noise'), '--noise', NF, '--gate', 'enforce', '--fake-pc', good]);
+  check(n.status === EXIT.ok && /채택 문턱 T/.test(n.stdout), 'T15 준비 — 대본 연결부 noise 20쌍', `${n.status} · ${lastLine(n.stderr) || lastLine(n.stdout)}`);
+  const B = {};
+  for (const name of ['old', 'new-good', 'new-die', 'new-hang', 'old-die', 'new-noisy']) {
+    const w = path.join(R, 'work-' + name);
+    fs.mkdirSync(w, { recursive: true });
+    fs.copyFileSync(path.join(SCRIPTS, `t15-${name}.json`), path.join(w, 'script.json'));
+    const b = perf(['build', '--adapter', SCRIPTED, '--run-root', path.join(R, 'bundles'), '--work', w]);
+    B[name] = resultOf(b) && path.dirname(resultOf(b));
+  }
+  check(Object.values(B).every(Boolean) && new Set(Object.values(B)).size === 6, 'T15 준비 — 대본 묶음 여섯(옛 · 새 좋음 · 새 죽음 · 새 멈춤 · 옛 죽음 · 새 흔들림)', Object.keys(B).filter(k => !B[k]).join(',') || '여섯');
+  const cmp = (name, oldB, newB, extra = []) => {
+    const r = perf(['compare', '--adapter', SCRIPTED, '--scene', 'a', '--old', oldB, '--new', newB, '--run-root', path.join(R, name), '--noise', NF, '--gate', 'enforce', ...extra]);
+    const j = readJson(resultOf(r) || '') || {}, f = j.fixed || {};
+    const L = (f.batches || []).flatMap(b => b.launches);
+    return { r, j, f, L, kind: j.final && j.final.kind, label: j.final && j.final.label, why: j.final && j.final.why };
+  };
+  const a = cmp('new-die', B.old, B['new-die'], ['--fake-pc', good]);
+  check(a.r.status === EXIT.ok && a.kind === 'newFailed' && a.L.length === 2 && a.L[1].outcome === 'died', '새 판이 죽음 → 「새 것이 못 버팀」 기각 · 다시 안 잼(판 2개에서 끝)', `${a.r.status} · ${a.label} · 판 ${a.L.length} · ${a.why}`);
+  const b = cmp('new-hang', B.old, B['new-hang'], ['--fake-pc', good, '--timeout-sec', '2']);
+  check(b.r.status === EXIT.ok && b.kind === 'newFailed' && b.L.length === 2 && b.L[1].outcome === 'timeout', '새 판이 시간 초과 → 「새 것이 못 버팀」 기각 · 다시 안 잼', `${b.r.status} · ${b.label} · 판 ${b.L.length} · ${b.why}`);
+  const c = cmp('old-die', B['old-die'], B['new-good'], ['--fake-pc', good]);
+  check(c.r.status === EXIT.stopped && c.kind === 'oldFailed' && c.L.length === 1, '옛 판이 죽음 → 「옛 것이 못 버팀」 멈춤 종료 5', `${c.r.status} · ${c.label} · 판 ${c.L.length}`);
+  const d = cmp('new-noisy', B.old, B['new-noisy'], ['--fake-pc', good]);
+  check(d.r.status === EXIT.ok && d.kind === 'newNoisy', '새 판끼리만 폭이 넘음 → 「새 것만 흔들림」 미결', `${d.r.status} · ${d.label} · ${d.why}`);
+  const SRC = { after: { source: 'changed' } };
+  const e = cmp('contam-new2', B.old, B['new-good'], ['--fake-pc', fakeFile('new2', { runs: { 'new:0:1': SRC, 'new:0:2': SRC } })]);
+  const ec = ((e.f.batches || [])[0] || {}).contam || {};
+  check(e.r.status === EXIT.ok && e.kind === 'cantBlame' && ec.old === 0 && ec.new === 2 && e.L.length === 12, '바깥 오염이 새 판에만 2번 → 「탓을 못 가름」 미결(쌍 하나를 두 번 다시 잼 · 판 12개)', `${e.r.status} · ${e.label} · 옛 ${ec.old} · 새 ${ec.new} · 판 ${e.L.length}`);
+  const f = cmp('contam-die', B.old, B['new-die'], ['--fake-pc', fakeFile('die', { runs: { 'new:0:1': SRC } })]);
+  check(f.r.status === EXIT.ok && f.kind === 'cantBlame' && f.L.length === 2 && f.L[1].outcome === 'died' && f.L[1].contam.join() === 'source', '바깥 오염과 새 판의 죽음이 같은 판 → 「탓을 못 가름」 미결', `${f.r.status} · ${f.label} · ${f.why}`);
+  const g = cmp('contam-both', B.old, B['new-good'], ['--fake-pc', fakeFile('both', { runs: { 'old:1:1': SRC, 'new:2:1': SRC } })]);
+  const gc = ((g.f.batches || [])[0] || {}).contam || {};
+  check(g.r.status === EXIT.ok && g.kind === 'faster' && gc.old === 1 && gc.new === 1 && g.L.length === 12 && (g.f.batches[0].pairs || []).length === 4, '바깥 오염이 양쪽에 한 번씩 → 그 쌍만 다시 재서 정상 판정(빨라짐 · 판 12개)', `${g.r.status} · ${g.label} · 옛 ${gc.old} · 새 ${gc.new} · 판 ${g.L.length}`);
+  // 기준판 이탈(묶음 사이) — 같은 옛 묶음의 앞선 중앙값과 차가 표본 최대 폭보다 크면 한 번 다시 재고, 또 넘으면 기준판을 갈고 「이탈 뒤」로 판정
+  const between = (name, stored) => {
+    const dir = path.join(R, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(NF, path.join(dir, 'noise.json'));
+    const ob = readJson(path.join(B.old, 'bundle.json')) || {};
+    fs.writeFileSync(path.join(dir, 'medians.json'), JSON.stringify({ [`scripted|a|cost|0.2|${ob.source}`]: { median: stored, at: 'test' } }));
+    const r = perf(['compare', '--adapter', SCRIPTED, '--scene', 'a', '--old', B.old, '--new', B['new-good'], '--run-root', path.join(dir, 'run'), '--noise', path.join(dir, 'noise.json'), '--gate', 'enforce', '--fake-pc', good]);
+    const j = readJson(resultOf(r) || '') || {}, f = j.fixed || {};
+    const m = (readJson(path.join(dir, 'medians.json')) || {})[`scripted|a|cost|0.2|${ob.source}`] || {};
+    return { r, j, f, m, n: (f.batches || []).length };
+  };
+  const bt = between('between-drift', 1100);
+  check(bt.r.status === EXIT.ok && bt.j.final && bt.j.final.kind === 'faster' && bt.n === 2 && /묶음 사이/.test(bt.f.batches[0].discarded || '') && bt.f.after_drift === true && bt.m.median === 1000 && bt.m.after_drift === true,
+    '기준판 이탈(묶음 사이) — 앞선 중앙값 1100 과 10% 차 > 표본 최대 폭 → 한 번 다시 · 또 넘음 → 기준판을 1000 으로 갈고 「이탈 뒤」 표시', `${bt.r.status} · ${bt.j.final && bt.j.final.label} · 묶음 ${bt.n} · 이탈 뒤 ${bt.f.after_drift} · 새 기준 ${bt.m.median}`);
+  const bc = between('between-same', 1000);
+  check(bc.r.status === EXIT.ok && bc.j.final && bc.j.final.kind === 'faster' && bc.n === 1 && !bc.f.after_drift, '대조 — 앞선 중앙값이 같으면(1000) 묶음 하나로 끝 · 「이탈 뒤」 없음', `${bc.r.status} · 묶음 ${bc.n} · 이탈 뒤 ${bc.f.after_drift}`);
+  const empty = path.join(R, 'empty-noise.json');
+  fs.writeFileSync(empty, '{}');
+  const h = perf(['compare', '--adapter', SCRIPTED, '--scene', 'a', '--old', B.old, '--new', B['new-good'], '--run-root', path.join(R, 'insufficient'), '--noise', empty, '--fake-pc', good]);
+  const hj = readJson(resultOf(h) || '') || {};
+  check(h.status === EXIT.cannotStart && hj.final && hj.final.kind === 'insufficient' && ((hj.fixed || {}).batches || []).length === 0, '흔들림 표본이 없으면 판 없이 「근거 부족」 종료 2', `${h.status} · ${hj.final && hj.final.label}`);
 });
 
 (async () => {

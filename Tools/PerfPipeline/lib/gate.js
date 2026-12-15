@@ -95,7 +95,8 @@ function realReader() {
   };
 }
 
-// ── 가짜 PC 값(시험 전용) — 파일 { default: {…}, seq: { "<띄운 차례>": { before: {…}, after: {…} } } } 또는 대본의 gate 칸
+// ── 가짜 PC 값(시험 전용) — 파일 { default: {…}, seq: { "<띄운 차례>": { before: {…}, after: {…} } }, runs: { "<old|new>:<쌍 자리>:<몇 번째>": { before, after } } } 또는 대본의 gate 칸
+//   runs 는 교대 비교에서 「새 판의 첫 쌍 첫 시도」처럼 고르는 열쇠(다시 재면 seq 가 밀려서) — 둘 다 있으면 runs 가 이긴다
 //   값 열쇠 = idle · cooldown(읽을 때마다 하나씩 — 배열이면 n 번째, 넘치면 마지막) · uptime · power · update · update_mark · lock · top
 //   source = 'changed'(판 도중 소스가 바뀐 것처럼) · 'unreadable'(못 읽은 것처럼) — 없으면 측정기가 잰 진짜 지문을 쓴다
 function fakeReader(file) {
@@ -104,7 +105,8 @@ function fakeReader(file) {
   const DEF = { idle: 0.2, cooldown: 0.5, uptime: 2, power: '고성능', update: '멈춤', update_mark: 100, lock: true, top: [{ name: 'fake.exe', pid: 1, cpu_pct: 9.9 }] };
   const val = (ctx, key) => {
     const s = (g.seq || {})[String(ctx.seq)] || {};
-    const merged = Object.assign({}, DEF, g.default || {}, s[ctx.phase] || {});
+    const r = (g.runs || {})[`${ctx.role}:${ctx.pair}:${ctx.attempt}`] || {};
+    const merged = Object.assign({}, DEF, g.default || {}, s[ctx.phase] || {}, r[ctx.phase] || {});
     return merged[key];
   };
   const pickN = (v, n) => (Array.isArray(v) ? v[Math.min(n, v.length - 1)] : v);

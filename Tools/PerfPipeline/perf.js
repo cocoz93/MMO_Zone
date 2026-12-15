@@ -6,7 +6,12 @@
 //     measure   판 하나 — --scene <장면> [--bundle <실행 묶음 폴더>] [--run-root <판 묶음 폴더>] [--set k=v,…] [--timeout-sec <초>]
 //               묶음을 안 주면 연결부가 작업 폴더에서 짓는다. PC 잠금을 남이 쥐면 종료 6 · 끝줄 「결과 파일: <경로>」
 //               관문(플랜 4.1)은 연결부의 gateProfile 대로 — [--gate enforce|record](enforce 는 잔열 기다림까지) · [--fake-pc <파일>](시험 전용 가짜 PC 값)
-//     noise · compare · find · round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
+//     build     실행 묶음 짓기 — [--work <작업 폴더>](없으면 연결부의 작업 폴더) [--run-root <판 묶음 폴더>] · 끝줄 「결과 파일: <묶음>/bundle.json」
+//     noise     흔들림 표본 — --scene <장면> [--pairs <쌍 수, 기본 20>] [--bundle <묶음>] [--noise <파일>](기본 <판 묶음 뿌리>/noise.json) · 같은 묶음을 옛 · 새 양쪽에
+//     compare   교대 비교 — --scene <고친 장면> --old <묶음> --new <묶음> [--others <장면,장면>](고친 장면이 빨라짐일 때만 · 둘까지) [--noise <파일>]
+//               판정 · 미결은 종료 0 · 못 읽음 4 · 멈춤(옛 것이 못 버팀 · 판을 못 얻음 · 오염 2연속) 5 · 근거 부족 2 · 끝줄 「결과 파일: <판 묶음>/compare-<n>.json」
+//     noise · compare · measure 공통 — [--set k=v,…] [--gate enforce|record] [--fake-pc <파일>] [--timeout-sec <초>]
+//     find · round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
 const fs = require('fs');
 const path = require('path');
@@ -15,6 +20,8 @@ const { loadAdapter, AdapterError } = require('./lib/adapter');
 const { perfHash } = require('./lib/srchash');
 const lock = require('./lib/lock');
 const { measureOne, newRunRoot, readBundle, exitOf } = require('./lib/measure');
+const { compareScene, collectNoise, LABEL } = require('./lib/compare');
+const { config } = require('./lib/paths');
 const { gateFromOptions } = require('./lib/gate');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
@@ -36,6 +43,38 @@ function adapterOf(opt, extra = {}) {
   return loadAdapter(opt.adapter, Object.assign({ root: repoRoot(), opt }, extra));
 }
 
+// 판 묶음 폴더 · 연결부 · 관문 · 설정을 한 번에 — noise · compare · build 공통
+function setup(opt) {
+  const root = repoRoot();
+  const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
+  fs.mkdirSync(runRoot, { recursive: true });
+  const a = adapterOf(opt, { runRoot });
+  const gate = gateFromOptions(a.gateProfile, opt, { log: say });
+  const cfg = config();
+  if (opt.n !== undefined) cfg.compare.pairs = Number(opt.n);
+  const noiseFile = typeof opt.noise === 'string' ? path.resolve(opt.noise) : path.join(runsDir(root), 'noise.json');
+  const timeoutMs = opt['timeout-sec'] !== undefined ? Number(opt['timeout-sec']) * 1000 : null;
+  // --set 을 열쇠 순으로 — 흔들림 표본과 교대 비교가 같은 설정인지 견주는 글
+  const set = typeof opt.set === 'string' ? opt.set.split(',').filter(Boolean).map(x => x.trim()).sort().join(',') : '';
+  return { root, runRoot, a, gate, cfg, noiseFile, timeoutMs, set };
+}
+function bundleArg(p, name) {
+  if (typeof p !== 'string') return { why: `--${name} <실행 묶음 폴더> 를 안 줌` };
+  const rb = readBundle(path.resolve(p));
+  return rb.ok ? { bundle: rb.bundle } : { why: rb.why };
+}
+// 교대 비교 판정 → 끝 코드. 판정 · 미결은 0(공정이 다음으로 간다), 못 읽음 4, 근거 부족 2, 멈춤 5 — 모르는 갈래도 0 으로 새지 않게 멈춤
+function exitOfVerdict(kind) {
+  switch (kind) {
+    case 'faster': case 'slower': case 'noDiff': case 'secondarySlower': case 'rejected': case 'ok':
+    case 'newFailed': case 'newNoisy': case 'cantBlame': return EXIT.ok;
+    case 'unreadable': return EXIT.unreadable;
+    case 'insufficient': return EXIT.cannotStart;
+    case 'oldFailed': case 'noRun': case 'contam2': case 'stopped': return EXIT.stopped;
+    default: return EXIT.stopped;
+  }
+}
+
 const COMMANDS = {
   adapter(opt) {
     const a = adapterOf(opt);
@@ -48,6 +87,100 @@ const COMMANDS = {
     if (!r.ok) { warn(r.why); return EXIT.hashFail; }
     say(`성능 지문 ${r.hash} — 파일 ${r.files}개 (${root})`);
     return EXIT.ok;
+  },
+  // 실행 묶음 짓기 — 측정 중 빌드 금지라 PC 잠금을 쥐고 짓는다
+  async build(opt) {
+    const { a } = setup(opt);
+    const owner = lock.hold(`perf build ${a.name}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      const miss = await a.ready(null);
+      if (miss.length) { warn('준비 안 됨 — ' + miss.join(' · ')); return EXIT.cannotStart; }
+      const dir = typeof opt.work === 'string' ? path.resolve(opt.work) : a.workDir;
+      let b;
+      try { b = await a.build(dir); } catch (e) { warn('실행 묶음 빌드 실패 — ' + e.message); return EXIT.cannotStart; }
+      say(`실행 묶음 ${b.hash.slice(0, 12)} · 소스 ${String(b.source || '-').slice(0, 12)} — ${b.dir}`);
+      say(`결과 파일: ${path.join(b.dir, 'bundle.json')}`);
+      return EXIT.ok;
+    } finally {
+      lock.release();
+    }
+  },
+  // 흔들림 표본 — 같은 실행 묶음을 옛 · 새 양쪽에 넣은 교대 묶음을 쌍 수가 찰 때까지(쌍마다 앞 · 뒤 값 그대로)
+  async noise(opt) {
+    if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
+    let st;
+    try { st = setup(opt); } catch (e) { if (e instanceof AdapterError) throw e; warn(e.message); return EXIT.cannotStart; }
+    const { root, runRoot, a, gate, cfg, noiseFile, timeoutMs, set } = st;
+    const pairs = opt.pairs !== undefined ? Number(opt.pairs) : cfg.judge.minNoisePairs;
+    const owner = lock.hold(`perf noise ${a.name} ${opt.scene}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      let bundle;
+      if (opt.bundle !== undefined) { const r = bundleArg(opt.bundle, 'bundle'); if (!r.bundle) { warn(r.why); return EXIT.cannotStart; } bundle = r.bundle; }
+      else {
+        const miss = await a.ready(null);
+        if (miss.length) { warn('준비 안 됨 — ' + miss.join(' · ')); return EXIT.cannotStart; }
+        try { bundle = await a.build(a.workDir); } catch (e) { warn('실행 묶음 빌드 실패 — ' + e.message); return EXIT.cannotStart; }
+      }
+      say(`흔들림 표본 — ${a.name} · ${opt.scene} · 묶음 ${bundle.hash.slice(0, 12)} · ${pairs}쌍(${cfg.compare.pairs}쌍씩)`);
+      const r = await collectNoise({ adapter: a, scene: opt.scene, bundle, pairs, noiseFile, cfg, runRoot, root, gate, timeoutMs, log: say, set });
+      if (!r.ok) { warn(r.why); return r.kind === 'unreadable' ? EXIT.unreadable : EXIT.stopped; }
+      say(`흔들림 표본 ${r.key} — 이번 ${r.added}쌍 · 모두 ${r.total}쌍 · 최대 폭 ${r.maxWidth === null ? '-' : r.maxWidth.toFixed(2)}%`);
+      const th = r.thresholds;
+      if (r.total < cfg.judge.minNoisePairs) say(`표본이 ${cfg.judge.minNoisePairs}쌍 미만 — 판정은 근거 부족`);
+      if (th.ok) {
+        const f = x => `${x.value}% (모의 ${(x.rate * 100).toFixed(2)}% · 대조 ${(x.ref * 100).toFixed(2)}% · 상한 ${(x.upper * 100).toFixed(2)}%)`;
+        say(`채택 문턱 T ${f(th.T)}`);
+        say(`다른 장면 느려짐 문턱 S ${f(th.S)}${th.S2 ? ` · 보조 지표 느려짐 문턱 S2 ${f(th.S2)}` : ''}`);
+      } else say(`문턱 못 셈 — ${th.why}`);
+      say(`결과 파일: ${noiseFile}`);
+      return EXIT.ok;
+    } finally {
+      lock.release();
+    }
+  },
+  // 교대 비교 — 고친 장면을 판정하고, 빨라짐이면 다른 장면(둘까지)에서 지지 않았나 본다
+  async compare(opt) {
+    if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
+    const ob = bundleArg(opt.old, 'old'), nb = bundleArg(opt.new, 'new');
+    if (!ob.bundle || !nb.bundle) { warn([ob.why, nb.why].filter(Boolean).join(' · ')); return EXIT.cannotStart; }
+    let st;
+    try { st = setup(opt); } catch (e) { if (e instanceof AdapterError) throw e; warn(e.message); return EXIT.cannotStart; }
+    const { root, runRoot, a, gate, cfg, noiseFile, timeoutMs, set } = st;
+    const others = typeof opt.others === 'string' ? opt.others.split(',').filter(Boolean).slice(0, 2) : [];
+    const owner = lock.hold(`perf compare ${a.name} ${opt.scene}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      const base = { adapter: a, oldB: ob.bundle, newB: nb.bundle, noiseFile, cfg, runRoot, root, gate, timeoutMs, log: say, set };
+      say(`교대 비교 — ${a.name} · 고친 장면 ${opt.scene} · 옛 ${ob.bundle.hash.slice(0, 12)} · 새 ${nb.bundle.hash.slice(0, 12)}`);
+      const fixed = await compareScene(Object.assign({ scene: opt.scene, mode: 'fixed' }, base));
+      const otherRecs = [];
+      let final = fixed.verdict;
+      if (fixed.verdict.kind === 'faster') {
+        for (const o of others) {
+          say(`다른 장면 ${o}`);
+          const r = await compareScene(Object.assign({ scene: o, mode: 'other' }, base));
+          otherRecs.push(r);
+          say(`  ${o}: ${r.verdict.label}${r.verdict.why ? ' — ' + r.verdict.why : ''}`);
+          if (r.verdict.kind === 'rejected') { final = { kind: 'rejected', label: LABEL.rejected, why: `${o} 장면에서 느려짐` }; break; }
+          if (r.verdict.kind !== 'ok') { final = Object.assign({}, r.verdict, { why: `${o} 장면 — ${r.verdict.why || r.verdict.label}` }); break; }
+        }
+      }
+      const out = { at: new Date().toISOString(), adapter: a.name, fixed, others: otherRecs, final };
+      let k = 1;
+      while (fs.existsSync(path.join(runRoot, `compare-${k}.json`))) k++;
+      const file = path.join(runRoot, `compare-${k}.json`);
+      fs.writeFileSync(file, JSON.stringify(out, null, 2) + '\n');
+      const lo = fixed.launched_order || [];
+      if (lo.length) say(`띄운 순서: ${lo.map(r => (r === 'old' ? '옛' : '새')).join(' ')}`);
+      if (fixed.verdict.gains) say(`쌍 차(새 것이 나은 %): ${fixed.verdict.gains.map(g => g.toFixed(2)).join(' · ')} · 가운데 ${fixed.verdict.median_gain.toFixed(2)}`);
+      say(`판정: ${final.label}${final.why ? ' — ' + final.why : ''}`);
+      say(`결과 파일: ${file}`);
+      return exitOfVerdict(final.kind);
+    } finally {
+      lock.release();
+    }
   },
   async measure(opt) {
     if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
@@ -92,7 +225,7 @@ const COMMANDS = {
   },
 };
 // 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절)
-const LATER = { noise: 7, compare: 7, find: 9, round: 11, loop: 13, confirm: 13, check: 17, verify: 17 };
+const LATER = { find: 9, round: 11, loop: 13, confirm: 13, check: 17, verify: 17 };
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
