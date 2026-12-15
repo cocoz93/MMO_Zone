@@ -2,6 +2,7 @@
 //   인자: [DB 접속 INI] — 주면 CDbPipeline 시험까지 돈다([DB] 섹션을 읽는다). 안 주면 그 부분은 안 돌렸다고 찍는다.
 #include "IOCPServer.h"
 #include "NetIoModel.h"
+#include <Config/LocalListener.h>
 
 #include <atomic>
 #include <cstdio>
@@ -437,7 +438,8 @@ namespace
         constexpr int PORT_METRICS = 16402;
 
         CMonitorManager monitor;
-        CIOCPServer network(PORT_WEB, 16, "ServerCommonTest", monitor, 2, 2, 2, 0, 1);
+        CIOCPServer network(LocalListener::DefaultPort(PORT_WEB), 16, "ServerCommonTest", monitor, 2, 2, 2, 0, 1);
+        if (LocalListener::Only()) Check(LocalListener::AddWeb(network, PORT_WEB), "loopback web");
         Check(network.AddListener("127.0.0.1", PORT_LINK, static_cast<int>(SessionTag::LinkDown)), "서버 간 포트 추가");
         network.SetUntaggedSessionLimit(8);
         Check(network.Start(), "코어 Start");

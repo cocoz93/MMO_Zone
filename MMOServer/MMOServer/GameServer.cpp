@@ -1,4 +1,5 @@
 ﻿#include "GameServer.h"
+#include <Config/LocalListener.h>
 #include "Player.h"
 #include "MonsterAI.h"   // USE_MONSTER — 몬스터 표 속도 대조의 상한(MAX_SPEED)
 #include <Protocol/Protocol.h>
@@ -41,8 +42,9 @@ bool CGameServer::Init(ServerMode mode, int port, int maxClients,
         return false;
     }
 
-    _network = std::make_unique<NetIoModel>(port, maxClients, ServerModeName(_mode), _monitor,
+    _network = std::make_unique<NetIoModel>(LocalListener::DefaultPort(port), maxClients, ServerModeName(_mode), _monitor,
                                             workerThreads, sendWorkers, rioWorkers, completionBatch, sendDepth);
+    if (!LocalListener::AddWeb(*_network, port)) return false;
 
     // 모드별 네트워크 구성 — 코어는 모드를 모른다(자르기 부품 · 받은 것 넘길 곳을 여기서 골라 넘긴다)
     switch (_mode)

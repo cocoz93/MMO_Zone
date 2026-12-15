@@ -1,4 +1,5 @@
 ﻿#include "WorldServer.h"
+#include <Config/LocalListener.h>
 
 #include <Common/ErrorLog.h>
 #include <Link/SessionTag.h>
@@ -35,7 +36,7 @@ namespace
 CWorldServer::CWorldServer(const WorldServerConfig& config, const ServerLinkConfig& link)
     : _config(config)
     , _link(link)
-    , _network(config.port, config.maxClients + link.sessionReserve, "WorldServer", _monitor,
+    , _network(LocalListener::DefaultPort(config.port), config.maxClients + link.sessionReserve, "WorldServer", _monitor,
                config.workerThreads, SEND_WORKERS, RIO_WORKERS, COMPLETION_BATCH, SEND_DEPTH)
     , _loop(_network, _monitor, config.logicPeriodMs)
     , _account(_network, _monitor, AccountLink(link))
@@ -78,7 +79,8 @@ bool CWorldServer::Start()
     }
 
     _network.SetUntaggedSessionLimit(_config.maxClients);   // 손님 포트가 서버 간 연결 자리를 못 먹게
-    if (!_network.AddListener(_link.world.ip.c_str(), _link.world.port, static_cast<int>(SessionTag::LinkDown)))
+    if (!LocalListener::AddWeb(_network, _config.port)) return false;
+    if (!_network.AddListener(LocalListener::Address(_link.world.ip.c_str()), _link.world.port, static_cast<int>(SessionTag::LinkDown)))
     {
         SLOG_ERROR("[WorldServer] 서버 간 포트 주소가 틀림: {}:{}", _link.world.ip, _link.world.port);
         return false;

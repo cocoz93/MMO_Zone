@@ -1,4 +1,5 @@
 ﻿#include "MetricsEndpoint.h"
+#include <Config/LocalListener.h>
 
 #ifdef _WIN32
 #include <WinSock2.h>   // httplib(Windows 소켓) — winsock2를 windows.h보다 먼저
@@ -61,7 +62,7 @@ void CMetricsEndpoint::HttpThreadFunc()
     while (!_stopFlag)
     {
         SLOG_INFO("[MonitorServer] Listening on port {}", _port);
-        bool ok = _svr->listen("0.0.0.0", _port);
+        bool ok = _svr->listen(LocalListener::Address("0.0.0.0"), _port);
 
         if (_stopFlag) break;
 

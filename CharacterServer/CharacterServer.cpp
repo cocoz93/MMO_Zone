@@ -1,4 +1,5 @@
 ﻿#include "CharacterServer.h"
+#include <Config/LocalListener.h>
 
 #include <Common/ErrorLog.h>
 #include <Link/SessionTag.h>
@@ -42,7 +43,7 @@ namespace
 CCharacterServer::CCharacterServer(const CharacterServerConfig& config, const ServerLinkConfig& link)
     : _config(config)
     , _link(link)
-    , _network(config.lobby.port, config.lobby.maxClients + link.sessionReserve, "CharacterServer", _monitor,
+    , _network(LocalListener::DefaultPort(config.lobby.port), config.lobby.maxClients + link.sessionReserve, "CharacterServer", _monitor,
                config.lobby.workerThreads, SEND_WORKERS, RIO_WORKERS, COMPLETION_BATCH, SEND_DEPTH)
     , _db(config.lobby.db, config.lobby.dbWorkers, config.lobby.dbQueueMax, OpNames())
     , _loop(_network, _monitor, config.lobby.logicPeriodMs)
@@ -145,7 +146,8 @@ bool CCharacterServer::Start()
     }
 
     _network.SetUntaggedSessionLimit(_config.lobby.maxClients);   // 웹 세션이 여유 칸을 못 먹게 — 서버 간 연결 자리가 늘 남는다
-    if (!_network.AddListener(_link.character.ip.c_str(), _link.character.port, static_cast<int>(SessionTag::LinkDown)))
+    if (!LocalListener::AddWeb(_network, _config.lobby.port)) return false;
+    if (!_network.AddListener(LocalListener::Address(_link.character.ip.c_str()), _link.character.port, static_cast<int>(SessionTag::LinkDown)))
     {
         SLOG_ERROR("[CharacterServer] 서버 간 포트 주소가 틀림: {}:{}", _link.character.ip, _link.character.port);
         _db.Stop();
