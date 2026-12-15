@@ -114,12 +114,38 @@ struct MMOStats
     std::atomic<int64_t> huntNoAnswer         {0};   // 줍기 답이 5초 안에 없었거나 답 전에 끊김
     std::atomic<int64_t> huntUnexpected       {0};   // 안 기다리는 줍기 답 · 칸 패킷 · 모르는 몬스터를 내가 잡았다는 피해
     std::atomic<int64_t> huntDeaths           {0};   // 쓰러진 사냥꾼
+    std::atomic<int64_t> huntOutAttacks       {0};   // 안쪽 상자(여백 1) 밖의 대상에 보낸 공격 — 안쪽에 뱀이 없을 때만(12-16 · 앞 건 결함 고침)
+    std::atomic<int64_t> huntOutKills         {0};   // 그중 막타 — 대상의 마지막으로 안 자리가 안쪽 상자 밖
+    //   땅 더미 bit — 사냥꾼 여섯이 같은 더미를 다 보므로 groundId 로 겹치지 않게 모은다(합치기는 bit 합)
+    static constexpr uint8_t HUNT_PILE_SEEN = 1, HUNT_PILE_OUT = 2, HUNT_PILE_PICKED = 4;   // 봤다 · 상자(여백 0) 밖에 떨어졌다 · 누가 주웠다
+
+    // ── 포털 (누적) — 더미 QA 가 존 mmo_portal_used_total · mmo_portal_rejected_total 과 대조한다: 보냄 = 맞는 도착 + 거절 ──
+    //   맵 · 포털 칸은 두 포털 순서(0 = PortalGo · 1 = PortalBack). 라벨 값(맵 · 포털 번호)은 매니저가 표를 읽고 적는다(-1 = 못 읽음)
+    static constexpr int PORTAL_KINDS        = 3;   // 보내는 꼴 — 걸어가서 누름 · 일부러 멀리서 · 일부러 다른 맵의 포털(DummyClient::PortalKind 순서)
+    static constexpr int PORTAL_ENTER_SLOTS  = 3;   // 처음 들어온 맵 — Go 맵 · Back 맵 · 그 밖
+    static constexpr int PORTAL_REJECT_SLOTS = 3;   // 받은 거절 — 4 멂 · 5 포털 없음 · 그 밖
+    std::atomic<int64_t> portalWorkers        {0};   // 포털꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> portalTableOk        {0};   // 두 포털 줄을 다 읽었다(게이지 0/1)
+    std::atomic<int64_t> portalId[2]          = { -1, -1 };   // 포털 번호(라벨)
+    std::atomic<int64_t> portalMap[2]         = { -1, -1 };   // 그 포털이 선 맵(라벨)
+    std::atomic<int64_t> portalEntered[PORTAL_ENTER_SLOTS] = {};   // 접속 뒤 첫 존 정보의 맵
+    std::atomic<int64_t> portalSent[PORTAL_KINDS] = {};
+    std::atomic<int64_t> portalOk[2]          = {};   // 걸어가서 누른 것이 그 포털의 도착 맵 · 자리에 섰다(포털별)
+    std::atomic<int64_t> portalWrongArrival   {0};   // 성공 답이 기대와 다른 맵 · 자리이거나, 일부러 틀린 누르기가 성공했다
+    std::atomic<int64_t> portalRejected[PORTAL_REJECT_SLOTS] = {};
+    std::atomic<int64_t> portalNoAnswer       {0};   // 3초 안에 답이 없었거나 답 전에 끊긴 누르기
+    std::atomic<int64_t> portalUnexpected     {0};   // 안 기다리는 성공 · 거절 답
+    std::atomic<int64_t> portalWallStops      {0};   // 포털 쪽으로 걷다가 서버가 세웠다(벽)
+    std::atomic<int64_t> portalLost           {0};   // 두 포털 어느 쪽 맵에도 없다(접속마다 한 번)
+    std::atomic<int64_t> portalBagChanges     {0};   // 입장 때 한 장씩 뒤로 받은 가방 · 칸 · 돈 패킷 — 포털꾼은 아이템 · 돈을 안 쓰니 0 이어야 한다(서버는 맵을 옮겨도 가방 · 돈을 다시 안 보낸다)
+    std::atomic<int64_t> portalOnMap[2]       = {};   // 지금 그 맵(Go 맵 · Back 맵)에 선 포털꾼 수(게이지)
 
     // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
     //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
     std::map<int64_t, DummyItemView> views;          // 캐릭터 번호 → 칸
     std::map<int64_t, int64_t>       huntPicked;     // 사냥꾼 캐릭터 번호 → 주운 개수(다시 붙어도 이어진다) — 같은 자물쇠
+    std::map<int32_t, uint8_t>       huntPiles;      // 사냥꾼이 본 땅 더미 groundId → HUNT_PILE_* bit — 같은 자물쇠. 더미 QA 가 「주운 것 + 남긴 것 = 존이 떨군 것」을 본다
 
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
@@ -241,10 +267,26 @@ struct StatsLocal
     int64_t huntNoAnswer         = 0;
     int64_t huntUnexpected       = 0;
     int64_t huntDeaths           = 0;
+    int64_t huntOutAttacks       = 0;
+    int64_t huntOutKills         = 0;
+
+    // 포털
+    int64_t portalEntered[MMOStats::PORTAL_ENTER_SLOTS] = {};
+    int64_t portalSent[MMOStats::PORTAL_KINDS] = {};
+    int64_t portalOk[2]          = {};
+    int64_t portalWrongArrival   = 0;
+    int64_t portalRejected[MMOStats::PORTAL_REJECT_SLOTS] = {};
+    int64_t portalNoAnswer       = 0;
+    int64_t portalUnexpected     = 0;
+    int64_t portalWallStops      = 0;
+    int64_t portalLost           = 0;
+    int64_t portalBagChanges     = 0;
+    int64_t portalOnMapDelta[2]  = {};   // 게이지 델타(양수/음수)
 
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
     std::map<int64_t, int64_t>       huntPicked;   // 사냥꾼 — 이번 바퀴에 바뀐 사람의 주운 개수(누적값을 그대로)
+    std::map<int32_t, uint8_t>       huntPiles;    // 사냥꾼 — 이번 바퀴에 본 · 바뀐 땅 더미 bit(합칠 때 bit 합)
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -388,13 +430,34 @@ struct StatsLocal
         if (huntNoAnswer != 0)        g.huntNoAnswer.fetch_add(huntNoAnswer, std::memory_order_relaxed);
         if (huntUnexpected != 0)      g.huntUnexpected.fetch_add(huntUnexpected, std::memory_order_relaxed);
         if (huntDeaths != 0)          g.huntDeaths.fetch_add(huntDeaths, std::memory_order_relaxed);
-        if (!views.empty() || !huntPicked.empty())
+        if (huntOutAttacks != 0)      g.huntOutAttacks.fetch_add(huntOutAttacks, std::memory_order_relaxed);
+        if (huntOutKills != 0)        g.huntOutKills.fetch_add(huntOutKills, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::PORTAL_ENTER_SLOTS; ++i)
+            if (portalEntered[i] != 0) g.portalEntered[i].fetch_add(portalEntered[i], std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::PORTAL_KINDS; ++i)
+            if (portalSent[i] != 0)   g.portalSent[i].fetch_add(portalSent[i], std::memory_order_relaxed);
+        for (int i = 0; i < 2; ++i)
+        {
+            if (portalOk[i] != 0)         g.portalOk[i].fetch_add(portalOk[i], std::memory_order_relaxed);
+            if (portalOnMapDelta[i] != 0) g.portalOnMap[i].fetch_add(portalOnMapDelta[i], std::memory_order_relaxed);
+        }
+        if (portalWrongArrival != 0)  g.portalWrongArrival.fetch_add(portalWrongArrival, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::PORTAL_REJECT_SLOTS; ++i)
+            if (portalRejected[i] != 0) g.portalRejected[i].fetch_add(portalRejected[i], std::memory_order_relaxed);
+        if (portalNoAnswer != 0)      g.portalNoAnswer.fetch_add(portalNoAnswer, std::memory_order_relaxed);
+        if (portalUnexpected != 0)    g.portalUnexpected.fetch_add(portalUnexpected, std::memory_order_relaxed);
+        if (portalWallStops != 0)     g.portalWallStops.fetch_add(portalWallStops, std::memory_order_relaxed);
+        if (portalLost != 0)          g.portalLost.fetch_add(portalLost, std::memory_order_relaxed);
+        if (portalBagChanges != 0)    g.portalBagChanges.fetch_add(portalBagChanges, std::memory_order_relaxed);
+        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
             for (auto& v : views)
                 g.views[v.first] = std::move(v.second);
             for (const auto& h : huntPicked)
                 g.huntPicked[h.first] = h.second;
+            for (const auto& p : huntPiles)
+                g.huntPiles[p.first] |= p.second;
         }
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
@@ -517,8 +580,22 @@ struct StatsLocal
         huntNoAnswer = 0;
         huntUnexpected = 0;
         huntDeaths = 0;
+        huntOutAttacks = 0;
+        huntOutKills = 0;
+        std::memset(portalEntered, 0, sizeof(portalEntered));
+        std::memset(portalSent, 0, sizeof(portalSent));
+        std::memset(portalOk, 0, sizeof(portalOk));
+        portalWrongArrival = 0;
+        std::memset(portalRejected, 0, sizeof(portalRejected));
+        portalNoAnswer = 0;
+        portalUnexpected = 0;
+        portalWallStops = 0;
+        portalLost = 0;
+        portalBagChanges = 0;
+        std::memset(portalOnMapDelta, 0, sizeof(portalOnMapDelta));
         views.clear();
         huntPicked.clear();
+        huntPiles.clear();
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;

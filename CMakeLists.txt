@@ -600,6 +600,8 @@ if(WIN32)
     # 폐가마 굴(맵 35) 뱀 — 표 세 줄(몬스터 · 드롭 · 출현 구역) + 진짜 서버에서 태어남 · 반격 · 경험치 · 리젠 · 드롭 200마리 표본 · 줍기(12-16).
     #   새 돈 길이 없고 줍기 · 드롭 길은 주요 시험 bot_pickup 이 지켜 주변 회귀로 둔다. 200마리라 약 2분 반(12-16 표를 넣은 판 150초 · 구현 전 판 17초)
     add_bot_test(bot_kiln_cave_snake KilnCaveSnakeTest.cpp "")
+    # 폐가마 굴 2층(맵 36) — 포털 822 · 823 왕복 · 저장 · 막힌 칸 · 출현 · 길 이어짐 (12-15)
+    add_bot_test(bot_map36 Map36Test.cpp "")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
 endif()

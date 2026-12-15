@@ -24,6 +24,7 @@ private:
     const MMOStressConfig& _config;
     MMOStats&          _stats;
     const int          _clientCount;
+    PortalRoute        _portalRoute;   // 포털꾼이 오갈 두 포털(PortalGo · PortalBack) — 만들 때 한 번 읽고 포털꾼에게 주소를 준다
 
     std::vector<std::unique_ptr<DummyClient>> _clients;
     std::thread       _networkThread;

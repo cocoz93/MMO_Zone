@@ -40,6 +40,10 @@ struct MMOStressConfig
     int         huntY0                  = 0;
     int         huntX1                  = 0;   //   X1 = 0 이면 상자 없음(맵 전체)
     int         huntY1                  = 0;
+    int         portalEveryN            = 0;   // 더미 번호 % N == N − 1 이 포털꾼(두 포털을 오가며 누른다 · 무작위로 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
+    int         portalProbability       = 0;   // 포털꾼이 도착 자리에 선 동안 틱마다 다음 걸음(걷기 · 일부러 틀린 누르기)을 굴리는 몫(%)
+    int         portalGo                = 822; // 포털꾼이 오갈 포털 한 쌍(PortalTable.csv portalId) — 실행 파일 옆 표에서 두 줄을 읽는다
+    int         portalBack              = 823;
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -53,6 +57,7 @@ struct MMOStressConfig
     int         discardForSec       = 0;   // 입장 뒤 이 초 동안만 버린다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라진다)
     int         sortForSec          = 0;   // 입장 뒤 이 초 동안만 정리한다(0 = 끝없이) — 그 뒤엔 열린 거래를 취소하고 땅에 둔 것을 줍고 쉰다
     int         huntForSec          = 0;   // 입장 뒤 이 초 동안만 공격한다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라져 개수가 샌다)
+    int         portalForSec        = 0;   // 입장 뒤 이 초 동안만 새로 걷기 · 누르기를 한다(0 = 끝없이) — 걷던 것은 포털까지 가서 누르고 도착 자리에 선다
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -126,6 +131,10 @@ struct MMOStressConfig
         huntY0                  = GetPrivateProfileIntW(L"Scenario", L"HuntY0", huntY0, path);
         huntX1                  = GetPrivateProfileIntW(L"Scenario", L"HuntX1", huntX1, path);
         huntY1                  = GetPrivateProfileIntW(L"Scenario", L"HuntY1", huntY1, path);
+        portalEveryN            = GetPrivateProfileIntW(L"Scenario", L"PortalEveryN", portalEveryN, path);
+        portalProbability       = GetPrivateProfileIntW(L"Scenario", L"PortalProbability", portalProbability, path);
+        portalGo                = GetPrivateProfileIntW(L"Scenario", L"PortalGo", portalGo, path);
+        portalBack              = GetPrivateProfileIntW(L"Scenario", L"PortalBack", portalBack, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -142,6 +151,7 @@ struct MMOStressConfig
         discardForSec       = GetPrivateProfileIntW(L"Test", L"DiscardForSec", discardForSec, path);
         sortForSec          = GetPrivateProfileIntW(L"Test", L"SortForSec", sortForSec, path);
         huntForSec          = GetPrivateProfileIntW(L"Test", L"HuntForSec", huntForSec, path);
+        portalForSec        = GetPrivateProfileIntW(L"Test", L"PortalForSec", portalForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -199,6 +209,10 @@ private:
         wprintf(L"  HuntMonsterId     : %d\n", huntMonsterId);
         wprintf(L"  HuntDropItemId    : %d\n", huntDropItemId);
         wprintf(L"  HuntBox           : %d,%d - %d,%d\n", huntX0, huntY0, huntX1, huntY1);
+        wprintf(L"  PortalEveryN      : %d\n", portalEveryN);
+        wprintf(L"  PortalProbab      : %d\n", portalProbability);
+        wprintf(L"  PortalGo          : %d\n", portalGo);
+        wprintf(L"  PortalBack        : %d\n", portalBack);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -210,5 +224,6 @@ private:
         wprintf(L"  DiscardForSec     : %d\n", discardForSec);
         wprintf(L"  SortForSec        : %d\n", sortForSec);
         wprintf(L"  HuntForSec        : %d\n", huntForSec);
+        wprintf(L"  PortalForSec      : %d\n", portalForSec);
     }
 };

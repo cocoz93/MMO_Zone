@@ -1,10 +1,77 @@
 ﻿#include "DummyManager.h"
 #include <Windows.h>
 #include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <timeapi.h>
+#include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
 #pragma comment(lib, "winmm.lib")
+
+namespace
+{
+    // 포털꾼이 오갈 두 줄 — 실행 파일 옆 PortalTable.csv(서버와 같은 파일 · Run/bin). 값 검사는 서버가 기동 때 했다(PortalTable.cpp) — 여기는 숫자 여덟을 읽기만 한다.
+    //   줄 거르기는 GameClient/ClientBlockTable.h 와 같다(UTF-8 BOM · 빈 줄 · '#' 주석 · 첫 글자가 숫자가 아닌 헤더). 칸 = portalId,mapId,x,y,radius,targetMapId,targetX,targetY,name(이름은 안 읽음)
+    //   둘 다 찾아야 ok — 못 찾으면 포털꾼은 아무것도 안 보낸다(지표 mmo_dummy_portal_table_ok 0 · 시험 P1 이 잡는다)
+    PortalRoute LoadPortalRoute(int goId, int backId)
+    {
+        PortalRoute route;
+        wchar_t exePath[MAX_PATH];
+        GetModuleFileNameW(NULL, exePath, MAX_PATH);
+        std::wstring path(exePath);
+        path = path.substr(0, path.find_last_of(L"\\/") + 1) + L"PortalTable.csv";
+
+        std::ifstream file(path);
+        if (!file)
+            return route;
+        bool gotGo = false, gotBack = false;
+        std::string line;
+        while (std::getline(file, line))
+        {
+            if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF)   // UTF-8 BOM
+                line = line.substr(3);
+            if (line.empty() || line[0] < '0' || line[0] > '9')
+                continue;
+            std::vector<double> v;
+            std::stringstream ss(line);
+            std::string cell;
+            while (v.size() < 8 && std::getline(ss, cell, ','))
+            {
+                char* end = nullptr;
+                const double d = std::strtod(cell.c_str(), &end);
+                if (end == cell.c_str())
+                    break;
+                v.push_back(d);
+            }
+            if (v.size() != 8)
+                continue;
+            PortalEnd e;
+            e.id     = static_cast<int32_t>(v[0]);
+            e.map    = static_cast<int32_t>(v[1]);
+            e.x      = static_cast<float>(v[2]);
+            e.y      = static_cast<float>(v[3]);
+            e.radius = static_cast<float>(v[4]);
+            e.toMap  = static_cast<int32_t>(v[5]);
+            e.toX    = static_cast<float>(v[6]);
+            e.toY    = static_cast<float>(v[7]);
+            if (e.id == goId)
+            {
+                route.go = e;
+                gotGo    = true;
+            }
+            else if (e.id == backId)
+            {
+                route.back = e;
+                gotBack    = true;
+            }
+        }
+        route.ok = gotGo && gotBack;
+        return route;
+    }
+}
 
 DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int clientCount)
     : _config(config)
@@ -12,6 +79,16 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
     , _clientCount(clientCount)
 {
     _clients.reserve(clientCount);
+    // 포털꾼이 있을 때만 표를 읽는다 — 지표 라벨(맵 · 포털 번호)도 여기서 적는다(못 읽은 맵은 -1)
+    if (config.portalEveryN > 0)
+    {
+        _portalRoute = LoadPortalRoute(config.portalGo, config.portalBack);
+        _stats.portalTableOk.store(_portalRoute.ok ? 1 : 0, std::memory_order_relaxed);
+        _stats.portalId[0].store(config.portalGo, std::memory_order_relaxed);
+        _stats.portalId[1].store(config.portalBack, std::memory_order_relaxed);
+        _stats.portalMap[0].store(_portalRoute.go.map, std::memory_order_relaxed);
+        _stats.portalMap[1].store(_portalRoute.back.map, std::memory_order_relaxed);
+    }
     DummyClient* sorterAlone = nullptr;   // 짝을 기다리는 정리꾼
     for (int i = 0; i < clientCount; ++i)
     {
@@ -52,6 +129,13 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
         {
             _clients.back()->SetHuntWorker(true);
             _stats.huntWorkers.fetch_add(1, std::memory_order_relaxed);
+        }
+        // 포털꾼 — 같은 시험이 같은 규칙(번호 % N == N − 1)으로 맵 35 의 823 도착 자리에 심는다. N = 10 이면 끝자리 9 라 위 넷(0 · 5 · 2 · 사냥꾼 7)과 안 겹친다
+        //   (설계는 N × 3 / 4 = 7 이었으나 사냥꾼(번호 % 50 == 37 — 끝자리 7)이 먼저 들어와 그 자리를 쓴다)
+        else if (config.portalEveryN > 0 && i % config.portalEveryN == config.portalEveryN - 1)
+        {
+            _clients.back()->SetPortalWorker(&_portalRoute);
+            _stats.portalWorkers.fetch_add(1, std::memory_order_relaxed);
         }
     }
 }

@@ -36,10 +36,17 @@ namespace
     constexpr float    HUNT_REACH         = 4.5f;   // 사거리 5(직업 2 · 몸 가장자리 사이) — 마지막으로 안 자리에서 그사이 움직인 몫을 남긴다
     constexpr float    HUNT_PICK_RANGE    = 1.5f;   // 서버 줍기 반경 2칸(GroundItemManager.h PICKUP_RANGE) — 서버 자리가 한 틱쯤 늦는 몫을 남긴다
     constexpr float    HUNT_PICK_NEAR     = 1.2f;   // 더미 쪽으로 걸을 때 이 안에 들면 멈춘다
-    constexpr float    HUNT_MOB_MARGIN    = 1.0f;   // 노릴 몬스터는 상자를 이만큼 줄인 안쪽에서만 고른다 — 죽은 자리에 드롭이 떨어지니 그 더미가 상자 밖으로 안 나가게
+    constexpr float    HUNT_MOB_MARGIN    = 1.0f;   // 노릴 몬스터는 상자를 이만큼 줄인 안쪽에서 먼저 고른다 — 죽은 자리에 드롭이 떨어지니 그 더미가 상자 밖으로 안 나가게(안쪽에 없을 때만 밖의 것 — HuntTick)
+    constexpr float    HUNT_SPOT_NEAR     = 0.3f;   // 상자 밖 뱀 쪽 칸 가운데까지 걸을 때 이 안이면 선다(한 틱 걸음 ≈ 0.3칸)
     constexpr int64_t  HUNT_LOCK_MS       = 10500;  // 막타 주인 우선 10초(GroundItemManager.h LOOT_LOCK_FRAMES) + 반 초 — 남의 것은 그 뒤에 다시 줍는다
     constexpr int64_t  HUNT_RETRY_MS      = 1000;   // 2칸 안에 없음 — 자리가 어긋났을 수 있어 1초 뒤 다시 다가간다
     constexpr uint8_t  DIR_UP = 1, DIR_DOWN = 2, DIR_LEFT = 3, DIR_RIGHT = 4;   // Direction — Actor.h: UP = y-1
+    // 포털꾼(더미 QA)
+    constexpr int64_t  PORTAL_ANSWER_MS   = 3000;   // 포털 답(성공 · 거절)은 받은 틱에 온다(EntryHandler.cpp RecvPortalUse) — 이만큼 못 받으면 「답 없음」
+    constexpr int      PORTAL_AWAY_PCT    = 5;      // 섞기 굴림(1~100)이 이 이하이고 반경 + 1칸 밖이면 일부러 멀리서 누른다(도착 자리는 짝 포털에서 4칸 — 반경 2 밖)
+    constexpr int      PORTAL_WRONG_PCT   = 10;     // 이 이하면(위가 아니면) 일부러 다른 맵의 포털을 누른다 — 나머지는 걸어가 누른다
+    constexpr float    PORTAL_STOP_INSIDE = 1.0f;   // 반경보다 이만큼 안에서 서서 누른다 — 서버 자리가 한두 틱(속도 7 × 40ms ≈ 0.3칸) 어긋나도 반경 안
+    constexpr int      PORTAL_REJECT_FAR = 4, PORTAL_REJECT_NONE = 5;   // MSG_S2C_ZONE_CHANGE_FAIL 사유 — 4 포털에서 멂 · 5 포털 없음(다른 맵의 포털 포함)
 }
 static_assert(sizeof(SORT_TABS) / sizeof(SORT_TABS[0]) == MMOStats::SORT_TABS && sizeof(INV_TAB_RANGES) / sizeof(INV_TAB_RANGES[0]) == MMOStats::SORT_TABS,
               "가방 탭을 늘렸으면 더미 지표 칸(MMOStats) · 탭 이름(StressMonitorServer) · 시험도");
@@ -95,6 +102,7 @@ void DummyClient::ResetState()
     ClearDiscardSession();
     ClearSortSession();
     ClearHuntSession();
+    ClearPortalSession();
 }
 
 void DummyClient::ClearDiscardSession()
@@ -128,6 +136,13 @@ void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
     CountSortNoAnswer(stats);
     if (_htPending.active)
         stats.huntNoAnswer += 1;
+    if (_ptPending.kind != PortalKind::NONE)
+        stats.portalNoAnswer += 1;
+    if (_ptOnMap >= 0)
+    {
+        stats.portalOnMapDelta[_ptOnMap] -= 1;   // 게이지에서 뺀다 — 다시 들어오면 첫 존 정보가 다시 올린다
+        _ptOnMap = -1;
+    }
 
     CloseSocket();
     _state          = ClientState::DISCONNECTED;
@@ -454,6 +469,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             break;
         case MsgType::S2C_MOVE_STOP:
             HandleMoveStop(packet);
+            if (_portalRoute != nullptr)
+                HandlePortalMoveStop(stats, packet);
             if (_huntWorker)
                 HuntPlace(reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->playerId, reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->x,
                           reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->y);
@@ -488,6 +505,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             HandleSectorUpdates(packet);
             if (_huntWorker)
                 HandleHuntSector(packet);   // 몬스터 자리는 주로 이것으로 온다
+            if (_portalRoute != nullptr)
+                HandlePortalSector(stats, packet);   // 포털 쪽으로 걷다가 서버가 세웠나(벽)
             break;
         case MsgType::S2C_CREATE_PLAYER_BATCH:                                          // 읽고 버림 (더미는 타인 미추적 — HandleCreateOtherPlayer와 동일)
             if (_storageWorker || _huntWorker)
@@ -500,7 +519,7 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         // 사냥 — 피해 · 죽음 · 경험치는 사냥꾼만 읽는다(나머지 더미는 예전처럼 버린다)
         case MsgType::S2C_DAMAGE:
             if (_huntWorker)
-                HandleHuntDamage(stats, packet);
+                HandleHuntDamage(stats, config, packet);
             break;
         case MsgType::S2C_DEATH:
             if (_huntWorker)
@@ -510,20 +529,35 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             if (_huntWorker)
                 HandleHuntExp(stats, packet);
             break;
-        case MsgType::S2C_ZONE_CHANGE_OK:      HandleZoneChangeOk(packet);      break;
+        case MsgType::S2C_ZONE_CHANGE_OK:
+            HandleZoneChangeOk(packet);
+            if (_portalRoute != nullptr)
+                HandlePortalOk(stats, packet);   // 포털꾼 — 포털 답(포털꾼은 존 이동 요청을 안 보낸다)
+            break;
         case MsgType::S2C_ZONE_CHANGE_FAIL:
             HandleZoneChangeFail(packet);
             stats.zoneChangeFail += 1;
+            if (_portalRoute != nullptr)
+                HandlePortalFail(stats, packet);
             break;
         case MsgType::S2C_ZONE_INFO:
             HandleZoneInfo(packet);
+            if (_portalRoute != nullptr)
+                HandlePortalZoneInfo(stats, packet);   // 처음 들어온 맵 · 지금 선 맵(on_map 게이지)
             break;
         case MsgType::S2C_WHISPER:             HandleWhisper(stats, packet);    break;
         // 창고 · 버리기 · 정리 · 사냥 — 가방 · 칸 · 땅 · 거래 패킷은 창고꾼 · 버리기꾼 · 정리꾼 · 사냥꾼만 읽는다(나머지 더미는 예전처럼 버린다)
+        //   포털꾼은 입장 때 가방 한 장만 읽어 칸 장부(C1)에 낸다 — 맵을 옮겨도 가방은 다시 안 온다(PlayerPlacement.cpp ZONE_CHANGE 규칙)
         case MsgType::S2C_INVENTORY:
-            if (_storageWorker || _discardWorker || _sortWorker || _huntWorker)
+            if (_storageWorker || _discardWorker || _sortWorker || _huntWorker || _portalRoute != nullptr)
                 HandleInventory(stats, packet);
             _sortDirty = _sortWorker;   // 심은 가방은 흩어져 있다 — 첫 일은 정리
+            if (_portalRoute != nullptr)
+            {
+                if (_ptBagSeen)
+                    stats.portalBagChanges += 1;   // 입장 때 한 장 뒤로 또 왔다 — 포털을 넘다 가방이 다시 실렸다
+                _ptBagSeen = true;
+            }
             break;
         case MsgType::S2C_INVENTORY_SLOT:
             if (_storageWorker)
@@ -534,12 +568,22 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleSortSlot(stats, packet);
             else if (_huntWorker)
                 HandleHuntSlot(stats, config, packet);
+            else if (_portalRoute != nullptr)
+                stats.portalBagChanges += 1;   // 포털꾼은 아이템을 안 쓴다 — 칸이 바뀌었다면 포털이 바꾼 것
+            break;
+        case MsgType::S2C_MONEY:   // 다른 더미는 예전처럼 버린다
+            if (_portalRoute != nullptr)
+            {
+                if (_ptMoneySeen)
+                    stats.portalBagChanges += 1;   // 입장 때 한 장 뒤로 또 왔다 — 돈이 바뀌었다
+                _ptMoneySeen = true;
+            }
             break;
         case MsgType::S2C_GROUND_ITEM_CREATE:
             if (_discardWorker || _sortWorker)
                 HandleGroundCreate(packet);
             else if (_huntWorker)
-                HandleHuntGroundCreate(packet);
+                HandleHuntGroundCreate(stats, config, packet);
             break;
         case MsgType::S2C_GROUND_ITEM_DELETE:
             if (_discardWorker)
@@ -605,6 +649,7 @@ void DummyClient::HandleZoneInfo(const char* packet)
     auto* msg = reinterpret_cast<const MSG_S2C_ZONE_INFO*>(packet);
     _mapWidth = msg->mapWidth;
     _mapHeight = msg->mapHeight;
+    _mapId = msg->mapId;
 }
 
 void DummyClient::HandleCreateMyPlayer(const char* packet)
@@ -1769,6 +1814,8 @@ void DummyClient::SortTick(StatsLocal& stats, const MMOStressConfig& config, int
 // ─────────────────────────────────────────────────────────────────
 // 사냥 — 사냥꾼만(더미 QA · 12-16 폐가마 굴 뱀). 시험이 사냥터(맵 35 굴 끝 방)의 열린 상자 안에 심는다.
 //   상자 안의 노릴 몬스터를 치고(답을 안 기다린다 — 결과는 피해 패킷) · 떨어진 것을 줍는다(한 번에 하나 · 답을 받은 뒤 다음).
+//   상자 안에 노릴 몬스터가 없으면 상자 밖의 가장 가까운 것 쪽 상자 가장자리 칸까지 가서 사거리 안이면 친다(12-16) — 그 드롭이 상자 밖이면 줍지 않고
+//   겹침 없는 땅 더미 장부(huntPiles)에 남김으로 센다(더미 QA D3 · D5 · H6 이 뺀다).
 //   줍기가 먼저다 — 땅의 것은 60초 뒤 사라져 개수가 샌다. 정한 초가 지나면 줍기만 한다.
 //   상자는 막힌 칸이 없는 볼록한 네모라 그 안의 직선 걷기는 벽에 안 닿는다 — 상자 밖으로 나가는 걸음은 시작하지 않는다.
 //   서버 쪽은 MMOServer CombatSystem.cpp(공격) · RewardHandler.cpp GrantKillReward · DropLoot(경험치 · 드롭) · ItemHandler.cpp RecvPickup
@@ -1790,6 +1837,22 @@ bool DummyClient::InHuntBox(const MMOStressConfig& config, float x, float y, flo
     // 칸 번호 양끝 포함 = 좌표 [X0, X1 + 1)
     return x >= static_cast<float>(config.huntX0) + margin && x < static_cast<float>(config.huntX1 + 1) - margin &&
            y >= static_cast<float>(config.huntY0) + margin && y < static_cast<float>(config.huntY1 + 1) - margin;
+}
+
+// 상자 안에서 (x,y)에 가장 가까운 칸의 가운데 — 칸 가운데라 서버가 한 틱(약 0.3칸) 더 가도 상자 안이다
+DummyClient::HuntSpot DummyClient::HuntBoxSpotNear(const MMOStressConfig& config, float x, float y)
+{
+    return { std::clamp(x, static_cast<float>(config.huntX0) + 0.5f, static_cast<float>(config.huntX1) + 0.5f),
+             std::clamp(y, static_cast<float>(config.huntY0) + 0.5f, static_cast<float>(config.huntY1) + 0.5f) };
+}
+
+// 상자 안 가장 가까운 칸에 서면 사거리에 닿는가 — 상자 밖 대상을 계속 붙들지 가른다(상자 없음이면 늘 닿음)
+bool DummyClient::HuntReachableFromBox(const MMOStressConfig& config, float x, float y)
+{
+    if (config.huntX1 <= 0)
+        return true;
+    const HuntSpot spot = HuntBoxSpotNear(config, x, y);
+    return std::hypot(x - spot.x, y - spot.y) <= HUNT_REACH;
 }
 
 void DummyClient::PublishHuntPicked(StatsLocal& stats)
@@ -1841,14 +1904,17 @@ void DummyClient::HuntPlace(int32_t id, float x, float y)
 }
 
 // 막타 — 때린 사람 나 · 남은 체력 0. 사냥꾼은 노릴 몬스터만 치므로 모르는 번호면 예상 밖으로 센다(잡은 수에는 넣는다 — 존 지표와 같은 수여야 한다)
-void DummyClient::HandleHuntDamage(StatsLocal& stats, const char* packet)
+void DummyClient::HandleHuntDamage(StatsLocal& stats, const MMOStressConfig& config, const char* packet)
 {
     auto* msg = reinterpret_cast<const MSG_S2C_DAMAGE*>(packet);
     if (msg->attackerId != _playerId || msg->remainHp != 0)
         return;
     stats.huntKills += 1;
-    if (_huntMobs.find(msg->targetId) == _huntMobs.end())
+    const auto it = _huntMobs.find(msg->targetId);
+    if (it == _huntMobs.end())
         stats.huntUnexpected += 1;
+    else if (!InHuntBox(config, it->second.x, it->second.y, HUNT_MOB_MARGIN))
+        stats.huntOutKills += 1;   // 안쪽 상자 밖에서 잡았다 — 드롭이 상자 밖이면 줍지 않고 둔다(huntPiles 가 센다)
 }
 
 void DummyClient::HandleHuntDeath(StatsLocal& stats, const char* packet)
@@ -1892,9 +1958,11 @@ void DummyClient::HandleHuntSlot(StatsLocal& stats, const MMOStressConfig& confi
     FinishHuntPickup(stats, config);
 }
 
-void DummyClient::HandleHuntGroundCreate(const char* packet)
+void DummyClient::HandleHuntGroundCreate(StatsLocal& stats, const MMOStressConfig& config, const char* packet)
 {
     auto* msg = reinterpret_cast<const MSG_S2C_GROUND_ITEM_CREATE*>(packet);
+    // 겹침 없는 더미 장부 — 사냥꾼 맵의 땅 것은 다 사냥꾼이 잡은 뱀의 드롭이다(다른 일꾼은 그 맵에서 버리거나 잡지 않는다)
+    stats.huntPiles[msg->groundId] |= static_cast<uint8_t>(MMOStats::HUNT_PILE_SEEN | (InHuntBox(config, msg->x, msg->y, 0.0f) ? 0 : MMOStats::HUNT_PILE_OUT));
     const auto it = _huntGround.find(msg->groundId);
     if (it != _huntGround.end())
     {
@@ -1915,6 +1983,8 @@ void DummyClient::HandleHuntGroundDelete(StatsLocal& stats, const MMOStressConfi
 {
     auto* msg = reinterpret_cast<const MSG_S2C_GROUND_ITEM_DELETE*>(packet);
     const auto it = _huntGround.find(msg->groundId);
+    if (msg->reason == static_cast<uint8_t>(GroundItemGone::PICKED))
+        stats.huntPiles[msg->groundId] |= MMOStats::HUNT_PILE_PICKED;   // 누가 주웠든 — 겹침 없는 장부의 「남김」에서 뺀다
     if (msg->reason == static_cast<uint8_t>(GroundItemGone::PICKED) && msg->pickerId == _playerId)
     {
         HuntPending& p = _htPending;
@@ -2079,31 +2149,59 @@ void DummyClient::HuntTick(StatsLocal& stats, const MMOStressConfig& config, int
         return;
     }
 
-    // 2 공격 — 지금 대상이 살아 있고 안쪽 상자에 있으면 그대로, 아니면 안쪽 상자의 가장 가까운 것
+    // 2 공격 — 지금 대상이 살아 있고 안쪽 상자에 있으면 그대로, 아니면 안쪽 상자의 가장 가까운 것.
+    //   안쪽 상자에 하나도 없으면 그 밖의 가장 가까운 것(12-16) — 서버 몬스터는 스폰 자리로 안 돌아와(MonsterAI.h 「스폰 지점 귀환은 이번 범위 밖」)
+    //   뱀이 다 상자 밖에 나가 있으면 예전에는 칠 것이 없어 서 있기만 했다(bot_dummy_qa H5 잡음 7 · 공격 41 판).
+    //   상자 밖 대상은 상자에서 사거리에 닿는 동안만 붙든다 — 멀어지면 다시 고른다(그사이 더 가까이 온 뱀을 두고 서 있지 않게)
     if (nowMs < _huntUntilMs)
     {
-        auto target = _huntMobs.find(_huntTarget);
-        if (target == _huntMobs.end() || !InHuntBox(config, target->second.x, target->second.y, HUNT_MOB_MARGIN))
-        {
-            target = _huntMobs.end();
-            float best = 0;
+        const auto nearest = [&](bool inner) {
+            auto best = _huntMobs.end();
+            float bestD = 0;
             for (auto it = _huntMobs.begin(); it != _huntMobs.end(); ++it)
             {
-                if (!InHuntBox(config, it->second.x, it->second.y, HUNT_MOB_MARGIN))
+                if (InHuntBox(config, it->second.x, it->second.y, HUNT_MOB_MARGIN) != inner)
                     continue;
                 const float d = std::hypot(it->second.x - _x, it->second.y - _y);
-                if (target == _huntMobs.end() || d < best)
+                if (best == _huntMobs.end() || d < bestD)
                 {
-                    target = it;
-                    best   = d;
+                    best  = it;
+                    bestD = d;
                 }
             }
+            return best;
+        };
+        auto target = _huntMobs.find(_huntTarget);
+        const bool keepInner = target != _huntMobs.end() && InHuntBox(config, target->second.x, target->second.y, HUNT_MOB_MARGIN);
+        if (!keepInner)
+        {
+            const auto inner = nearest(true);
+            if (inner != _huntMobs.end())
+                target = inner;
+            else if (target == _huntMobs.end() || !HuntReachableFromBox(config, target->second.x, target->second.y))
+                target = nearest(false);
         }
         _huntTarget = target == _huntMobs.end() ? 0 : target->first;
         if (_huntTarget != 0)
         {
-            if (!HuntWalkTo(stats, target->second.x, target->second.y, HUNT_REACH))
+            const float tx = target->second.x, ty = target->second.y;
+            if (InHuntBox(config, tx, ty, HUNT_MOB_MARGIN))
+            {
+                if (!HuntWalkTo(stats, tx, ty, HUNT_REACH))
+                    return;
+            }
+            else if (std::hypot(tx - _x, ty - _y) > HUNT_REACH)
+            {
+                // 상자 안에서 그 뱀에 가장 가까운 칸(가운데)까지 — 지금 자리와 그 칸이 다 상자 안이라 ㄱ자 길도 상자 안이다(막힌 칸에 안 닿음).
+                //   이미 그 칸이면 HuntWalkTo 가 세운다 — 서서 뱀이 사거리에 들기를 기다린다
+                const HuntSpot spot = HuntBoxSpotNear(config, tx, ty);
+                HuntWalkTo(stats, spot.x, spot.y, HUNT_SPOT_NEAR);
                 return;
+            }
+            else if (_moving)
+            {
+                SendMoveStop(stats);   // 가는 길에 사거리에 들었다 — 서서 친다
+            }
             if (nowMs < _huntNextAttackMs)
                 return;
             MSG_C2S_ATTACK msg{};
@@ -2117,6 +2215,8 @@ void DummyClient::HuntTick(StatsLocal& stats, const MMOStressConfig& config, int
             }
             stats.sendPackets += 1;
             stats.huntAttacks += 1;
+            if (!InHuntBox(config, tx, ty, HUNT_MOB_MARGIN))
+                stats.huntOutAttacks += 1;
             std::uniform_int_distribution<int> jitter(0, HUNT_ATTACK_JITTER_MS);
             _huntNextAttackMs = nowMs + HUNT_ATTACK_GAP_MS + jitter(_rng);
             return;
@@ -2126,6 +2226,249 @@ void DummyClient::HuntTick(StatsLocal& stats, const MMOStressConfig& config, int
     // 3 할 일이 없다 — 선다
     if (_moving)
         SendMoveStop(stats);
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 포털 — 포털꾼만(더미 QA · 12-16 폐가마 굴 2층). 시험이 맵 35 의 823 도착 자리 (23,9)에 심는다.
+//   도착 자리에서 짝 포털까지는 같은 x 의 곧은 열린 줄이다(맵 35 (23,6)~(23,9) · 맵 36 (24,5)~(24,8) — bot_map36 T6 이 지킨다).
+//   그 줄을 걸어가 반경보다 1칸 안에서 서서 누르고(답을 받은 뒤 다음), 가끔 일부러 멀리서 · 다른 맵의 포털을 누른다.
+//   정한 초가 지나면 새로 걷거나 누르지 않는다 — 걷던 것은 포털까지 가서 누르므로 멈춘 뒤엔 모두 어느 쪽 도착 자리에 선다(시험 P5 가 DB 자리와 견준다).
+//   서버 쪽은 MMOServer EntryHandler.cpp RecvPortalUse(판정 · 지표) · PlayerPlacement.cpp TransferPlayer(맵 옮기기)
+// ─────────────────────────────────────────────────────────────────
+void DummyClient::ClearPortalSession()
+{
+    _mapId            = -1;
+    _ptEnteredCounted = false;
+    _ptLostCounted    = false;
+    _ptWalking        = false;
+    _ptSawMoving      = false;
+    _ptBagSeen        = false;
+    _ptMoneySeen      = false;
+    _ptPending        = PortalPending{};
+}
+
+int DummyClient::PortalSlot(int32_t mapId) const
+{
+    if (_portalRoute == nullptr || !_portalRoute->ok)
+        return -1;
+    if (mapId == _portalRoute->go.map)
+        return 0;
+    if (mapId == _portalRoute->back.map)
+        return 1;
+    return -1;
+}
+
+// 존 정보 — 접속 뒤 첫 장은 「처음 들어온 맵」으로 세고, 매번 on_map 게이지를 지금 맵으로 옮긴다(포털 성공이면 서버가 OK 바로 앞에 보낸다)
+void DummyClient::HandlePortalZoneInfo(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_ZONE_INFO*>(packet);
+    const int slot = PortalSlot(msg->mapId);
+    if (!_ptEnteredCounted)
+    {
+        _ptEnteredCounted = true;
+        stats.portalEntered[slot >= 0 ? slot : MMOStats::PORTAL_ENTER_SLOTS - 1] += 1;
+    }
+    if (slot != _ptOnMap)
+    {
+        if (_ptOnMap >= 0)
+            stats.portalOnMapDelta[_ptOnMap] -= 1;
+        if (slot >= 0)
+            stats.portalOnMapDelta[slot] += 1;
+        _ptOnMap = slot;
+    }
+}
+
+// 성공 — 걸어가서 누른 것이 그 포털의 도착 맵 · 자리(오차 0.01)여야 맞다. 일부러 틀린 누르기가 성공해도 「다른 도착」이다
+void DummyClient::HandlePortalOk(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_ZONE_CHANGE_OK*>(packet);
+    const PortalPending p = _ptPending;
+    _ptPending   = PortalPending{};
+    _ptWalking   = false;
+    _ptSawMoving = false;
+    if (p.kind == PortalKind::NONE)
+    {
+        stats.portalUnexpected += 1;
+        return;
+    }
+    const bool right = p.kind == PortalKind::USE && msg->mapId == p.map && std::fabs(msg->x - p.x) < 0.01f && std::fabs(msg->y - p.y) < 0.01f;
+    if (!right)
+    {
+        stats.portalWrongArrival += 1;
+        return;
+    }
+    stats.portalOk[p.portalId == _portalRoute->go.id ? 0 : 1] += 1;
+}
+
+void DummyClient::HandlePortalFail(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_ZONE_CHANGE_FAIL*>(packet);
+    if (_ptPending.kind == PortalKind::NONE)
+    {
+        stats.portalUnexpected += 1;
+        return;
+    }
+    stats.portalRejected[msg->reason == PORTAL_REJECT_FAR ? 0 : msg->reason == PORTAL_REJECT_NONE ? 1 : 2] += 1;
+    _ptPending = PortalPending{};
+}
+
+// 내 엔트리 — 포털 쪽으로 걷는 중 서버가 「움직임」을 알린 뒤 「섬」을 알리면 서버가 세운 것이다(벽). 내가 세울 때는 걷기 상태를 먼저 끈다
+void DummyClient::HandlePortalSector(StatsLocal& stats, const char* packet)
+{
+    if (!_ptWalking)
+        return;
+    auto* msg = reinterpret_cast<const MSG_S2C_SECTOR_UPDATES*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_SECTOR_UPDATES, entries)) / sizeof(SectorUpdateEntry));
+    if (count > avail)
+        count = avail;
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        const SectorUpdateEntry& e = msg->entries[i];
+        if (e.playerId != _playerId)
+            continue;
+        if (UnpackState(e.dirState) != 0)
+        {
+            _ptSawMoving = true;
+        }
+        else if (_ptSawMoving)
+        {
+            stats.portalWallStops += 1;
+            _ptSawMoving = false;
+        }
+    }
+}
+
+// 묶음을 안 쓰는 빌드(USE_SECTOR_AGGREGATION=0)는 벽 정지가 내 MOVE_STOP 으로 온다
+void DummyClient::HandlePortalMoveStop(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet);
+    if (msg->playerId != _playerId || !_ptWalking)
+        return;
+    stats.portalWallStops += 1;
+    _ptSawMoving = false;
+}
+
+void DummyClient::SendPortalUse(StatsLocal& stats, const PortalEnd& portal, PortalKind kind, int64_t nowMs)
+{
+    MSG_C2S_PORTAL_USE msg;   // 생성자가 크기 · 번호를 채운다
+    msg.portalId = portal.id;
+    if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
+    {
+        stats.sendBufferFull += 1;
+        return;
+    }
+    stats.sendPackets += 1;
+    stats.portalSent[static_cast<int>(kind)] += 1;
+    _ptPending          = PortalPending{};
+    _ptPending.kind     = kind;
+    _ptPending.portalId = portal.id;
+    _ptPending.map      = portal.toMap;
+    _ptPending.x        = portal.toX;
+    _ptPending.y        = portal.toY;
+    _ptPending.sentMs   = nowMs;
+}
+
+void DummyClient::SendMoveStartDir(StatsLocal& stats, uint8_t dir)
+{
+    MSG_C2S_MOVE_START msg;
+    msg.header.size = sizeof(msg);
+    msg.header.type = MsgType::C2S_MOVE_START;
+    msg.direction   = dir;
+    msg.x           = _x;
+    msg.y           = _y;
+    if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
+    {
+        stats.sendBufferFull += 1;
+        return;
+    }
+    _direction = dir;
+    _moving    = true;
+    stats.sendPackets += 1;
+    stats.moveStartSent += 1;
+}
+
+// 포털꾼의 틱 — 답을 기다리는 동안은 선다 · 걷는 중이면 반경 안까지 · 쉬는 중이면 굴려 다음 걸음
+void DummyClient::PortalTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_portalUntilMs == 0)
+        _portalUntilMs = config.portalForSec > 0 ? nowMs + static_cast<int64_t>(config.portalForSec) * 1000 : INT64_MAX;
+    const PortalRoute& route = *_portalRoute;
+    if (!route.ok)
+        return;   // 표를 못 읽었다 — 아무것도 안 보낸다(시험 P1 이 「표 읽음 0」으로 잡는다)
+
+    // 1 답을 기다리는 중
+    if (_ptPending.kind != PortalKind::NONE)
+    {
+        if (nowMs - _ptPending.sentMs > PORTAL_ANSWER_MS)
+        {
+            stats.portalNoAnswer += 1;
+            _ptPending = PortalPending{};
+        }
+        return;
+    }
+
+    // 2 지금 맵의 포털 — 존 정보 전이면 기다린다. 두 포털 어느 맵도 아니면 「길 잃음」(접속마다 한 번)
+    if (_mapId < 0)
+        return;
+    const PortalEnd* here = _mapId == route.go.map ? &route.go : _mapId == route.back.map ? &route.back : nullptr;
+    if (here == nullptr)
+    {
+        if (!_ptLostCounted)
+        {
+            _ptLostCounted = true;
+            stats.portalLost += 1;
+        }
+        _ptWalking = false;
+        if (_moving)
+            SendMoveStop(stats);
+        return;
+    }
+    const PortalEnd& other = here == &route.go ? route.back : route.go;
+
+    // 3 걷는 중 — 반경보다 1칸 안에 들면 서서 누른다. 방향은 세로 먼저(도착 자리와 짝 포털이 같은 x 라 곧게 위로만 걷는다).
+    //   방향을 바꿀 때 MOVE_STOP 을 안 보낸다 — 서버는 걷는 중의 MOVE_START 를 방향 바꾸기로 받는다(사냥꾼 HuntMoveStart 와 같다)
+    if (_ptWalking)
+    {
+        const float dx = here->x - _x, dy = here->y - _y;
+        if (std::hypot(dx, dy) <= here->radius - PORTAL_STOP_INSIDE)
+        {
+            _ptWalking   = false;   // 먼저 끈다 — 내가 세운 것을 벽으로 세지 않게
+            _ptSawMoving = false;
+            if (_moving)
+                SendMoveStop(stats);
+            SendPortalUse(stats, *here, PortalKind::USE, nowMs);
+            return;
+        }
+        const uint8_t dir = std::fabs(dy) > 0.05f ? (dy > 0 ? DIR_DOWN : DIR_UP) : (dx > 0 ? DIR_RIGHT : DIR_LEFT);
+        if (!_moving || _direction != dir)
+            SendMoveStartDir(stats, dir);
+        return;
+    }
+
+    // 4 멈출 때가 지났다 — 선 자리(도착 자리)에서 쉰다
+    if (nowMs >= _portalUntilMs)
+        return;
+
+    // 5 다음 걸음 — 몫만큼만 굴리고, 섞기 굴림으로 일부러 틀린 누르기 둘을 섞는다
+    std::uniform_int_distribution<int> roll(1, 100);
+    if (roll(_rng) > config.portalProbability)
+        return;
+    const int mix = roll(_rng);
+    if (mix <= PORTAL_AWAY_PCT && std::hypot(here->x - _x, here->y - _y) > here->radius + 1.0f)
+    {
+        SendPortalUse(stats, *here, PortalKind::AWAY, nowMs);
+    }
+    else if (mix <= PORTAL_WRONG_PCT)
+    {
+        SendPortalUse(stats, other, PortalKind::WRONG, nowMs);
+    }
+    else
+    {
+        _ptWalking   = true;
+        _ptSawMoving = false;
+    }
 }
 
 void DummyClient::HandleSectorUpdates(const char* packet)
@@ -2159,6 +2502,7 @@ void DummyClient::HandleZoneChangeOk(const char* packet)
     _x        = msg->x;
     _y        = msg->y;
     _moving   = false;
+    _mapId    = msg->mapId;
 }
 
 void DummyClient::HandleZoneChangeFail(const char* packet)
@@ -2463,6 +2807,12 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_huntWorker)
     {
         HuntTick(stats, config, nowMs);
+        return;
+    }
+    // 포털꾼 — 두 포털 사이의 곧은 길만 걸어야 해서 같다
+    if (_portalRoute != nullptr)
+    {
+        PortalTick(stats, config, nowMs);
         return;
     }
 

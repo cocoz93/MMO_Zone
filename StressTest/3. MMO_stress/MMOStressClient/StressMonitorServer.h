@@ -263,6 +263,76 @@ private:
             for (const auto& h : _stats.huntPicked)
                 ss << "mmo_dummy_hunt_picked{character=\"" << h.first << "\"} " << h.second << "\n";
             ss << "\n";
+
+            // 사냥꾼이 본 땅 더미(groundId 로 겹침 없이) — where = 떨어진 자리가 상자(여백 0) 안 · 밖. 남김 = 아무도 안 주운 것(시간이 지나 사라짐 + 아직 땅에)
+            int64_t piles[2] = {}, left[2] = {};
+            for (const auto& p : _stats.huntPiles)
+            {
+                if ((p.second & MMOStats::HUNT_PILE_SEEN) == 0)
+                    continue;   // 주웠다는 삭제만 받고 생성을 못 본 것 — 없어야 하지만 「본 수」에는 안 넣는다
+                const int w = (p.second & MMOStats::HUNT_PILE_OUT) != 0 ? 1 : 0;
+                piles[w] += 1;
+                if ((p.second & MMOStats::HUNT_PILE_PICKED) == 0)
+                    left[w] += 1;
+            }
+            ss << "# HELP mmo_dummy_hunt_piles_total Ground piles the hunters saw on their map (each groundId once), by where they lie against the hunt box\n";
+            ss << "# TYPE mmo_dummy_hunt_piles_total counter\n";
+            ss << "mmo_dummy_hunt_piles_total{where=\"in\"} " << piles[0] << "\n";
+            ss << "mmo_dummy_hunt_piles_total{where=\"out\"} " << piles[1] << "\n\n";
+            ss << "# HELP mmo_dummy_hunt_piles_left_total Of those, piles nobody picked up (expired or still lying)\n";
+            ss << "# TYPE mmo_dummy_hunt_piles_left_total counter\n";
+            ss << "mmo_dummy_hunt_piles_left_total{where=\"in\"} " << left[0] << "\n";
+            ss << "mmo_dummy_hunt_piles_left_total{where=\"out\"} " << left[1] << "\n\n";
+        }
+        WriteCounter(ss, "mmo_dummy_hunt_out_attacks_total", "Hunter attacks on a target outside the inner hunt box (only when no target is inside)", _stats.huntOutAttacks);
+        WriteCounter(ss, "mmo_dummy_hunt_out_kills_total", "Of those targets, the ones the hunters landed the last hit on", _stats.huntOutKills);
+
+        // ── 포털 — 존 mmo_portal_used_total · mmo_portal_rejected_total 과 대조하는 더미 쪽 장부(포털꾼만 센다) ──
+        //   맵 · 포털 라벨은 매니저가 표에서 읽은 번호다(이번 더미 QA 설정이면 맵 35 · 36 · 포털 822 · 823). 못 읽었으면 -1
+        {
+            const auto Gauge = [&](const char* name, const char* help, int64_t v) {
+                ss << "# HELP " << name << " " << help << "\n";
+                ss << "# TYPE " << name << " gauge\n";
+                ss << name << " " << v << "\n\n";
+            };
+            Gauge("mmo_dummy_portal_workers", "Dummies acting as portal workers", _stats.portalWorkers.load(std::memory_order_relaxed));
+            Gauge("mmo_dummy_portal_table_ok", "1 if both portal rows were read from PortalTable.csv", _stats.portalTableOk.load(std::memory_order_relaxed));
+            const std::string map0 = std::to_string(_stats.portalMap[0].load(std::memory_order_relaxed));
+            const std::string map1 = std::to_string(_stats.portalMap[1].load(std::memory_order_relaxed));
+            const std::string id0 = std::to_string(_stats.portalId[0].load(std::memory_order_relaxed));
+            const std::string id1 = std::to_string(_stats.portalId[1].load(std::memory_order_relaxed));
+            const std::string enterLabels[MMOStats::PORTAL_ENTER_SLOTS] = { map0, map1, "other" };
+            static constexpr const char* KINDS[MMOStats::PORTAL_KINDS] = { "use", "far", "wrong" };                 // DummyClient::PortalKind 순서
+            static constexpr const char* REASONS[MMOStats::PORTAL_REJECT_SLOTS] = { "too_far", "no_portal", "other" };   // 거절 사유 4 · 5 · 그 밖
+            ss << "# HELP mmo_dummy_portal_entered_total Portal workers by the map of their first zone info after connecting\n";
+            ss << "# TYPE mmo_dummy_portal_entered_total counter\n";
+            for (int i = 0; i < MMOStats::PORTAL_ENTER_SLOTS; ++i)
+                ss << "mmo_dummy_portal_entered_total{map=\"" << enterLabels[i] << "\"} " << _stats.portalEntered[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            ss << "# HELP mmo_dummy_portal_sent_total Total portal uses sent, by kind (use = walked into reach · far = on purpose out of reach · wrong = on purpose the other map's portal)\n";
+            ss << "# TYPE mmo_dummy_portal_sent_total counter\n";
+            for (int i = 0; i < MMOStats::PORTAL_KINDS; ++i)
+                ss << "mmo_dummy_portal_sent_total{kind=\"" << KINDS[i] << "\"} " << _stats.portalSent[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            ss << "# HELP mmo_dummy_portal_ok_total Portal uses that arrived on the expected map and spot, by portal\n";
+            ss << "# TYPE mmo_dummy_portal_ok_total counter\n";
+            ss << "mmo_dummy_portal_ok_total{portal=\"" << id0 << "\"} " << _stats.portalOk[0].load(std::memory_order_relaxed) << "\n";
+            ss << "mmo_dummy_portal_ok_total{portal=\"" << id1 << "\"} " << _stats.portalOk[1].load(std::memory_order_relaxed) << "\n\n";
+            WriteCounter(ss, "mmo_dummy_portal_wrong_arrival_total", "Portal successes on another map or spot, and on-purpose wrong uses that succeeded", _stats.portalWrongArrival);
+            ss << "# HELP mmo_dummy_portal_rejected_total Total portal rejections received, by reason\n";
+            ss << "# TYPE mmo_dummy_portal_rejected_total counter\n";
+            for (int i = 0; i < MMOStats::PORTAL_REJECT_SLOTS; ++i)
+                ss << "mmo_dummy_portal_rejected_total{reason=\"" << REASONS[i] << "\"} " << _stats.portalRejected[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_portal_no_answer_total", "Portal uses with no answer in time or cut by a disconnect", _stats.portalNoAnswer);
+            WriteCounter(ss, "mmo_dummy_portal_unexpected_total", "Portal answers nobody waited for", _stats.portalUnexpected);
+            WriteCounter(ss, "mmo_dummy_portal_wall_stops_total", "Times the server stopped a portal worker walking to the portal", _stats.portalWallStops);
+            WriteCounter(ss, "mmo_dummy_portal_lost_total", "Portal workers on a map with neither portal (once per connection)", _stats.portalLost);
+            WriteCounter(ss, "mmo_dummy_portal_bag_changes_total", "Bag, slot and money packets portal workers received after the one of each on entering", _stats.portalBagChanges);
+            ss << "# HELP mmo_dummy_portal_on_map Portal workers now on the map of each portal\n";
+            ss << "# TYPE mmo_dummy_portal_on_map gauge\n";
+            ss << "mmo_dummy_portal_on_map{map=\"" << map0 << "\"} " << _stats.portalOnMap[0].load(std::memory_order_relaxed) << "\n";
+            ss << "mmo_dummy_portal_on_map{map=\"" << map1 << "\"} " << _stats.portalOnMap[1].load(std::memory_order_relaxed) << "\n\n";
         }
 
         // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼 · 사냥꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(넷을 안 켜면 사람 수 0 · 줄 없음) ──

@@ -13,6 +13,25 @@ struct MMOStressConfig;
 
 enum class ClientState { DISCONNECTED, CONNECTING, CONNECTED };
 
+// 포털 한 줄(PortalTable.csv portalId,mapId,x,y,radius,targetMapId,targetX,targetY) — 포털꾼이 오갈 둘을 매니저가 한 번 읽는다
+struct PortalEnd
+{
+    int32_t id     = 0;
+    int32_t map    = -1;
+    float   x      = 0.0f;
+    float   y      = 0.0f;
+    float   radius = 0.0f;
+    int32_t toMap  = -1;
+    float   toX    = 0.0f;
+    float   toY    = 0.0f;
+};
+struct PortalRoute
+{
+    bool      ok = false;   // 두 줄을 다 찾았다 — 아니면 포털꾼은 아무것도 안 보낸다
+    PortalEnd go;            // PortalGo(822 · 맵 35 → 36)
+    PortalEnd back;          // PortalBack(823 · 맵 36 → 35)
+};
+
 class DummyClient
 {
 public:
@@ -51,6 +70,9 @@ public:
     void SetSortPartner(const DummyClient* partner, bool asks) { _sortPartner = partner; _sortAsks = asks; }
     // 매니저가 만들 때 한 번 — 사냥꾼(더미 QA). 상자 안의 몬스터를 잡고 드롭을 줍는다 · 무작위 걷기 · 채팅 · 맵 옮기기는 안 한다(귓속말 굴림은 그대로)
     void SetHuntWorker(bool on) { _huntWorker = on; }
+    // 매니저가 만들 때 한 번 — 포털꾼(더미 QA). 두 포털 사이를 걸어가 누르고, 가끔 일부러 틀린다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다(귓속말 굴림은 그대로)
+    //   route = 매니저가 가진 표(매니저보다 먼저 사라지지 않는다). nullptr = 포털꾼 아님
+    void SetPortalWorker(const PortalRoute* route) { _portalRoute = route; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -148,11 +170,11 @@ private:
     void HandleHuntDeleteBatch(const char* packet);
     void HandleHuntSector(const char* packet);
     void HuntPlace(int32_t id, float x, float y);                       // 아는 몬스터면 자리를 고친다
-    void HandleHuntDamage(StatsLocal& stats, const char* packet);
+    void HandleHuntDamage(StatsLocal& stats, const MMOStressConfig& config, const char* packet);
     void HandleHuntDeath(StatsLocal& stats, const char* packet);
     void HandleHuntExp(StatsLocal& stats, const char* packet);
     void HandleHuntSlot(StatsLocal& stats, const MMOStressConfig& config, const char* packet);
-    void HandleHuntGroundCreate(const char* packet);   // 상자 밖 것도 적는다 — 서버가 반경 안의 그것을 골라 줄 수 있다(고르기만 상자 안에서)
+    void HandleHuntGroundCreate(StatsLocal& stats, const MMOStressConfig& config, const char* packet);   // 상자 밖 것도 적는다 — 서버가 반경 안의 그것을 골라 줄 수 있다(고르기만 상자 안에서)
     void HandleHuntGroundDelete(StatsLocal& stats, const MMOStressConfig& config, const char* packet);
     void HandleHuntPickupFail(StatsLocal& stats, const char* packet);
     void FinishHuntPickup(StatsLocal& stats, const MMOStressConfig& config);
@@ -162,6 +184,19 @@ private:
     void PublishHuntPicked(StatsLocal& stats);
     void ClearHuntSession();
     static bool InHuntBox(const MMOStressConfig& config, float x, float y, float margin);   // margin = 상자 안쪽으로 이만큼 줄인 상자
+
+    // 포털 — 포털꾼만. 한 번에 누르기 하나 · 답(성공 · 거절)을 받은 뒤 다음
+    enum class PortalKind : uint8_t { USE = 0, AWAY = 1, WRONG = 2, NONE = 3 };   // 앞 셋 = 지표 kind 칸 순서(MMOStats::PORTAL_KINDS · use · far · wrong). FAR 는 Windows.h 매크로라 AWAY
+    int  PortalSlot(int32_t mapId) const;                                       // 0 = Go 맵 · 1 = Back 맵 · -1 = 그 밖
+    void HandlePortalZoneInfo(StatsLocal& stats, const char* packet);
+    void HandlePortalOk(StatsLocal& stats, const char* packet);
+    void HandlePortalFail(StatsLocal& stats, const char* packet);
+    void HandlePortalSector(StatsLocal& stats, const char* packet);
+    void HandlePortalMoveStop(StatsLocal& stats, const char* packet);
+    void PortalTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    void SendPortalUse(StatsLocal& stats, const PortalEnd& portal, PortalKind kind, int64_t nowMs);
+    void SendMoveStartDir(StatsLocal& stats, uint8_t dir);                     // 정한 방향으로 걷기 시작(SendMoveStart 는 방향을 무작위로 고른다)
+    void ClearPortalSession();
 
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
@@ -288,6 +323,8 @@ private:
     int64_t     _huntUntilMs     = 0;      // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 줍기만
     int64_t     _huntPickedTotal = 0;      // 주운 개수 — 시험이 DB 의 그 사람 뱀 가죽과 견준다
     struct HuntSpot { float x = 0; float y = 0; };
+    static HuntSpot HuntBoxSpotNear(const MMOStressConfig& config, float x, float y);    // 상자 안에서 (x,y)에 가장 가까운 칸의 가운데
+    static bool HuntReachableFromBox(const MMOStressConfig& config, float x, float y);   // 그 칸에 서면 사거리(HUNT_REACH) 안인가 — 상자 밖 대상을 계속 붙들지
     struct HuntPile
     {
         DummyItemCell item;
@@ -311,6 +348,27 @@ private:
         bool          gotGround = false;
         int64_t       sentMs    = 0;
     } _htPending;
+
+    // 포털 — 더미 QA 용. 앞 둘은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearPortalSession · on_map 게이지는 Disconnect 가 뺀다)
+    const PortalRoute* _portalRoute   = nullptr;   // 포털꾼이면 매니저의 표
+    int64_t     _portalUntilMs   = 0;      // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 새로 걷거나 누르지 않는다
+    int32_t     _mapId           = -1;     // 지금 맵(S2C_ZONE_INFO · ZONE_CHANGE_OK) — -1 = 모름
+    bool        _ptEnteredCounted = false; // 접속 뒤 첫 존 정보를 셌다
+    bool        _ptLostCounted   = false;  // 「두 포털 어느 맵에도 없음」은 접속마다 한 번
+    int         _ptOnMap         = -1;     // on_map 게이지에 올려 둔 칸(PortalSlot) · -1 = 없음
+    bool        _ptWalking       = false;  // 지금 맵의 포털 쪽으로 걷는 중
+    bool        _ptSawMoving     = false;  // 그 걸음에서 서버가 「움직임」을 알렸다 — 그 뒤의 「섬」은 서버가 세운 것(벽)
+    bool        _ptBagSeen       = false;  // 이번 접속의 가방 전체 · 돈을 받았다 — 그 뒤로 오는 가방 · 칸 · 돈 패킷은 「바뀜」으로 센다
+    bool        _ptMoneySeen     = false;
+    struct PortalPending
+    {
+        PortalKind kind     = PortalKind::NONE;   // NONE = 기다리는 답 없음
+        int32_t    portalId = 0;
+        int32_t    map      = -1;                 // USE — 도착해야 할 맵 · 자리
+        float      x        = 0.0f;
+        float      y        = 0.0f;
+        int64_t    sentMs   = 0;
+    } _ptPending;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

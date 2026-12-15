@@ -21,10 +21,17 @@
 //   칸 장부(12-14): 창고꾼 · 버리기꾼 · 정리꾼은 자기가 아는 가방 · 창고 칸을 지표로 낸다 → 내보낸 뒤 DB 줄과 캐릭터 · 칸 · 아이템 · 개수를 하나씩 견준다(C1).
 //     합만 보면 두 사람의 창고가 서로 바뀌어도, 아이템 번호가 바뀌어도 맞아떨어진다
 //   사냥(12-16 · 설계 「폐가마 굴(맵 35) 뱀 더하기」 4 · 5절): 더미 쉰에 하나 꼴(번호 % HUNT_EVERY_N == N × 3 / 4 — 300명이면 37 · 87 … 여섯)이 「사냥꾼」이다.
-//     시험이 맵 35 굴 끝 방(뱀 5 의 출현 구역) 안에 도적 10레벨 · 빈 가방으로 심는다 → 사냥꾼은 열린 상자 안의 뱀을 치고 떨어진 뱀 가죽을 줍는다(줍기가 먼저 ·
+//     시험이 맵 35 굴 끝 방(뱀 5 의 출현 구역) 안에 도적 10레벨 · 빈 가방으로 심는다 → 사냥꾼은 열린 상자 안의 뱀을 치고(상자 안에 없으면 상자 가장자리에서
+//     사거리에 닿는 상자 밖 뱀 — 12-16) 상자 안에 떨어진 뱀 가죽을 줍는다(상자 밖 것은 두고 더미가 세어 D3 · D5 · H6 에서 뺀다 · 줍기가 먼저 ·
 //     창 끝 15초 전부터는 줍기만) → 대조: H0 심기 · H1 전제 · H2 잡은 수 더미 = 서버(굴림 · 죽음 · 경험치 횟수) · H3 경험치 = 80 × 잡음 · H4 줍기 = 성공 + 거절 ·
 //     H5 지나간 양 · H6 사냥꾼마다 DB 뱀 가죽 = 그가 주운 개수(개수 대조). 사냥꾼의 줍기는 자기 지표로만 센다 — D3 만 사냥꾼 몫을 더한다(존 땅 지표가 사람을 안 가른다).
 //     사냥꾼도 칸 장부를 낸다(C1). 맵이 달라(마을 0 · 굴 35) 다른 일꾼과 땅 아이템이 안 섞인다
+//   포털(12-16 · 설계 「폐가마 굴 2층(맵 36)」 6 · 7절): 더미 열에 하나 꼴(번호 % PORTAL_EVERY_N == N − 1 — 300명이면 9 · 19 … 서른)이 「포털꾼」이다.
+//     시험이 맵 35 의 823 도착 자리 (23,9)에 금창약 10 · 돈 4321 로 심는다 → 포털꾼은 822 · 823 사이 곧은 길을 걸어가 누르고(맵 35 ↔ 36),
+//     가끔 일부러 멀리서 · 다른 맵의 포털을 누른다 → 창 끝 15초 전에 멈추면 모두 어느 쪽 도착 자리에 선다 → 대조: P0 심기 · P1 전제 ·
+//     P2 더미 요청 = 결과 · P3 더미 = 존(mmo_portal_*) · P4 지나간 양 · P5 내보낸 뒤 DB 의 가방 · 돈 · 맵 · 자리 = 더미가 센 것(개수 대조). 포털꾼도 칸 장부를 낸다(C1).
+//     설계의 자리(번호 % N == N × 3 / 4 — 끝자리 7)는 그 뒤에 들어온 사냥꾼(번호 % 50 == 37)과 겹쳐 N − 1(끝자리 9)로 옮겼다
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -115,6 +122,16 @@ namespace
     constexpr int HUNT_BOX_X0 = 19, HUNT_BOX_Y0 = 4, HUNT_BOX_X1 = 27, HUNT_BOX_Y1 = 11;
     //   잡음 하한 — 계산 약 21~24(처음 3 + 15초 리젠 7번 × 3). 잡음 12 이상에서 떨어진 더미가 0 일 확률 0.4¹² ≈ 1.7×10⁻⁵
     constexpr int HUNT_MIN_KILLS = 12;
+    // 포털 — 300명이면 포털꾼 30명(번호 끝자리 9 — 위 넷의 0 · 5 · 2 · 사냥꾼 7 과 안 겹친다). 몫은 창고꾼 · 버리기꾼 · 정리꾼과 같은 10%.
+    //   섞기 5% · 5%(더미 DummyClient.cpp PORTAL_AWAY_PCT · PORTAL_WRONG_PCT)는 거절 두 사유가 120초 안에 여러 번 나오는 크기다(가늠값)
+    constexpr int PORTAL_EVERY_N = 10;
+    constexpr int PORTAL_PROB = 10;
+    constexpr int64_t PORTAL_MONEY = 4321;
+    constexpr int PORTAL_GO = 822, PORTAL_BACK = 823;   // PortalTable.csv — 822 = 맵 35 (23,5) → 36 (24,8) · 823 = 맵 36 (24,4) → 35 (23,9)
+    constexpr int PORTAL_MAP_UP = 35, PORTAL_MAP_DOWN = 36;
+    //   쉼터 — 맵 35 (23,9) = 823 도착 · 맵 36 (24,8) = 822 도착. 표가 바뀌면 bot_map36 T6 이 먼저 잡는다. 모두 같은 자리에 심는다(포털꾼끼리 다툴 것이 없다)
+    constexpr int PORTAL_SPOTS[1][2] = { { 23, 9 } };
+    constexpr int PORTAL_REST_DOWN[2] = { 24, 8 };
     constexpr int SAMPLE_MS = 10000;
     // 틱 판정 — 틱 일 시간(mmo_tick_duration_seconds)이 틱 주기 40ms(MMOStressConfig TickIntervalMs · 서버 틱)를 넘으면 다음 틱이 밀린다.
     //   0.1% = 120초 창(틱 약 2,930)에 2번까지 · 30초 창(약 730)이면 0번. 200ms(히스토그램 맨 위 경계 · 5틱)를 넘는 틱은 사람이 끊김으로 느껴 하나도 안 된다
@@ -199,27 +216,30 @@ namespace
         return s;
     }
 
-    // 창고꾼 · 버리기꾼 · 정리꾼 — 캐릭터 행을 정한 자리(맵 0)에 두고 가방 · 창고 줄을 지운 뒤 bag 의 줄만 심는다. 개발용 입장도 캐릭터 행과 가방 줄을 읽는다
+    // 창고꾼 · 버리기꾼 · 정리꾼 · 포털꾼 — 캐릭터 행을 정한 자리(mapId)에 두고 가방 · 창고 줄을 지운 뒤 bag 의 줄만 심는다. 개발용 입장도 캐릭터 행과 가방 줄을 읽는다
     //   (DBWorker.cpp 캐릭터 행 → 가방 줄 · 조건 없음). 지난 실행이 남긴 창고 줄을 지워야 S5 의 「창고 금창약 = 맡김 − 찾음」이 0 에서 시작한다
-    //   perSpot = 한 자리에 연달아 몇 명(창고꾼 1 · 버리기꾼 2 · 정리꾼 2) · mateStep = 그 자리의 둘째 사람부터 가로세로로 몇 칸씩 비켜 서나
+    //   perSpot = 한 자리에 연달아 몇 명(창고꾼 1 · 버리기꾼 2 · 정리꾼 2 · 포털꾼 1) · mateStep = 그 자리의 둘째 사람부터 가로세로로 몇 칸씩 비켜 서나
+    //   money = 돈 칸에 넣을 값 · -1 = 돈 칸을 안 건드린다(새 줄은 기본값 · 있던 줄은 그대로 — 포털꾼 전의 셋이 그렇게 심었다)
     bool SeedWorkers(const Db& db, const std::vector<long long>& ids, const int (*spots)[2], int spotCount, int perSpot, int mateStep,
-                     const std::vector<SeedRow>& bag, std::string& err)
+                     const std::vector<SeedRow>& bag, int mapId, int64_t money, std::string& err)
     {
         if (ids.empty())
             return true;
+        const bool setMoney = money >= 0;
         std::string chars, inv;
         for (size_t k = 0; k < ids.size(); ++k)
         {
             const int* spot = spots[(k / perSpot) % spotCount];
             const int aside = static_cast<int>(k % perSpot) * mateStep;
-            chars += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(spot[0] + aside) + "," + std::to_string(spot[1] + aside) + ",0,-1)";
+            chars += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(spot[0] + aside) + "," + std::to_string(spot[1] + aside) + "," +
+                     std::to_string(mapId) + ",-1" + (setMoney ? "," + std::to_string(money) : std::string()) + ")";
             for (const SeedRow& r : bag)
                 inv += (inv.empty() ? "" : ",") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(r.slot) + "," + std::to_string(r.item) + "," + std::to_string(r.count) + ")";
         }
         const std::string sql =
             "DELETE FROM inventory WHERE character_id IN (" + IdList(ids) + ");\n"
-            "INSERT INTO characters (character_id,x,y,map_id,hp) VALUES " + chars +
-            " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=0,hp=-1;\n"
+            "INSERT INTO characters (character_id,x,y,map_id,hp" + std::string(setMoney ? ",money" : "") + ") VALUES " + chars +
+            " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=VALUES(map_id),hp=-1" + (setMoney ? ",money=VALUES(money)" : "") + ";\n"
             "INSERT INTO inventory (character_id,slot,item_id,count) VALUES " + inv + ";\n";
         return db.Exec(GAME_DB, sql, &err);
     }
@@ -378,7 +398,12 @@ int main()
     sb.Ini("MMOStressConfig.ini", "Scenario", "HuntY0", HUNT_BOX_Y0);
     sb.Ini("MMOStressConfig.ini", "Scenario", "HuntX1", HUNT_BOX_X1);
     sb.Ini("MMOStressConfig.ini", "Scenario", "HuntY1", HUNT_BOX_Y1);
-    sb.Ini("MMOStressConfig.ini", "Test", "HuntForSec", whisperSec);   // 같은 값 — 남은 15초 동안 줍기만 해 땅을 비운다(막타 주인 우선 10초가 그 안에 풀린다)
+    sb.Ini("MMOStressConfig.ini", "Test", "HuntForSec", whisperSec);   // 같은 값 — 남은 15초 동안 줍기만 해 상자 안 땅을 비운다(막타 주인 우선 10초가 그 안에 풀린다)
+    sb.Ini("MMOStressConfig.ini", "Scenario", "PortalEveryN", PORTAL_EVERY_N);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "PortalProbability", PORTAL_PROB);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "PortalGo", PORTAL_GO);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "PortalBack", PORTAL_BACK);
+    sb.Ini("MMOStressConfig.ini", "Test", "PortalForSec", whisperSec);   // 같은 값 — 남은 15초 동안 걷던 것을 마치고 도착 자리에 선다(대조를 읽을 때 길 위에 하나도 없게)
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
     Check(sb.Errors().empty(), "격리 폴더 준비 — 더미 " + std::to_string(clients) + "명 · " + std::to_string(seconds) + "초");
@@ -394,7 +419,7 @@ int main()
     const int workers = static_cast<int>(workerIds.size());
     const std::string workerList = IdList(workerIds);
     std::string storageErr;
-    const bool storageSeeded = SeedWorkers(db, workerIds, KEEPER_SPOTS, 3, 1, 0, POTION_BAG, storageErr);
+    const bool storageSeeded = SeedWorkers(db, workerIds, KEEPER_SPOTS, 3, 1, 0, POTION_BAG, 0, -1, storageErr);
     const int64_t seededSum = DbInt(db, "SELECT COALESCE(SUM(count),0) FROM inventory WHERE character_id IN (" + workerList + ") AND item_id=" + std::to_string(POTION) + ";");
     const int64_t seededRows = DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id IN (" + workerList + ");");
     Check(storageSeeded && seededSum == static_cast<int64_t>(workers) * POTIONS && seededRows == workers,
@@ -408,7 +433,7 @@ int main()
     const int discarders = static_cast<int>(discardIds.size());
     const std::string discardList = IdList(discardIds);
     std::string discardErr;
-    const bool discardSeeded = discarders >= 2 && SeedWorkers(db, discardIds, DISCARD_SPOTS, DISCARD_SPOT_COUNT, 2, 0, POTION_BAG, discardErr);
+    const bool discardSeeded = discarders >= 2 && SeedWorkers(db, discardIds, DISCARD_SPOTS, DISCARD_SPOT_COUNT, 2, 0, POTION_BAG, 0, -1, discardErr);
     const int64_t discardSum = discardSeeded ? DbInt(db, "SELECT COALESCE(SUM(count),0) FROM inventory WHERE character_id IN (" + discardList + ") AND item_id=" + std::to_string(POTION) + ";") : -1;
     Check(discardSeeded && discardSum == static_cast<int64_t>(discarders) * POTIONS,
           "버리기꾼 " + std::to_string(discarders) + "명 심기 — 둘씩 같은 자리 · 가방 금창약 합 " + S(static_cast<double>(discardSum)) + " (기대 " + std::to_string(discarders * POTIONS) + ") " + discardErr);
@@ -421,7 +446,7 @@ int main()
     const std::string sortList = IdList(sortIds);
     const std::string sortWholeSql = WholeBagSql(sortList, SORT_BAG);
     std::string sortErr;
-    const bool sortSeeded = sorters >= 2 && SeedWorkers(db, sortIds, SORT_SPOTS, SORT_SPOT_COUNT, 2, SORT_MATE_STEP, SORT_BAG, sortErr);
+    const bool sortSeeded = sorters >= 2 && SeedWorkers(db, sortIds, SORT_SPOTS, SORT_SPOT_COUNT, 2, SORT_MATE_STEP, SORT_BAG, 0, -1, sortErr);
     const int64_t sortRows = sortSeeded ? DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id IN (" + sortList + ");") : -1;
     const int64_t sortWhole = sortSeeded ? DbInt(db, sortWholeSql) : -1;
     const int64_t sortRowsWant = static_cast<int64_t>(sorters) * static_cast<int64_t>(SORT_BAG.size());
@@ -443,6 +468,27 @@ int main()
     Check(huntSeeded && huntRows == hunters && huntInv == 0,
           "H0 사냥꾼 " + std::to_string(hunters) + "명 심기 — 맵 35 굴 끝 방 · 도적 10레벨 줄 " + S(static_cast<double>(huntRows)) + " (기대 " + std::to_string(hunters) +
           ") · 가방 줄 " + S(static_cast<double>(huntInv)) + " (기대 0)" + (hunters >= 1 ? "" : " · 더미 수를 38 이상으로") + " " + huntErr);
+
+    // 포털꾼 = 더미 번호 N−1 · 2N−1 … (300명 · N 10 이면 9 · 19 … 299) — 모두 맵 35 의 823 도착 자리 (23,9) · 금창약 10 · 돈 4321
+    std::vector<long long> portalIds;
+    for (int i = PORTAL_EVERY_N - 1; i < clients; i += PORTAL_EVERY_N)
+        portalIds.push_back(DEV_BASE + i);
+    const int portalers = static_cast<int>(portalIds.size());
+    const std::string portalList = portalers > 0 ? IdList(portalIds) : std::string("0");
+    std::string portalErr;
+    const bool portalSeeded = portalers >= 1 && SeedWorkers(db, portalIds, PORTAL_SPOTS, 1, 1, 0, POTION_BAG, PORTAL_MAP_UP, PORTAL_MONEY, portalErr);
+    const auto portalSeedRow = portalSeeded ? db.Row(GAME_DB,
+        "SELECT (SELECT COUNT(*) FROM characters WHERE character_id IN (" + portalList + ") AND map_id=" + std::to_string(PORTAL_MAP_UP) + " AND ABS(x-" +
+        std::to_string(PORTAL_SPOTS[0][0]) + ")<0.01 AND ABS(y-" + std::to_string(PORTAL_SPOTS[0][1]) + ")<0.01),"
+        "(SELECT COALESCE(SUM(count),0) FROM inventory WHERE character_id IN (" + portalList + ") AND item_id=" + std::to_string(POTION) + "),"
+        "(SELECT COALESCE(SUM(money),0) FROM characters WHERE character_id IN (" + portalList + "));") : std::vector<std::string>{};
+    const int64_t pSeedRows = portalSeedRow.size() == 3 ? std::atoll(portalSeedRow[0].c_str()) : -1;
+    const int64_t pSeedPotions = portalSeedRow.size() == 3 ? std::atoll(portalSeedRow[1].c_str()) : -1;
+    const int64_t pSeedMoney = portalSeedRow.size() == 3 ? std::atoll(portalSeedRow[2].c_str()) : -1;
+    Check(portalSeeded && pSeedRows == portalers && pSeedPotions == static_cast<int64_t>(portalers) * POTIONS && pSeedMoney == static_cast<int64_t>(portalers) * PORTAL_MONEY,
+          "P0 포털꾼 " + std::to_string(portalers) + "명 심기 — 맵 35 (23,9) 줄 " + S(static_cast<double>(pSeedRows)) + " · 금창약 합 " + S(static_cast<double>(pSeedPotions)) +
+          " · 돈 합 " + S(static_cast<double>(pSeedMoney)) + " (기대 " + std::to_string(portalers) + " · " + std::to_string(portalers * POTIONS) + " · " +
+          S(static_cast<double>(portalers * PORTAL_MONEY)) + ")" + (portalers >= 1 ? "" : " · 더미 수를 10 이상으로") + " " + portalErr);
 
     ServerSet set(sb);
     const int mon = sb.P().zoneMon;
@@ -489,6 +535,16 @@ int main()
     Check(huntersSaw && dHunters == hunters && dHuntSeen == hunters,
           "H1 전제 — 더미가 센 사냥꾼 " + S(dHunters) + " · 뱀(5)을 본 사냥꾼 " + S(dHuntSeen) + " (기대 " + std::to_string(hunters) + " · " + std::to_string(hunters) + ")");
 
+    // P1 전제 — 더미가 센 포털꾼 수 · 표 읽음 · 처음 들어온 맵. 표를 못 읽거나 심기가 어긋나면 아래 포털 칸이 「0 = 0」으로 헛통과한다
+    const std::string upLabel = "{map=\"" + std::to_string(PORTAL_MAP_UP) + "\"}", downLabel = "{map=\"" + std::to_string(PORTAL_MAP_DOWN) + "\"}";
+    const bool portalersIn = TestHelp::WaitUntil([&] { return set.Metric(dmon, "mmo_dummy_portal_entered_total" + upLabel, 0) >= portalers; }, 15000);
+    const double dPortalers = set.Metric(dmon, "mmo_dummy_portal_workers"), dPortalTable = set.Metric(dmon, "mmo_dummy_portal_table_ok");
+    const double dEnterUp = set.Metric(dmon, "mmo_dummy_portal_entered_total" + upLabel), dEnterDown = set.Metric(dmon, "mmo_dummy_portal_entered_total" + downLabel);
+    const double dEnterOther = set.Metric(dmon, "mmo_dummy_portal_entered_total{map=\"other\"}");
+    Check(portalersIn && dPortalers == portalers && dPortalTable == 1 && dEnterUp == portalers && dEnterDown == 0 && dEnterOther == 0,
+          "P1 전제 — 더미가 센 포털꾼 " + S(dPortalers) + " · 표 읽음 " + S(dPortalTable) + " · 처음 들어온 맵 35 " + S(dEnterUp) + " · 36 " + S(dEnterDown) + " · 그 밖 " + S(dEnterOther) +
+          " (기대 " + std::to_string(portalers) + " · 1 · " + std::to_string(portalers) + " · 0 · 0)");
+
     const Ticks t0 = ReadTicks(set, mon);
     const double moves0 = set.Metric(dmon, "mmo_dummy_move_start_total", 0);
     bool zoneAlive = true, dummyAlive = true;
@@ -502,11 +558,12 @@ int main()
             break;
         const double q = set.MetricSum(mon, "mmo_db_queue_depth", 0);
         queueMax = q > queueMax ? q : queueMax;
-        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s\n", (elapsed + SAMPLE_MS) / 1000,
+        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s\n", (elapsed + SAMPLE_MS) / 1000,
                     S(set.Metric(mon, "mmo_players_ingame")).c_str(), S(set.Metric(dmon, "mmo_dummy_disconnect_from_server_total")).c_str(), S(q).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_whisper_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_storage_sent_total")).c_str(),
                     S(set.MetricSum(dmon, "mmo_dummy_ground_sent_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_sort_sent_total")).c_str(),
-                    S(set.Metric(dmon, "mmo_dummy_hunt_kills_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str());
+                    S(set.Metric(dmon, "mmo_dummy_hunt_kills_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str(),
+                    S(set.MetricSum(dmon, "mmo_dummy_portal_ok_total")).c_str());
     }
     const Ticks t1 = ReadTicks(set, mon);
 
@@ -672,7 +729,7 @@ int main()
 
     // ── 버리기 대조 — 버리기꾼은 whisperSec 초 뒤 줍기만 하다가 「2칸 안에 없음」을 듣고 멈췄다. 이 서버의 땅 아이템은 버리기꾼 · 정리꾼의 것과 사냥꾼이 맵 35 에서 잡은 뱀의 드롭이다 ──
     //   사냥꾼의 줍기는 자기 지표(mmo_dummy_hunt_*)로만 센다 → 존 지표와 견주는 D3 만 그 몫을 더한다. D2 · D4 · D5 는 버리기꾼 · 정리꾼 몫 그대로
-    double groundOkD = -1, groundZDropped = -1;   // H6 이 「존 땅 더미 − 버린 수 = 사냥꾼이 주운 수」로 쓴다
+    double groundOkD = -1, groundZDropped = -1, groundHuntLeft = -1;   // H6 이 「존 땅 더미 − 버린 수 − 사냥꾼이 상자 밖에 둔 수 = 사냥꾼이 주운 수」로 쓴다
     {
         bool read = true;
         const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
@@ -682,6 +739,11 @@ int main()
         const double itemsD = D("mmo_dummy_ground_items_total{op=\"discard\"}"), itemsP = D("mmo_dummy_ground_items_total{op=\"pickup\"}");
         const double noAnswer = D("mmo_dummy_ground_no_answer_total"), odd = D("mmo_dummy_ground_unexpected_total");
         const double hOk = D("mmo_dummy_hunt_pickup_ok_total"), hItems = D("mmo_dummy_hunt_pickup_items_total");   // 사냥꾼 몫
+        //   사냥꾼이 본 땅 더미(groundId 로 겹침 없이 · where = 상자 안 · 밖)와 그중 아무도 안 주운 것(12-16) — 사냥꾼은 상자 밖 뱀도 치지만 줍기는 상자 안만이라
+        //   상자 밖 드롭은 땅에 남거나 60초 뒤 사라진다. 그 몫을 더미가 직접 세어 D3 · D5 · H6 에서 뺀다(존 수로 빼면 「남은 것 = 남은 것」이 돼 아무것도 안 본다)
+        const double hPilesIn = D("mmo_dummy_hunt_piles_total{where=\"in\"}"), hPilesOut = D("mmo_dummy_hunt_piles_total{where=\"out\"}");
+        const double hLeftIn = D("mmo_dummy_hunt_piles_left_total{where=\"in\"}"), hLeftOut = D("mmo_dummy_hunt_piles_left_total{where=\"out\"}");
+        const double hLeft = hLeftIn + hLeftOut;
         double rejD = 0, rejP = 0;
         bool reasonsMatch = true, mixedSeen = true, otherZero = true;
         std::string note, mixedNote, otherNote;
@@ -718,17 +780,23 @@ int main()
         Check(read && sentD == okD + rejD && sentP == okP + rejP && noAnswer == 0 && odd == 0,
               "D2 더미 요청 = 성공 + 거절 — 버리기 " + S(sentD) + " = " + S(okD) + " + " + S(rejD) + " · 줍기 " + S(sentP) + " = " + S(okP) + " + " + S(rejP) +
               " · 답 없음 " + S(noAnswer) + " · 예상 밖 답 " + S(odd) + " (기대 0 · 0)");
-        //   땅 더미 = 버린 수 + 뱀 드롭 수 — 뱀 드롭은 D5 가 「땅이 빔 · 시간이 지나 사라짐 0」을 보므로 다 사냥꾼이 주웠다(한 더미 한 번)
-        Check(read && okD + hOk == zDropped && okP + hOk == zPicked && itemsD == zItemsD && itemsP + hItems == zItemsP && reasonsMatch,
-              "D3 더미 = 존 — 버린 수 + 사냥꾼 주움 " + S(okD) + "+" + S(hOk) + "/" + S(zDropped) + " · (" + S(itemsD) + "/" + S(zItemsD) + "개) · 주운 수 " + S(okP) + "+" + S(hOk) + "/" + S(zPicked) +
+        //   땅 더미 = 버린 수 + 뱀 드롭 수 — 뱀 드롭 = 사냥꾼이 주운 것(한 더미 한 번) + 사냥꾼이 상자 밖에 둔 것(더미가 groundId 로 센 남김 · 12-16).
+        //   사냥꾼이 본 더미 수(겹침 없이) = 주움 + 남김 이어야 한다 — 주운 것을 「남김」으로 잘못 세거나 못 본 더미가 있으면 여기서 걸린다
+        Check(read && okD + hOk + hLeft == zDropped && hPilesIn + hPilesOut == hOk + hLeft && okP + hOk == zPicked && itemsD == zItemsD && itemsP + hItems == zItemsP && reasonsMatch,
+              "D3 더미 = 존 — 버린 수 + 사냥꾼 주움 + 사냥꾼이 남김 " + S(okD) + "+" + S(hOk) + "+" + S(hLeft) + "/" + S(zDropped) + " · 사냥꾼이 본 더미 " + S(hPilesIn) + "+" + S(hPilesOut) +
+              " = 주움 + 남김 " + S(hOk + hLeft) + " · (" + S(itemsD) + "/" + S(zItemsD) + "개) · 주운 수 " + S(okP) + "+" + S(hOk) + "/" + S(zPicked) +
               "(" + S(itemsP) + "+" + S(hItems) + "/" + S(zItemsP) + "개) · 사유별 거절 " + (reasonsMatch ? "같음" : "다름 (" + note + ")"));
         Check(okD >= discarders + sorters && okP > 0 && itemsD > 0 && mixedSeen && otherZero,
               "D4 지나간 양 — 버림 " + S(okD) + "(기대 " + std::to_string(discarders + sorters) + " 이상) · 주움 " + S(okP) + " · 나와야 하는 사유 " + mixedNote + " (기대 > 0) · 안 나와야 하는 사유 " + otherNote + " (기대 0)");
-        Check(read && zGround == 0 && zExpired == 0 && itemsD == itemsP && locks == okD && locks == released + gone && abandoned == 0,
-              "D5 땅이 빔 — 남은 땅 아이템 " + S(zGround) + " · 시간이 지나 사라짐 " + S(zExpired) + " (기대 0 · 0) · 버린 개수 " + S(itemsD) + " = 주운 개수 " + S(itemsP) +
+        //   남은 땅 + 사라짐 = 사냥꾼이 상자 밖에 둔 뱀 드롭(더미가 센 수) · 상자 안에 둔 것 0 — 버린 것 · 상자 안 드롭이 하나라도 남거나 사라지면 왼쪽이 커진다(12-16).
+        //   두 존 수를 합쳐 보는 까닭: 더미 · 존 지표를 읽는 사이에 상자 밖 더미가 60초가 차 「땅 → 사라짐」으로 옮겨도 합은 그대로다
+        Check(read && zGround + zExpired == hLeftOut && hLeftIn == 0 && itemsD == itemsP && locks == okD && locks == released + gone && abandoned == 0,
+              "D5 땅이 빔 — 남은 땅 아이템 " + S(zGround) + " + 시간이 지나 사라짐 " + S(zExpired) + " = 사냥꾼이 상자 밖에 둔 뱀 드롭 " + S(hLeftOut) + " (기대 같음) · 상자 안에 둔 것 " +
+              S(hLeftIn) + " (기대 0) · 버린 개수 " + S(itemsD) + " = 주운 개수 " + S(itemsP) +
               " · 잠금 " + S(locks) + " = 풀림 " + S(released) + " + 이미 주움 " + S(gone) + " · 잠긴 채 나감 " + S(abandoned) + " (기대 0)");
         groundOkD = okD;
         groundZDropped = zDropped;
+        groundHuntLeft = hLeft;
     }
 
     // ── 가방 정리 대조 — 정리꾼은 whisperSec 초 뒤 열린 거래를 취소하고 땅에 둔 것을 줍고 멈췄다. 이 서버에서 정리 · 거래를 하는 것은 정리꾼뿐이다 ──
@@ -764,7 +832,7 @@ int main()
               " · 바뀐 칸 0 " + S(noChange) + " · 잠긴 칸 건너뜀 " + S(locked) + " (기대 모두 > 0)");
     }
 
-    // ── 사냥 대조 — 사냥꾼은 whisperSec 초 뒤 줍기만 하다가 땅을 비웠다. 이 서버에서 몬스터를 때리는 것은 사냥꾼뿐이다(다른 일꾼은 마을에서 공격을 안 한다) ──
+    // ── 사냥 대조 — 사냥꾼은 whisperSec 초 뒤 줍기만 하다가 상자 안 땅을 비웠다. 이 서버에서 몬스터를 때리는 것은 사냥꾼뿐이다(다른 일꾼은 마을에서 공격을 안 한다) ──
     //   존 지표는 이 서버가 뜬 뒤의 누적이라 기준값을 안 뺀다. -1 = 못 읽음 — 등식이 -1 끼리 맞지 않게 칸마다 「다 읽혔나」를 같이 본다
     {
         bool read = true;
@@ -774,6 +842,7 @@ int main()
         const double sent = D("mmo_dummy_hunt_pickup_sent_total"), ok = D("mmo_dummy_hunt_pickup_ok_total"), items = D("mmo_dummy_hunt_pickup_items_total");
         const double oddItems = D("mmo_dummy_hunt_odd_items_total"), noAnswer = D("mmo_dummy_hunt_no_answer_total"), odd = D("mmo_dummy_hunt_unexpected_total");
         const double deaths = D("mmo_dummy_hunt_deaths_total");
+        const double outAttacks = D("mmo_dummy_hunt_out_attacks_total"), outKills = D("mmo_dummy_hunt_out_kills_total");
         double rej = 0;
         std::string rejNote;
         for (int r = 0; r < PICKUP_REASON_COUNT; ++r)
@@ -788,6 +857,8 @@ int main()
                     S(attacks).c_str(), S(kills).c_str(), S(expGot).c_str(), S(sent).c_str(), S(ok).c_str(), S(items).c_str(), rejNote.c_str(), S(oddItems).c_str(),
                     S(noAnswer).c_str(), S(odd).c_str(), S(deaths).c_str());
         std::printf("  [사냥] 존 드롭 굴림 %s · 몬스터 죽음 %s · 경험치 준 횟수 %s · 준 양 %s\n", S(zRolls).c_str(), S(zDeaths).c_str(), S(zExpN).c_str(), S(zExpAmount).c_str());
+        //   상자 밖 갈래(12-16 · 안쪽 상자에 뱀이 없을 때 상자 밖 가장 가까운 뱀) — 판마다 몇 번 탔는지. 뱀이 상자 안에만 있던 판은 0 이 정상이라 칸으로 묶지 않는다
+        std::printf("  [사냥] 상자 밖 뱀 공격 %s · 그중 잡음 %s\n", S(outAttacks).c_str(), S(outKills).c_str());
 
         Check(read && kills == zRolls && kills == zDeaths && kills == zExpN,
               "H2 잡은 수 더미 = 서버 — 더미 잡음 " + S(kills) + " · 존 드롭 굴림 " + S(zRolls) + " · 몬스터 죽음 " + S(zDeaths) + " · 경험치 준 횟수 " + S(zExpN));
@@ -799,6 +870,46 @@ int main()
         Check(kills >= HUNT_MIN_KILLS && ok >= 1 && attacks >= kills && deaths == 0,
               "H5 지나간 양 — 잡음 " + S(kills) + " (기대 " + std::to_string(HUNT_MIN_KILLS) + " 이상) · 주운 더미 " + S(ok) + " (기대 1 이상) · 공격 " + S(attacks) +
               " (기대 잡음 이상) · 쓰러진 사냥꾼 " + S(deaths) + " (기대 0)");
+    }
+
+    // ── 포털 대조 — 포털꾼은 whisperSec 초 뒤 새로 걷거나 누르지 않고, 걷던 것은 포털까지 가서 눌러 도착 자리에 섰다(창 끝 15초 전). 한 번에 누르기 하나라 길 위에 남은 것이 없다 ──
+    //   이 서버에서 PORTAL_USE 를 보내는 것은 포털꾼뿐이라(다른 더미는 포털을 안 쓴다 — DummyClient.cpp SendPortalUse 한 곳) 존 지표의 기준값을 안 뺀다.
+    //   -1 = 못 읽음 — 등식이 -1 끼리 맞지 않게 칸마다 「다 읽혔나」를 같이 본다
+    {
+        bool read = true;
+        const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
+        const auto Z = [&](const std::string& k) { const double v = set.Metric(mon, k); read = read && v >= 0; return v; };
+        const double use = D("mmo_dummy_portal_sent_total{kind=\"use\"}"), away = D("mmo_dummy_portal_sent_total{kind=\"far\"}");
+        const double wrong = D("mmo_dummy_portal_sent_total{kind=\"wrong\"}");
+        const double okGo = D("mmo_dummy_portal_ok_total{portal=\"" + std::to_string(PORTAL_GO) + "\"}");
+        const double okBack = D("mmo_dummy_portal_ok_total{portal=\"" + std::to_string(PORTAL_BACK) + "\"}");
+        const double wrongArrival = D("mmo_dummy_portal_wrong_arrival_total");
+        const double rejFar = D("mmo_dummy_portal_rejected_total{reason=\"too_far\"}"), rejNone = D("mmo_dummy_portal_rejected_total{reason=\"no_portal\"}");
+        const double rejOther = D("mmo_dummy_portal_rejected_total{reason=\"other\"}");
+        const double noAnswer = D("mmo_dummy_portal_no_answer_total"), odd = D("mmo_dummy_portal_unexpected_total");
+        const double wallStops = D("mmo_dummy_portal_wall_stops_total"), lost = D("mmo_dummy_portal_lost_total");
+        const double onUp = D("mmo_dummy_portal_on_map" + upLabel), onDown = D("mmo_dummy_portal_on_map" + downLabel);
+        const double zUsed = Z("mmo_portal_used_total");
+        const double zTooFar = Z("mmo_portal_rejected_total{reason=\"too_far\"}"), zWrongMap = Z("mmo_portal_rejected_total{reason=\"wrong_map\"}");
+        const double zNoPortal = Z("mmo_portal_rejected_total{reason=\"no_portal\"}"), zDead = Z("mmo_portal_rejected_total{reason=\"dead\"}");
+        const double zRoom = Z("mmo_portal_rejected_total{reason=\"room\"}");
+        std::printf("  [포털] 더미 누름 걸어서 %s · 멀리서 %s · 다른 맵 %s · 맞는 도착 822 %s · 823 %s · 다른 도착 %s · 거절 멂 %s · 없음 %s · 그 밖 %s · 답 없음 %s · 예상 밖 %s · 벽 %s · 길 잃음 %s · 지금 맵 35 %s · 36 %s\n",
+                    S(use).c_str(), S(away).c_str(), S(wrong).c_str(), S(okGo).c_str(), S(okBack).c_str(), S(wrongArrival).c_str(), S(rejFar).c_str(), S(rejNone).c_str(),
+                    S(rejOther).c_str(), S(noAnswer).c_str(), S(odd).c_str(), S(wallStops).c_str(), S(lost).c_str(), S(onUp).c_str(), S(onDown).c_str());
+        std::printf("  [포털] 존 넘김 %s · 거절 멂 %s · 다른 맵 %s · 없는 번호 %s · 쓰러짐 %s · 방 %s\n",
+                    S(zUsed).c_str(), S(zTooFar).c_str(), S(zWrongMap).c_str(), S(zNoPortal).c_str(), S(zDead).c_str(), S(zRoom).c_str());
+
+        Check(read && use == okGo + okBack + wrongArrival && away == rejFar && wrong == rejNone && rejOther == 0 && noAnswer == 0 && odd == 0 && wrongArrival == 0 &&
+              wallStops == 0 && lost == 0,
+              "P2 더미 요청 = 결과 — 걸어서 누름 " + S(use) + " = 맞는 도착 " + S(okGo) + "+" + S(okBack) + " + 다른 도착 " + S(wrongArrival) + " · 멀리서 " + S(away) + " = 멂 " + S(rejFar) +
+              " · 다른 맵 " + S(wrong) + " = 포털 없음 " + S(rejNone) + " · 그 밖 거절 " + S(rejOther) + " · 답 없음 " + S(noAnswer) + " · 예상 밖 " + S(odd) + " · 다른 도착 " +
+              S(wrongArrival) + " · 벽 " + S(wallStops) + " · 길 잃음 " + S(lost) + " (기대 모두 0)");
+        Check(read && okGo + okBack + wrongArrival == zUsed && away == zTooFar && wrong == zWrongMap && zNoPortal == 0 && zDead == 0 && zRoom == 0,
+              "P3 더미 = 존 — 성공 " + S(okGo + okBack + wrongArrival) + "/" + S(zUsed) + " · 멂 " + S(away) + "/" + S(zTooFar) + " · 다른 맵 " + S(wrong) + "/" + S(zWrongMap) +
+              " · 존의 없는 번호 " + S(zNoPortal) + " · 쓰러짐 " + S(zDead) + " · 방 " + S(zRoom) + " (기대 0 · 0 · 0)");
+        Check(okGo >= portalers && okBack >= portalers && away > 0 && wrong > 0 && onUp >= 0 && onDown >= 0 && onUp + onDown == portalers,
+              "P4 지나간 양 — 822 로 내려감 " + S(okGo) + " · 823 으로 올라옴 " + S(okBack) + " (기대 각 " + std::to_string(portalers) + " 이상) · 멀리서 " + S(away) + " · 다른 맵 " + S(wrong) +
+              " (기대 > 0) · 지금 맵 35 " + S(onUp) + " + 36 " + S(onDown) + " = " + S(onUp + onDown) + " (기대 " + std::to_string(portalers) + ")");
     }
 
     // 칸 장부 — 더미를 내보내기 전에 읽는다(내보내면 지표도 사라진다). 장부를 낸 사람 수가 맞아야 「없는 칸 = 안 낸 사람」이 아니다
@@ -814,6 +925,14 @@ int main()
         if (::sscanf_s(k.c_str(), "mmo_dummy_hunt_picked{character=\"%lld\"}", &who) == 1)
             huntPicked[who] = static_cast<long long>(v);
     }
+    //   포털꾼 — 지금 선 맵의 사람 수 · 입장 뒤 받은 가방 · 칸 · 돈 패킷 수 · 더미가 아는 금창약 합(칸 장부). P5 가 DB 와 견준다(-1 = 못 읽음)
+    const auto LastOf = [&](const std::string& k) { const auto it = dummyLast.find(k); return it == dummyLast.end() ? -1.0 : it->second; };
+    const double lastOnUp = LastOf("mmo_dummy_portal_on_map" + upLabel), lastOnDown = LastOf("mmo_dummy_portal_on_map" + downLabel);
+    const double lastBagChanges = LastOf("mmo_dummy_portal_bag_changes_total");
+    long long portalViewPotions = 0;
+    for (const auto& [key, cell] : dummyCells)
+        if (cell.first == POTION && std::find(portalIds.begin(), portalIds.end(), key.first) != portalIds.end())
+            portalViewPotions += cell.second;
 
     // ── 창고 S5 · S6 — 더미를 내보낸다(나갈 때 저장) → 존이 비고 남은 저장이 0 이 된 뒤 DB 를 읽는다. 위 칸은 전부 더미 지표를 다 읽은 뒤다 ──
     {
@@ -863,7 +982,7 @@ int main()
               "G5 복사 · 사라짐 없음(DB) — 아이템별 합이 심은 그대로인 정리꾼 " + S(static_cast<double>(sortAfter)) + " (기대 " + std::to_string(sorters) + ")");
 
         // H6 — 개수 대조(창고 S5 의 「창고 금창약 = 맡김 − 찾음」과 같은 방식). 사냥꾼은 빈 가방으로 들어갔다 →
-        //   사람마다 DB 뱀 가죽 = 더미가 센 그 사람의 주운 개수 · 합 = 존 땅 더미 − 버린 수(땅이 비었으니 뱀 드롭은 다 사냥꾼이 주웠다 · 한 더미 한 개) · 다른 아이템 줄 0
+        //   사람마다 DB 뱀 가죽 = 더미가 센 그 사람의 주운 개수 · 합 = 존 땅 더미 − 버린 수 − 사냥꾼이 상자 밖에 둔 수(D5 가 그 밖엔 남은 것 · 사라진 것이 없음을 봤다 · 한 더미 한 개) · 다른 아이템 줄 0
         {
             bool huntDbOk = false;
             const std::string text = db.Run(GAME_DB,
@@ -903,17 +1022,61 @@ int main()
                 else if (huntNote.size() < 200)
                     huntNote += " · " + std::to_string(id) + " 더미 " + std::to_string(picked) + " / DB " + std::to_string(inDb);
             }
-            const double fromGround = groundZDropped >= 0 && groundOkD >= 0 ? groundZDropped - groundOkD : -1;
+            const double fromGround = groundZDropped >= 0 && groundOkD >= 0 && groundHuntLeft >= 0 ? groundZDropped - groundOkD - groundHuntLeft : -1;
             Check(settled && huntDbOk && hunters >= 1 && pickedRead == hunters && same == hunters && dbSum == pickedSum && static_cast<double>(dbSum) == fromGround && dbOther == 0,
                   "[개수 bot_kiln_cave_snake] H6 복사 · 사라짐 없음(DB) — DB 뱀 가죽 = 그 사람이 주운 개수인 사냥꾼 " + std::to_string(same) + "/" + std::to_string(hunters) +
                   " (더미가 줄을 낸 사람 " + std::to_string(pickedRead) + ") · DB 합 " + std::to_string(dbSum) + " = 더미 주운 개수 합 " + std::to_string(pickedSum) +
-                  " = 존 땅 더미 − 버린 수 " + S(fromGround) + " · 다른 아이템 줄 " + std::to_string(dbOther) + " (기대 0)" + huntNote);
+                  " = 존 땅 더미 − 버린 수 − 사냥꾼이 남김 " + S(fromGround) + " · 다른 아이템 줄 " + std::to_string(dbOther) + " (기대 0)" + huntNote);
+        }
+
+        // P5 — 개수 대조(창고 S5 의 「창고 금창약 = 맡김 − 찾음」과 같은 방식). 포털꾼은 금창약 10 · 돈 4321 로 들어가 포털만 오갔다 →
+        //   DB 금창약 합 = 심은 10N = 더미가 아는 금창약 합(칸 장부) · 더미가 센 입장 뒤 가방 · 칸 · 돈 바뀜 0(포털로 오간 것 0) · 금창약 10 인 사람 N · 돈 4321 인 사람 N ·
+        //   다른 아이템 줄 0 · DB 의 (맵 36 · 24,8) 줄 = 더미가 센 맵 36 사람 수 · (맵 35 · 23,9) 줄 = 맵 35 사람 수 · 그 밖 자리 0.
+        //   멈춘 뒤 포털꾼은 걷던 것을 마치고 도착 자리에 섰으므로 자리를 정확히(오차 0.01) 견준다
+        {
+            const std::string L = portalList, potion = std::to_string(POTION);
+            const std::string sql = "SELECT "
+                "(SELECT COALESCE(SUM(count),0) FROM inventory WHERE character_id IN (" + L + ") AND item_id=" + potion + "),"
+                "(SELECT COUNT(*) FROM (SELECT character_id, SUM(count) s FROM inventory WHERE character_id IN (" + L + ") AND item_id=" + potion + " GROUP BY character_id) t WHERE t.s=" +
+                std::to_string(POTIONS) + "),"
+                "(SELECT COUNT(*) FROM characters WHERE character_id IN (" + L + ") AND money=" + std::to_string(PORTAL_MONEY) + "),"
+                "(SELECT COUNT(*) FROM characters WHERE character_id IN (" + L + ") AND map_id=" + std::to_string(PORTAL_MAP_DOWN) + " AND ABS(x-" + std::to_string(PORTAL_REST_DOWN[0]) +
+                ")<0.01 AND ABS(y-" + std::to_string(PORTAL_REST_DOWN[1]) + ")<0.01),"
+                "(SELECT COUNT(*) FROM characters WHERE character_id IN (" + L + ") AND map_id=" + std::to_string(PORTAL_MAP_UP) + " AND ABS(x-" + std::to_string(PORTAL_SPOTS[0][0]) +
+                ")<0.01 AND ABS(y-" + std::to_string(PORTAL_SPOTS[0][1]) + ")<0.01),"
+                "(SELECT COUNT(*) FROM characters WHERE character_id IN (" + L + ")),"
+                "(SELECT COUNT(*) FROM inventory WHERE character_id IN (" + L + ") AND item_id NOT IN (0," + potion + ") AND count>0);";
+            long long potions = -1, tens = -1, rich = -1, atDown = -1, atUp = -1, rows = -1, otherItems = -1;
+            const auto readDb = [&] {
+                const auto c = db.Row(GAME_DB, sql);
+                if (c.size() == 7)
+                {
+                    potions = std::atoll(c[0].c_str());
+                    tens = std::atoll(c[1].c_str());
+                    rich = std::atoll(c[2].c_str());
+                    atDown = std::atoll(c[3].c_str());
+                    atUp = std::atoll(c[4].c_str());
+                    rows = std::atoll(c[5].c_str());
+                    otherItems = std::atoll(c[6].c_str());
+                }
+                return potions == static_cast<long long>(portalers) * POTIONS && atDown == static_cast<long long>(lastOnDown) && atUp == static_cast<long long>(lastOnUp);
+            };
+            WaitDb(readDb, 10000);
+            const long long seeded = static_cast<long long>(portalers) * POTIONS;
+            const long long elsewhere = rows >= 0 && atDown >= 0 && atUp >= 0 ? rows - atDown - atUp : -1;
+            Check(settled && portalers >= 1 && lastBagChanges == 0 && potions == seeded && potions == portalViewPotions && tens == portalers && rich == portalers && otherItems == 0 &&
+                  rows == portalers && lastOnUp >= 0 && lastOnDown >= 0 && atDown == static_cast<long long>(lastOnDown) && atUp == static_cast<long long>(lastOnUp) && elsewhere == 0,
+                  "[개수 bot_map36] P5 포털을 넘어도 가방 · 돈 · 자리 그대로(DB) — 금창약 합 " + std::to_string(potions) + " = 심은 " + std::to_string(seeded) + " = 더미가 아는 " +
+                  std::to_string(portalViewPotions) + " · 더미가 센 입장 뒤 가방 · 돈 바뀜 " + S(lastBagChanges) + " (기대 0) · 금창약 10 인 사람 " + std::to_string(tens) +
+                  " · 돈 4321 인 사람 " + std::to_string(rich) + " (기대 " + std::to_string(portalers) + ") · 다른 아이템 줄 " + std::to_string(otherItems) + " (기대 0) · 맵 36 (24,8) 줄 " +
+                  std::to_string(atDown) + " = 더미가 센 맵 36 " + S(lastOnDown) + " · 맵 35 (23,9) 줄 " + std::to_string(atUp) + " = 더미가 센 맵 35 " + S(lastOnUp) +
+                  " · 그 밖 자리 " + std::to_string(elsewhere) + " (기대 0 · 줄 " + std::to_string(rows) + "/" + std::to_string(portalers) + ")");
         }
 
         // C1 — 사람 · 칸 · 아이템 · 개수를 하나씩
         Ledger dbCells;
-        const int keepers = workers + discarders + sorters + hunters;   // 칸 장부를 내는 사람
-        const bool dbRead = DbLedger(db, workerList + "," + discardList + "," + sortList + "," + huntList, dbCells);
+        const int keepers = workers + discarders + sorters + hunters + portalers;   // 칸 장부를 내는 사람
+        const bool dbRead = DbLedger(db, workerList + "," + discardList + "," + sortList + "," + huntList + "," + portalList, dbCells);
         std::string diffNote;
         const int diff = LedgerDiff(dummyCells, dbCells, diffNote);
         Check(settled && dbRead && views == keepers && !dummyCells.empty() && diff == 0,
