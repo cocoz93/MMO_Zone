@@ -3,5 +3,5 @@ window.JOB_RIGS = Object.freeze({
   1: window.WARRIOR88,
   2: window.SALSU88,
   3: window.WARRIOR88,
-  4: window.SALSU88
+  4: window.DOSA88   // 12-08 도사 그림(assets/dosa88) — 그 전엔 살수 그림을 빌려 씀
 });
