@@ -1,5 +1,5 @@
 {
-  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서. 단계 하나 = 툴 화면 카드 하나. approve = 기본 승인 방식(human = 사람이 누름 · auto = 기계 판정이 통과면 스스로 승인하고 다음 단계로) · fixed = 사람 승인을 끌 수 없음 · 요청마다 화면에서 바꾼다. 통과 판정은 여기서 안 하고 실행기(Tests/BotTest/run-bot-tests.js)의 결과 파일을 받는다",
+  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서. 단계 하나 = 툴 화면 카드 하나. approve = 기본 승인 방식(human = 사람이 누름 · auto = 기계 판정이 통과면 스스로 승인하고 다음 단계로) · fixed = 사람 승인을 끌 수 없음 · 요청마다 화면에서 바꾼다. repeat = 실행기에 같은 시험을 N번 돌리게 해 한 번이라도 판정이 다르면 「흔들림」으로 실패(12-15 4-D · N=3 은 이동 치트 채점 때 숨긴 시험을 판마다 3번씩 돌린 관행). 통과 판정은 여기서 안 하고 실행기(Tests/BotTest/run-bot-tests.js)의 결과 파일을 받는다",
   "lines": {
     "main": { "title": "본 줄기 (새 기능 · 스킬 · 맵 · 테이블)", "stages": ["design", "test", "implement", "qa", "regression", "critical"] },
     "bug": { "title": "버그 가지", "stages": ["reproduce", "test", "fix", "qa", "regression", "critical"] }
@@ -25,21 +25,21 @@
     },
     "test": {
       "title": "테스트", "who": "ai", "approve": "human",
-      "pass": "빌드됨 + 지금 서버에서 적어 둔 칸이 [FAIL](기동 실패 · 시간 초과 · 다른 칸 실패는 인정 안 함) + 설계 시험 목록의 T 번호마다 [T번호] 칸이 실행 결과에 있음",
+      "pass": "빌드됨 + 지금 서버에서 적어 둔 칸이 [FAIL](기동 실패 · 시간 초과 · 다른 칸 실패는 인정 안 함) + 설계 시험 목록의 T 번호마다 [T번호] 칸이 실행 결과에 있음 + 3번 돌려 3번 다 그 칸이 [FAIL](한 번이라도 다르면 흔들림)",
       "prompt": "아래 승인된 내용의 시험 목록으로 Tests/BotTest/ 에 C++ 봇 테스트 {testName} 을 쓰고(재현 단계가 만든 것이 있으면 그것을 채운다) CMakeLists.txt 의 add_bot_test 와 Tests/BotTest/required-tests.json 에 등록하라. 칸 문구 맨 앞에 그 칸이 덮는 설계 시험 목록 번호를 [T3] 꼴로 쓴다 — 설계의 번호마다 그 번호가 붙은 칸이 실행 결과에 하나 이상 있어야 승인된다. 앞 칸이 실패해도 번호 칸은 건너뛰지 말고 실패로 출력한다. 서버 코드는 고치지 않는다. 지금 서버에서 「{cell}」 칸이 실패해야 한다.\n요청: {request}\n\n승인된 설계 · 재현:\n{plan}",
-      "check": "fail"
+      "check": "fail", "repeat": 3
     },
     "implement": {
       "title": "구현", "who": "ai", "base": true, "approve": "auto",
-      "pass": "같은 칸이 [ok] + 그 시험 전부 통과 + 필요한 검사(구현 변이 · 웹 왕복 · 기능 끈 빌드) 결과 있음",
+      "pass": "같은 칸이 [ok] + 그 시험 전부 통과(3번 돌려 3번 다) + 필요한 검사(구현 변이 · 웹 왕복 · 기능 끈 빌드) 결과 있음",
       "prompt": "실패하는 봇 테스트 {testName} 의 「{cell}」 칸을 통과시키도록 서버 코드를 고쳐라. 그 테스트는 고치지 않는다. 승인된 설계에 있는 웹 화면, QA 더미 코드, bot_dummy_qa(DummyQaTest.cpp)에 더할 이 기능의 칸도 여기서 넣는다.\n요청: {request}\n\n승인된 설계:\n{plan}",
-      "check": "pass"
+      "check": "pass", "repeat": 3
     },
     "fix": {
       "title": "수정", "who": "ai", "base": true, "approve": "auto",
-      "pass": "재현한 칸이 [ok] + 그 시험 전부 통과 + 필요한 검사(구현 변이 · 웹 왕복 · 기능 끈 빌드) 결과 있음",
+      "pass": "재현한 칸이 [ok] + 그 시험 전부 통과(3번 돌려 3번 다) + 필요한 검사(구현 변이 · 웹 왕복 · 기능 끈 빌드) 결과 있음",
       "prompt": "재현 봇 테스트 {testName} 의 「{cell}」 칸을 통과시키도록 서버 코드를 고쳐라. 테스트는 고치지 않는다. 증상을 낸 줄을 고치고 구조를 키우지 않는다.\n신고: {request}\n\n승인된 재현:\n{plan}",
-      "check": "pass"
+      "check": "pass", "repeat": 3
     },
     "qa": {
       "title": "QA (더미)", "who": "machine", "approve": "auto",

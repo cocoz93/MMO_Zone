@@ -8,6 +8,8 @@
 //     node Tests/BotTest/run-bot-tests.js --test bot_mail   테스트 하나만(공정의 「테스트」·「재현」·「구현」 단계)
 //        --cell "<칸 글자>" --expect fail   구현 전 — 그 칸이 [FAIL] 로 나와야 성공(끝 코드 0). 기동 실패 · 시간 초과 · 다른 칸 실패는 인정 안 함
 //        --cell "<칸 글자>"                구현 뒤 — 같은 칸이 [ok] 이고 나머지도 다 통과해야 성공
+//        --repeat 3                        같은 시험을 3번 돌린다 — 판마다 판정해 한 번이라도 다르면 「흔들림」으로 실패(공정의 테스트 · 구현 · 수정 단계 · 12-15 공정 다지기 4-D)
+//                                          AI 가 쓴 시험은 시간에 기대는 칸이 섞이기 쉽다 — 한 번 통과는 운일 수 있다
 //     node Tests/BotTest/run-bot-tests.js --no-build   빌드를 건너뛴다(방금 빌드했을 때)
 //     node Tests/BotTest/run-bot-tests.js --no-clients   서버 · 테스트만 짓고 클라 솔루션은 건너뛴다
 //   빌드는 서버 · 테스트(CMake)에 더해 Shared/Protocol 을 include 하는 클라 솔루션 셋(CLIENT_SLNS)도 짓는다 — CMake 밖이라
@@ -43,6 +45,11 @@ const noClients = args.includes('--no-clients');
 const oneTest = args.includes('--test') ? args[args.indexOf('--test') + 1] || '' : null;
 const cell = args.includes('--cell') ? args[args.indexOf('--cell') + 1] || '' : '';
 const expect = args.includes('--expect') ? args[args.indexOf('--expect') + 1] : 'pass';
+const repeat = args.includes('--repeat') ? Number(args[args.indexOf('--repeat') + 1]) : 1;
+if (!Number.isInteger(repeat) || repeat < 1 || repeat > 10 || (repeat > 1 && oneTest === null)) {
+  console.error('--repeat <1~10> 은 --test 와 같이 — 같은 시험을 여러 번 돌려 판정이 흔들리는지 본다');
+  process.exit(2);
+}
 if (!/^[a-z_]+$/.test(only || '') || !/^[a-z_]*$/.test(except || '')) {
   console.error('--only · --except 뒤에는 이름표 하나(bot · critical · smoke · qa)');
   process.exit(2);
@@ -203,27 +210,38 @@ if (!noBuild && slns.length) {
 
 const before = fingerprint();
 const junit = path.join(OUT, `junit-${stamp}.xml`);
-console.log(`실행 — ${oneTest !== null ? oneTest : '이름표 ' + only}${except ? ' (' + except + ' 뺌)' : ''} · ${tests.length}개 (차례대로)` + (expect === 'fail' ? ` · 「${cell}」 칸이 실패해야 함` : ''));
+console.log(`실행 — ${oneTest !== null ? oneTest : '이름표 ' + only}${except ? ' (' + except + ' 뺌)' : ''} · ${tests.length}개 (차례대로)` + (repeat > 1 ? ` · ${repeat}번` : '') + (expect === 'fail' ? ` · 「${cell}」 칸이 실패해야 함` : ''));
 const t1 = Date.now();
-const ran = run('ctest', ['--test-dir', BUILD, '-C', 'Release', ...labelArgs(only), '--no-tests=error', '--output-junit', junit,
-  // 통과한 테스트 출력은 기본 1KB 에서 잘린다 — 끝줄(== 이름 n/m)이 안 실려 칸 수를 못 읽었다(12-10 첫 바퀴)
-  '--test-output-size-passed', '262144', '--test-output-size-failed', '262144'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const rounds = [];
+for (let k = 1; k <= repeat; k++) {
+  const jf = repeat > 1 ? path.join(OUT, `junit-${stamp}-${k}.xml`) : junit;
+  const ran = run('ctest', ['--test-dir', BUILD, '-C', 'Release', ...labelArgs(only), '--no-tests=error', '--output-junit', jf,
+    // 통과한 테스트 출력은 기본 1KB 에서 잘린다 — 끝줄(== 이름 n/m)이 안 실려 칸 수를 못 읽었다(12-10 첫 바퀴)
+    '--test-output-size-passed', '262144', '--test-output-size-failed', '262144'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  rounds.push({ k, ctestExit: ran.status, junit: jf, cases: fs.existsSync(jf) ? parseJunit(jf) : [] });
+}
 const testSec = seconds(Date.now() - t1);
 const after = fingerprint();
 const hashAfter = sourceHash(ROOT);
 const mixed = [...SERVERS, DUMMY].filter(s => before[s] !== after[s]);
 if (hashBefore !== hashAfter) mixed.push('소스');
 
-const cases = fs.existsSync(junit) ? parseJunit(junit) : [];
-const missing = tests.filter(t => !cases.some(c => c.name === t));
-const passed = tests.filter(t => cases.some(c => c.name === t) && cases.every(c => c.name !== t || c.pass)).length;   // 이름으로 센다
-const problems = judge({ expected: tests, required: requiredTests(), cases, ctestExit: ran.status, mixed, cell, expect });
+// 판마다 따로 판정한다 — 판을 합친 뒤 한 번 판정하면 같은 이름이 여러 번 나와 「결과가 n번」으로 섞인다
+for (const rd of rounds) rd.problems = judge({ expected: tests, required: requiredTests(), cases: rd.cases, ctestExit: rd.ctestExit, mixed, cell, expect });
+const cases = rounds.flatMap(rd => rd.cases.map(c => (repeat > 1 ? Object.assign({ round: rd.k }, c) : c)));
+const missing = tests.filter(t => rounds.some(rd => !rd.cases.some(c => c.name === t)));
+const passed = tests.filter(t => cases.some(c => c.name === t) && cases.every(c => c.name !== t || c.pass)).length;   // 이름으로 센다 — 여러 판이면 모든 판에서 통과해야
+const problems = [...new Set(rounds.flatMap(rd => rd.problems))];
+const okRounds = rounds.filter(rd => !rd.problems.length).length;
+if (okRounds && okRounds < rounds.length)
+  problems.unshift(`흔들림 — 같은 시험 ${rounds.length}번 중 판정 통과 ${okRounds}번 · 실패 ${rounds.length - okRounds}번 (${rounds.map(rd => `${rd.k}번째 ${rd.problems.length ? '실패' : '통과'}`).join(' · ')}) — 시간에 기대는 칸을 찾아 고칠 것`);
+const ctestExit = (rounds.find(rd => rd.ctestExit !== 0) || rounds[0]).ctestExit;
 
 const pad = (s, n) => { s = String(s); let w = 0; for (const ch of s) w += ch.charCodeAt(0) > 0x2e80 ? 2 : 1; return s + ' '.repeat(Math.max(0, n - w)); };
 console.log('');
 console.log(pad('테스트', 22) + pad('결과', 8) + pad('칸', 8) + '초');
 for (const c of cases) {
-  console.log(pad(c.name, 22) + pad(c.pass ? '통과' : '실패', 8) + pad(c.checks, 8) + c.sec);
+  console.log(pad(c.name + (c.round ? ` #${c.round}` : ''), 22) + pad(c.pass ? '통과' : '실패', 8) + pad(c.checks, 8) + c.sec);
   for (const f of c.fails) console.log('    [FAIL] ' + f);
 }
 for (const m of missing) console.log(pad(m, 22) + '결과 없음');
@@ -237,9 +255,10 @@ console.log('exe 지문 ' + [...SERVERS, ...(usesDummy ? [DUMMY] : [])].map(s =>
 console.log(problems.length ? `판정 — 실패 ${problems.length}건\n  ` + problems.join('\n  ') : `판정 — ${expect === 'fail' ? '적어 둔 칸에서 실패함(구현 전으로 맞다)' : '통과'}`);
 
 const result = {
-  stamp, label: only, except, test: oneTest, cell, expect, tests: tests.length, testNames: tests, passed, buildSec, clientSec, clientBuilt, testSec, totalSec: total,
-  ok: !problems.length, problems, ctestExit: ran.status, built: !noBuild, sourceHash: hashAfter,
-  source: src, fingerprint: after, mixed, missing, cases, junit: path.relative(ROOT, junit),
+  stamp, label: only, except, test: oneTest, cell, expect, repeat, tests: tests.length, testNames: tests, passed, buildSec, clientSec, clientBuilt, testSec, totalSec: total,
+  ok: !problems.length, problems, ctestExit, built: !noBuild, sourceHash: hashAfter,
+  source: src, fingerprint: after, mixed, missing, cases, junit: path.relative(ROOT, rounds[0].junit),
+  rounds: rounds.map(rd => ({ k: rd.k, ok: !rd.problems.length, problems: rd.problems, ctestExit: rd.ctestExit, junit: path.relative(ROOT, rd.junit) })),
 };
 const resultFile = path.join(OUT, `result-${stamp}.json`);
 fs.writeFileSync(resultFile, JSON.stringify(result, null, 2));

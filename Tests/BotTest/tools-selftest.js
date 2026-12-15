@@ -89,6 +89,22 @@ const runner = (plan, argv = ['--only', 'critical', '--no-clients']) => runTool(
   check(r.exit !== 0, '하나 · 구현 뒤 그 칸이 안 나옴 → 실패' + show(r));
   r = runner({ lists: [[]], cases: [] }, ['--test', 'bot_nope', '--no-clients']);
   check(r.exit === 2, '하나 · 없는 테스트 이름 → 시작 안 함' + show(r));
+
+  // 반복(--repeat 3 · 4-D) — 판마다 판정해 한 번이라도 다르면 「흔들림」. 결과를 마지막 판만 보면 셋째 · 넷째 칸이 통과로 바뀐다
+  const reps = (list, extra) => runner({ lists: [['bot_mail']], caseRuns: list.map(c => [c]) }, ['--test', 'bot_mail', '--no-clients', '--repeat', '3', ...extra]);
+  const P = { name: 'bot_mail', out: '[ok]   창고에 넣기\n== bot_mail 1/1' };
+  const X = { name: 'bot_mail', fail: true, out: '[ok]   기동\n[FAIL] 창고에 넣기 — 답 없음\n== bot_mail 1/2' };
+  const AFTER = ['--cell', '창고에 넣기'];
+  r = reps([P, P, P], AFTER);
+  check(r.exit === 0 && r.state.runs === 3, `반복 · 구현 뒤 세 판 다 통과 → 통과 · ctest ${r.state && r.state.runs}번` + show(r));
+  r = reps([P, P, X], AFTER);
+  check(r.exit !== 0 && r.text.includes('흔들림'), '반복 · 구현 뒤 통과 · 통과 · 실패 → 「흔들림」으로 실패' + show(r));
+  r = reps([X, P, P], AFTER);
+  check(r.exit !== 0 && r.text.includes('흔들림'), '반복 · 구현 뒤 실패 · 통과 · 통과 → 「흔들림」으로 실패' + show(r));
+  r = reps([X, X, P], F);
+  check(r.exit !== 0 && r.text.includes('흔들림'), '반복 · 구현 전 실패 · 실패 · 통과(적어 둔 칸이 셋째에 [ok]) → 「흔들림」으로 실패' + show(r));
+  r = runner({ cases: allOk }, ['--only', 'critical', '--no-clients', '--repeat', '3']);
+  check(r.exit === 2, '반복 · --test 없이 → 시작 안 함' + show(r));
 }
 // ── 변이 도구
 const FAIL_RUN = { exit: 8, out: '[FAIL] 칸 하나' }, OK_RUN = { exit: 0 };

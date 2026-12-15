@@ -190,8 +190,9 @@ async function runStage(r, i, liveAi, feedback = '') {
         manual = !def.check;
       }
       if (!bad.length && def.check) {
-        bad = await runTests(['node', 'Tests/BotTest/run-bot-tests.js', '--test', r.testName, '--cell', r.cell, '--expect', def.check, '--no-clients'], st, r,
-          { test: r.testName, cell: r.cell, expect: def.check });
+        // repeat = 같은 시험을 N번(4-D 흔들림) — 결과 파일의 repeat 도 대조해 실행기가 정말 N번 돌렸는지 본다(옛 실행기는 그 인자를 모른다)
+        bad = await runTests(['node', 'Tests/BotTest/run-bot-tests.js', '--test', r.testName, '--cell', r.cell, '--expect', def.check, '--no-clients', ...(def.repeat ? ['--repeat', String(def.repeat)] : [])], st, r,
+          { test: r.testName, cell: r.cell, expect: def.check, repeat: def.repeat || 1 });
         if (st.key === 'test' && st.result) st.log += '\n' + coverageLine(coverage(r, st)) + '\n';
       }
     } else {

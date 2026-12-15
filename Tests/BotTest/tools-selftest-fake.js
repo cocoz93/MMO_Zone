@@ -35,11 +35,14 @@ cp.spawnSync = function (cmd, argv = [], opt) {
       return out(0, l.map((t, i) => `  Test #${i + 1}: ${t}`).join('\n'));
     }
     const j = argv.indexOf('--output-junit');
-    if (j >= 0) {   // 실행기
-      fs.writeFileSync(argv[j + 1], '<testsuite>' + plan.cases.map(c => c.skip
+    if (j >= 0) {   // 실행기 — caseRuns 가 있으면 부를 때마다 다음 판(같은 시험 반복 · 흔들림), 없으면 늘 cases. runs = 부른 횟수
+      const n = state.runs = (state.runs || 0) + 1;
+      save();
+      const cases = plan.caseRuns ? at(plan.caseRuns, n - 1) : plan.cases;
+      fs.writeFileSync(argv[j + 1], '<testsuite>' + cases.map(c => c.skip
         ? `<testcase name="${c.name}" time="0" status="notrun"><skipped message="x"/></testcase>`
         : `<testcase name="${c.name}" time="1" status="${c.fail ? 'fail' : 'run'}">${c.fail ? '<failure message=""/>' : ''}<system-out>${esc(c.out)}</system-out></testcase>`).join('') + '</testsuite>');
-      return out(plan.ctestExit === undefined ? (plan.cases.some(c => c.fail || c.skip) ? 8 : 0) : plan.ctestExit);
+      return out(plan.ctestExit === undefined ? (cases.some(c => c.fail || c.skip) ? 8 : 0) : plan.ctestExit);
     }
     // 변이 도구 — 원본이면 cleanRun, 심은 소스면 dirtyRuns 를 순서대로. exes = 그때 서버 넷이 어느 소스로 지어져 있었나(앞 결함이 남는지 본다)
     const dirty = isDirty();

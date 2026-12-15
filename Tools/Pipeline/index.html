@@ -186,7 +186,7 @@ function renderDetail() {
     html += `<div>통과 ${res.passed}/${res.tests} · 빌드 ${res.buildSec}초 · 테스트 ${res.testSec}초 · 소스 ${res.source ? esc(res.source.head) + (res.source.dirty ? ` + 안 커밋 ${res.source.dirty}` : '') : '-'}${res.sourceHash ? ' · 소스 지문 ' + esc(res.sourceHash) : ''}${res.mixed && res.mixed.length ? ' · <b class="fail">도중에 바뀜</b>' : ''}</div>`;
     if (res.problems && res.problems.length) html += `<div class="error">${res.problems.map(esc).join('\n')}</div>`;
     html += '<table><tr><th>테스트</th><th>결과</th><th>칸</th><th>초</th></tr>' + res.cases.map(c =>
-      `<tr><td>${esc(c.name)}</td><td class="${c.pass ? 'pass' : 'fail'}">${c.pass ? '통과' : '실패'}</td><td>${esc(c.checks)}</td><td>${c.sec}</td></tr>` +
+      `<tr><td>${esc(c.name)}${c.round ? ' #' + c.round : ''}</td><td class="${c.pass ? 'pass' : 'fail'}">${c.pass ? '통과' : '실패'}</td><td>${esc(c.checks)}</td><td>${c.sec}</td></tr>` +
       c.fails.map(f => `<tr><td colspan="4" class="fail">　[FAIL] ${esc(f)}</td></tr>`).join('')).join('') + '</table>';
   }
   html += `<pre>${esc(s.log || '(아직 출력 없음)')}</pre>`;
