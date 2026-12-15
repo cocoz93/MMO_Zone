@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>존 서버 업데이트</title>
+<style>
+:root{font-family:"Malgun Gothic",sans-serif;color:#132e3a;background:#f1f5f6;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}body{max-width:1160px;margin:auto;padding:30px 24px 50px}header,section,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{margin:10px 0 22px}header span,small{font-size:13px;color:#526d77}h1{font-size:26px;margin:4px 0}h2{font-size:16px;margin:0 0 14px}b{font-size:25px}p{margin:7px 0 0;font-size:14px}
+article,section{background:white;border:1px solid #d7e1e6;padding:20px;border-radius:12px;margin:14px 0}
+section{background:#123847;color:#f6fffc;border:none;padding:22px 26px}section small{color:#a4cbd1}section b{color:#81f1c9;display:block;margin-bottom:6px}section .label{color:white;font-size:18px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.grid article{margin:0;min-width:0}
+table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}td,th{padding:12px;text-align:right;border-bottom:1px solid #e2ebee}th{font-size:12px;color:#5c7179;background:#f6f9fb}td:first-child,th:first-child{text-align:left}
+tr:last-child td{border:none}.scroll{overflow:auto;max-height:340px}button{cursor:pointer;padding:8px 14px;border-radius:7px;background:#f7fafb;border:1px solid #ccdce0;color:#193943;font-weight:600}
+button:hover{border-color:#207559}button:disabled{opacity:.45;cursor:auto}button:last-child{color:#ae2e34;background:#fff4ee;border-color:#e6a99d}nav{display:flex;gap:8px;flex-wrap:wrap}#stop{color:#a34c20;margin-top:12px;line-height:1.7}#delay{font-size:15px;line-height:1.7;height:55px}progress{width:100%;accent-color:#198970}
+#state{color:#186851;background:#d5f1e8;padding:7px 14px;border-radius:6px;font-weight:bold}
+[hidden]{display:none}#alert{color:#a72a1d}.warn{color:#ae2e34}#clock{text-align:right}
+@media(max-width:720px){body{padding:12px}.grid{grid-template-columns:1fr}#clock{text-align:left}section{padding:18px}td,th{padding:9px}}
+</style>
+<header><div><span id="mode"></span><h1>존 서버 업데이트</h1><small id="id"></small></div><div id="clock"><span id="state"></span><p id="time"></p></div></header>
+<section><div><b id="step"></b><small id="active"></small></div><div><b class="label" id="direction"></b><small id="deadline"></small></div><div><b id="count"></b><small>처리 완료 / 전체 대상</small></div></section>
+<article><h2>서버별 상태</h2><div class="scroll"><table><thead><tr><th>서버</th><th>빌드</th><th>응답</th><th>단계 번호</th><th>접속</th><th>입장권</th><th>처리 중</th><th>보호 중</th><th>남은 자리</th></tr></thead><tbody id="nodes"></tbody></table></div></article>
+<div class="grid">
+<article><h2>이전 진행률</h2><progress id="progress" value="0" max="1"></progress><p id="summary"></p><p id="delay"></p><small>출발지 예약부터 도착 응답 기록까지 걸린 시간</small></article>
+<article><h2>출발지 종료 조건</h2><p id="stop"></p></article>
+</div>
+<article id="actions" hidden><h2>배포 명령</h2><nav></nav><p id="alert"></p></article>
+<article><h2>캐릭터별 진행 상황</h2><div class="scroll"><table><thead><tr><th>캐릭터 번호</th><th>현재 상태</th><th>출발</th><th>도착</th><th>처리 시간</th></tr></thead><tbody id="people"></tbody></table></div></article>
+<script>
+const token='__TOKEN__', $=id=>document.getElementById(id);
+let data=__SNAPSHOT__,busy=false;
+const time=t=>new Date(t).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false});
+const delay=x=>x===null?'—':Math.round(x).toLocaleString('ko-KR')+' ms';
+function table(id,rows){
+ const target=$(id);target.replaceChildren();
+ for(const line of rows){const tr=document.createElement('tr');
+   for(const value of line){const td=document.createElement('td');td.textContent=value;tr.append(td)}
+   target.append(tr);
+ }
+}
+function render(d){
+ data=d;
+ const r=d.row,cur=d.moves.filter(m=>m.wave===r.announced && m.src===r.source_id && r.phase>=2 && m.stage!==4);
+ const c=d.counts;
+ const success=c?c.arrived+c.logout:cur.filter(m=>m.stage===3).length;
+ const total=c?c.total:d.people.filter(p=>p.label!=='도착지 신규').length;
+ $('summary').textContent=c?'대기 '+c.waiting+' · 이전 중 '+c.moving+' · 도착 '+c.arrived+' · 저장 후 종료 '+c.logout+' · 대조 필요 '+c.unknown+' · 신규 접속 중 '+c.newcomers:'도착 확인 '+success+'명';
+ $('id').textContent='배포 '+r.id+'  ·  단계 번호 '+r.revision;
+ $('mode').textContent=token?'내 PC · 실시간 조회':'격리 시험 · 저장된 기록';
+ $('state').textContent=token?'연결됨':'기록 시점';
+ $('time').textContent=time(d.observed);
+ $('step').textContent=['준비 검사','신규 접속 전환','자동 이전 중','일시정지','긴급점검','종료 승인','묶음 격리'][r.phase];
+ $('direction').textContent='존 '+r.source_id+'   →   존 '+r.target_id;
+ $('active').textContent=r.phase===4?'모든 접속 차단':r.phase===6?'해당 묶음 접속 차단':'신규 배정  ·  존 '+r.active_id;
+ $('deadline').textContent=r.phase===3?'남은 유예 '+Math.ceil(r.remaining/1000)+'초':r.deadline?'콘텐츠 마감  '+time(r.deadline):'마감 시각 미정';
+ $('count').textContent=success+' / '+total;
+ $('progress').value=total?success/total:0;
+ $('delay').textContent=['중앙값','95%','99%','최대'].map((x,i)=>x+' '+delay(d.time[i])).join('   ·   ');
+ $('stop').textContent=r.phase===5?'서버가 종료를 승인했습니다. 실제 종료 결과는 실행 기록에서 확인하세요.':d.blockers.join(' · ')||'조회된 차단 사유가 없습니다. 서버가 종료 직전에 다시 확인합니다.';
+ table('nodes',d.nodes.map(n=>[({'-3':'계정','-2':'월드','-1':'캐릭터'})[n.node]||'존 '+n.node,n.build||'—',n.live?'정상':'확인 필요',n.revision,n.node>0?n.sessions:'—',n.tickets,n.work+n.transfers,n.blocked,n.node>0?n.capacity-n.sessions-n.tickets:'—']));
+ const byId=new Map(cur.map(m=>[m.char_id,m]));
+ table('people',d.people.map(p=>{const m=byId.get(p.id);return [p.id,p.label,m?.src||'—',m?.dst||'—',delay(m?.stage===3?m.ms:null)]}));
+}
+async function reload(){
+ if(busy)return;
+ try{const r=await fetch('/state');if(!r.ok)throw Error();render(await r.json())}
+ catch{$('state').textContent='상태 확인 필요'}
+}
+if(token){
+ $('actions').hidden=false;
+ for(const [key,label] of Object.entries({switch:'신규 전환',start:'이전 시작',pause:'일시정지',resume:'계속',undo:'배정 복귀',reverse:'역방향 준비',finish:'종료 요청',emergency:'전체 긴급점검'})){
+ const b=document.createElement('button');b.textContent=label;b.onclick=async()=>{
+   if(busy||!confirm(label+' 명령을 요청하시겠습니까?'))return;
+   busy=true;
+   try{const r=await fetch('/command/'+key+'/'+data.row.revision,{method:'POST',headers:{'x-command':token}});
+   const result=await r.json();$('alert').textContent=result.error||({ok:'명령 적용',refused:'현재 조건에서는 거절되었습니다.',emergency:'긴급점검 적용'}[result.result]||'처리 결과 확인 필요')}
+   finally{busy=false;reload()}
+ };document.querySelector('nav').append(b);
+ }
+ setInterval(reload,1200);
+}
+render(data);
+</script>
+</html>
