@@ -40,9 +40,15 @@ async function respawn(t){
     await until(()=>t.old.exitCode===0,'source stopped',20000);
     assert(due-Date.now()>500,'fixture must leave a measurable cooldown');
     assert(!bossOf(watcher) && !bossOf(moved),'duplicate boss');
-    await until(()=>bossOf(watcher),'respawn on new zone',20000);
+    const spawned=await until(()=>bossOf(watcher),'respawn on new zone',20000);
     const delta=Date.now()-due;
     assert(delta>=0 && delta<1500);
     console.log('boss appeared on new zone after due time, delta ms',delta);
+    await delay(450);
+    watcher.send(P.enc.attack(spawned.playerId));
+    await until(()=>watcher.messages.some(p=>p.type===1025 && p.targetId===spawned.playerId),'new zone boss defeated');
+    await until(async()=> (await sql('SELECT due_ms FROM zone_boss_respawn WHERE deployment=? AND monster_id=119',[run]))[0]?.due_ms>due,
+        'new cooldown recorded after finish',4000);
+    console.log('verified next cooldown on finished target');
 }
 lab(respawn).catch(e=>{console.error(e.stack);process.exitCode=1;});

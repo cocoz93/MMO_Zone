@@ -556,7 +556,9 @@ void Reserve(CharacterId id, AccountId account, uint64_t seq)
 
 void BossDefeated(int zone, int region, int monster, int64_t due)
 {
-    if (!Enabled() || Current().source!=Role() || Halted()) return;
+    if (!Enabled() || Halted()) return;
+    const auto& v=Current();
+    if (Role()!=(v.phase==Finished ? v.target : v.source)) return;
     std::ostringstream s;
     s << "INSERT INTO zone_boss_respawn VALUES(" << Id() << ',' << zone << ',' << region << ',' << monster
       << ',' << due << ") ON DUPLICATE KEY UPDATE due_ms=" << due;
