@@ -15,7 +15,7 @@
     "design": {
       "title": "설계", "who": "ai", "plan": true, "approve": "human", "fixed": true,
       "pass": "설계 문서 + 필수 검사 넷을 「필요」·「해당 없음」으로 정함 + 사람 승인",
-      "prompt": "다음 요청의 설계 문서를 써라. 바꿀 패킷 · 테이블 · 코드 자리와 시험 목록(깨지면 피해가 큰 것부터)을 적는다. 코드는 아직 쓰지 않는다. 새 봇 시험의 이름(bot_ 로 시작)과 구현 전 서버에서 실패해야 할 칸의 글자 하나도 정한다. QA 단계의 더미(StressTest/3. MMO_stress)가 이 기능을 섞어 쓰는 코드와, bot_dummy_qa 에 더할 이 기능의 지표 대조 칸 · 지나간 양 칸도 설계한다. 문서는 파일로 만들지 말고 이 답의 본문에 줄이지 않고 전부 적는다 — 다음 단계의 AI 가 이 답만 받는다.\n요청: {request}"
+      "prompt": "다음 요청의 설계 문서를 써라. 바꿀 패킷 · 테이블 · 코드 자리와 시험 목록(깨지면 피해가 큰 것부터)을 적는다. 시험 목록의 항목마다 줄 맨 앞에 T1 · T2 … 번호를 단다 — 테스트 단계가 이 번호로 시험 칸을 대조한다. 코드는 아직 쓰지 않는다. 새 봇 시험의 이름(bot_ 로 시작)과 구현 전 서버에서 실패해야 할 칸의 글자 하나도 정한다. QA 단계의 더미(StressTest/3. MMO_stress)가 이 기능을 섞어 쓰는 코드와, bot_dummy_qa 에 더할 이 기능의 지표 대조 칸 · 지나간 양 칸도 설계한다. 문서는 파일로 만들지 말고 이 답의 본문에 줄이지 않고 전부 적는다 — 다음 단계의 AI 가 이 답만 받는다.\n요청: {request}"
     },
     "reproduce": {
       "title": "재현", "who": "ai", "plan": true, "approve": "human", "fixed": true,
@@ -25,8 +25,8 @@
     },
     "test": {
       "title": "테스트", "who": "ai", "approve": "human",
-      "pass": "빌드됨 + 지금 서버에서 적어 둔 칸이 [FAIL](기동 실패 · 시간 초과 · 다른 칸 실패는 인정 안 함)",
-      "prompt": "아래 승인된 내용의 시험 목록으로 Tests/BotTest/ 에 C++ 봇 테스트 {testName} 을 쓰고(재현 단계가 만든 것이 있으면 그것을 채운다) CMakeLists.txt 의 add_bot_test 와 Tests/BotTest/required-tests.json 에 등록하라. 서버 코드는 고치지 않는다. 지금 서버에서 「{cell}」 칸이 실패해야 한다.\n요청: {request}\n\n승인된 설계 · 재현:\n{plan}",
+      "pass": "빌드됨 + 지금 서버에서 적어 둔 칸이 [FAIL](기동 실패 · 시간 초과 · 다른 칸 실패는 인정 안 함) + 설계 시험 목록의 T 번호마다 [T번호] 칸이 실행 결과에 있음",
+      "prompt": "아래 승인된 내용의 시험 목록으로 Tests/BotTest/ 에 C++ 봇 테스트 {testName} 을 쓰고(재현 단계가 만든 것이 있으면 그것을 채운다) CMakeLists.txt 의 add_bot_test 와 Tests/BotTest/required-tests.json 에 등록하라. 칸 문구 맨 앞에 그 칸이 덮는 설계 시험 목록 번호를 [T3] 꼴로 쓴다 — 설계의 번호마다 그 번호가 붙은 칸이 실행 결과에 하나 이상 있어야 승인된다. 앞 칸이 실패해도 번호 칸은 건너뛰지 말고 실패로 출력한다. 서버 코드는 고치지 않는다. 지금 서버에서 「{cell}」 칸이 실패해야 한다.\n요청: {request}\n\n승인된 설계 · 재현:\n{plan}",
       "check": "fail"
     },
     "implement": {

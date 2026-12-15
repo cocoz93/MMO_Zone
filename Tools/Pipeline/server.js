@@ -192,6 +192,7 @@ async function runStage(r, i, liveAi, feedback = '') {
       if (!bad.length && def.check) {
         bad = await runTests(['node', 'Tests/BotTest/run-bot-tests.js', '--test', r.testName, '--cell', r.cell, '--expect', def.check, '--no-clients'], st, r,
           { test: r.testName, cell: r.cell, expect: def.check });
+        if (st.key === 'test' && st.result) st.log += '\n' + coverageLine(coverage(r, st)) + '\n';
       }
     } else {
       bad = await runTests(def.cmd, st, r, {});
@@ -250,6 +251,24 @@ function checkProblem(r, key) {
   return null;
 }
 
+// 설계의 시험 목록 ↔ 시험 칸 대조(12-15 공정 다지기 4-A) — 테스트 단계 통과 조건이 「적어 둔 칸 하나가 실패」뿐이면 설계 항목이 시험에서 빠져도 통과하고, 구현도 그 항목을 안 본다
+//   설계는 시험 목록 항목마다 줄 맨 앞에 T1 · T2 …(목록 기호 · 굵게 · 표 칸 안이어도 됨)를 달고, 시험은 칸 문구 앞에 [T3] 을 쓴다
+//   설계의 번호마다 그 번호가 붙은 칸이 실행 결과(실패 칸이어도 됨)에 하나 이상 있어야 테스트 단계를 승인한다. 번호가 없는 설계(이 규칙 전의 옛 설계 · 버그 가지)는 대조하지 않는다
+function designNumbers(r) {
+  const d = r.stages.find(s => s.key === 'design');
+  const nums = new Set();
+  for (const m of ((d && d.plan) || '').matchAll(/^[ \t>#|]*(?:[-*+][ \t]+|\d+[.)][ \t]+)?(?:\*\*|__)?\[?T(\d+)\]?(?:\*\*|__)?(?=[\s.:)\]|—–-]|$)/gm)) nums.add(Number(m[1]));
+  return [...nums].sort((a, b) => a - b);
+}
+function coverage(r, st) {
+  const want = designNumbers(r);
+  const have = new Set();
+  for (const c of (st.result && st.result.cases) || []) for (const l of [...(c.oks || []), ...(c.fails || [])]) for (const m of l.matchAll(/\[T(\d+)\]/g)) have.add(Number(m[1]));
+  return { want, missing: want.filter(n => !have.has(n)) };
+}
+const coverageLine = v => !v.want.length ? '시험 목록 대조 — 설계에 T 번호가 없어 건너뜀(이 규칙 전의 옛 설계)'
+  : `시험 목록 대조 — 설계 번호 ${v.want.length}개 · 칸 있음 ${v.want.length - v.missing.length}` + (v.missing.length ? ` · 칸 없는 번호 ${v.missing.map(n => 'T' + n).join(' · ')}` : '');
+
 function approve(r, i, body, by = 'human') {
   const st = r.stages[i], def = DEF.stages[st.key];
   if (st.status !== 'pass' && st.status !== 'manual') throw new Refuse('통과했거나 사람이 직접 한 단계만 승인한다');
@@ -269,6 +288,10 @@ function approve(r, i, body, by = 'human') {
     if (t.testHash !== st.testHash && !st.note) bad.push('테스트 단계 뒤에 시험 파일이 바뀜 — 시험을 보강한 것이면 무엇을 왜 바꿨는지 메모에 적을 것');
   }
   for (const [k, c] of Object.entries(DEF.checks)) if (c.stages.includes(st.key)) { const p = checkProblem(r, k); if (p) bad.push(p); }
+  if (st.key === 'test') {
+    const v = coverage(r, st);
+    if (v.missing.length) { bad.push(`설계 시험 목록 중 칸이 없는 번호 ${v.missing.map(n => 'T' + n).join(' · ')} — 시험에 [T번호] 칸을 더할 것`); st.log += `\n승인 못 함 — ${coverageLine(v)}\n`; }
+  }
   if (bad.length) { save(r); throw new Refuse('승인 못 함 — ' + bad.join(' / ')); }
   st.approved = true;
   st.approvedBy = by;

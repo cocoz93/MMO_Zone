@@ -162,6 +162,22 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
     check(!c.ok, `테스트 단계 · ${label} → 승인 못 함`, why(f, 'test', c));
   }
 
+  // ── 설계의 시험 목록 ↔ 시험 칸 대조(4-A) — 번호는 줄 맨 앞(목록 기호 · 굵게 · 표 칸), 본문 속 「T9 는 다음 판」은 번호로 안 센다(세면 4개가 되어 첫 칸이 빨간불)
+  const NUMBERED = '시험 목록\nT1. 창고에 넣기 — 가장 피해가 큼\n- **T2** 꺼내기\n| T3 | 가득 찬 창고 |\n가득 찬 우편함(T9)은 다음 판';
+  for (const [label, cells, pass] of [
+    ['번호마다 칸이 있음(실패 칸 포함) → 승인', '[FAIL] [T2] 꺼내기\n[ok]   [T3] 가득 찬 창고', true],
+    ['T3 칸이 빠짐 → 승인 못 함 · 빠진 번호를 기록', '[FAIL] [T2] 꺼내기\n[ok]   가득 찬 창고(번호 없음)', false],
+  ]) {
+    f = await Flow.make();
+    await f.name('bot_mail', CELL);
+    await f.checks(NONE);
+    await f.run('design'); await f.approve('design', { plan: NUMBERED });
+    await f.run('test', { cases: [{ name: 'bot_mail', fail: true, out: `[FAIL] [T1] ${CELL} — 답 없음\n${cells}\n== bot_mail 1/3` }] });
+    c = await f.approve('test');
+    const log = f.st('test').log;
+    check(pass ? c.ok && log.includes('설계 번호 3개 · 칸 있음 3') : !c.ok && /칸 없는 번호 T3\s/.test(log) && /칸이 없는 번호 T3 —/.test(c.body.error), `시험 목록 대조 · ${label}`, why(f, 'test', c) + ' · ' + (log.match(/시험 목록 대조[^\n]*/g) || []).pop());
+  }
+
   // ── 필수 검사 넷
   f = await Flow.make();
   await f.name('bot_mail', CELL);
