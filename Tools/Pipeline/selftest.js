@@ -183,6 +183,24 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
     check(pass ? c.ok && log.includes('설계 번호 3개 · 칸 있음 3') : !c.ok && /칸 없는 번호 T3\s/.test(log) && /칸이 없는 번호 T3 —/.test(c.body.error), `시험 목록 대조 · ${label}`, why(f, 'test', c) + ' · ' + (log.match(/시험 목록 대조[^\n]*/g) || []).pop());
   }
 
+  // ── QA 개수 대조(4-B) — 설계가 「아이템 · 돈이 오감: 예」면 QA 결과에 [개수 <이 실행의 시험 이름>] 칸이 있어야 승인. 다른 기능의 [개수 …] 칸으로는 통과 못 함
+  const qaWith = line => ({ lists: [REQ.qa], targets: REQ.qa, cases: REQ.qa.map(n => ({ name: n, out: `[ok]   기동\n${line}\n== ${n} 2/2` })) });
+  for (const [label, head, line, pass, logWant] of [
+    ['예 · 이 기능의 [개수] 칸 있음 → 승인', '아이템 · 돈이 오감: 예', `[ok]   [개수 bot_mail] 우편 금창약 = 보냄 − 받음`, true, '[개수 bot_mail] 칸 1개'],
+    ['예 · 다른 기능의 [개수] 칸뿐 → 승인 못 함', '**아이템 · 돈이 오감**: 예', '[ok]   [개수 bot_storage] 창고 금창약 = 맡김 − 찾음', false, '[개수 bot_mail] 칸 0개'],
+    ['아니오 · [개수] 칸 없음 → 승인', '아이템 · 돈이 오감: 아니오', '[ok]   우편 목록 열기', true, '안 오가는 기능'],
+  ]) {
+    f = await Flow.make();
+    await f.name('bot_mail', CELL);
+    await f.checks(NONE);
+    await f.run('design'); await f.approve('design', { plan: head + '\n설계 본문 가나다' });
+    for (const [k, p] of [['test', FAIL_CELL], ['implement', PASS_CELL]]) { await f.run(k, p); await f.approve(k); }
+    await f.run('qa', qaWith(line));
+    c = await f.approve('qa');
+    const log = f.st('qa').log;
+    check((pass ? c.ok : !c.ok && /\[개수 bot_mail\] 칸이 없음/.test(c.body.error)) && log.includes(logWant), `QA 개수 대조 · ${label}`, why(f, 'qa', c) + ' · ' + (log.match(/QA 개수 대조[^\n]*/g) || []).pop());
+  }
+
   // ── 필수 검사 넷
   f = await Flow.make();
   await f.name('bot_mail', CELL);

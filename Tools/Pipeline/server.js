@@ -199,6 +199,7 @@ async function runStage(r, i, liveAi, feedback = '') {
       bad = await runTests(def.cmd, st, r, {});
       const b = baseOf(r);
       if (st.result && b && st.result.sourceHash !== b.sourceHash) bad.push(`구현 단계와 소스가 다름(${b.sourceHash} → ${st.result.sourceHash}) — 구현 단계부터 다시`);
+      if (st.key === 'qa' && st.result) st.log += '\n' + countLine(r, st) + '\n';
     }
     st.sourceHash = st.result ? st.result.sourceHash : '';
     st.testHash = def.check ? sourceHash(ROOT, TEST_DIRS) : '';
@@ -270,6 +271,21 @@ function coverage(r, st) {
 const coverageLine = v => !v.want.length ? '시험 목록 대조 — 설계에 T 번호가 없어 건너뜀(이 규칙 전의 옛 설계)'
   : `시험 목록 대조 — 설계 번호 ${v.want.length}개 · 칸 있음 ${v.want.length - v.missing.length}` + (v.missing.length ? ` · 칸 없는 번호 ${v.missing.map(n => 'T' + n).join(' · ')}` : '');
 
+// QA 개수 대조(12-15 공정 다지기 4-B) — 아이템 · 돈이 오가는 기능은 더미가 직접 센 수(넣은 · 받은 · 쓴)를 끝에 DB 와 견주는 칸이 있어야 QA 를 승인한다
+//   설계가 「아이템 · 돈이 오감: 예」면 QA 결과에 [개수 <이 실행의 시험 이름>] 칸이 하나 이상 있어야 한다. 그 줄이 없는 설계(옛 설계 · 버그 가지)는 대조하지 않는다
+//   꼬리표에 시험 이름을 넣는 까닭 — bot_dummy_qa 는 모든 기능의 칸을 담으니 [개수] 만 보면 앞 기능이 넣은 칸으로 다음 기능이 그냥 통과한다
+function movesGoods(r) {
+  const d = r.stages.find(s => s.key === 'design');
+  const m = ((d && d.plan) || '').match(/아이템\s*·\s*돈이\s*오감\s*\**\s*[:：]\s*\**\s*(예|아니오)/);
+  return m ? m[1] === '예' : null;
+}
+const countCells = (r, st) => ((st.result && st.result.cases) || []).flatMap(c => [...(c.oks || []), ...(c.fails || [])]).filter(l => l.includes(`[개수 ${r.testName}]`)).length;
+function countLine(r, st) {
+  const g = movesGoods(r);
+  return g === null ? 'QA 개수 대조 — 설계에 「아이템 · 돈이 오감」 줄이 없어 건너뜀(이 규칙 전의 옛 설계)'
+    : !g ? 'QA 개수 대조 — 아이템 · 돈이 안 오가는 기능(설계)이라 건너뜀' : `QA 개수 대조 — [개수 ${r.testName}] 칸 ${countCells(r, st)}개`;
+}
+
 function approve(r, i, body, by = 'human') {
   const st = r.stages[i], def = DEF.stages[st.key];
   if (st.status !== 'pass' && st.status !== 'manual') throw new Refuse('통과했거나 사람이 직접 한 단계만 승인한다');
@@ -292,6 +308,10 @@ function approve(r, i, body, by = 'human') {
   if (st.key === 'test') {
     const v = coverage(r, st);
     if (v.missing.length) { bad.push(`설계 시험 목록 중 칸이 없는 번호 ${v.missing.map(n => 'T' + n).join(' · ')} — 시험에 [T번호] 칸을 더할 것`); st.log += `\n승인 못 함 — ${coverageLine(v)}\n`; }
+  }
+  if (st.key === 'qa' && movesGoods(r) && !countCells(r, st)) {
+    bad.push(`아이템 · 돈이 오가는 기능인데 QA 결과에 [개수 ${r.testName}] 칸이 없음 — 더미가 넣은 · 받은 · 쓴 수를 직접 세어 끝에 DB 와 견주는 칸을 구현 단계에서 넣을 것`);
+    st.log += `\n승인 못 함 — ${countLine(r, st)}\n`;
   }
   if (bad.length) { save(r); throw new Refuse('승인 못 함 — ' + bad.join(' / ')); }
   st.approved = true;
