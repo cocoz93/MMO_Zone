@@ -256,7 +256,7 @@ void CCombatHandler::OnDeath(CZone* zone, CCharacter* attacker, CCharacter* targ
     if (CMonster* dead = As<CMonster>(target))
     {
         _placement.RemoveFromZone(zone, dead);
-        zone->GetMonsterManager().Despawn(dead);   // ← 여기서 해제된다
+        zone->GetMonsterManager().Despawn(dead, _frameCount);   // ← 여기서 해제된다
     }
 #endif
 }

@@ -1,4 +1,5 @@
 ﻿#include "CombatSystem.h"
+#include <Deployment/Rollout.h>
 
 #if USE_COMBAT
 
@@ -327,6 +328,20 @@ void CCombatSystem::ApplyHit(CZone* zone, CCharacter* attacker, CCharacter* targ
     // ── 4) 피해 적용 ──
     //   ★ 한 번 센 값을 적용에도 방송에도 쓴다 — 두 자리가 따로 세면 깎인 체력과 화면의 숫자가 갈릴 수 있다.
     //   최소 1 로 올린 타격은 때린 쪽 종류와 무관하게 센다(뱀이 방어력 높은 사람을 문 것도 여기로 온다).
+#if USE_MONSTER
+    if (Rollout::Enabled())
+    {
+        const auto& v = Rollout::Current();
+        const auto* a=As<CMonster>(attacker);
+        const auto* b=As<CMonster>(target);
+        const bool fieldBoss=(a && a->_def.fieldBoss) || (b && b->_def.fieldBoss);
+        if (fieldBoss && v.target==Rollout::Role() && v.phase!=Rollout::Finished) return;
+        if (fieldBoss && v.source==Rollout::Role() && v.phase==Rollout::Moving &&
+            (a && a->_def.fieldBoss ? a : b)->_hitters.empty()) return;
+        if (v.source==Rollout::Role() && v.phase==Rollout::Moving && Rollout::Now()>=v.deadline &&
+            (fieldBoss || (a && a->_def.boss) || (b && b->_def.boss))) return;
+    }
+#endif
     CHealthComponent& targetHealth = HealthOf(target);   // 대상 = 후보 목록에서 고른 것(맞을 수 있는 것만 — 위 후보 훑기)
     bool floored = false;
     const int32_t damage = Combat::CalcDamage(attackValue, targetHealth.Defense(), floored);
