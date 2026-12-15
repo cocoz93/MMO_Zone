@@ -10,6 +10,11 @@
 //     ② 단계를 다시 돌리거나 시험 이름 · 칸을 바꾸면 그 뒤 단계의 결과와 승인이 다 풀린다
 //     ③ 구현 뒤 단계는 구현 단계와 같은 소스(소스 지문)여야 통과하고, 승인할 때도 지금 소스와 같아야 한다
 //     ④ 필수 검사 넷(pipeline.json checks)은 첫 단계에서 「필요」·「해당 없음 + 까닭」을 정하고, 필요한 것은 결과 파일 없이 승인되지 않는다
+//
+//   승인 방식(12-15 — 사람이 여섯 번 다 누르지 않게): 단계마다 human(사람이 누름) · auto(통과면 스스로 승인). 기본값은 pipeline.json, 요청마다 바꾼다
+//     auto 도 같은 승인 함수를 거친다 — 거절되면 까닭을 남기고 사람 차례로 멈춘다. 설계 · 재현(fixed)은 늘 사람
+//     스스로 승인했거나 다음 단계가 auto 면 다음 단계를 바로 시작한다 — 사람이 볼 단계 사이는 지금처럼 손으로 누른다
+//       AI 단계는 그 실행이 「AI 실제 호출」로 돌았을 때만(미리보기면 사람이 손으로 할 차례)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -33,6 +38,7 @@ for (const f of fs.readdirSync(RUNS).filter(f => f.endsWith('.json'))) {
     for (const s of r.stages) if (s.status === 'running') { s.status = 'fail'; s.log += '\n(툴이 꺼져 중단됨)\n'; }
     r.cell = r.cell || '';
     r.checks = r.checks || emptyChecks();
+    r.gates = r.gates || Object.fromEntries(r.stages.map(s => [s.key, 'human'])); // 승인 방식이 생기기 전 기록은 전부 사람 — 기본값(auto)으로 읽으면 옛 실행이 저절로 승인된다
     runs.set(r.id, r);
   } catch (e) { /* 깨진 기록은 건너뛴다 */ }
 }
@@ -42,7 +48,21 @@ function emptyChecks() {
   return Object.fromEntries(Object.keys(DEF.checks).map(k => [k, { need: null, why: '', file: '' }]));
 }
 
-function newRun(line, request, testName, cell) {
+// 승인 방식 바꾸기 — gates = { 단계 키: 'human' | 'auto' }. 이미 승인된 단계 · 사람 고정 단계는 못 바꾼다
+function setGates(r, gates) {
+  for (const [key, mode] of Object.entries(gates || {})) {
+    const st = r.stages.find(s => s.key === key);
+    if (!st) throw new Refuse(`이 줄기에 없는 단계 ${key}`);
+    if (mode !== 'human' && mode !== 'auto') throw new Refuse(`승인 방식은 human 또는 auto — ${key}: ${mode}`);
+    if (mode === r.gates[key]) continue;
+    if (mode === 'auto' && DEF.stages[key].fixed) throw new Refuse(`${DEF.stages[key].title}은 사람이 승인한다 — 기계가 판정할 수 없는 내용이 있다`);
+    if (st.approved) throw new Refuse(`${DEF.stages[key].title}은 이미 승인됨 — 승인 방식을 못 바꾼다`);
+    r.gates[key] = mode;
+  }
+  save(r);
+}
+
+function newRun(line, request, testName, cell, gates) {
   if (!DEF.lines[line]) throw new Refuse('없는 줄기 ' + line);
   const now = new Date();
   const p2 = n => String(n).padStart(2, '0');
@@ -52,6 +72,8 @@ function newRun(line, request, testName, cell) {
     stages: DEF.lines[line].stages.map(key => Object.assign({ key, attempts: 0, totalMs: 0 }, blank())),
   };
   r.stages[0].status = 'ready';
+  r.gates = Object.fromEntries(r.stages.map(s => [s.key, DEF.stages[s.key].approve === 'auto' ? 'auto' : 'human']));
+  setGates(r, gates);
   if (testName || cell) setTest(r, testName, cell);
   runs.set(id, r);
   save(r);
@@ -59,7 +81,7 @@ function newRun(line, request, testName, cell) {
 }
 
 // 결과를 비운 단계 — 몇 번 돌았나 · 걸린 시간은 남긴다
-const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, sourceHash: '', testHash: '', plan: '', note: '', feedback: '' });
+const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', note: '', feedback: '' });
 // i 단계부터 뒤를 전부 푼다. why = 화면에 남길 까닭
 function resetFrom(r, i, why) {
   for (const s of r.stages.slice(i)) {
@@ -146,6 +168,7 @@ async function runStage(r, i, liveAi, feedback = '') {
   resetFrom(r, i, '앞 단계를 다시 함');
   st.plan = plan;
   st.feedback = feedback;
+  if (def.who === 'ai') r.liveAi = !!liveAi; // 승인 뒤 다음 AI 단계를 이어서 부를지 — 기계 단계를 누를 때 보낸 값으로 덮지 않는다
   st.status = 'running';
   st.attempts += 1;
   st.log = `── ${st.attempts}번째 ${new Date().toLocaleString('ko-KR')}\n`;
@@ -183,6 +206,24 @@ async function runStage(r, i, liveAi, feedback = '') {
   st.lastMs = Date.now() - t0;
   st.status = bad.length ? 'fail' : manual ? 'manual' : 'pass';
   save(r);
+  if (st.status === 'pass' && r.gates[st.key] === 'auto') autoApprove(r, i);
+}
+
+// 스스로 승인 — 사람이 누를 때와 같은 규칙. 거절되면 까닭을 남기고 사람 차례로 둔다
+function autoApprove(r, i) {
+  const st = r.stages[i];
+  try { approve(r, i, {}, 'auto'); }
+  catch (e) { st.log += `\n자동 승인 못 함 — 사람이 볼 차례: ${e.message}\n`; save(r); }
+}
+
+// 승인 뒤 다음 단계 시작 — 못 하면 까닭을 그 단계 기록에 남기고 대기
+function startNext(r, i, by) {
+  const nx = r.stages[i];
+  if (!nx || nx.status !== 'ready') return;
+  const d = DEF.stages[nx.key];
+  if (by !== 'auto' && r.gates[nx.key] !== 'auto') return;
+  if (d.who === 'ai' && !r.liveAi) return;
+  runStage(r, i, !!r.liveAi).catch(e => { nx.log += `(자동 시작 못 함 — ${e.message})\n`; save(r); });
 }
 
 // 필수 검사 하나의 결과 파일이 쓸 만한가 — 비었으면 null, 아니면 막는 까닭
@@ -209,7 +250,7 @@ function checkProblem(r, key) {
   return null;
 }
 
-function approve(r, i, body) {
+function approve(r, i, body, by = 'human') {
   const st = r.stages[i], def = DEF.stages[st.key];
   if (st.status !== 'pass' && st.status !== 'manual') throw new Refuse('통과했거나 사람이 직접 한 단계만 승인한다');
   const bad = [];
@@ -230,8 +271,10 @@ function approve(r, i, body) {
   for (const [k, c] of Object.entries(DEF.checks)) if (c.stages.includes(st.key)) { const p = checkProblem(r, k); if (p) bad.push(p); }
   if (bad.length) { save(r); throw new Refuse('승인 못 함 — ' + bad.join(' / ')); }
   st.approved = true;
+  st.approvedBy = by;
   if (r.stages[i + 1] && r.stages[i + 1].status === 'waiting') r.stages[i + 1].status = 'ready';
   save(r);
+  startNext(r, i + 1, by);
 }
 
 const send = (res, code, body, type = 'application/json; charset=utf-8') => {
@@ -251,13 +294,20 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && parts.length === 2) {
         const b = await readBody(req);
         if (!b.request) return send(res, 400, { error: '요청 한 줄을 넣을 것' });
-        return send(res, 200, newRun(b.line || 'main', String(b.request), b.testName, b.cell));
+        return send(res, 200, newRun(b.line || 'main', String(b.request), b.testName, b.cell, b.gates));
       }
       const r = runs.get(parts[2]);
       if (!r) return send(res, 404, { error: '없는 실행' });
       if (req.method === 'GET' && parts.length === 3) return send(res, 200, r);
       if (req.method === 'POST' && parts[3] === 'test-name') { const b = await readBody(req); setTest(r, b.testName, b.cell); return send(res, 200, r); }
       if (req.method === 'POST' && parts[3] === 'checks') { setChecks(r, await readBody(req)); return send(res, 200, r); }
+      if (req.method === 'POST' && parts[3] === 'gates') {
+        const b = await readBody(req);
+        setGates(r, b);
+        // 사람으로 두었다가 끈 단계가 이미 통과해 기다리던 중이면 지금 승인을 시도한다
+        r.stages.forEach((s, i) => { if (b[s.key] === 'auto' && s.status === 'pass' && !s.approved) autoApprove(r, i); });
+        return send(res, 200, r);
+      }
       const i = Number(parts[4]);
       if (parts[3] === 'stages' && r.stages[i]) {
         if (req.method === 'POST' && parts[5] === 'run') {

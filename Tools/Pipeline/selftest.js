@@ -15,6 +15,7 @@ const BOT_FROM = OLD || path.join(REPO, 'Tests', 'BotTest'), PIPE_FROM = OLD ? p
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-selftest-'));
 const PORT = 18770, PLAN = path.join(ROOT, 'plan.json');
 const REQ = JSON.parse(fs.readFileSync(path.join(REPO, 'Tests', 'BotTest', 'required-tests.json'), 'utf8'));
+const LINES = JSON.parse(fs.readFileSync(path.join(PIPE_FROM, 'pipeline.json'), 'utf8')).lines;
 const put = (f, text) => { const p = path.join(ROOT, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
 const copy = (from, to, names) => { for (const f of names) if (fs.existsSync(path.join(from, f))) put(path.join(to, f), fs.readFileSync(path.join(from, f))); };
 let total = 0, bad = 0;
@@ -53,8 +54,16 @@ const stageOf = (r, key) => r.stages.findIndex(s => s.key === key);
 // ── 화면에서 누르는 것 하나씩
 class Flow {
   constructor(r) { this.id = r.id; this.r = r; }
-  static async make(line = 'main') { return new Flow((await call('runs', { line, request: '창고' })).body); }
+  // 승인 규칙 칸들은 모든 단계를 사람이 누르는 실행으로 본다 — 'default' = pipeline.json 기본 승인 방식
+  static async make(line = 'main', gates = Object.fromEntries(LINES[line].stages.map(k => [k, 'human']))) {
+    return new Flow((await call('runs', Object.assign({ line, request: '창고' }, gates === 'default' ? {} : { gates }))).body);
+  }
   async refresh() { return (this.r = (await call('runs/' + this.id)).body); }
+  // 자동으로 이어 도는 단계까지 다 멈출 때까지
+  async settle() {
+    for (let t = 0; t < 1500; t++) { await this.refresh(); if (!this.r.stages.some(s => s.status === 'running')) return; await new Promise(z => setTimeout(z, 60)); }
+  }
+  gates(g) { return call(`runs/${this.id}/gates`, g); }
   st(key) { return this.r.stages[stageOf(this.r, key)]; }
   async run(key, p, liveAi = false, feedback = '') {
     if (p) plan(p);
@@ -218,6 +227,72 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   c = await f.approve('design', { plan: 'x' });
   check(!c.ok, 'AI 호출 실패 → 승인 못 함', why(f, 'design', c));
 
+  // ── 승인 방식 — 사람 / 자동(12-15)
+  const ALL = (() => { const names = [...new Set(['bot_mail', ...REQ.qa, ...REQ.smoke, ...REQ.other, ...REQ.critical])]; return { only: true, lists: [names], targets: names, cases: names.map(ok) }; })();
+  const gatesOf = f => f.r.stages.map(s => `${s.key}=${f.r.gates[s.key]}`).join(' ');
+  const by = f => f.r.stages.map(s => `${s.key}:${s.status}${s.approved ? '/' + s.approvedBy : ''}`).join(' ');
+  f = await Flow.make('main', 'default');
+  check(gatesOf(f) === 'design=human test=human implement=auto qa=auto regression=auto critical=human', '기본 승인 방식 — 설계 · 테스트 · 주요만 사람', gatesOf(f));
+  c = await f.gates({ design: 'auto' });
+  check(!c.ok, '설계를 자동 승인으로 바꾸려 함 → 거절', c.body.error);
+  c = await call('runs', { line: 'bug', request: '버그', gates: { reproduce: 'auto' } });
+  check(!c.ok, '재현을 자동 승인으로 해서 시작 → 거절', c.body.error);
+  await f.name('bot_mail', CELL);
+  await f.checks(NONE);
+  await f.run('design'); await f.approve('design', { plan: 'x' });
+  await f.run('test', FAIL_CELL);
+  check(f.st('test').status === 'pass' && !f.st('test').approved, '사람 단계가 통과 → 승인 안 된 채 기다림', by(f));
+  plan(ALL);
+  await f.approve('test');
+  await f.settle();
+  check(f.st('implement').status === 'ready' && !f.st('implement').attempts, '미리보기 실행 · 테스트 승인 → 구현(AI)은 저절로 안 돎', by(f));
+  await f.run('implement', ALL);
+  await f.settle();
+  check(['implement', 'qa', 'regression'].every(k => f.st(k).approved && f.st(k).approvedBy === 'auto') && f.st('critical').status === 'pass' && !f.st('critical').approved,
+    '구현 통과 → 구현 · QA · 회귀가 스스로 승인하며 이어 돌고 주요(사람)에서 멈춤', by(f));
+  check(f.st('test').approvedBy === 'human', '사람이 누른 승인은 human 으로 남음', f.st('test').approvedBy);
+  c = await f.gates({ qa: 'human' });
+  check(!c.ok, '이미 승인된 단계의 승인 방식을 바꾸려 함 → 거절', c.body.error);
+  c = await f.gates({ critical: 'auto' });
+  await f.refresh();
+  check(c.ok && f.st('critical').approved && f.st('critical').approvedBy === 'auto', '통과해 기다리던 단계를 자동으로 바꿈 → 바로 승인', by(f));
+  // AI 실제 호출로 돈 실행은 사람이 테스트를 승인하면 구현(AI)부터 끝까지 이어 돈다
+  f = await Flow.make('main', 'default');
+  await f.name('bot_mail', CELL);
+  await f.checks(NONE);
+  await f.run('design'); await f.approve('design', { plan: 'x' });
+  await f.run('test', Object.assign({ claudeOut: 'x' }, FAIL_CELL), true);
+  plan(Object.assign({ claudeOut: 'x' }, ALL));
+  await f.approve('test');
+  await f.settle();
+  check(f.st('implement').attempts === 1 && f.st('implement').log.includes('[AI 에 보낸 글') && f.st('regression').approvedBy === 'auto' && f.st('critical').status === 'pass' && !f.st('critical').approved,
+    'AI 실제 호출 · 테스트 승인 → 구현 AI 를 부르고 주요까지 이어 돎', by(f));
+  // 자동 단계라도 승인 규칙은 그대로 — 필수 검사 결과가 없으면 멈춘다
+  f = await Flow.make('main', 'default');
+  await f.name('bot_mail', CELL);
+  await f.checks(need('mutation', ''));
+  await f.run('design'); await f.approve('design', { plan: 'x' });
+  await f.run('test', FAIL_CELL); await f.approve('test');
+  await f.run('implement', PASS_CELL);
+  await f.settle();
+  check(f.st('implement').status === 'pass' && !f.st('implement').approved && f.st('implement').log.includes('자동 승인 못 함') && f.st('qa').status === 'waiting',
+    '자동 단계 통과 + 필수 검사 결과 없음 → 승인 안 됨 · 까닭 남김 · QA 대기', by(f));
+  await f.run('implement', FAIL_CELL);
+  await f.settle();
+  check(f.st('implement').status === 'fail' && !f.st('implement').approved && f.st('qa').status === 'waiting', '자동 단계 실패 → 승인 안 됨 · QA 대기', by(f));
+  // 사람이 누른 승인 뒤에는 다음 단계가 사람 단계면 안 돌고, 자동 단계면 돈다 — 시험 이름이 없으면 시작 못 하고 까닭을 남긴다
+  f = await Flow.make();
+  await f.name('bot_mail', CELL);
+  await f.checks(NONE);
+  await f.run('design', { claudeOut: 'x' }, true); await f.approve('design', { plan: 'x' });
+  await f.settle();
+  check(f.st('test').status === 'ready' && !f.st('test').attempts, 'AI 실제 호출 · 설계 승인 · 다음이 사람 단계 → 테스트는 저절로 안 돎', by(f));
+  f = await Flow.make('main', Object.assign(Object.fromEntries(LINES.main.stages.map(k => [k, 'human'])), { test: 'auto' }));
+  await f.checks(NONE);
+  await f.run('design', { claudeOut: 'x' }, true); await f.approve('design', { plan: 'x' });
+  await f.settle();
+  check(f.st('test').status === 'ready' && f.st('test').log.includes('자동 시작 못 함'), 'AI 실제 호출 · 시험 이름 없이 설계 승인 → 테스트를 시작 못 하고 까닭 남김', by(f) + ' · ' + f.st('test').log.slice(0, 80));
+
   // ── 버그 가지 · 잠금 · 서버가 꺼졌다 켜짐
   f = await Flow.make('bug');
   await f.name('bot_mail', CELL);
@@ -235,14 +310,21 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   await new Promise(z => hold.once('exit', z));
   await f.run('qa', QA);
   check(f.st('qa').status === 'pass', '그 실행이 끝난 뒤 → QA 통과', f.st('qa').status);
+  const old = await Flow.make('main', 'default');
   await down();
   const rec = path.join(ROOT, 'build-vs', 'pipeline-runs', f.id + '.json');
   const saved = JSON.parse(fs.readFileSync(rec, 'utf8'));
   saved.stages[stageOf(saved, 'regression')].status = 'running';
   fs.writeFileSync(rec, JSON.stringify(saved));
+  const oldRec = path.join(ROOT, 'build-vs', 'pipeline-runs', old.id + '.json');
+  const oldSaved = JSON.parse(fs.readFileSync(oldRec, 'utf8'));
+  delete oldSaved.gates;   // 승인 방식이 생기기 전 기록
+  fs.writeFileSync(oldRec, JSON.stringify(oldSaved));
   await up();
   await f.refresh();
   check(f.st('implement').approved && f.st('regression').status === 'fail', '도는 중에 꺼졌다 켜짐 → 승인은 남고 그 단계는 실패로', f.st('regression').status);
+  await old.refresh();
+  check(Object.values(old.r.gates || {}).length === 6 && Object.values(old.r.gates).every(v => v === 'human'), '승인 방식이 없는 옛 기록 → 전부 사람으로 읽음', gatesOf(old));
 
   await down();
   console.log(`== pipeline_selftest ${total - bad}/${total}`);
