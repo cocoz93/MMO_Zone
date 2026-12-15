@@ -4,9 +4,11 @@
 //     --only =<이름> 은 이름이 같은 묶음만(「=한 바퀴」 는 「한 바퀴 대본」 을 뺌)
 //     --pick 은 한 바퀴 묶음에서 준비 · T2 · 커밋 0 에 더해 고른 칸만 — 이어 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T16(「-」 는 더하지 않음)
 //       일부러 틀리기(mutate-perf.js)가 돌연변이마다 한 바퀴 전체(20분 남짓)를 안 돌게. 고르지 않은 칸은 안 세므로 끝줄의 수가 줄어든다
+//   --live = 진짜 AI 1건(T13 · 조각 15) 묶음을 더한다 — 가짜 없이 claude -p 를 부른다(수 분 · AI 사용량을 씀). 안 주면 그 묶음은 없다
+//     AI 가 안 서면(인증 · 네트워크 · 실행 파일 · 샌드박스) 그 칸만 「미검증」 + 정확한 오류 문구. 보통은 `--live --only 진짜` 로 그것만
 //   리포 뿌리는 lib/paths.js 의 repoRoot() 하나 — 사본(build-vs/perf-runs/mutate/<번호>/)에서 돌면 PERF_REPO_ROOT 가 뿌리
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12 · 13) · 반복(조각 13 — 8.2 멈출 조건)
+//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12 · 13) · 반복(조각 13 — 8.2 멈출 조건) · 진짜 AI(조각 15 T13 — --live 일 때만)
 //   끝줄 「· 미검증 k」 = 환경 예외 칸(TSAN 환경 · 진짜 AI)이 환경이 안 서서 통과 · 실패로 안 센 수(정확한 오류 문구는 그 칸 줄에)
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
@@ -19,6 +21,7 @@ const args = process.argv.slice(2);
 const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
 const PICK = args.includes('--pick') ? String(args[args.indexOf('--pick') + 1] || '').split(',') : null;
 const want = tag => !PICK || PICK.includes(tag);   // 한 바퀴 묶음의 칸 고르기(--pick 이 없으면 전부)
+const LIVE = args.includes('--live');
 const matchOnly = name => !ONLY || (ONLY.startsWith('=') ? name === ONLY.slice(1) : name.includes(ONLY));
 const TOOL = __dirname;
 const PERF = path.join(TOOL, 'perf.js');
@@ -901,6 +904,59 @@ section('반복', async () => {
   check(seen.length === 7 && new Set(seen).size === 7 && seen.every(Boolean), '반복 — 멈춘 까닭 일곱이 기록 끝줄에서 서로 다름', seen.map(s => s.replace(/^- 멈춘 까닭: /, '').slice(0, 40)).join(' | '));
   const head1 = git(['rev-parse', 'HEAD']), st1 = git(['status', '--short']);
   check(head0 && head0 === head1 && st0 === st1, '커밋 0 — 반복 앞뒤로 HEAD · git status 가 같음', `${head0.slice(0, 7)} → ${head1.slice(0, 7)} · status ${st0 === st1 ? '같음' : '다름'}`);
+});
+
+
+// ── 진짜 AI 1건(조각 15 · T13) — --live 를 줄 때만 묶음에 든다. 가짜 수정기 없이 컨텐츠 공정의 AI 명령을 guard 로 감싸 표적 S1 을 고치게 한다
+//   AI 명령 · 샌드박스 = Tools/Pipeline/pipeline.json 의 aiCommand(claude -p …) · sandboxCommand(codex sandbox) — lib/fix.js 가 guard.wrap 으로 부른다(PATH · 환경을 안 바꿈)
+//   통과 = 잠정 채택 또는 근거 있는 기각(기각 · 막힘에 까닭이 적힘 — 아니면 작업 폴더가 원본 바이트) · 리포 추적 변화 0(HEAD · git status 앞뒤 같음) · guard 감사 통과
+//   AI 가 못 섬(차단 시험 · 실행 파일 · AI 끝 코드 ≠ 0 · 시간 한도) → 「미검증」 + 정확한 오류 문구(오류 출력 마지막 줄)
+if (LIVE) section('진짜 AI', async () => {
+  const { dirHash } = require('./lib/srchash');
+  const REPO = repoRoot();
+  const git = a => (spawnSync('git', a, { cwd: REPO, encoding: 'utf8', windowsHide: true }).stdout || '').trim();
+  const head0 = git(['rev-parse', 'HEAD']), st0 = git(['status', '--short']);
+  const RR = path.join(OUT, 'live');
+  const good = path.join(OUT, 'fake-pc-live-good.json');
+  fs.writeFileSync(good, '{}');   // PC 관문은 가짜 값(남의 부하로 판이 버려지지 않게) — 이 칸이 보는 것은 AI 경로
+  const b0 = perf(['build', '--adapter', 'target', '--run-root', RR]);
+  const slow = resultOf(b0) && path.dirname(resultOf(b0));
+  if (!slow) { check(false, '진짜 AI 준비 — 옛 묶음 빌드', lastLine(b0.stderr)); return; }
+  const pristine = (readJson(path.join(slow, 'bundle.json')) || {}).source;
+  const NF = path.join(RR, 'noise.json');
+  const ns = ['dense', 'sparse', 'churn'].map(sc => perf(['noise', '--adapter', 'target', '--scene', sc, '--bundle', slow, '--run-root', RR, '--noise', NF, '--set', 'ticks=40,jitter_pct=1', '--fake-pc', good]));
+  check(ns.every(n => n.status === EXIT.ok) && !!pristine, '진짜 AI 준비 — 옛 묶음 · 장면 셋 흔들림 표본', ns.map(n => n.status).join(' · '));
+  const w = path.join(RR, 'work-live');
+  fs.cpSync(path.join(RR, 'work'), w, { recursive: true });
+  const t0 = Date.now();
+  // AI 한 번의 한도(설정 fix.timeoutSec)에 판 · 빌드 몫을 더해 기다린다 — perf() 의 10분 한도로는 AI 가 끊긴다
+  const limitMs = (require('./lib/paths').config().fix.timeoutSec + 900) * 1000;
+  const x = spawnSync(process.execPath, [PERF, 'round', '--adapter', 'target', '--run-root', RR, '--fake-pc', good, '--set', 'ticks=40', '--noise', NF, '--scene', 'dense', '--work', w, '--old', slow],
+    { encoding: 'utf8', env: ENV, windowsHide: true, timeout: limitMs });
+  const sec = Math.round((Date.now() - t0) / 1000);
+  const file = resultOf(x), j = readJson(file || '') || {};
+  const st = {};
+  for (const s of j.steps || []) st[s.step] = s;
+  const s6 = st['수정기'] || {}, fr = readJson(s6.file || '') || {};
+  const ai = fr.ai || {}, au = fr.audit || {};
+  const fin = j.final || {};
+  const tail = t => String(t || '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
+  const restored = fin.kind === 'adopted' || dirHash(w, { skip: ['fixes'] }).hash === pristine;
+  const head1 = git(['rev-parse', 'HEAD']), st1 = git(['status', '--short']);
+  const repoSame = head0 === head1 && st0 === st1;
+  // AI 가 못 섬 — 그 칸만 미검증(정확한 문구). 리포 변화 0 은 그래도 센다
+  const cant = fr.kind === 'noGuard' ? `수정기를 못 부름 — ${fr.why}`
+    : fr.kind === 'failed' ? `AI 실패 — ${fr.why} · 끝 코드 ${ai.code} · 오류 출력 마지막 줄 「${tail(ai.err_tail) || tail(ai.said_tail) || '(없음)'}」`
+    : !file ? `한 바퀴가 결과 파일을 안 냄(${x.error ? x.error.code : `끝 코드 ${x.status}`}) — ${lastLine(x.stderr) || lastLine(x.stdout)}` : null;
+  const brief = `${sec}초 · 종료 ${x.status} · ${fin.label || '-'}${fin.why ? ' — ' + String(fin.why).slice(0, 200) : ''} · 수정기 ${fr.label || '-'} · AI ${ai.ms !== undefined ? Math.round(ai.ms / 1000) + '초' : '-'} · 고친 파일 ${(fr.files || []).map(f => f.file).join(' · ') || '없음'} · ${au.line || '감사 없음'}`;
+  console.log(`  진짜 AI 한 바퀴 — ${brief}${file ? ` · 기록 ${file}` : ''}`);
+  if (cant) unverifiedCell('T13 진짜 AI(claude -p · codex 샌드박스)가 표적 S1 을 고쳐 잠정 채택 또는 근거 있는 기각까지 감', cant);
+  else {
+    const judged = fin.kind === 'adopted' || (['rejected', 'blocked'].includes(fin.kind) && !!fin.why);
+    check(judged && restored && s6.probe && !s6.probe.problem && au.line && !au.problem,
+      'T13 진짜 AI(claude -p · codex 샌드박스)가 표적 S1 을 고쳐 잠정 채택 또는 근거 있는 기각까지 감 — 차단 시험 통과 · guard 감사 통과 · 채택이 아니면 작업 폴더 원본', brief);
+  }
+  check(repoSame, 'T13 리포 추적 변화 0 — 진짜 AI 앞뒤로 HEAD · git status 가 같음', `${head0.slice(0, 7)} → ${head1.slice(0, 7)} · status ${st0 === st1 ? '같음' : '다름'}`);
 });
 
 
