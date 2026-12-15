@@ -2,7 +2,7 @@
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
 //   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) — 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
+//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) — 정답 심은 시험 T2~T18(조각 10~) 등은 조각마다 더한다
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
 const path = require('path');
@@ -108,6 +108,47 @@ section('측정기', async () => {
   const envG = readJson(path.join(rg, 'runs', 'dense-1', 'env.json')) || {};
   check(busy.status === EXIT.cannotStart && envG.outcome === 'cannotLaunch' && String(envG.why).includes(String(other.pid)), '같은 이름 프로세스가 떠 있으면 띄우기 전에 종료 2(cannotLaunch) · 그 pid 를 냄', `끝 코드 ${busy.status} · ${envG.why}`);
   check(stillAlive, '먼저 떠 있던 같은 이름 프로세스를 죽이지 않음');
+});
+
+// ── 지연(묶음 2 수리) — 필수 조건 「지연」은 한 틱의 work_units 최댓값(결정적) ≤ 평균 틱 × target.maxTickRatio. 벽시계 max_tick_ms 는 기록만
+//   한 틱에 일을 몰아 넣은 고침은 「지연」 하나만 어겨 멈춤(종료 5) · 고르게 느린 고침(매 틱 시야 두 번)은 안 걸림(판정기의 느려짐 몫)
+//   고침 두 벌은 시험 안에서 만든다 — fixes/ 는 공정의 정답지라 시험 전용 고침을 섞지 않는다
+section('지연', async () => {
+  const { applyFix } = require('./test/apply-fix');
+  const RR = path.join(OUT, 'latency');
+  const VIEW = 'core::phaseBegin(core::kView);   computeViews(st);          core::phaseEnd();';
+  const FIX = {
+    spike: 'core::phaseBegin(core::kView);   computeViews(st); if (t == 5) for (int k = 0; k < 9; ++k) computeViews(st); core::phaseEnd();',
+    even: 'core::phaseBegin(core::kView);   computeViews(st); computeViews(st); core::phaseEnd();',
+  };
+  const b0 = perf(['build', '--adapter', 'target', '--run-root', RR]);
+  const base = resultOf(b0) && path.dirname(resultOf(b0));
+  const B = { base };
+  for (const [id, replace] of Object.entries(FIX)) {
+    const w = path.join(RR, 'work-' + id), fixFile = path.join(RR, `${id}.json`);
+    fs.cpSync(path.join(RR, 'work'), w, { recursive: true });
+    fs.writeFileSync(fixFile, JSON.stringify({ id, edits: [{ file: 'game/tick.cpp', find: VIEW, replace }] }));
+    const fx = applyFix(fixFile, w);
+    const b = fx.ok ? perf(['build', '--adapter', 'target', '--run-root', RR, '--work', w]) : null;
+    B[id] = b && b.status === EXIT.ok ? path.dirname(resultOf(b)) : null;
+  }
+  check(Object.values(B).every(Boolean), '느린 빌드 + 한 틱 몰림 · 고르게 느림 고침 빌드 셋', Object.keys(B).filter(k => !B[k]).join(',') || '셋');
+  const run = id => {
+    const r = perf(['measure', '--adapter', 'target', '--scene', 'dense', '--bundle', B[id], '--run-root', path.join(RR, 'm-' + id), '--set', 'ticks=40']);
+    const dir = path.join(RR, 'm-' + id, 'runs', 'dense-1');
+    return { r, env: readJson(path.join(dir, 'env.json')) || {}, rep: readJson(path.join(dir, 'report.json')) || {} };
+  };
+  const m0 = run('base'), lat0 = (m0.rep.required || {}).latency || {};
+  check(m0.r.status === EXIT.ok && lat0.ok === true && lat0.unit === 'work_units' && lat0.value > 0 && lat0.value <= lat0.limit && lat0.value / lat0.mean_tick_units < 1.05,
+    '정상 판 — 지연 통과 · 값은 한 틱 work_units 최댓값(평균의 1.05배 안)', `${m0.r.status} · ${JSON.stringify(lat0)}`);
+  check(Number.isFinite(lat0.wall_max_tick_ms) && lat0.wall_max_tick_ms > 0, '벽시계 max_tick_ms 는 기록으로 남음(wall_max_tick_ms)', String(lat0.wall_max_tick_ms));
+  const ms = run('spike'), req = ms.rep.required || {};
+  check(ms.r.status === EXIT.stopped && ms.env.outcome === 'requiredFail' && req.latency && req.latency.ok === false && ['throughput', 'ticks', 'loss'].every(k => req[k] && req[k].ok === true) && /latency/.test(ms.env.why || '') && !/throughput|ticks |loss/.test(ms.env.why || ''),
+    '한 틱 몰림(t==5 에 시야 9번 더) → 「지연」 하나만 어겨 requiredFail 종료 5', `${ms.r.status} · ${ms.env.outcome} · ${req.latency && `${req.latency.value} > ${req.latency.limit}`}`);
+  const me = run('even'), late = (me.rep.required || {}).latency || {};
+  const slower = ((me.rep.primary || {}).value || 0) / ((m0.rep.primary || {}).value || 1);
+  check(me.r.status === EXIT.ok && late.ok === true && slower > 1.4,
+    '대조 — 고르게 느린 고침(매 틱 시야 두 번)은 일의 양이 늘어도 지연 통과 · 종료 0', `${me.r.status} · work_units ${slower.toFixed(2)}배 · ${late.value} ≤ ${late.limit}`);
 });
 
 // ── 대본 연결부(조각 19) — 약속 검사 통과 · 대본의 값이 report.json 에 그대로 · 죽음 · 시간 초과(진짜 자식이 죽고 멈춤) · 설정 다름 · 필수 조건 어김 · 못 읽음

@@ -74,7 +74,8 @@ std::chrono::steady_clock::time_point g_phaseT0, g_tickT0;
 PhaseAcc g_phases[kPhaseCount];
 std::uint64_t g_inputsDone = 0, g_inputsWant = 0;
 int g_ticksDone = 0;
-double g_maxTickMs = 0;
+double g_maxTickMs = 0;                     // 벽시계 — 남의 부하로 선점되면 튀므로 보고에 적기만(지연 판정은 g_maxTickUnits)
+std::uint64_t g_tickUnits0 = 0, g_maxTickUnits = 0;   // 한 틱의 work_units 최댓값 — 결정적(같은 인자면 늘 같다)
 std::vector<int> g_departed;
 std::deque<std::pair<int, int>> g_free;     // (칸, 비운 틱) — 비운 틱 다음부터 다시 쓴다
 std::vector<Segment> g_segments;
@@ -234,8 +235,8 @@ void writeReport(double wallMs, double busyMs, double busyCoarseMs, bool done) {
                  static_cast<unsigned long long>(g_linesSubmitted > g_linesWritten ? g_linesSubmitted - g_linesWritten : 0),
                  static_cast<unsigned long long>(g_bytesWritten));
     std::fprintf(f, "  \"work_units\": %llu,\n  \"work_units_raw\": %llu,\n", scaled(g_units), static_cast<unsigned long long>(g_units));
-    std::fprintf(f, "  \"busy_ms\": %.3f,\n  \"busy_ms_coarse\": %.3f,\n  \"wall_ms\": %.3f,\n  \"max_tick_ms\": %.3f,\n  \"max_backlog\": %llu,\n",
-                 busyMs, busyCoarseMs, wallMs, g_maxTickMs, static_cast<unsigned long long>(g_maxBacklog));
+    std::fprintf(f, "  \"busy_ms\": %.3f,\n  \"busy_ms_coarse\": %.3f,\n  \"wall_ms\": %.3f,\n  \"max_tick_ms\": %.3f,\n  \"max_tick_units\": %llu,\n  \"max_backlog\": %llu,\n",
+                 busyMs, busyCoarseMs, wallMs, g_maxTickMs, static_cast<unsigned long long>(g_maxTickUnits), static_cast<unsigned long long>(g_maxBacklog));
     std::fprintf(f, "  \"threads\": {\"game\": %lu, \"send\": %lu},\n  \"phases\": [\n", g_gameTid, g_sendTid);
     for (int p = 0; p < kPhaseCount; ++p)
         std::fprintf(f, "    {\"name\": \"%s\", \"work\": %llu, \"ms\": %.3f}%s\n", kNames[p], scaled(g_phases[p].units), g_phases[p].ms, p + 1 < kPhaseCount ? "," : "");
@@ -282,6 +283,7 @@ void phaseEnd() {
 bool tickBegin(int tick) {
     if (tick != g_ticksDone || tick >= g_args.ticks) return false;
     g_tickT0 = std::chrono::steady_clock::now();
+    g_tickUnits0 = g_units;
     g_departed.clear();
     churnTick(tick);
     g_inputsWant += static_cast<std::uint64_t>(aliveCount());
@@ -291,6 +293,7 @@ void tickEnd(int tick) {
     if (tick != g_ticksDone) return;
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_tickT0).count();
     g_maxTickMs = std::max(g_maxTickMs, ms);
+    g_maxTickUnits = std::max(g_maxTickUnits, g_units - g_tickUnits0);   // 배율(reportFactor)을 안 입힌 날 값 — 흔들림 · 순번 흐름 시험 인자에도 안 흔들린다
     ++g_ticksDone;
     for (int t : g_segmentTicks)
         if (t == g_ticksDone) g_segments.push_back({g_ticksDone, g_liveBytes, platform::privateBytes()});

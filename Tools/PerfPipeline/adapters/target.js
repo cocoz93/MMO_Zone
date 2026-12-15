@@ -106,7 +106,10 @@ function create(ctx = {}) {
     if (!fs.existsSync(f)) return { unreadable: `보고 파일 없음: ${f}` };
     let r;
     try { r = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return { unreadable: `보고 파일이 깨짐: ${f} — ${e.message}` }; }
-    const lim = config().target.maxTickMs;
+    // 지연 = 한 틱의 work_units 최댓값 ≤ 평균 틱 × maxTickRatio — 결정적 값(벽시계 max_tick_ms 는 남의 부하로 튀어 기록만 · wall_max_tick_ms)
+    const ratio = config().target.maxTickRatio;
+    const meanTick = r.ticks > 0 ? r.work_units_raw / r.ticks : 0;
+    const lim = Math.floor(ratio * meanTick);
     return {
       primary: r.work_units,
       secondary: r.busy_ms,
@@ -115,7 +118,7 @@ function create(ctx = {}) {
         throughput: { value: r.inputs_processed, limit: r.inputs_expected, ok: r.inputs_processed === r.inputs_expected },
         ticks: { value: r.ticks, limit: r.ticks_expected, ok: r.done === true && r.ticks === r.ticks_expected },
         loss: { value: r.lines_dropped, limit: 0, ok: r.lines_dropped === 0 },
-        latency: { value: r.max_tick_ms, limit: lim, ok: r.max_tick_ms <= lim },
+        latency: { value: r.max_tick_units, limit: lim, ok: Number.isFinite(r.max_tick_units) && r.max_tick_units <= lim, unit: 'work_units', ratio_limit: ratio, mean_tick_units: Math.round(meanTick), wall_max_tick_ms: r.max_tick_ms },
       },
       passed: { ticks: r.ticks, lines_written: r.lines_written },
       applied: Object.assign({ scene: r.scene }, r.args),
