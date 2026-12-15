@@ -1,0 +1,164 @@
+'use strict';
+// 측정기(플랜 2.1) — 판 하나: 준비 확인 · 띄우기 · 지문 · 보고 읽기 · 끄기 · 필수 조건 대조 · 판이 어떻게 끝났나
+//   두 판의 비교는 하지 않는다(교대 비교 묶음 몫). 서버를 모른다 — 띄우기 · 보고는 연결부가 하고 여기는 순서와 기록만
+//   판 폴더 = <판 묶음>/runs/<장면>-<n>/ 에 env.json(시각 · 실행 묶음 지문 · 명령줄 · 소스 지문 · PC 값 · 넘긴/적용된 설정) · report.json
+//   판 결과(outcome): ok · notReady(띄우기 전에 멈춤) · cannotLaunch(연결부가 띄우기를 거절 — 같은 이름 프로세스 등) · wrongBundle(띄운 것이 넘긴 묶음이 아님) · died · timeout · unreadable · settingsMismatch · requiredFail
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+const { config, EXIT } = require('./paths');
+const { perfHash, fileSha } = require('./srchash');
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const writeJson = (file, obj) => fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n');
+
+// 판 묶음 폴더 이름 — 현지 시각. 같은 초에 둘이면 -2 · -3
+function newRunRoot(base) {
+  const d = new Date(), two = n => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+  fs.mkdirSync(base, { recursive: true });
+  for (let i = 1; ; i++) {
+    const dir = path.join(base, i === 1 ? stamp : `${stamp}-${i}`);
+    try { fs.mkdirSync(dir); return dir; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+}
+function nextRunDir(runRoot, scene) {
+  const runs = path.join(runRoot, 'runs');
+  fs.mkdirSync(runs, { recursive: true });
+  for (let i = 1; ; i++) {
+    const dir = path.join(runs, `${scene}-${i}`);
+    try { fs.mkdirSync(dir); return dir; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+}
+
+// 실행 묶음 — 폴더 + bundle.json({ files: {이름: sha256}, hash, source }). 지문은 파일마다 sha256 을 이름 순으로 묶은 것
+function bundleHash(files) {
+  const h = crypto.createHash('sha256');
+  for (const k of Object.keys(files).sort()) h.update(k + '\0' + files[k] + '\n');
+  return h.digest('hex');
+}
+function writeBundle(dir, files, extra = {}) {
+  const shas = {};
+  for (const f of files) shas[f] = fileSha(path.join(dir, f));
+  const b = Object.assign({ dir, files: shas, hash: bundleHash(shas), at: new Date().toISOString() }, extra);
+  writeJson(path.join(dir, 'bundle.json'), Object.assign({}, b, { dir: undefined }));
+  return b;
+}
+// 묶음을 다시 읽고 지금 파일과 맞춰 본다 — 빠진 파일은 ready 가 이름으로 내고, 바뀐 파일은 「넘긴 묶음이 아님」
+function readBundle(dir) {
+  const f = path.join(dir, 'bundle.json');
+  if (!fs.existsSync(f)) return { ok: false, why: `실행 묶음 기록이 없음: ${f}` };
+  const b = Object.assign(JSON.parse(fs.readFileSync(f, 'utf8')), { dir });
+  const changed = Object.entries(b.files).filter(([n, sha]) => fs.existsSync(path.join(dir, n)) && fileSha(path.join(dir, n)) !== sha).map(([n]) => n);
+  return { ok: true, bundle: b, changed };
+}
+
+// PC 값 — 판정이 아니라 기록용(관문은 조각 5 의 lib/gate.js 가 맡는다). 유휴 CPU 는 1초 동안의 전체 코어 쉰 몫
+async function pcValues() {
+  const snap = () => os.cpus().reduce((a, c) => { const t = c.times; a.idle += t.idle; a.total += t.user + t.nice + t.sys + t.idle + t.irq; return a; }, { idle: 0, total: 0 });
+  const a = snap();
+  await sleep(1000);
+  const b = snap();
+  const busy = b.total > a.total ? 100 * (1 - (b.idle - a.idle) / (b.total - a.total)) : null;
+  return {
+    cpu_busy_pct_1s: busy === null ? null : +busy.toFixed(2),
+    uptime_hours: +(os.uptime() / 3600).toFixed(2),
+    logical_cores: os.cpus().length,
+    cpu_model: (os.cpus()[0] || {}).model || null,
+    total_mem_gb: +(os.totalmem() / 2 ** 30).toFixed(1),
+    free_mem_gb: +(os.freemem() / 2 ** 30).toFixed(1),
+    platform: `${os.platform()} ${os.release()}`,
+    node: process.version,
+  };
+}
+
+// 넘긴 설정과 실제 적용된 설정 — 넘긴 열쇠마다 같아야 한다(적용 쪽에만 있는 열쇠는 안 본다)
+function settingsDiff(requested, applied) {
+  if (!applied || typeof applied !== 'object') return Object.keys(requested || {}).map(k => `${k}: 적용 값을 못 읽음`);
+  return Object.entries(requested || {}).filter(([k, v]) => String(applied[k]) !== String(v)).map(([k, v]) => `${k}: 넘김 ${v} · 적용 ${applied[k]}`);
+}
+
+// 판 하나 — 연결부의 run 은 { pid, command:[실행 파일, …인자], requested, done: Promise<{code, signal}> } 를 돌려준다
+async function measureOne({ adapter, bundle, scene, runRoot, root, log = () => {} }) {
+  const sc = adapter.scenes.find(s => s.name === scene);
+  const runDir = nextRunDir(runRoot, scene);
+  const env = { at: new Date().toISOString(), adapter: adapter.name, scene, run_dir: runDir, outcome: null, why: null };
+  const finish = (outcome, why, extra = {}) => {
+    Object.assign(env, extra, { outcome, why, finished_at: new Date().toISOString() });
+    writeJson(path.join(runDir, 'env.json'), env);
+    return { outcome, why, env, runDir };
+  };
+  if (!sc) return finish('notReady', `모르는 장면: ${scene} (있는 것: ${adapter.scenes.map(s => s.name).join(' · ')})`);
+  env.bundle = { dir: bundle.dir, hash: bundle.hash, files: bundle.files, source: bundle.source || null };
+
+  // 준비 확인 — 하나라도 빠지면 띄우기 전에 멈춘다(약속 14)
+  const missing = await adapter.ready(bundle);
+  if (missing.length) return finish('notReady', '준비 안 됨 — ' + missing.join(' · '), { missing });
+  const re = readBundle(bundle.dir);
+  if (re.ok && re.changed.length) return finish('wrongBundle', `실행 묶음 파일이 기록과 다름: ${re.changed.join(' · ')}`);
+
+  env.source_before = perfHash(root);
+  env.pc = await pcValues();
+  const cfg = config().measure;
+  const timeoutMs = ((sc.warmup + sc.window) * cfg.timeoutFactor + cfg.timeoutPadSec) * 1000;
+  const t0 = Date.now();
+  let h;
+  try { h = await adapter.run(bundle, sc, runDir); } catch (e) { return finish('cannotLaunch', `띄우지 못함 — ${e.message}`); }
+  env.command = h.command;
+  env.pid = h.pid;
+  env.requested = h.requested || {};
+  // 띄운 것이 넘긴 묶음인가 — 명령줄의 실행 파일이 묶음 안에 있고 sha256 이 기록과 같아야 한다
+  const exeRel = path.relative(bundle.dir, h.command[0]).split(path.sep).join('/');
+  const exeSha = fs.existsSync(h.command[0]) ? fileSha(h.command[0]) : null;
+  env.launched = { exe: h.command[0], sha256: exeSha, in_bundle: exeRel in bundle.files, matches_bundle: bundle.files[exeRel] === exeSha };
+  if (!env.launched.matches_bundle) {
+    await adapter.stop();
+    return finish('wrongBundle', `띄운 실행 파일이 넘긴 묶음이 아님: ${h.command[0]}`);
+  }
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; adapter.stop(); }, timeoutMs);
+  const ex = await h.done;
+  clearTimeout(timer);
+  env.exit = { code: ex.code, signal: ex.signal || null, wall_ms: Date.now() - t0, timeout_ms: timeoutMs };
+  env.source_after = perfHash(root);
+  if (timedOut) return finish('timeout', `${timeoutMs / 1000}초 안에 안 끝남 — 공정이 멈춤`);
+
+  // 보고 — 못 읽거나 지나간 양이 0 이면 「못 읽음」(0 으로 읽지 않는다). 죽은 판도 보고부터 본다(무엇이 남았나 기록)
+  let rep;
+  try { rep = await adapter.report(runDir); } catch (e) { rep = { unreadable: e.message }; }
+  if (ex.code !== 0) return finish('died', `끝 코드 ${ex.code}${ex.signal ? ' · ' + ex.signal : ''}`, { report_note: rep && rep.unreadable || null });
+  if (!rep || rep.unreadable) return finish('unreadable', `보고를 못 읽음 — ${rep ? rep.unreadable : '연결부가 아무것도 안 돌려줌'}`);
+  const passed = Object.entries(rep.passed || {});
+  if (!passed.length || passed.some(([, v]) => !(Number(v) > 0))) return finish('unreadable', `지나간 양이 0 이거나 없음 — ${JSON.stringify(rep.passed || {})}`);
+
+  env.applied = rep.applied || null;
+  const diff = settingsDiff(env.requested, env.applied);
+  const out = {
+    adapter: adapter.name, scene, run_dir: runDir,
+    primary: { name: adapter.metrics.primary.name, better: adapter.metrics.primary.better, value: rep.primary },
+    secondary: { name: adapter.metrics.secondary.name, better: adapter.metrics.secondary.better, value: rep.secondary },
+    control: rep.control || {}, required: rep.required || {}, passed: rep.passed, self_clock: adapter.selfClock(rep) || null, raw: rep.raw || null,
+  };
+  writeJson(path.join(runDir, 'report.json'), out);
+  if (diff.length) return finish('settingsMismatch', '넘긴 설정과 적용된 설정이 다름 — ' + diff.join(' · '), { settings_diff: diff });
+  // 필수 조건 넷(처리량 · 틱 진행 · 손실 · 지연) — 하나라도 없거나 어기면 그 판은 「필수 조건 어김」
+  const NEED = ['throughput', 'ticks', 'loss', 'latency'];
+  const bad = NEED.filter(k => !out.required[k] || out.required[k].ok !== true);
+  if (bad.length) return finish('requiredFail', '필수 조건 어김 · 없음 — ' + bad.map(k => `${k} ${JSON.stringify(out.required[k] || null)}`).join(' · '));
+  return finish('ok', null);
+}
+
+// 판 결과 → 실행기 끝 코드(lib/paths.js EXIT). 판이 섰지만 쓸 수 없는 결과는 「멈춤」 — 모르는 결과도 0 으로 새지 않게 멈춤으로 둔다
+function exitOf(outcome) {
+  switch (outcome) {
+    case 'ok': return EXIT.ok;
+    case 'notReady': case 'cannotLaunch': return EXIT.cannotStart;   // 띄우기 전에 멈춤 — 준비물 · 같은 이름 프로세스
+    case 'unreadable': return EXIT.unreadable;                       // 보고가 없거나 지나간 양이 0
+    case 'wrongBundle': case 'died': case 'timeout': case 'settingsMismatch': case 'requiredFail': return EXIT.stopped;
+    default: return EXIT.stopped;
+  }
+}
+
+module.exports = { exitOf, measureOne, newRunRoot, nextRunDir, writeBundle, readBundle, bundleHash, pcValues, settingsDiff };

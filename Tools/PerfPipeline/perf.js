@@ -3,11 +3,17 @@
 //   쓰는 법: node Tools/PerfPipeline/perf.js <명령> [--adapter <이름|파일>] [그 밖의 인자]
 //     adapter   연결부 약속 열넷만 검사 — 빠지면 「약속 빠짐: <이름>」 종료 2
 //     hash      성능 지문 — 못 읽으면 값 대신 「지문 읽기 실패」 종료 3
-//     measure · noise · compare · find · round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
+//     measure   판 하나 — --scene <장면> [--bundle <실행 묶음 폴더>] [--run-root <판 묶음 폴더>] [--set k=v,…]
+//               묶음을 안 주면 연결부가 작업 폴더에서 짓는다. PC 잠금을 남이 쥐면 종료 6 · 끝줄 「결과 파일: <경로>」
+//     noise · compare · find · round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
-const { EXIT, repoRoot } = require('./lib/paths');
+const fs = require('fs');
+const path = require('path');
+const { EXIT, repoRoot, runsDir } = require('./lib/paths');
 const { loadAdapter, AdapterError } = require('./lib/adapter');
 const { perfHash } = require('./lib/srchash');
+const lock = require('./lib/lock');
+const { measureOne, newRunRoot, readBundle, exitOf } = require('./lib/measure');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -24,8 +30,8 @@ function parseArgs(argv) {
 const say = s => process.stdout.write(s + '\n');
 const warn = s => process.stderr.write(s + '\n');
 
-function adapterOf(opt) {
-  return loadAdapter(opt.adapter, { root: repoRoot(), opt });
+function adapterOf(opt, extra = {}) {
+  return loadAdapter(opt.adapter, Object.assign({ root: repoRoot(), opt }, extra));
 }
 
 const COMMANDS = {
@@ -41,9 +47,44 @@ const COMMANDS = {
     say(`성능 지문 ${r.hash} — 파일 ${r.files}개 (${root})`);
     return EXIT.ok;
   },
+  async measure(opt) {
+    if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
+    const root = repoRoot();
+    const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
+    fs.mkdirSync(runRoot, { recursive: true });
+    const a = adapterOf(opt, { runRoot });
+    // PC 잠금 — 봇 테스트 실행기와 같은 파일. 남이 쥐고 있으면 겹쳐 재지 않는다
+    const owner = lock.hold(`perf measure ${a.name} ${opt.scene}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      let bundle;
+      if (typeof opt.bundle === 'string') {
+        const rb = readBundle(path.resolve(opt.bundle));
+        if (!rb.ok) { warn(rb.why); return EXIT.cannotStart; }
+        bundle = rb.bundle;
+      } else {
+        const miss = await a.ready(null);
+        if (miss.length) { warn('준비 안 됨 — ' + miss.join(' · ')); return EXIT.cannotStart; }
+        say(`실행 묶음 빌드 — ${a.workDir}`);
+        try { bundle = await a.build(a.workDir); } catch (e) { warn('실행 묶음 빌드 실패 — ' + e.message); return EXIT.cannotStart; }
+        say(`실행 묶음 ${bundle.hash.slice(0, 12)} — ${bundle.dir}`);
+      }
+      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root });
+      say(`판 결과: ${r.outcome}${r.why ? ' — ' + r.why : ''}`);
+      const rep = path.join(r.runDir, 'report.json');
+      if (fs.existsSync(rep)) {
+        const o = JSON.parse(fs.readFileSync(rep, 'utf8'));
+        say(`${o.primary.name} ${o.primary.value} · ${o.secondary.name} ${o.secondary.value}`);
+      }
+      say(`결과 파일: ${fs.existsSync(rep) ? rep : path.join(r.runDir, 'env.json')}`);
+      return exitOf(r.outcome);
+    } finally {
+      lock.release();
+    }
+  },
 };
 // 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절)
-const LATER = { measure: 4, noise: 7, compare: 7, find: 9, round: 11, loop: 13, confirm: 13, check: 17, verify: 17 };
+const LATER = { noise: 7, compare: 7, find: 9, round: 11, loop: 13, confirm: 13, check: 17, verify: 17 };
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);

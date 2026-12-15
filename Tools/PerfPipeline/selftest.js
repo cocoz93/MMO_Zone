@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) — 판정기(조각 6) 등은 조각마다 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) — 판정기(조각 6) 등은 조각마다 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -147,6 +147,33 @@ section('자기 지문', () => {
   // 진짜 리포 — 값이 나오는가(조각 17 의 기계 「해당 없음」이 기대는 값)
   const real = perfHash(repoRoot());
   check(real.ok && HEX.test(real.hash) && real.files > 100, `이 리포의 성능 지문이 나옴`, real.ok ? `${real.hash} · 파일 ${real.files}개` : real.why);
+});
+
+// ── 잠금 T17(조각 4) — 진짜 부모 · 자식 프로세스로. TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일(os.tmpdir())은 안 건드린다
+section('잠금', () => {
+  const { botCommon } = require('./lib/paths');
+  const REAL = require(botCommon()).LOCK;
+  const realBefore = fs.existsSync(REAL);
+  const tdir = path.join(TMP, 'lock-tmp');
+  fs.mkdirSync(tdir, { recursive: true });
+  const env = Object.assign({}, process.env, { TEMP: tdir, TMP: tdir });
+  const parent = mode => {
+    const r = spawnSync(process.execPath, [path.join(TOOL, 'test', 'lock-parent.js'), mode], { encoding: 'utf8', env, windowsHide: true, timeout: 60000 });
+    try { return JSON.parse(r.stdout.trim().split('\n').pop()); } catch { return { error: `끝 코드 ${r.status} · ${r.stdout}${r.stderr}` }; }
+  };
+  const c = parent('control');
+  check(c.child === 6 && c.holds === true, '공정이 쥔 채로 부른 자식은 잠금을 못 잡고 6 으로 끝남(인계 없음 — 대조)', JSON.stringify(c));
+  const h = parent('handover');
+  check(h.result && h.result.ok === true && h.result.code === 0 && h.result.attempts.length === 1 && h.holds === true, '인계 순서로 부른 자식이 잠금을 잡고 0 · 끝난 뒤 공정이 다시 쥠', JSON.stringify(h));
+  const i = parent('interlope');
+  check(i.result && i.result.ok === true && JSON.stringify(i.result.attempts) === '[6,0]' && i.holds === true && i.logs.some(l => /판을 못 얻음/.test(l)),
+    '놓은 사이 남이 끼어들면 「판을 못 얻음」을 적고 다시 해서 0', JSON.stringify(i));
+  const f = parent('foreign');
+  check(f.blocked === true && f.released === false && f.stillThere === true, '남이 쥔 잠금 — 잡기가 막히고 놓기가 남의 파일을 안 지움', JSON.stringify(f));
+  const tlock = path.join(tdir, path.basename(REAL));
+  try { fs.unlinkSync(tlock); } catch { /* foreign 이 남긴 것 — 없으면 그만 */ }
+  check(fs.readdirSync(tdir).length === 0, '부모 · 자식이 끝난 뒤 임시 잠금 자리가 빔(제 잠금은 스스로 놓음)', fs.readdirSync(tdir).join(' · '));
+  check(fs.existsSync(REAL) === realBefore && tlock !== REAL, '진짜 잠금 파일은 그대로', REAL);
 });
 
 (async () => {
