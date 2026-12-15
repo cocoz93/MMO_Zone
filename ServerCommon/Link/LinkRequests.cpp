@@ -6,22 +6,23 @@
 
 #include <Monitoring/MetricsText.h>
 
-uint64_t CLinkRequests::Begin(LinkRequestKind kind, int64_t nowMs, DoneFn done)
+uint64_t CLinkRequests::Begin(LinkRequestKind kind, int64_t nowMs, DoneFn done, SessionId peer)
 {
     const uint64_t requestId = _nextId++;
     Pending pending;
     pending.kind = kind;
     pending.sentMs = nowMs;
+    pending.peer = peer;
     pending.done = std::move(done);
     _pending.emplace(requestId, std::move(pending));
     _deadlines.push_back(Deadline{ nowMs + _timeoutMs, requestId });
     return requestId;
 }
 
-bool CLinkRequests::Complete(uint64_t requestId, int64_t nowMs, const void* reply)
+bool CLinkRequests::Complete(uint64_t requestId, int64_t nowMs, const void* reply, SessionId peer)
 {
     auto found = _pending.find(requestId);
-    if (found == _pending.end())
+    if (found == _pending.end() || found->second.peer != peer)
         return false;
 
     Pending pending = std::move(found->second);
@@ -58,13 +59,13 @@ int CLinkRequests::ExpireDue(int64_t nowMs)
     return expired;
 }
 
-int CLinkRequests::FailAll(LinkRequestKind kind)
+int CLinkRequests::FailAll(LinkRequestKind kind, SessionId peer)
 {
     // 함수가 또 요청을 시작해도 흔들리지 않게 먼저 뺀 뒤에 부른다
     std::vector<DoneFn> dones;
     for (auto it = _pending.begin(); it != _pending.end();)
     {
-        if (it->second.kind == kind)
+        if (it->second.kind == kind && (peer == NO_SESSION || peer == it->second.peer))
         {
             dones.push_back(std::move(it->second.done));
             it = _pending.erase(it);
@@ -77,6 +78,14 @@ int CLinkRequests::FailAll(LinkRequestKind kind)
     for (DoneFn& done : dones)
         done(nullptr);
     return static_cast<int>(dones.size());
+}
+
+int CLinkRequests::PendingFor(SessionId peer) const
+{
+    int count = 0;
+    for (const auto& entry : _pending)
+        if (entry.second.peer == peer) ++count;
+    return count;
 }
 
 void CLinkRequests::WriteMetrics(std::ostringstream& ss) const

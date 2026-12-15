@@ -237,6 +237,18 @@ namespace
         Check(reentrant.PendingCount() == 1 && nested == 0, "함수 안에서 새 요청: 끊김 처리 중에 새로 건 것은 살아남음");
 
         // 지표 — 모든 갈래가 시작부터 0
+        CLinkRequests split(3);
+        int failed = 0, arrived = 0;
+        const auto reply = [&](const void* p) { p ? ++arrived : ++failed; };
+        const auto a = split.Begin(LinkRequestKind::EnterNotice, 0, reply, SessionId{ 10 });
+        const auto b = split.Begin(LinkRequestKind::EnterNotice, 0, reply, SessionId{ 20 });
+        Check(split.PendingFor(SessionId{ 10 }) == 1 && split.PendingFor(SessionId{ 20 }) == 1, "pending by peer");
+        Check(!split.Complete(b, 1, &b, SessionId{ 10 }), "wrong peer");
+        Check(split.FailAll(LinkRequestKind::EnterNotice, SessionId{ 10 }) == 1 && failed == 1, "only lost peer");
+        Check(split.PendingFor(SessionId{ 10 }) == 0 && split.PendingFor(SessionId{ 20 }) == 1, "only surviving peer pending");
+        Check(!split.Complete(a, 2, &a, SessionId{ 10 }), "late reply");
+        Check(split.Complete(b, 2, &b, SessionId{ 20 }) && arrived == 1 && split.PendingCount() == 0, "surviving peer");
+
         CLinkRequests fresh(3);
         std::ostringstream ss;
         fresh.WriteMetrics(ss);
