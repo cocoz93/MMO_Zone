@@ -580,8 +580,8 @@ public:
     void Shutdown(int drainTimeoutSec);
 
 private:
-    // ExecLoad 한 번의 결말 — 커넥션 유실만 따로 가른다(읽기는 멱등이라 재연결 후 한 번 더 해 볼 수 있다).
-    enum class LoadOutcome : uint8_t { FOUND, NOT_FOUND, QUERY_ERROR, CONNECTION_LOST };
+    // 입장 확정 응답 유실 시에는 재접속 후 같은 세션의 소유권을 확인한 뒤에만 재시도한다.
+    enum class LoadOutcome : uint8_t { FOUND, NOT_FOUND, QUERY_ERROR, CONNECTION_LOST, COMMIT_UNKNOWN };
 
     void WorkerThread(int idx);
     bool Connect(void*& outMysql);            // 슬롯 커넥션 1개 생성
@@ -640,7 +640,7 @@ private:
     // 실패 주입(시험 빌드 전용 — BuildConfig.h). Start 가 환경 변수 MMO_DB_FAULT 를 읽어 채운다.
     //   꼴: "<종류>:<값>,character=<캐릭터>,times=<횟수>" — 종류 error:k · lost:k(묶음의 k 번째 문장 뒤) · down:n(재연결 n 번 실패) · delay:ms
     //     · commitlost:1(COMMIT 은 됐는데 답이 끊긴 흉내 — 묶음째 다시 쓴다 · 값은 안 씀 · 우편 send_key 시험 mail-plan.md 13절 m2)
-    enum class FaultKind : uint8_t { NONE, ERROR_AFTER, LOST_AFTER, DOWN, DELAY, COMMIT_LOST };
+    enum class FaultKind : uint8_t { NONE, ERROR_AFTER, LOST_AFTER, DOWN, DELAY, COMMIT_LOST, LOAD_COMMIT_LOST };
     FaultKind            _faultKind = FaultKind::NONE;
     int                  _faultArg = 0;
     CharacterId              _faultCharacter = NO_CHARACTER;

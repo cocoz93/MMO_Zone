@@ -740,6 +740,23 @@ bool Claim(void* connection, int64_t id, int64_t session, uint64_t previous, uin
     return true;
 }
 
+LoadReceipt CheckLoad(void* connection, int64_t id, int64_t session, uint64_t seq)
+{
+    // 커밋 응답만 유실되면 직전 불러오기가 이미 저장 권한을 획득했다.
+    // 새 연결의 잠금 읽기로 이전 트랜잭션이 끝나기를 기다린다. 순번이 그대로일 때만 재시도한다.
+    if (!connection || !seq || Halted()) return LoadReceipt::Unknown;
+    std::ostringstream sql;
+    sql << "SELECT c.owner_seq=" << (seq-1) << ",c.owner_seq=" << seq
+        << " AND c.owner_zone=" << Role() << " AND l.owner_seq=c.owner_seq AND l.node=c.owner_zone"
+        << " AND l.deployment=" << Id() << " AND l.boot=" << Boot() << " AND l.session_id=" << session
+        << " FROM characters c LEFT JOIN zone_lease l ON l.char_id=c.character_id"
+        << " WHERE c.character_id=" << id << " FOR SHARE";
+    const auto row=Query(static_cast<MYSQL*>(connection),sql.str());
+    if (row.size()!=2 || Halted()) return LoadReceipt::Unknown;
+    if (Number(row,1)==1) return LoadReceipt::Confirmed;
+    return Number(row,0)==1 ? LoadReceipt::Retry : LoadReceipt::Unknown;
+}
+
 bool CompleteLoad(void* connection, int64_t id)
 {
     if (!Enabled()) return true;

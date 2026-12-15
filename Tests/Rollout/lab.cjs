@@ -11,7 +11,7 @@ const sha=f=>createHash('sha256').update(fs.readFileSync(f)).digest('hex');
 const local='127.0.0.1';
 
 async function lab(test,{lateAccount=false,boundary=false,balance=false,duration=false,fault=null,ttl=null,volume=0,fleet=false,adaptive=false,combat=false,booking=false,limit=0,restore=false,route=false,drill=false}={}){
-    if(fault)assert(['commitlost:1','delay:900','error:1','lost:1'].includes(fault));
+    if(fault)assert(['commitlost:1','loadcommitlost:1','loadcommitlost:2','delay:900','error:1','lost:1'].includes(fault));
     let seeded;
     // 장시간 유예 시험은 고정된 전용 경로에서 실행한다. 단기 시험의 실행 파일을 점유하지 않는다.
     const lane=drill?'drill':booking?'booking':combat?'combat':fleet?'fleet':duration && !process.env.ROLL_GRACE_MS?'duration':volume?'volume':'';

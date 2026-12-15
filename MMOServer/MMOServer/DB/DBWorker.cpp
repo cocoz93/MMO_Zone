@@ -1190,13 +1190,30 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadOnce(DBWorkerSlot& slot, const DBLoadJo
 
     // 읽기에 실패하면 되돌린다 — 주인을 바꾼 채 못 들어온 사람을 남기지 않는다. 되돌리기도 안 되면 커넥션을 버린다(저장 묶음의 실패 가르기와 같은 까닭).
     const bool read = (outcome == LoadOutcome::FOUND || outcome == LoadOutcome::NOT_FOUND);
+#if USE_DB_FAULT_INJECT
+    const bool loseLoad=outcome==LoadOutcome::FOUND && _faultKind==FaultKind::LOAD_COMMIT_LOST && TakeFault(job.characterId);
+    if (loseLoad && _faultArg==2)
+    {
+        SLOG_WARN("[fault] load lost before commit (character={})",job.characterId);
+        return LoadOutcome::COMMIT_UNKNOWN;
+    }
+#endif
     if ((read ? mysql_commit(m) : mysql_rollback(m)) != 0)
     {
         const LoadOutcome e = classifyConn(read ? "commit" : "rollback");
+        if (outcome==LoadOutcome::FOUND && Rollout::Enabled() && e==LoadOutcome::CONNECTION_LOST)
+            return LoadOutcome::COMMIT_UNKNOWN;
         if (e != LoadOutcome::CONNECTION_LOST)
             DropConnection(slot);
         return e;
     }
+#if USE_DB_FAULT_INJECT
+    if (loseLoad)
+    {
+        SLOG_WARN("[fault] load commit reply lost (character={})",job.characterId);
+        return LoadOutcome::COMMIT_UNKNOWN;
+    }
+#endif
     return outcome;
 }
 
@@ -1507,7 +1524,7 @@ void CDBWorker::ExecLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out
     out.invOverflow = 0;
 #endif
 
-    // 읽기는 멱등이라 두 번 해도 안전하다 → 커넥션이 없거나 도중에 죽으면 그 자리에서 재연결해 본다.
+    // 무점검 모드의 저장 권한 인수는 커밋 결과를 대조한 뒤 재시도한다. 일반 읽기는 재연결 후 다시 읽는다.
     //   노는 커넥션은 MySQL 이 끊는다(wait_timeout). 서버를 밤새 켜 두면 아침 첫 접속이 여기에 걸리는데,
     //   다시 해 보지 않으면 그 사람이 영문 없이 튕긴다. 저장 묶음(ExecBundle)도 같은 규칙이다.
     //
@@ -1525,14 +1542,20 @@ void CDBWorker::ExecLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out
 
     LoadOutcome outcome = RunLoadOnce(slot, job, out);
 
-    if (outcome == LoadOutcome::CONNECTION_LOST)
+    if (outcome == LoadOutcome::CONNECTION_LOST || outcome == LoadOutcome::COMMIT_UNKNOWN)
     {
-        // 살아 있던 커넥션이 이 작업 중에 죽었다 → 재연결하고 "한 번만" 더.
+        // 동일 작업의 out에는 첫 트랜잭션에서 읽은 캐릭터와 인수 단계가 그대로 남아 있다.
         DropConnection(slot);
         if (TryReconnectForLoad(slot, reconnectFailedThisBatch))
         {
-            outcome = RunLoadOnce(slot, job, out);
-            if (outcome == LoadOutcome::CONNECTION_LOST)
+            const auto receipt = outcome == LoadOutcome::COMMIT_UNKNOWN
+                ? Rollout::CheckLoad(slot.mysql, ToInt(job.characterId), ToInt(job.sessionId), out.ownerSeq)
+                : Rollout::LoadReceipt::Retry;
+            if (receipt == Rollout::LoadReceipt::Confirmed)
+                outcome = LoadOutcome::FOUND;
+            else if (receipt == Rollout::LoadReceipt::Retry)
+                outcome = RunLoadOnce(slot, job, out);
+            if (outcome == LoadOutcome::CONNECTION_LOST || outcome == LoadOutcome::COMMIT_UNKNOWN)
                 DropConnection(slot);
         }
     }
@@ -1543,6 +1566,11 @@ void CDBWorker::ExecLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out
     case LoadOutcome::NOT_FOUND:        out.code = DBResultCode::NOT_FOUND; break;
     case LoadOutcome::QUERY_ERROR:      out.code = DBResultCode::FAILED;    break;
     case LoadOutcome::CONNECTION_LOST:  out.code = DBResultCode::FAILED;    break;
+    case LoadOutcome::COMMIT_UNKNOWN:
+        SLOG_ERROR("[DB] unresolved load commit (character={})",job.characterId);
+        Rollout::Trip();
+        out.code = DBResultCode::FAILED;
+        break;
     }
 }
 
@@ -2120,6 +2148,7 @@ void CDBWorker::LoadFaultPlan()
                 else if (key == "lost")    { kind = FaultKind::LOST_AFTER;  arg = std::stoi(val); }
                 else if (key == "down")    { kind = FaultKind::DOWN;        arg = std::stoi(val); }
                 else if (key == "delay")   { kind = FaultKind::DELAY;       arg = std::stoi(val); }
+                else if (key == "loadcommitlost") { kind = FaultKind::LOAD_COMMIT_LOST; arg = std::stoi(val); }
                 else if (key == "commitlost") { kind = FaultKind::COMMIT_LOST; arg = 0; }   // 값은 안 쓴다 — arg 0 이라 문장 뒤 주입(injectAfter)에 안 걸린다
                 else if (key == "character") { character = std::stoll(val); }
                 else if (key == "times")   { times = std::stoi(val); }

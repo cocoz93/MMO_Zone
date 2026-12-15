@@ -59,7 +59,7 @@ try{
     }
     $resilience=@('holdread','holderase','holdroster','holdaccount','crashstage','crashdone','reauth','admit','parallelclaim','lockpause','lockauto')
     $review=@('lostenter','losttarget','earlyinput','noack','dropfailed','dropcommit','emergencysave')
-    $injections=@('dropfailed','dropcommit','emergencysave','commitmove','commitlogout','saveerror','savelost','savedelay')
+    $injections=@('loadcommit','loadrollback','loadarrival','dropfailed','dropcommit','emergencysave','commitmove','commitlogout','saveerror','savelost','savedelay')
     if(!$UseExistingBuilds -and ($Cases | Where-Object {$_ -in $injections})){
         cmake -S . -B $BuildDir '-DMMO_ZONE_BUILD=1'
         if($LASTEXITCODE){throw '시험용 구성 실패'}
@@ -103,6 +103,7 @@ try{
         if($case -eq 'clear'){$env:ROLL_CLEAR='1'; $test='room'; $env:ROLL_GRACE_MS='55000'}
         if($case -in $injections){$test='save'}
         if($case -in $tamper){$test='tamper'}
+        if($case -in 'loadcommit','loadrollback','loadarrival'){$test='loadcommit'}
         if($case -in $handoffs){$test='handoff'}
         if($case -in $review){$test='review'}
         if($case -in $resilience){$test='resilience'}

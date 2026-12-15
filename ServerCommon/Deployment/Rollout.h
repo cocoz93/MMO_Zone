@@ -52,6 +52,8 @@ namespace Rollout
     bool CanWrite(void* connection, int64_t account = 0);
     bool CanDeliver(void* connection, int64_t recipient);
     bool CompleteLoad(void* connection, int64_t id);
+    enum class LoadReceipt { Retry, Confirmed, Unknown };
+    LoadReceipt CheckLoad(void* connection, int64_t id, int64_t session, uint64_t seq);
 
     // 로비의 단일 자동 커밋 쓰기용. 무점검 기능을 끄면 원래 문장만 실행한다.
     class WriteTransaction
