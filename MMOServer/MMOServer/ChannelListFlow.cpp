@@ -1,4 +1,5 @@
 ﻿#include "ChannelListFlow.h"
+#include <Deployment/Rollout.h>
 
 #include <Identity/ChannelNumber.h>
 #include <algorithm>
@@ -145,7 +146,7 @@ void CChannelListFlow::OnListDone(SessionId sessionId, MapId mapId, const ListRe
     {
         LinkChannelListRow row;
         std::memcpy(&row, reply->rows + size_t{ i } * sizeof(LinkChannelListRow), sizeof(row));
-        if (row.channel >= _channelBlock)
+        if (!Rollout::Accepts(row.zoneServerId) || row.channel >= _channelBlock)
             continue;
         ChannelListEntry entry{};
         entry.visibleNo = ChannelNumber::ToVisible(row.zoneServerId, _channelBlock, row.channel);
@@ -163,7 +164,7 @@ void CChannelListFlow::OnListDone(SessionId sessionId, MapId mapId, const ListRe
 void CChannelListFlow::SendOwnChannels(CPlayer* player, MapId mapId)
 {
     _entries.clear();
-    if (CFieldMap* fieldMap = _mapManager.FindFieldMap(mapId))
+    if (CFieldMap* fieldMap = _mapManager.FindFieldMap(mapId); fieldMap && Rollout::Accepts(_zoneServerId))
     {
         fieldMap->ForEachChannel([this](int32_t channelIndex, CZone* zone)
         {

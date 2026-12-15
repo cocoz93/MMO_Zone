@@ -1,4 +1,7 @@
 ﻿#include "GameServer.h"
+#include <Process/ShutdownWait.h>
+#include <Deployment/Rollout.h>
+#include <Protocol/UpdateWire.h>
 #include <Config/LocalListener.h>
 #include "Player.h"
 #include "MonsterAI.h"   // USE_MONSTER — 몬스터 표 속도 대조의 상한(MAX_SPEED)
@@ -132,8 +135,25 @@ bool CGameServer::LoadGameDataFiles(const std::string& dir)
     return true;
 }
 
+#ifndef MMO_ZONE_BUILD
+#define MMO_ZONE_BUILD 1
+#endif
 bool CGameServer::Start()
 {
+    if (!Rollout::Start(_zoneLink.ServerId(), MMO_ZONE_BUILD)) return false;
+    if (Rollout::Enabled())
+    {
+        // 전환 중 모든 동행 인원은 항상 열려 있는 첫 채널을 쓴다.
+        // 전체 접속 정원만큼 그 채널에 들어갈 수 없는 구성은 이 모드로 기동하지 않는다.
+        bool fits=true;
+        _mapManager.ForEachFieldMap([&](MapId, CFieldMap& field)
+        {
+            if (field.GetConfig().maxPlayersPerChannel<_zoneLink.Capacity()) fits=false;
+        });
+        if (!fits) { SLOG_ERROR("[Rollout] insufficient base channel capacity"); return false; }
+        _entryHandler.SetAllowDevEnter(false);
+        _commandHandler.SetAllowDevAdmin(false);
+    }
     if (!_network->Start())
         return false;
 
@@ -173,6 +193,7 @@ bool CGameServer::Start()
         _zoneLink.SetHandoffCallbacks(
             [this]() { _channelMoveFlow.OnCharacterDown(); },
             [this](const LINK_HANDOFF_ACK& ack) { _channelMoveFlow.OnHandoffAck(ack, CEnterGate::NowMs()); });
+        _channelMoveFlow.SetEntry(_entryHandler);
         _characterStore.SetHandoffSaved([this](CPlayer* player, bool ok) { _channelMoveFlow.OnSaved(player, ok); });
 #if USE_INVENTORY && USE_DROP
         // 버리기 잠금 — 저장 확정(OK 회신)마다 그 번호가 덮는 땅 아이템을 남도 줍게(CItemHandler::RecvDiscard 가 걸었다)
@@ -199,6 +220,7 @@ void CGameServer::Stop()
 
     if (_gameThread.joinable())
         _gameThread.join();
+    Rollout::Stop();
 
 #if USE_DB_WORKER
     // 게임 스레드 종료 후(단일 스레드 시점) 전원 최종 저장 → 드레인 → 워커 종료 — 캐릭터 저장소(CCharacterStore::Shutdown)
@@ -255,8 +277,41 @@ void CGameServer::GameLoopThread()
 
     auto prevTime = Clock::now();
 
+    bool frozen = false;
+    int slowFrames = 0, recentTickUs = 0;
     while (_running)
     {
+#if USE_DB_WORKER
+        if (Rollout::Halted())
+        {
+            if (!frozen)
+            {
+                frozen=true;
+                _channelMoveFlow.Emergency();
+                _network->FlushPendingSends();
+                SLOG_ERROR("[Rollout] emergency freeze - no logout or shutdown saves");
+            }
+            // 사용자 연결 종료가 퇴장 저장이나 게임 상태 변경을 일으키지 않게 한다.
+            _network->SwapOutNetworkEvents(_localEvents);
+            while (!_localEvents.empty())
+            {
+                auto& event = _localEvents.front();
+                if (event.pMsg) event.pMsg->SubRef();
+                else if (event.type==NetworkEvent::Type::CONNECTED) _network->RequestDisconnectSession(event.sessionId);
+                _localEvents.pop();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(FRAME_INTERVAL_MS));
+            continue;
+        }
+        const auto& deployment=Rollout::Current();
+        if (Rollout::Enabled() && deployment.phase==Rollout::Finished && deployment.source==Rollout::Role()
+            && _monitor._sessionCount.Load()==0 && _enterGate.LiveCount()==0 && !_characterStore.Outstanding()
+            && !_channelMoveFlow.InProgress() && !_linkRequests.PendingCount())
+        {
+            CShutdownWait::Signal();
+            break;
+        }
+#endif
         auto frameStart = Clock::now();
 
         // deltaTime 계산
@@ -337,6 +392,13 @@ void CGameServer::GameLoopThread()
 
         // 4-1) 동접 게이지(_enter._inGame — 존 정원 카운터의 합, 약 0.5초마다) — CEntryHandler. 위 순회에 얹혀 있던 자리 그대로(게임 서버 나누기 14 단계)
         _entryHandler.TickInGameGauge();
+#if USE_DB_WORKER
+        if (Rollout::Enabled())
+            Rollout::Tick({static_cast<int>(_monitor._sessionCount.Load()), _enterGate.LiveCount(),
+                           _characterStore.Outstanding(), _zoneLink.Capacity(),
+                           _channelMoveFlow.Blocked(), _channelMoveFlow.InProgress(), slowFrames>=5 ? 1 : 0,
+                           recentTickUs, _channelMoveFlow.SaveDelayMs()});
+#endif
         _zoneLink.Tick();   // 서버 간 하트비트 — 꺼져 있으면 바로 돌아온다
         _worldLink.Tick();
         {
@@ -398,6 +460,12 @@ void CGameServer::GameLoopThread()
         // 6) Tick 시간 기록 + 프레임 제한
         auto frameEnd = Clock::now();
         double tickMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
+        if (Rollout::Enabled())
+        {
+            slowFrames = tickMs > FRAME_INTERVAL_MS ? slowFrames + 1 : 0;
+            // 150ms 간격으로 읽는 제어 작업자가 한 프레임의 지연도 볼 수 있게 천천히 낮춘다.
+            recentTickUs=(std::max)(recentTickUs*7/8,static_cast<int>((std::min)(tickMs,60000.0)*1000));
+        }
         _monitor._gameLoop.RecordTickTime(tickMs);
 
         int sleepMs = FRAME_INTERVAL_MS - static_cast<int>(tickMs);
@@ -478,6 +546,13 @@ void CGameServer::OnDisconnected(SessionId sessionId)
 #endif
         return;
     }
+#if USE_DB_WORKER
+    if (Rollout::Enabled() && player->_listIndex < 0 && player->_moveOp != CPlayer::ChannelMoveOp::IDLE)
+    {
+        _placement.HandOffGame(player);
+        return;
+    }
+#endif
     _placement.LeaveGame(player);
 }
 
@@ -505,8 +580,12 @@ void CGameServer::OnLeavingZone(CCharacter* player)
 void CGameServer::OnLeavingGame(CPlayer* player)
 {
     // 캐릭터 서버의 게임 중 장부 — 같은 계정 끊기는 LeaveGame 을 동기로 불러 이 알림이 새 입장 알림보다 먼저 간다
+#if USE_DB_WORKER
+    if (Rollout::Enabled()) _channelMoveFlow.OnExit(player);
+#endif
     _zoneLink.NotifyLeave(player->_characterId);
-    _worldLink.NotifyLeave(player->_characterId);   // 월드 서버의 접속 장부
+    if (!Rollout::Enabled() || player->_moveOp==CPlayer::ChannelMoveOp::IDLE || player->_moveOp==CPlayer::ChannelMoveOp::ARRIVING)
+        _worldLink.NotifyLeave(player->_characterId);   // 월드 서버의 접속 장부
 
 #if USE_COMBAT
     // 부활 대기열 회수 — 끊김 길에서는 RemoveFromZone 이 이미 하지만, 존을 못 찾은 분기는 그걸 건너뛴다.
@@ -611,7 +690,8 @@ void CGameServer::OnReceived(SessionId sessionId, CSerialBuffer* pMsg)
     }
 
     // 다른 존 서버로 넘어가는 중 — 저장 뒤에 바뀐 값은 사라지므로 입력을 안 받는다(CChannelMoveFlow)
-    if (player->_moveOp != CPlayer::ChannelMoveOp::IDLE)
+    if (player->_moveOp != CPlayer::ChannelMoveOp::IDLE &&
+        !(player->_moveOp == CPlayer::ChannelMoveOp::ARRIVING && header.type == UpdateWire::Reply))
     {
         pMsg->SubRef();
         return;

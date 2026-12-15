@@ -1,4 +1,5 @@
 ﻿#include "WorldLink.h"
+#include <Deployment/Rollout.h>
 
 #include <Common/ErrorLog.h>
 #include <Link/SessionTag.h>
@@ -113,9 +114,10 @@ void CWorldLink::SendRegister()
     reg.zoneServerId = _config.zoneServerId;
     reg.maxClients = _config.maxClients;
     std::memcpy(reg.publicWsAddr, _config.publicWsAddr.data(), _config.publicWsAddr.size());   // 끝 NUL 자리는 Configure 가 봤다
-    _connector->Send(reg);
+    Rollout::SendRegistration(*_connector, reg);
 
     const int total = LinkOnlineList::Send(*_connector, _sessionHub);
+    Rollout::SendSync(*_connector, total);
 
     SLOG_INFO("[WorldLink] 등록 (zone server={}, max={}, web={}, online={})", _config.zoneServerId, _config.maxClients, _config.publicWsAddr, total);
 }
