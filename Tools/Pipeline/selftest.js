@@ -182,6 +182,15 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
     const log = f.st('test').log;
     check(pass ? c.ok && log.includes('설계 번호 3개 · 칸 있음 3') : !c.ok && /칸 없는 번호 T3\s/.test(log) && /칸이 없는 번호 T3 —/.test(c.body.error), `시험 목록 대조 · ${label}`, why(f, 'test', c) + ' · ' + (log.match(/시험 목록 대조[^\n]*/g) || []).pop());
   }
+  // 세 판(4-D) 중 한 판에만 [T3] 이 찍힘 — 적어 둔 칸은 세 판 다 실패라 흔들림은 아니지만, 판을 합쳐 세면 T3 이 있는 것으로 보인다
+  f = await Flow.make();
+  await f.name('bot_mail', CELL);
+  await f.checks(NONE);
+  await f.run('design'); await f.approve('design', { plan: NUMBERED });
+  const T12 = `[FAIL] [T1] ${CELL} — 답 없음\n[FAIL] [T2] 꺼내기`;
+  await f.run('test', { caseRuns: [[{ name: 'bot_mail', fail: true, out: `${T12}\n[ok]   [T3] 가득 찬 창고\n== bot_mail 1/3` }], ...[2, 3].map(() => [{ name: 'bot_mail', fail: true, out: `${T12}\n== bot_mail 0/2` }])] });
+  c = await f.approve('test');
+  check(!c.ok && /칸 없는 번호 T3\s/.test(f.st('test').log) && f.st('test').result.rounds.length === 3, '시험 목록 대조 · 세 판 중 한 판에만 [T3] → 승인 못 함', why(f, 'test', c) + ' · ' + (f.st('test').log.match(/시험 목록 대조[^\n]*/g) || []).pop());
 
   // ── QA 개수 대조(4-B) — 설계가 「아이템 · 돈이 오감: 예」면 QA 결과에 [개수 <이 실행의 시험 이름>] 칸이 있어야 승인. 다른 기능의 [개수 …] 칸으로는 통과 못 함
   const qaWith = line => ({ lists: [REQ.qa], targets: REQ.qa, cases: REQ.qa.map(n => ({ name: n, out: `[ok]   기동\n${line}\n== ${n} 2/2` })) });

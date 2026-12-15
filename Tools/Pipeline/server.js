@@ -264,9 +264,14 @@ function designNumbers(r) {
 }
 function coverage(r, st) {
   const want = designNumbers(r);
-  const have = new Set();
-  for (const c of (st.result && st.result.cases) || []) for (const l of [...(c.oks || []), ...(c.fails || [])]) for (const m of l.matchAll(/\[T(\d+)\]/g)) have.add(Number(m[1]));
-  return { want, missing: want.filter(n => !have.has(n)) };
+  // 같은 시험을 여러 판 돌렸으면(4-D) 판마다 따로 모아 모든 판에 있는 번호만 센다 — 한 판에만 찍히는 칸은 흔들리는 칸이다
+  const byRound = new Map();
+  for (const c of (st.result && st.result.cases) || []) {
+    const have = byRound.get(c.round || 1) || byRound.set(c.round || 1, new Set()).get(c.round || 1);
+    for (const l of [...(c.oks || []), ...(c.fails || [])]) for (const m of l.matchAll(/\[T(\d+)\]/g)) have.add(Number(m[1]));
+  }
+  const sets = [...byRound.values()];
+  return { want, missing: want.filter(n => !sets.length || sets.some(s => !s.has(n))) };
 }
 const coverageLine = v => !v.want.length ? '시험 목록 대조 — 설계에 T 번호가 없어 건너뜀(이 규칙 전의 옛 설계)'
   : `시험 목록 대조 — 설계 번호 ${v.want.length}개 · 칸 있음 ${v.want.length - v.missing.length}` + (v.missing.length ? ` · 칸 없는 번호 ${v.missing.map(n => 'T' + n).join(' · ')}` : '');
