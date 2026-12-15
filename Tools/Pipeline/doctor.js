@@ -94,6 +94,11 @@ for (const [dll, from] of [['libmysql.dll', 'lib'], ['libssl-3-x64.dll', 'bin'],
   if (fs.existsSync(path.join(BIN, dll))) ok('리포', `Run/bin/${dll}`, '');
   else miss('리포', `Run/bin/${dll}`, `서버가 실행될 때 읽는다 — "${path.join(MYSQL_DIR, from, dll)}" 를 Run/bin 에 복사한다`);
 }
+{
+  // 웹 진짜 서버 판(bot_web_bag_sort)이 띄우는 중계(WebClient/relay.js)가 읽는다 — git 이 무시하는 폴더라 새로 받으면 없다
+  if (fs.existsSync(path.join(ROOT, 'WebClient', 'node_modules', 'ws', 'package.json'))) ok('리포', 'WebClient/node_modules/ws', '웹 중계가 읽는 꾸러미');
+  else miss('리포', 'WebClient/node_modules/ws', '웹 진짜 서버 판(bot_web_bag_sort)이 띄우는 중계(relay.js)가 읽는다 — WebClient 폴더에서 npm ci');
+}
 // 시험 DB 한 벌 — 스키마의 테이블이 다 있고 서버 계정 셋이 들어가는가. 둘째 벌(*_upgrade_test)은 DB 업그레이드 시험(bot_db_upgrade)이 기준 DB 로 갈아엎는 자기 DB 다
 for (const suffix of ['_test', '_upgrade_test']) {
   const G = 'gamedb' + suffix, A = 'accountdb' + suffix, label = `시험 DB ${G} · ${A}`;

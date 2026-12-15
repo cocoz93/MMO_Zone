@@ -8,7 +8,7 @@
   "fixtureCmd": ["node", "Tests/BotTest/db-fixture.js"],
   "checks": {
     "mutation": { "title": "구현 변이", "stages": ["implement", "fix"], "how": "node Tests/BotTest/mutate.js --test {testName} --base <구현 전 커밋>" },
-    "web": { "title": "웹 왕복", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js web -- <웹 왕복 명령>" },
+    "web": { "title": "웹 왕복", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js web -- node Tests/BotTest/run-bot-tests.js --test bot_web_<기능> --no-clients — 진짜 서버 판(화면에서 누름 → 서버 지표 → DB · 예 bot_web_bag_sort). 가짜 연결 판(WebClient/tools/check-bag-sort.js 처럼 바이트를 숫자로)은 빨라서 고치는 동안 쓴다" },
     "featureOff": { "title": "기능 끈 빌드", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js featureOff -- <끈 빌드와 시험 명령>" },
     "qaMutation": { "title": "QA 변이", "stages": ["qa"], "how": "node Tests/BotTest/mutate.js --test bot_dummy_qa --files <서버 파일:줄-줄>" }
   },
@@ -33,7 +33,7 @@
     "implement": {
       "title": "구현", "who": "ai", "base": true, "approve": "auto",
       "pass": "같은 칸이 [ok] + 그 시험 전부 통과(3번 돌려 3번 다) + 필요한 검사(구현 변이 · 웹 왕복 · 기능 끈 빌드) 결과 있음",
-      "prompt": "실패하는 봇 테스트 {testName} 의 「{cell}」 칸을 통과시키도록 서버 코드를 고쳐라. 그 테스트는 고치지 않는다. 승인된 설계에 있는 웹 화면, QA 더미 코드, bot_dummy_qa(DummyQaTest.cpp)에 더할 이 기능의 칸도 여기서 넣는다. 설계 맨 앞 줄이 「아이템 · 돈이 오감: 예」면 그 칸 중 하나 이상을 개수 대조로 한다 — 더미가 이 기능으로 넣은 · 받은 · 쓴 수를 직접 세어 끝에 DB 와 견주고(창고 칸의 「창고 금창약 = 맡김 − 찾음」과 같은 방식), 칸 문구 맨 앞에 [개수 {testName}] 을 쓴다. QA 단계가 이 꼬리표로 찾고 없으면 승인하지 않는다.\n요청: {request}\n\n승인된 설계:\n{plan}",
+      "prompt": "실패하는 봇 테스트 {testName} 의 「{cell}」 칸을 통과시키도록 서버 코드를 고쳐라. 그 테스트는 고치지 않는다. 승인된 설계에 있는 웹 화면, QA 더미 코드, bot_dummy_qa(DummyQaTest.cpp)에 더할 이 기능의 칸도 여기서 넣는다. 웹 화면이 있으면 진짜 서버 판 웹 시험도 하나 만든다 — bot_web_bag_sort(Tests/BotTest/WebBagSortTest.cpp · WebClient/tools/check-bag-sort-live.js)처럼 화면에서 진짜 마우스로 누르고, 소켓으로 나간 요청 · 서버 지표 · DB 셋을 본다. CMakeLists 에 등록하고 Tests/BotTest/required-tests.json 의 other 에 더한다. 설계 맨 앞 줄이 「아이템 · 돈이 오감: 예」면 그 칸 중 하나 이상을 개수 대조로 한다 — 더미가 이 기능으로 넣은 · 받은 · 쓴 수를 직접 세어 끝에 DB 와 견주고(창고 칸의 「창고 금창약 = 맡김 − 찾음」과 같은 방식), 칸 문구 맨 앞에 [개수 {testName}] 을 쓴다. QA 단계가 이 꼬리표로 찾고 없으면 승인하지 않는다.\n요청: {request}\n\n승인된 설계:\n{plan}",
       "check": "pass", "repeat": 3
     },
     "fix": {

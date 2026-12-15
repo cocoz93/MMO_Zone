@@ -594,6 +594,9 @@ if(WIN32)
     #   schema.sql 과 기준 DB 를 리포에서 읽는다 — 리포 뿌리를 넣어 준다. 자기 DB 두 개(*_upgrade_test)는 make-test-db.js --suffix _upgrade_test 로 한 번 만든다
     add_bot_test(bot_db_upgrade DbUpgradeTest.cpp "")
     target_compile_definitions(bot_db_upgrade PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 가방 정리 웹 화면 진짜 서버 판(12-15 4-E) — 화면 없는 크롬이 중계를 거쳐 이 서버 묶음에 붙는다. 크롬 · WebClient 의 ws 꾸러미가 필요하다
+    add_bot_test(bot_web_bag_sort WebBagSortTest.cpp "")
+    target_compile_definitions(bot_web_bag_sort PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
 endif()
