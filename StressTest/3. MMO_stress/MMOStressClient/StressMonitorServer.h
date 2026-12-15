@@ -233,7 +233,39 @@ private:
         ss << "mmo_dummy_sort_trades_total{step=\"cancelled\"} " << _stats.sortTradesCancelled.load(std::memory_order_relaxed) << "\n\n";
         WriteCounter(ss, "mmo_dummy_sort_trade_unexpected_total", "Trade packets that differ from what the sort workers expected", _stats.sortTradeUnexpected);
 
-        // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(셋을 안 켜면 사람 수 0 · 줄 없음) ──
+        // ── 사냥 — 존 mmo_drop_rolls · mmo_monster_deaths · mmo_exp_granted* · mmo_ground_items* 와 대조하는 더미 쪽 장부(사냥꾼만 센다) ──
+        ss << "# HELP mmo_dummy_hunt_workers Dummies acting as hunters\n";
+        ss << "# TYPE mmo_dummy_hunt_workers gauge\n";
+        ss << "mmo_dummy_hunt_workers " << _stats.huntWorkers.load(std::memory_order_relaxed) << "\n\n";
+        WriteCounter(ss, "mmo_dummy_hunt_seen_total", "Hunters that saw the monster they hunt (once per dummy)", _stats.huntSeen);
+        WriteCounter(ss, "mmo_dummy_hunt_attacks_total", "Total attacks the hunters sent", _stats.huntAttacks);
+        WriteCounter(ss, "mmo_dummy_hunt_kills_total", "Monsters the hunters landed the last hit on", _stats.huntKills);
+        WriteCounter(ss, "mmo_dummy_hunt_exp_total", "Total exp the hunters received", _stats.huntExp);
+        WriteCounter(ss, "mmo_dummy_hunt_pickup_sent_total", "Total pickup requests the hunters sent", _stats.huntPickupSent);
+        WriteCounter(ss, "mmo_dummy_hunt_pickup_ok_total", "Hunter pickups answered with a slot packet and the ground item gone to them", _stats.huntPickupOk);
+        WriteCounter(ss, "mmo_dummy_hunt_pickup_items_total", "Total items the hunters picked up", _stats.huntPickupItems);
+        {
+            static constexpr const char* PICKUP_REASONS[MMOStats::PICKUP_FAIL_SLOTS] = { "dead", "no_item", "not_owner", "tab_full", "money_full" };   // PickupFail 순서 · 존과 같은 이름
+            ss << "# HELP mmo_dummy_hunt_pickup_rejected_total Total hunter pickup rejections received, by reason\n";
+            ss << "# TYPE mmo_dummy_hunt_pickup_rejected_total counter\n";
+            for (int i = 0; i < MMOStats::PICKUP_FAIL_SLOTS; ++i)
+                ss << "mmo_dummy_hunt_pickup_rejected_total{reason=\"" << PICKUP_REASONS[i] << "\"} " << _stats.huntPickupRejected[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+        }
+        WriteCounter(ss, "mmo_dummy_hunt_odd_items_total", "Hunter pickups that were not one piece of the expected item, or did not grow the bag by that", _stats.huntOddItems);
+        WriteCounter(ss, "mmo_dummy_hunt_no_answer_total", "Hunter pickups with no answer in time or cut by a disconnect", _stats.huntNoAnswer);
+        WriteCounter(ss, "mmo_dummy_hunt_unexpected_total", "Hunter answers nobody waited for, and last hits on monsters the hunter did not know", _stats.huntUnexpected);
+        WriteCounter(ss, "mmo_dummy_hunt_deaths_total", "Hunters that died", _stats.huntDeaths);
+        {
+            std::lock_guard<std::mutex> lock(_stats.viewLock);
+            ss << "# HELP mmo_dummy_hunt_picked Items one hunter picked up so far\n";
+            ss << "# TYPE mmo_dummy_hunt_picked gauge\n";
+            for (const auto& h : _stats.huntPicked)
+                ss << "mmo_dummy_hunt_picked{character=\"" << h.first << "\"} " << h.second << "\n";
+            ss << "\n";
+        }
+
+        // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼 · 사냥꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(넷을 안 켜면 사람 수 0 · 줄 없음) ──
         {
             std::lock_guard<std::mutex> lock(_stats.viewLock);
             ss << "# HELP mmo_dummy_item_views Dummies that reported their bag and storage cells\n";

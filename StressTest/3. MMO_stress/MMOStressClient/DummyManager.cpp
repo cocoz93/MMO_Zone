@@ -47,6 +47,12 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
                 sorterAlone = nullptr;
             }
         }
+        // 사냥꾼 — 같은 시험이 같은 규칙(번호 % N == N × 3 / 4)으로 사냥터(맵 35 굴 끝 방)에 심는다. N = 50 이면 번호 끝자리가 7 이라 위 셋(0 · 5 · 2)과 안 겹친다
+        else if (config.huntEveryN > 0 && config.huntMonsterId > 0 && i % config.huntEveryN == config.huntEveryN * 3 / 4)
+        {
+            _clients.back()->SetHuntWorker(true);
+            _stats.huntWorkers.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 }
 

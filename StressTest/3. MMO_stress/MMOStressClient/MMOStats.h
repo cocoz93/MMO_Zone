@@ -99,10 +99,27 @@ struct MMOStats
     std::atomic<int64_t> sortTradesCancelled  {0};
     std::atomic<int64_t> sortTradeUnexpected  {0};   // 기대와 다른 거래 패킷 — 거절 · 짝이 아닌 신청 · 취소 아닌 끝
 
+    // ── 사냥 (누적) — 더미 QA 가 존 mmo_drop_rolls · mmo_monster_deaths · mmo_exp_granted* · mmo_ground_items* 와 대조한다 ──
+    //   사냥꾼의 줍기는 여기에만 센다(위 버리기 · 줍기 칸에 안 넣는다) — 버리기꾼 · 정리꾼 몫의 등식(D2 · D4 · D5)이 그대로이게
+    std::atomic<int64_t> huntWorkers          {0};   // 사냥꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> huntSeen             {0};   // 노릴 몬스터를 본 사냥꾼 수(더미마다 한 번)
+    std::atomic<int64_t> huntAttacks          {0};   // 보낸 공격
+    std::atomic<int64_t> huntKills            {0};   // 내가 막타를 친 수(피해 패킷의 남은 체력 0 · 때린 사람 나)
+    std::atomic<int64_t> huntExp              {0};   // 받은 경험치(접속 뒤 첫 경험치 패킷이 기준)
+    std::atomic<int64_t> huntPickupSent       {0};
+    std::atomic<int64_t> huntPickupOk         {0};   // 칸 패킷 + 땅에서 사라짐(주운 사람 = 나) 둘 다 왔다
+    std::atomic<int64_t> huntPickupItems      {0};   // 성공한 줍기의 개수 합
+    std::atomic<int64_t> huntPickupRejected[PICKUP_FAIL_SLOTS] = {};
+    std::atomic<int64_t> huntOddItems         {0};   // 주운 것이 정한 아이템 1개가 아님 · 가방이 그만큼 안 늘었음
+    std::atomic<int64_t> huntNoAnswer         {0};   // 줍기 답이 5초 안에 없었거나 답 전에 끊김
+    std::atomic<int64_t> huntUnexpected       {0};   // 안 기다리는 줍기 답 · 칸 패킷 · 모르는 몬스터를 내가 잡았다는 피해
+    std::atomic<int64_t> huntDeaths           {0};   // 쓰러진 사냥꾼
+
     // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
     //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
     std::map<int64_t, DummyItemView> views;          // 캐릭터 번호 → 칸
+    std::map<int64_t, int64_t>       huntPicked;     // 사냥꾼 캐릭터 번호 → 주운 개수(다시 붙어도 이어진다) — 같은 자물쇠
 
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
@@ -211,8 +228,23 @@ struct StatsLocal
     int64_t sortTradesCancelled  = 0;
     int64_t sortTradeUnexpected  = 0;
 
+    // 사냥
+    int64_t huntSeen             = 0;
+    int64_t huntAttacks          = 0;
+    int64_t huntKills            = 0;
+    int64_t huntExp              = 0;
+    int64_t huntPickupSent       = 0;
+    int64_t huntPickupOk         = 0;
+    int64_t huntPickupItems      = 0;
+    int64_t huntPickupRejected[MMOStats::PICKUP_FAIL_SLOTS] = {};
+    int64_t huntOddItems         = 0;
+    int64_t huntNoAnswer         = 0;
+    int64_t huntUnexpected       = 0;
+    int64_t huntDeaths           = 0;
+
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
+    std::map<int64_t, int64_t>       huntPicked;   // 사냥꾼 — 이번 바퀴에 바뀐 사람의 주운 개수(누적값을 그대로)
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -343,11 +375,26 @@ struct StatsLocal
         if (sortTradesOpened != 0)    g.sortTradesOpened.fetch_add(sortTradesOpened, std::memory_order_relaxed);
         if (sortTradesCancelled != 0) g.sortTradesCancelled.fetch_add(sortTradesCancelled, std::memory_order_relaxed);
         if (sortTradeUnexpected != 0) g.sortTradeUnexpected.fetch_add(sortTradeUnexpected, std::memory_order_relaxed);
-        if (!views.empty())
+        if (huntSeen != 0)            g.huntSeen.fetch_add(huntSeen, std::memory_order_relaxed);
+        if (huntAttacks != 0)         g.huntAttacks.fetch_add(huntAttacks, std::memory_order_relaxed);
+        if (huntKills != 0)           g.huntKills.fetch_add(huntKills, std::memory_order_relaxed);
+        if (huntExp != 0)             g.huntExp.fetch_add(huntExp, std::memory_order_relaxed);
+        if (huntPickupSent != 0)      g.huntPickupSent.fetch_add(huntPickupSent, std::memory_order_relaxed);
+        if (huntPickupOk != 0)        g.huntPickupOk.fetch_add(huntPickupOk, std::memory_order_relaxed);
+        if (huntPickupItems != 0)     g.huntPickupItems.fetch_add(huntPickupItems, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::PICKUP_FAIL_SLOTS; ++i)
+            if (huntPickupRejected[i] != 0) g.huntPickupRejected[i].fetch_add(huntPickupRejected[i], std::memory_order_relaxed);
+        if (huntOddItems != 0)        g.huntOddItems.fetch_add(huntOddItems, std::memory_order_relaxed);
+        if (huntNoAnswer != 0)        g.huntNoAnswer.fetch_add(huntNoAnswer, std::memory_order_relaxed);
+        if (huntUnexpected != 0)      g.huntUnexpected.fetch_add(huntUnexpected, std::memory_order_relaxed);
+        if (huntDeaths != 0)          g.huntDeaths.fetch_add(huntDeaths, std::memory_order_relaxed);
+        if (!views.empty() || !huntPicked.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
             for (auto& v : views)
                 g.views[v.first] = std::move(v.second);
+            for (const auto& h : huntPicked)
+                g.huntPicked[h.first] = h.second;
         }
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
@@ -458,7 +505,20 @@ struct StatsLocal
         sortTradesOpened = 0;
         sortTradesCancelled = 0;
         sortTradeUnexpected = 0;
+        huntSeen = 0;
+        huntAttacks = 0;
+        huntKills = 0;
+        huntExp = 0;
+        huntPickupSent = 0;
+        huntPickupOk = 0;
+        huntPickupItems = 0;
+        std::memset(huntPickupRejected, 0, sizeof(huntPickupRejected));
+        huntOddItems = 0;
+        huntNoAnswer = 0;
+        huntUnexpected = 0;
+        huntDeaths = 0;
         views.clear();
+        huntPicked.clear();
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;

@@ -20,6 +20,11 @@
 //     정리꾼이 버리고 줍는 것 · 정리 끝 표시(일부러 틀린 버리기)는 D2~D5 에 같이 들어간다 — 존 지표가 사람을 안 가른다
 //   칸 장부(12-14): 창고꾼 · 버리기꾼 · 정리꾼은 자기가 아는 가방 · 창고 칸을 지표로 낸다 → 내보낸 뒤 DB 줄과 캐릭터 · 칸 · 아이템 · 개수를 하나씩 견준다(C1).
 //     합만 보면 두 사람의 창고가 서로 바뀌어도, 아이템 번호가 바뀌어도 맞아떨어진다
+//   사냥(12-16 · 설계 「폐가마 굴(맵 35) 뱀 더하기」 4 · 5절): 더미 쉰에 하나 꼴(번호 % HUNT_EVERY_N == N × 3 / 4 — 300명이면 37 · 87 … 여섯)이 「사냥꾼」이다.
+//     시험이 맵 35 굴 끝 방(뱀 5 의 출현 구역) 안에 도적 10레벨 · 빈 가방으로 심는다 → 사냥꾼은 열린 상자 안의 뱀을 치고 떨어진 뱀 가죽을 줍는다(줍기가 먼저 ·
+//     창 끝 15초 전부터는 줍기만) → 대조: H0 심기 · H1 전제 · H2 잡은 수 더미 = 서버(굴림 · 죽음 · 경험치 횟수) · H3 경험치 = 80 × 잡음 · H4 줍기 = 성공 + 거절 ·
+//     H5 지나간 양 · H6 사냥꾼마다 DB 뱀 가죽 = 그가 주운 개수(개수 대조). 사냥꾼의 줍기는 자기 지표로만 센다 — D3 만 사냥꾼 몫을 더한다(존 땅 지표가 사람을 안 가른다).
+//     사냥꾼도 칸 장부를 낸다(C1). 맵이 달라(마을 0 · 굴 35) 다른 일꾼과 땅 아이템이 안 섞인다
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -94,6 +99,22 @@ namespace
     constexpr int SORT_SPOT_COUNT = static_cast<int>(sizeof(SORT_SPOTS) / sizeof(SORT_SPOTS[0]));
     constexpr int SORT_MATE_STEP = 2;
     const char* const SORT_TAB_NAMES[3] = { "equip", "use", "etc" };
+    // 사냥 — 300명이면 사냥꾼 여섯(번호 끝자리 7 — 위 셋의 0 · 5 · 2 와 안 겹친다). 뱀은 3마리 × 15초 리젠이라 여섯이면 이미 한 마리를 서넛이 다툰다
+    //   (서른이면 대부분 놀아 새 경로는 안 늘고 막힌 시간만 는다 — 설계 4.1)
+    constexpr int HUNT_EVERY_N = 50;
+    constexpr int HUNT_MONSTER = 5;          // MonsterTable.csv 5 「뱀」 — 맵 35 굴 끝 방에만 산다(SpawnRegion.csv)
+    constexpr int32_t HUNT_ITEM = 3;         // 뱀 가죽 — DropTable.csv 「3,5,60,1,1」(한 마리에 1개 · 60%)
+    constexpr int HUNT_EXP = 80;             // 뱀 경험치(원본 기준)
+    constexpr int HUNT_MAP = 35;
+    constexpr int HUNT_LEVEL = 10;
+    constexpr int HUNT_JOB = 2;              // 도적 — 사거리 5(JobTable.csv) · 고른 대상 번호로 친다
+    constexpr int HUNT_EXP0 = 4500;          // LevelTable.csv 10레벨 시작 경험치 — 11레벨까지 1000 · 계산 24마리 × 80 ÷ 6명 ≈ 320 이라 레벨업이 안 지나간다(지나가도 누적값이라 H3 은 그대로)
+    //   새 구역 [21,26) × [6,11) 안의 열린 칸 여섯 — 한 명씩
+    constexpr int HUNT_SPOTS[6][2] = { { 21, 7 }, { 23, 7 }, { 25, 7 }, { 21, 9 }, { 23, 9 }, { 25, 9 } };
+    //   움직일 수 있는 상자(칸 · 양끝 포함) — BlockTable 맵 35 줄로 그린 지도에서 다 열린 칸 · 볼록(설계 4.1)
+    constexpr int HUNT_BOX_X0 = 19, HUNT_BOX_Y0 = 4, HUNT_BOX_X1 = 27, HUNT_BOX_Y1 = 11;
+    //   잡음 하한 — 계산 약 21~24(처음 3 + 15초 리젠 7번 × 3). 잡음 12 이상에서 떨어진 더미가 0 일 확률 0.4¹² ≈ 1.7×10⁻⁵
+    constexpr int HUNT_MIN_KILLS = 12;
     constexpr int SAMPLE_MS = 10000;
     // 틱 판정 — 틱 일 시간(mmo_tick_duration_seconds)이 틱 주기 40ms(MMOStressConfig TickIntervalMs · 서버 틱)를 넘으면 다음 틱이 밀린다.
     //   0.1% = 120초 창(틱 약 2,930)에 2번까지 · 30초 창(약 730)이면 0번. 200ms(히스토그램 맨 위 경계 · 5틱)를 넘는 틱은 사람이 끊김으로 느껴 하나도 안 된다
@@ -200,6 +221,26 @@ namespace
             "INSERT INTO characters (character_id,x,y,map_id,hp) VALUES " + chars +
             " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=0,hp=-1;\n"
             "INSERT INTO inventory (character_id,slot,item_id,count) VALUES " + inv + ";\n";
+        return db.Exec(GAME_DB, sql, &err);
+    }
+
+    // 사냥꾼 — 맵 35 굴 끝 방(맵 0 고정인 SeedWorkers 와 따로). 도적 10레벨 · 그 레벨 시작 경험치 · 빈 가방 · 돈 0 — 한 자리에 한 명
+    bool SeedHunters(const Db& db, const std::vector<long long>& ids, std::string& err)
+    {
+        if (ids.empty())
+            return true;
+        std::string chars;
+        for (size_t k = 0; k < ids.size(); ++k)
+        {
+            const int* spot = HUNT_SPOTS[k % 6];
+            chars += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(spot[0]) + "," + std::to_string(spot[1]) + "," +
+                     std::to_string(HUNT_MAP) + "," + std::to_string(HUNT_LEVEL) + "," + std::to_string(HUNT_EXP0) + "," + std::to_string(HUNT_JOB) + ",-1,0)";
+        }
+        const std::string sql =
+            "DELETE FROM inventory WHERE character_id IN (" + IdList(ids) + ");\n"
+            "INSERT INTO characters (character_id,x,y,map_id,level,exp,job,hp,money) VALUES " + chars +
+            " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=" + std::to_string(HUNT_MAP) + ",level=" + std::to_string(HUNT_LEVEL) + ",exp=" + std::to_string(HUNT_EXP0) +
+            ",job=" + std::to_string(HUNT_JOB) + ",hp=-1,money=0;\n";
         return db.Exec(GAME_DB, sql, &err);
     }
 
@@ -330,6 +371,14 @@ int main()
     sb.Ini("MMOStressConfig.ini", "Scenario", "SortEveryN", SORT_EVERY_N);
     sb.Ini("MMOStressConfig.ini", "Scenario", "SortProbability", SORT_PROB);
     sb.Ini("MMOStressConfig.ini", "Test", "SortForSec", whisperSec);   // 같은 값 — 남은 15초 동안 열린 거래를 취소하고 땅에 둔 것을 줍는다
+    sb.Ini("MMOStressConfig.ini", "Scenario", "HuntEveryN", HUNT_EVERY_N);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "HuntMonsterId", HUNT_MONSTER);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "HuntDropItemId", HUNT_ITEM);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "HuntX0", HUNT_BOX_X0);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "HuntY0", HUNT_BOX_Y0);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "HuntX1", HUNT_BOX_X1);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "HuntY1", HUNT_BOX_Y1);
+    sb.Ini("MMOStressConfig.ini", "Test", "HuntForSec", whisperSec);   // 같은 값 — 남은 15초 동안 줍기만 해 땅을 비운다(막타 주인 우선 10초가 그 안에 풀린다)
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
     Check(sb.Errors().empty(), "격리 폴더 준비 — 더미 " + std::to_string(clients) + "명 · " + std::to_string(seconds) + "초");
@@ -380,6 +429,21 @@ int main()
           "G0 정리꾼 " + std::to_string(sorters) + "명 심기 — 둘씩 손 닿는 자리 · 가방 줄 " + S(static_cast<double>(sortRows)) + " (기대 " + S(static_cast<double>(sortRowsWant)) +
           ") · 아이템별 합이 맞는 사람 " + S(static_cast<double>(sortWhole)) + " (기대 " + std::to_string(sorters) + ") " + sortErr);
 
+    // 사냥꾼 = 더미 번호 N×3/4 · N + N×3/4 … (300명 · N 50 이면 37 · 87 · 137 · 187 · 237 · 287)
+    std::vector<long long> huntIds;
+    for (int i = HUNT_EVERY_N * 3 / 4; i < clients; i += HUNT_EVERY_N)
+        huntIds.push_back(DEV_BASE + i);
+    const int hunters = static_cast<int>(huntIds.size());
+    const std::string huntList = hunters > 0 ? IdList(huntIds) : std::string("0");
+    std::string huntErr;
+    const bool huntSeeded = hunters >= 1 && SeedHunters(db, huntIds, huntErr);
+    const int64_t huntRows = huntSeeded ? DbInt(db, "SELECT COUNT(*) FROM characters WHERE character_id IN (" + huntList + ") AND map_id=" + std::to_string(HUNT_MAP) +
+                                                    " AND level=" + std::to_string(HUNT_LEVEL) + " AND job=" + std::to_string(HUNT_JOB) + ";") : -1;
+    const int64_t huntInv = huntSeeded ? DbInt(db, "SELECT COUNT(*) FROM inventory WHERE character_id IN (" + huntList + ");") : -1;
+    Check(huntSeeded && huntRows == hunters && huntInv == 0,
+          "H0 사냥꾼 " + std::to_string(hunters) + "명 심기 — 맵 35 굴 끝 방 · 도적 10레벨 줄 " + S(static_cast<double>(huntRows)) + " (기대 " + std::to_string(hunters) +
+          ") · 가방 줄 " + S(static_cast<double>(huntInv)) + " (기대 0)" + (hunters >= 1 ? "" : " · 더미 수를 38 이상으로") + " " + huntErr);
+
     ServerSet set(sb);
     const int mon = sb.P().zoneMon;
     const int dmon = sb.P().dummyMon;
@@ -418,6 +482,13 @@ int main()
     const double dSorters = set.Metric(dmon, "mmo_dummy_sort_workers");
     Check(dSorters == sorters, "G1 전제 — 더미가 센 정리꾼 " + S(dSorters) + " (기대 " + std::to_string(sorters) + ")");
 
+    // H1 전제 — 더미가 센 사냥꾼 수 · 뱀(5)을 본 사냥꾼 수(등장 엔트리). 못 보면 아래 사냥 칸이 「0 = 0」으로 헛통과한다
+    const bool huntersSaw = TestHelp::WaitUntil([&] { return set.Metric(dmon, "mmo_dummy_hunt_seen_total", 0) >= hunters; }, 15000);
+    const double dHunters = set.Metric(dmon, "mmo_dummy_hunt_workers");
+    const double dHuntSeen = set.Metric(dmon, "mmo_dummy_hunt_seen_total");
+    Check(huntersSaw && dHunters == hunters && dHuntSeen == hunters,
+          "H1 전제 — 더미가 센 사냥꾼 " + S(dHunters) + " · 뱀(5)을 본 사냥꾼 " + S(dHuntSeen) + " (기대 " + std::to_string(hunters) + " · " + std::to_string(hunters) + ")");
+
     const Ticks t0 = ReadTicks(set, mon);
     const double moves0 = set.Metric(dmon, "mmo_dummy_move_start_total", 0);
     bool zoneAlive = true, dummyAlive = true;
@@ -431,10 +502,11 @@ int main()
             break;
         const double q = set.MetricSum(mon, "mmo_db_queue_depth", 0);
         queueMax = q > queueMax ? q : queueMax;
-        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 땅 %s\n", (elapsed + SAMPLE_MS) / 1000,
+        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s\n", (elapsed + SAMPLE_MS) / 1000,
                     S(set.Metric(mon, "mmo_players_ingame")).c_str(), S(set.Metric(dmon, "mmo_dummy_disconnect_from_server_total")).c_str(), S(q).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_whisper_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_storage_sent_total")).c_str(),
-                    S(set.MetricSum(dmon, "mmo_dummy_ground_sent_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_sort_sent_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str());
+                    S(set.MetricSum(dmon, "mmo_dummy_ground_sent_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_sort_sent_total")).c_str(),
+                    S(set.Metric(dmon, "mmo_dummy_hunt_kills_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str());
     }
     const Ticks t1 = ReadTicks(set, mon);
 
@@ -598,7 +670,9 @@ int main()
         stTaken = dTakeN;
     }
 
-    // ── 버리기 대조 — 버리기꾼은 whisperSec 초 뒤 줍기만 하다가 「2칸 안에 없음」을 듣고 멈췄다. 이 서버의 땅 아이템은 전부 버리기꾼 · 정리꾼의 것이다(더미는 공격을 안 한다) ──
+    // ── 버리기 대조 — 버리기꾼은 whisperSec 초 뒤 줍기만 하다가 「2칸 안에 없음」을 듣고 멈췄다. 이 서버의 땅 아이템은 버리기꾼 · 정리꾼의 것과 사냥꾼이 맵 35 에서 잡은 뱀의 드롭이다 ──
+    //   사냥꾼의 줍기는 자기 지표(mmo_dummy_hunt_*)로만 센다 → 존 지표와 견주는 D3 만 그 몫을 더한다. D2 · D4 · D5 는 버리기꾼 · 정리꾼 몫 그대로
+    double groundOkD = -1, groundZDropped = -1;   // H6 이 「존 땅 더미 − 버린 수 = 사냥꾼이 주운 수」로 쓴다
     {
         bool read = true;
         const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
@@ -607,28 +681,31 @@ int main()
         const double okD = D("mmo_dummy_ground_ok_total{op=\"discard\"}"), okP = D("mmo_dummy_ground_ok_total{op=\"pickup\"}");
         const double itemsD = D("mmo_dummy_ground_items_total{op=\"discard\"}"), itemsP = D("mmo_dummy_ground_items_total{op=\"pickup\"}");
         const double noAnswer = D("mmo_dummy_ground_no_answer_total"), odd = D("mmo_dummy_ground_unexpected_total");
+        const double hOk = D("mmo_dummy_hunt_pickup_ok_total"), hItems = D("mmo_dummy_hunt_pickup_items_total");   // 사냥꾼 몫
         double rejD = 0, rejP = 0;
         bool reasonsMatch = true, mixedSeen = true, otherZero = true;
         std::string note, mixedNote, otherNote;
-        const auto Reasons = [&](const char* what, const char* dummy, const char* zone, const char* const* names, const bool* mixed, int count, double& sum) {
+        //   hunter = 존 사유별 칸에 더할 사냥꾼 더미 지표 이름(없으면 nullptr). 나와야 하는 사유는 버리기꾼 · 정리꾼 몫만 보고, 안 나와야 하는 사유는 사냥꾼 몫까지 0 이어야 한다
+        const auto Reasons = [&](const char* what, const char* dummy, const char* hunter, const char* zone, const char* const* names, const bool* mixed, int count, double& sum) {
             for (int r = 0; r < count; ++r)
             {
                 const std::string label = std::string("{reason=\"") + names[r] + "\"}";
                 const double d = D(dummy + label), z = Z(zone + label);
+                const double h = hunter != nullptr ? D(hunter + label) : 0;
                 sum += d;
-                reasonsMatch = reasonsMatch && d == z;
+                reasonsMatch = reasonsMatch && d + h == z;
                 if (mixed[r])
                     mixedSeen = mixedSeen && d > 0;
                 else
-                    otherZero = otherZero && d == 0;
-                const std::string one = std::string(what) + " " + names[r] + " " + S(d);
+                    otherZero = otherZero && d == 0 && h == 0;
+                const std::string one = std::string(what) + " " + names[r] + " " + S(d) + (hunter != nullptr ? "+사냥꾼 " + S(h) : "");
                 note += std::string(note.empty() ? "" : " · ") + one + "/" + S(z);
                 std::string& n = mixed[r] ? mixedNote : otherNote;
                 n += std::string(n.empty() ? "" : " · ") + one;
             }
         };
-        Reasons("버리기", "mmo_dummy_discard_rejected_total", "mmo_inv_discard_rejected_total", DISCARD_REASONS, DISCARD_MIXED, DISCARD_REASON_COUNT, rejD);
-        Reasons("줍기", "mmo_dummy_pickup_rejected_total", "mmo_pickup_rejected_total", PICKUP_REASONS, PICKUP_MIXED, PICKUP_REASON_COUNT, rejP);
+        Reasons("버리기", "mmo_dummy_discard_rejected_total", nullptr, "mmo_inv_discard_rejected_total", DISCARD_REASONS, DISCARD_MIXED, DISCARD_REASON_COUNT, rejD);
+        Reasons("줍기", "mmo_dummy_pickup_rejected_total", "mmo_dummy_hunt_pickup_rejected_total", "mmo_pickup_rejected_total", PICKUP_REASONS, PICKUP_MIXED, PICKUP_REASON_COUNT, rejP);
         const double zItemsD = Z("mmo_inv_items_discarded_total"), zItemsP = Z("mmo_inv_items_added_total");
         const double zDropped = Z("mmo_ground_items_dropped_total"), zPicked = Z("mmo_ground_items_removed_total{reason=\"picked\"}");
         const double zExpired = Z("mmo_ground_items_removed_total{reason=\"expired\"}"), zGround = Z("mmo_ground_items");
@@ -641,14 +718,17 @@ int main()
         Check(read && sentD == okD + rejD && sentP == okP + rejP && noAnswer == 0 && odd == 0,
               "D2 더미 요청 = 성공 + 거절 — 버리기 " + S(sentD) + " = " + S(okD) + " + " + S(rejD) + " · 줍기 " + S(sentP) + " = " + S(okP) + " + " + S(rejP) +
               " · 답 없음 " + S(noAnswer) + " · 예상 밖 답 " + S(odd) + " (기대 0 · 0)");
-        Check(read && okD == zDropped && okP == zPicked && itemsD == zItemsD && itemsP == zItemsP && reasonsMatch,
-              "D3 더미 = 존 — 버린 수 " + S(okD) + "/" + S(zDropped) + "(" + S(itemsD) + "/" + S(zItemsD) + "개) · 주운 수 " + S(okP) + "/" + S(zPicked) + "(" + S(itemsP) + "/" + S(zItemsP) +
-              "개) · 사유별 거절 " + (reasonsMatch ? "같음" : "다름 (" + note + ")"));
+        //   땅 더미 = 버린 수 + 뱀 드롭 수 — 뱀 드롭은 D5 가 「땅이 빔 · 시간이 지나 사라짐 0」을 보므로 다 사냥꾼이 주웠다(한 더미 한 번)
+        Check(read && okD + hOk == zDropped && okP + hOk == zPicked && itemsD == zItemsD && itemsP + hItems == zItemsP && reasonsMatch,
+              "D3 더미 = 존 — 버린 수 + 사냥꾼 주움 " + S(okD) + "+" + S(hOk) + "/" + S(zDropped) + " · (" + S(itemsD) + "/" + S(zItemsD) + "개) · 주운 수 " + S(okP) + "+" + S(hOk) + "/" + S(zPicked) +
+              "(" + S(itemsP) + "+" + S(hItems) + "/" + S(zItemsP) + "개) · 사유별 거절 " + (reasonsMatch ? "같음" : "다름 (" + note + ")"));
         Check(okD >= discarders + sorters && okP > 0 && itemsD > 0 && mixedSeen && otherZero,
               "D4 지나간 양 — 버림 " + S(okD) + "(기대 " + std::to_string(discarders + sorters) + " 이상) · 주움 " + S(okP) + " · 나와야 하는 사유 " + mixedNote + " (기대 > 0) · 안 나와야 하는 사유 " + otherNote + " (기대 0)");
         Check(read && zGround == 0 && zExpired == 0 && itemsD == itemsP && locks == okD && locks == released + gone && abandoned == 0,
               "D5 땅이 빔 — 남은 땅 아이템 " + S(zGround) + " · 시간이 지나 사라짐 " + S(zExpired) + " (기대 0 · 0) · 버린 개수 " + S(itemsD) + " = 주운 개수 " + S(itemsP) +
               " · 잠금 " + S(locks) + " = 풀림 " + S(released) + " + 이미 주움 " + S(gone) + " · 잠긴 채 나감 " + S(abandoned) + " (기대 0)");
+        groundOkD = okD;
+        groundZDropped = zDropped;
     }
 
     // ── 가방 정리 대조 — 정리꾼은 whisperSec 초 뒤 열린 거래를 취소하고 땅에 둔 것을 줍고 멈췄다. 이 서버에서 정리 · 거래를 하는 것은 정리꾼뿐이다 ──
@@ -684,11 +764,56 @@ int main()
               " · 바뀐 칸 0 " + S(noChange) + " · 잠긴 칸 건너뜀 " + S(locked) + " (기대 모두 > 0)");
     }
 
+    // ── 사냥 대조 — 사냥꾼은 whisperSec 초 뒤 줍기만 하다가 땅을 비웠다. 이 서버에서 몬스터를 때리는 것은 사냥꾼뿐이다(다른 일꾼은 마을에서 공격을 안 한다) ──
+    //   존 지표는 이 서버가 뜬 뒤의 누적이라 기준값을 안 뺀다. -1 = 못 읽음 — 등식이 -1 끼리 맞지 않게 칸마다 「다 읽혔나」를 같이 본다
+    {
+        bool read = true;
+        const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
+        const auto Z = [&](const std::string& k) { const double v = set.Metric(mon, k); read = read && v >= 0; return v; };
+        const double kills = D("mmo_dummy_hunt_kills_total"), attacks = D("mmo_dummy_hunt_attacks_total"), expGot = D("mmo_dummy_hunt_exp_total");
+        const double sent = D("mmo_dummy_hunt_pickup_sent_total"), ok = D("mmo_dummy_hunt_pickup_ok_total"), items = D("mmo_dummy_hunt_pickup_items_total");
+        const double oddItems = D("mmo_dummy_hunt_odd_items_total"), noAnswer = D("mmo_dummy_hunt_no_answer_total"), odd = D("mmo_dummy_hunt_unexpected_total");
+        const double deaths = D("mmo_dummy_hunt_deaths_total");
+        double rej = 0;
+        std::string rejNote;
+        for (int r = 0; r < PICKUP_REASON_COUNT; ++r)
+        {
+            const double v = D(std::string("mmo_dummy_hunt_pickup_rejected_total{reason=\"") + PICKUP_REASONS[r] + "\"}");
+            rej += v;
+            rejNote += std::string(r ? " · " : "") + PICKUP_REASONS[r] + " " + S(v);
+        }
+        const double zRolls = Z("mmo_drop_rolls_total"), zDeaths = Z("mmo_monster_deaths_total");
+        const double zExpN = Z("mmo_exp_granted_total"), zExpAmount = Z("mmo_exp_granted_amount_total");
+        std::printf("  [사냥] 더미 공격 %s · 잡음 %s · 경험치 %s · 줍기 %s(성공 %s · %s개 · 거절 %s) · 이상한 아이템 %s · 답 없음 %s · 예상 밖 %s · 쓰러짐 %s\n",
+                    S(attacks).c_str(), S(kills).c_str(), S(expGot).c_str(), S(sent).c_str(), S(ok).c_str(), S(items).c_str(), rejNote.c_str(), S(oddItems).c_str(),
+                    S(noAnswer).c_str(), S(odd).c_str(), S(deaths).c_str());
+        std::printf("  [사냥] 존 드롭 굴림 %s · 몬스터 죽음 %s · 경험치 준 횟수 %s · 준 양 %s\n", S(zRolls).c_str(), S(zDeaths).c_str(), S(zExpN).c_str(), S(zExpAmount).c_str());
+
+        Check(read && kills == zRolls && kills == zDeaths && kills == zExpN,
+              "H2 잡은 수 더미 = 서버 — 더미 잡음 " + S(kills) + " · 존 드롭 굴림 " + S(zRolls) + " · 몬스터 죽음 " + S(zDeaths) + " · 경험치 준 횟수 " + S(zExpN));
+        Check(read && expGot == zExpAmount && expGot == HUNT_EXP * kills,
+              "H3 경험치 더미 = 서버 = 80 × 잡음 — 더미 " + S(expGot) + " · 존 " + S(zExpAmount) + " · 80 × " + S(kills) + " = " + S(HUNT_EXP * kills));
+        Check(read && sent == ok + rej && noAnswer == 0 && odd == 0 && oddItems == 0 && items == ok,
+              "H4 줍기 — 요청 " + S(sent) + " = 성공 " + S(ok) + " + 거절 " + S(rej) + " (" + rejNote + ") · 답 없음 " + S(noAnswer) + " · 예상 밖 " + S(odd) +
+              " · 이상한 아이템 " + S(oddItems) + " (기대 0 · 0 · 0) · 주운 개수 " + S(items) + " = 성공 수 (한 더미 한 개)");
+        Check(kills >= HUNT_MIN_KILLS && ok >= 1 && attacks >= kills && deaths == 0,
+              "H5 지나간 양 — 잡음 " + S(kills) + " (기대 " + std::to_string(HUNT_MIN_KILLS) + " 이상) · 주운 더미 " + S(ok) + " (기대 1 이상) · 공격 " + S(attacks) +
+              " (기대 잡음 이상) · 쓰러진 사냥꾼 " + S(deaths) + " (기대 0)");
+    }
+
     // 칸 장부 — 더미를 내보내기 전에 읽는다(내보내면 지표도 사라진다). 장부를 낸 사람 수가 맞아야 「없는 칸 = 안 낸 사람」이 아니다
     const Metrics dummyLast = set.Read(dmon);
     const Ledger dummyCells = DummyLedger(dummyLast);
     const auto viewsAt = dummyLast.find("mmo_dummy_item_views");
     const double views = viewsAt == dummyLast.end() ? -1 : viewsAt->second;
+    //   사냥꾼마다 주운 개수 — mmo_dummy_hunt_picked{character="…"} (H6 이 그 사람의 DB 뱀 가죽과 견준다)
+    std::map<long long, long long> huntPicked;
+    for (const auto& [k, v] : dummyLast)
+    {
+        long long who = 0;
+        if (::sscanf_s(k.c_str(), "mmo_dummy_hunt_picked{character=\"%lld\"}", &who) == 1)
+            huntPicked[who] = static_cast<long long>(v);
+    }
 
     // ── 창고 S5 · S6 — 더미를 내보낸다(나갈 때 저장) → 존이 비고 남은 저장이 0 이 된 뒤 DB 를 읽는다. 위 칸은 전부 더미 지표를 다 읽은 뒤다 ──
     {
@@ -737,10 +862,58 @@ int main()
         Check(settled && sortAfter == sorters,
               "G5 복사 · 사라짐 없음(DB) — 아이템별 합이 심은 그대로인 정리꾼 " + S(static_cast<double>(sortAfter)) + " (기대 " + std::to_string(sorters) + ")");
 
+        // H6 — 개수 대조(창고 S5 의 「창고 금창약 = 맡김 − 찾음」과 같은 방식). 사냥꾼은 빈 가방으로 들어갔다 →
+        //   사람마다 DB 뱀 가죽 = 더미가 센 그 사람의 주운 개수 · 합 = 존 땅 더미 − 버린 수(땅이 비었으니 뱀 드롭은 다 사냥꾼이 주웠다 · 한 더미 한 개) · 다른 아이템 줄 0
+        {
+            bool huntDbOk = false;
+            const std::string text = db.Run(GAME_DB,
+                "SELECT character_id, COALESCE(SUM(IF(item_id=" + std::to_string(HUNT_ITEM) + ",count,0)),0), SUM(IF(item_id NOT IN (0," + std::to_string(HUNT_ITEM) +
+                ") AND count>0,1,0)) FROM inventory WHERE character_id IN (" + huntList + ") GROUP BY character_id;", huntDbOk);
+            std::map<long long, long long> dbHide;
+            long long dbOther = 0;
+            size_t pos = 0;
+            while (huntDbOk && pos < text.size())
+            {
+                size_t end = text.find('\n', pos);
+                if (end == std::string::npos)
+                    end = text.size();
+                long long who = 0, hide = 0, other = 0;
+                if (::sscanf_s(text.substr(pos, end - pos).c_str(), "%lld\t%lld\t%lld", &who, &hide, &other) == 3)
+                {
+                    dbHide[who] = hide;
+                    dbOther += other;
+                }
+                else if (end > pos)
+                    huntDbOk = false;   // 읽을 수 없는 줄 — 「못 읽음」을 0 으로 치지 않는다
+                pos = end + 1;
+            }
+            int same = 0, pickedRead = 0;
+            long long dbSum = 0, pickedSum = 0;
+            std::string huntNote;
+            for (const long long id : huntIds)
+            {
+                const auto p = huntPicked.find(id);
+                const long long picked = p == huntPicked.end() ? -1 : p->second;   // -1 = 더미가 그 사람 줄을 안 냄
+                const long long inDb = dbHide.count(id) ? dbHide[id] : 0;          // 줄이 없는 사람은 0(빈 가방으로 심었다)
+                pickedRead += picked >= 0 ? 1 : 0;
+                pickedSum += picked > 0 ? picked : 0;
+                dbSum += inDb;
+                if (picked == inDb)
+                    ++same;
+                else if (huntNote.size() < 200)
+                    huntNote += " · " + std::to_string(id) + " 더미 " + std::to_string(picked) + " / DB " + std::to_string(inDb);
+            }
+            const double fromGround = groundZDropped >= 0 && groundOkD >= 0 ? groundZDropped - groundOkD : -1;
+            Check(settled && huntDbOk && hunters >= 1 && pickedRead == hunters && same == hunters && dbSum == pickedSum && static_cast<double>(dbSum) == fromGround && dbOther == 0,
+                  "[개수 bot_kiln_cave_snake] H6 복사 · 사라짐 없음(DB) — DB 뱀 가죽 = 그 사람이 주운 개수인 사냥꾼 " + std::to_string(same) + "/" + std::to_string(hunters) +
+                  " (더미가 줄을 낸 사람 " + std::to_string(pickedRead) + ") · DB 합 " + std::to_string(dbSum) + " = 더미 주운 개수 합 " + std::to_string(pickedSum) +
+                  " = 존 땅 더미 − 버린 수 " + S(fromGround) + " · 다른 아이템 줄 " + std::to_string(dbOther) + " (기대 0)" + huntNote);
+        }
+
         // C1 — 사람 · 칸 · 아이템 · 개수를 하나씩
         Ledger dbCells;
-        const int keepers = workers + discarders + sorters;   // 칸 장부를 내는 사람
-        const bool dbRead = DbLedger(db, workerList + "," + discardList + "," + sortList, dbCells);
+        const int keepers = workers + discarders + sorters + hunters;   // 칸 장부를 내는 사람
+        const bool dbRead = DbLedger(db, workerList + "," + discardList + "," + sortList + "," + huntList, dbCells);
         std::string diffNote;
         const int diff = LedgerDiff(dummyCells, dbCells, diffNote);
         Check(settled && dbRead && views == keepers && !dummyCells.empty() && diff == 0,

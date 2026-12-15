@@ -33,6 +33,13 @@ struct MMOStressConfig
     int         discardProbability      = 0;   // 버리기꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
     int         sortEveryN              = 0;   // 더미 번호 % N == N / 4 가 정리꾼(제자리에서 가방을 정리 · 흩뜨리기 · 거래 올리기 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
     int         sortProbability         = 0;   // 정리꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
+    int         huntEveryN              = 0;   // 더미 번호 % N == N × 3 / 4 가 사냥꾼(상자 안 몬스터를 잡고 드롭을 줍는다 · 무작위로 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
+    int         huntMonsterId           = 0;   // 사냥꾼이 노릴 몬스터 번호(등장 엔트리의 defId) — 0 = 사냥꾼 없음
+    int         huntDropItemId          = 0;   // 그 몬스터가 떨어뜨려야 할 아이템 — 다른 것 · 1개가 아닌 더미를 주우면 「이상한 아이템」으로 센다
+    int         huntX0                  = 0;   // 사냥꾼이 움직일 수 있는 상자(칸 · 양끝 포함) — 막힌 칸이 없는 볼록한 네모여야 그 안의 직선 걷기가 벽에 안 닿는다
+    int         huntY0                  = 0;
+    int         huntX1                  = 0;   //   X1 = 0 이면 상자 없음(맵 전체)
+    int         huntY1                  = 0;
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -45,6 +52,7 @@ struct MMOStressConfig
     int         storageForSec       = 0;   // 입장 뒤 이 초 동안만 창고 요청(0 = 끝없이) — 귓속말과 같은 까닭
     int         discardForSec       = 0;   // 입장 뒤 이 초 동안만 버린다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라진다)
     int         sortForSec          = 0;   // 입장 뒤 이 초 동안만 정리한다(0 = 끝없이) — 그 뒤엔 열린 거래를 취소하고 땅에 둔 것을 줍고 쉰다
+    int         huntForSec          = 0;   // 입장 뒤 이 초 동안만 공격한다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라져 개수가 샌다)
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -111,6 +119,13 @@ struct MMOStressConfig
         discardProbability      = GetPrivateProfileIntW(L"Scenario", L"DiscardProbability", discardProbability, path);
         sortEveryN              = GetPrivateProfileIntW(L"Scenario", L"SortEveryN", sortEveryN, path);
         sortProbability         = GetPrivateProfileIntW(L"Scenario", L"SortProbability", sortProbability, path);
+        huntEveryN              = GetPrivateProfileIntW(L"Scenario", L"HuntEveryN", huntEveryN, path);
+        huntMonsterId           = GetPrivateProfileIntW(L"Scenario", L"HuntMonsterId", huntMonsterId, path);
+        huntDropItemId          = GetPrivateProfileIntW(L"Scenario", L"HuntDropItemId", huntDropItemId, path);
+        huntX0                  = GetPrivateProfileIntW(L"Scenario", L"HuntX0", huntX0, path);
+        huntY0                  = GetPrivateProfileIntW(L"Scenario", L"HuntY0", huntY0, path);
+        huntX1                  = GetPrivateProfileIntW(L"Scenario", L"HuntX1", huntX1, path);
+        huntY1                  = GetPrivateProfileIntW(L"Scenario", L"HuntY1", huntY1, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -126,6 +141,7 @@ struct MMOStressConfig
         storageForSec       = GetPrivateProfileIntW(L"Test", L"StorageForSec", storageForSec, path);
         discardForSec       = GetPrivateProfileIntW(L"Test", L"DiscardForSec", discardForSec, path);
         sortForSec          = GetPrivateProfileIntW(L"Test", L"SortForSec", sortForSec, path);
+        huntForSec          = GetPrivateProfileIntW(L"Test", L"HuntForSec", huntForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -179,6 +195,10 @@ private:
         wprintf(L"  DiscardProbab     : %d\n", discardProbability);
         wprintf(L"  SortEveryN        : %d\n", sortEveryN);
         wprintf(L"  SortProbab        : %d\n", sortProbability);
+        wprintf(L"  HuntEveryN        : %d\n", huntEveryN);
+        wprintf(L"  HuntMonsterId     : %d\n", huntMonsterId);
+        wprintf(L"  HuntDropItemId    : %d\n", huntDropItemId);
+        wprintf(L"  HuntBox           : %d,%d - %d,%d\n", huntX0, huntY0, huntX1, huntY1);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -189,5 +209,6 @@ private:
         wprintf(L"  StorageForSec     : %d\n", storageForSec);
         wprintf(L"  DiscardForSec     : %d\n", discardForSec);
         wprintf(L"  SortForSec        : %d\n", sortForSec);
+        wprintf(L"  HuntForSec        : %d\n", huntForSec);
     }
 };

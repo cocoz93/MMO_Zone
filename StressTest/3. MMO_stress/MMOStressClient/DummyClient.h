@@ -49,6 +49,8 @@ public:
     void SetSortWorker(bool on) { _sortWorker = on; }
     // 정리꾼의 거래 짝 — asks = 내가 신청하는 쪽. 같은 매니저(스레드 하나)의 더미라 짝의 액터 번호를 그냥 읽는다
     void SetSortPartner(const DummyClient* partner, bool asks) { _sortPartner = partner; _sortAsks = asks; }
+    // 매니저가 만들 때 한 번 — 사냥꾼(더미 QA). 상자 안의 몬스터를 잡고 드롭을 줍는다 · 무작위 걷기 · 채팅 · 맵 옮기기는 안 한다(귓속말 굴림은 그대로)
+    void SetHuntWorker(bool on) { _huntWorker = on; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -88,7 +90,7 @@ private:
     // 창고 — 창고꾼만. 한 번에 요청 하나 · 답(목록 · 거절 · 칸 패킷 두 장)을 받은 뒤 다음
     enum class StorageOp : uint8_t { OPEN = 0, PUT = 1, TAKE = 2, NONE = 3 };   // 앞 셋 = 지표 op 칸 순서(MMOStats::STORAGE_OPS)
     void HandleCreateEntry(StatsLocal& stats, const CreatePlayerEntry& e);
-    void HandleCreateBatch(StatsLocal& stats, const char* packet);
+    void HandleCreateBatch(StatsLocal& stats, const MMOStressConfig& config, const char* packet);   // 창고꾼 · 사냥꾼만
     void HandleInventory(StatsLocal& stats, const char* packet);
     void HandleInventorySlot(StatsLocal& stats, const char* packet);
     void HandleStorageList(StatsLocal& stats, const char* packet);
@@ -140,6 +142,26 @@ private:
     bool Queue(StatsLocal& stats, const void* msg, size_t size);
     void CountSortNoAnswer(StatsLocal& stats) const;
     void ClearSortSession();
+
+    // 사냥 — 사냥꾼만. 공격은 답을 안 기다린다(쿨타임 안은 서버가 말없이 버린다 · 결과는 피해 패킷으로만 본다) · 줍기는 한 번에 하나
+    void HandleHuntEntry(StatsLocal& stats, const MMOStressConfig& config, const CreatePlayerEntry& e);
+    void HandleHuntDeleteBatch(const char* packet);
+    void HandleHuntSector(const char* packet);
+    void HuntPlace(int32_t id, float x, float y);                       // 아는 몬스터면 자리를 고친다
+    void HandleHuntDamage(StatsLocal& stats, const char* packet);
+    void HandleHuntDeath(StatsLocal& stats, const char* packet);
+    void HandleHuntExp(StatsLocal& stats, const char* packet);
+    void HandleHuntSlot(StatsLocal& stats, const MMOStressConfig& config, const char* packet);
+    void HandleHuntGroundCreate(const char* packet);   // 상자 밖 것도 적는다 — 서버가 반경 안의 그것을 골라 줄 수 있다(고르기만 상자 안에서)
+    void HandleHuntGroundDelete(StatsLocal& stats, const MMOStressConfig& config, const char* packet);
+    void HandleHuntPickupFail(StatsLocal& stats, const char* packet);
+    void FinishHuntPickup(StatsLocal& stats, const MMOStressConfig& config);
+    void HuntTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    bool HuntWalkTo(StatsLocal& stats, float tx, float ty, float within);   // 큰 축 먼저 걷는다 — within 안이면 멈추고 참
+    void HuntMoveStart(StatsLocal& stats, uint8_t dir);                  // 그 방향으로(이미 그 방향으로 걷는 중이면 안 보낸다)
+    void PublishHuntPicked(StatsLocal& stats);
+    void ClearHuntSession();
+    static bool InHuntBox(const MMOStressConfig& config, float x, float y, float margin);   // margin = 상자 안쪽으로 이만큼 줄인 상자
 
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
@@ -259,6 +281,36 @@ private:
         bool               gotGround = false;                // 줍기 — 내가 주웠다고 땅에서 사라짐
         int64_t            sentMs    = 0;
     } _srPending;
+
+    // 사냥 — 더미 QA 용. 앞 넷은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearHuntSession)
+    bool        _huntWorker      = false;
+    bool        _huntSeenCounted = false;  // 노릴 몬스터를 본 사냥꾼 수는 더미마다 한 번만 센다
+    int64_t     _huntUntilMs     = 0;      // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 줍기만
+    int64_t     _huntPickedTotal = 0;      // 주운 개수 — 시험이 DB 의 그 사람 뱀 가죽과 견준다
+    struct HuntSpot { float x = 0; float y = 0; };
+    struct HuntPile
+    {
+        DummyItemCell item;
+        float   x       = 0;
+        float   y       = 0;
+        int64_t seenMs  = 0;   // 처음 본 시각(떨어진 때에 가깝다) — 막타 주인 우선 시간을 여기서 잰다
+        int64_t retryAt = 0;   // 이 시각 전엔 안 고른다(남의 것 · 2칸 안에 없음)
+    };
+    std::map<int32_t, HuntSpot> _huntMobs;     // 보이는 노릴 몬스터 액터 번호 → 마지막으로 안 자리
+    std::map<int32_t, HuntPile> _huntGround;   // 보이는 땅 아이템 groundId → 무엇 · 어디(고를 때만 상자 안으로 거른다)
+    int32_t     _huntTarget      = 0;      // 지금 노리는 몬스터(0 = 없음)
+    int64_t     _huntNextAttackMs = 0;     // 이 시각 전엔 공격을 안 보낸다(쿨타임 0.48초 + 틈)
+    int64_t     _huntExpLast     = -1;     // 마지막 경험치 패킷의 누적값 — -1 = 이번 접속에서 아직 못 받음(첫 장은 입장 때 오는 기준값)
+    struct HuntPending
+    {
+        bool          active    = false;   // 기다리는 줍기 답이 있다
+        int32_t       groundId  = 0;       // 노린 더미(서버는 2칸 안의 주울 수 있는 가장 가까운 것을 고르므로 다른 것이 올 수 있다)
+        DummyItemView before;              // 보내기 전 가방
+        DummyItemCell item;                // 땅에서 사라진 것(주운 사람 = 나)
+        bool          gotSlot   = false;
+        bool          gotGround = false;
+        int64_t       sentMs    = 0;
+    } _htPending;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

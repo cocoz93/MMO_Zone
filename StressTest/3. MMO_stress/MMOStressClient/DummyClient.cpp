@@ -1,5 +1,7 @@
 ﻿#include "DummyClient.h"
 #include <Windows.h>
+#include <algorithm>
+#include <cmath>    // 사냥꾼 거리(std::hypot)
 #include <cstring>
 #include <cstddef>  // offsetof
 #include <iterator> // std::advance(창고꾼이 찬 칸 고르기)
@@ -27,6 +29,17 @@ namespace
     constexpr uint16_t SORT_EMPTY_SLOT    = 119;   // 소비 탭 마지막 칸 — 심는 소비 아이템이 몇 칸뿐이라 늘 비어 있다
     struct SortTabRange { uint16_t first; uint16_t slots; int32_t max; };
     constexpr SortTabRange SORT_TABS[] = { { 0, 20, 1 }, { 100, 20, 99 }, { 200, 20, 99 } };   // 장비 · 소비 · 기타 — 한 칸 한도는 심는 아이템의 것(ItemTable.csv maxStack)
+    // 사냥꾼(더미 QA)
+    constexpr int64_t  HUNT_ANSWER_MS     = 5000;
+    constexpr int64_t  HUNT_ATTACK_GAP_MS = 500;    // 공격 쿨타임 0.48초(12틱 · CombatSystem.cpp CanAttack) + 한 틱 — 안이면 서버가 말없이 버린다
+    constexpr int      HUNT_ATTACK_JITTER_MS = 100; // 위에 0~이만큼 더한다 — 여섯이 같은 틱에 몰리지 않게
+    constexpr float    HUNT_REACH         = 4.5f;   // 사거리 5(직업 2 · 몸 가장자리 사이) — 마지막으로 안 자리에서 그사이 움직인 몫을 남긴다
+    constexpr float    HUNT_PICK_RANGE    = 1.5f;   // 서버 줍기 반경 2칸(GroundItemManager.h PICKUP_RANGE) — 서버 자리가 한 틱쯤 늦는 몫을 남긴다
+    constexpr float    HUNT_PICK_NEAR     = 1.2f;   // 더미 쪽으로 걸을 때 이 안에 들면 멈춘다
+    constexpr float    HUNT_MOB_MARGIN    = 1.0f;   // 노릴 몬스터는 상자를 이만큼 줄인 안쪽에서만 고른다 — 죽은 자리에 드롭이 떨어지니 그 더미가 상자 밖으로 안 나가게
+    constexpr int64_t  HUNT_LOCK_MS       = 10500;  // 막타 주인 우선 10초(GroundItemManager.h LOOT_LOCK_FRAMES) + 반 초 — 남의 것은 그 뒤에 다시 줍는다
+    constexpr int64_t  HUNT_RETRY_MS      = 1000;   // 2칸 안에 없음 — 자리가 어긋났을 수 있어 1초 뒤 다시 다가간다
+    constexpr uint8_t  DIR_UP = 1, DIR_DOWN = 2, DIR_LEFT = 3, DIR_RIGHT = 4;   // Direction — Actor.h: UP = y-1
 }
 static_assert(sizeof(SORT_TABS) / sizeof(SORT_TABS[0]) == MMOStats::SORT_TABS && sizeof(INV_TAB_RANGES) / sizeof(INV_TAB_RANGES[0]) == MMOStats::SORT_TABS,
               "가방 탭을 늘렸으면 더미 지표 칸(MMOStats) · 탭 이름(StressMonitorServer) · 시험도");
@@ -81,6 +94,7 @@ void DummyClient::ResetState()
     ClearStorageSession();
     ClearDiscardSession();
     ClearSortSession();
+    ClearHuntSession();
 }
 
 void DummyClient::ClearDiscardSession()
@@ -112,6 +126,8 @@ void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
     if (_gdPending.op != GroundOp::NONE)
         stats.groundNoAnswer += 1;
     CountSortNoAnswer(stats);
+    if (_htPending.active)
+        stats.huntNoAnswer += 1;
 
     CloseSocket();
     _state          = ClientState::DISCONNECTED;
@@ -430,15 +446,36 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             if (_ready && !wasReady) stats.readyDelta += 1;
             break;
         }
-        case MsgType::S2C_MOVE_START:          HandleMoveStart(packet);         break;
-        case MsgType::S2C_MOVE_STOP:           HandleMoveStop(packet);          break;
-        case MsgType::S2C_SYNC_POSITION:       HandleSyncPosition(packet);      break;
+        case MsgType::S2C_MOVE_START:
+            HandleMoveStart(packet);
+            if (_huntWorker)   // 사냥꾼 — 노릴 몬스터의 자리(다른 더미는 예전처럼 안 본다)
+                HuntPlace(reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->playerId, reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->x,
+                          reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->y);
+            break;
+        case MsgType::S2C_MOVE_STOP:
+            HandleMoveStop(packet);
+            if (_huntWorker)
+                HuntPlace(reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->playerId, reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->x,
+                          reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->y);
+            break;
+        case MsgType::S2C_SYNC_POSITION:
+            HandleSyncPosition(packet);
+            if (_huntWorker)
+                HuntPlace(reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->playerId, reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->x,
+                          reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->y);
+            break;
         case MsgType::S2C_CREATE_OTHER_PLAYER:
             HandleCreateOtherPlayer(packet);
             if (_storageWorker)
                 HandleCreateEntry(stats, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
+            if (_huntWorker)
+                HandleHuntEntry(stats, config, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
             break;
-        case MsgType::S2C_DELETE_PLAYER:       HandleDeletePlayer(packet);      break;
+        case MsgType::S2C_DELETE_PLAYER:
+            HandleDeletePlayer(packet);
+            if (_huntWorker)
+                _huntMobs.erase(reinterpret_cast<const MSG_S2C_DELETE_PLAYER*>(packet)->playerId);
+            break;
         case MsgType::S2C_CHAT:
             HandleChat(packet);
             if (_lastRttMs >= 0)
@@ -447,12 +484,32 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 _lastRttMs = -1;
             }
             break;
-        case MsgType::S2C_SECTOR_UPDATES:      HandleSectorUpdates(packet);     break;
-        case MsgType::S2C_CREATE_PLAYER_BATCH:                                          // 읽고 버림 (더미는 타인 미추적 — HandleCreateOtherPlayer와 동일)
-            if (_storageWorker)
-                HandleCreateBatch(stats, packet);   // 창고꾼만 — 주모의 액터 번호를 찾는다
+        case MsgType::S2C_SECTOR_UPDATES:
+            HandleSectorUpdates(packet);
+            if (_huntWorker)
+                HandleHuntSector(packet);   // 몬스터 자리는 주로 이것으로 온다
             break;
-        case MsgType::S2C_DELETE_PLAYER_BATCH:                                  break;  // 읽고 버림
+        case MsgType::S2C_CREATE_PLAYER_BATCH:                                          // 읽고 버림 (더미는 타인 미추적 — HandleCreateOtherPlayer와 동일)
+            if (_storageWorker || _huntWorker)
+                HandleCreateBatch(stats, config, packet);   // 창고꾼 — 주모의 액터 번호를 찾는다 · 사냥꾼 — 노릴 몬스터를 찾는다
+            break;
+        case MsgType::S2C_DELETE_PLAYER_BATCH:                                  // 읽고 버림
+            if (_huntWorker)
+                HandleHuntDeleteBatch(packet);
+            break;
+        // 사냥 — 피해 · 죽음 · 경험치는 사냥꾼만 읽는다(나머지 더미는 예전처럼 버린다)
+        case MsgType::S2C_DAMAGE:
+            if (_huntWorker)
+                HandleHuntDamage(stats, packet);
+            break;
+        case MsgType::S2C_DEATH:
+            if (_huntWorker)
+                HandleHuntDeath(stats, packet);
+            break;
+        case MsgType::S2C_EXP:
+            if (_huntWorker)
+                HandleHuntExp(stats, packet);
+            break;
         case MsgType::S2C_ZONE_CHANGE_OK:      HandleZoneChangeOk(packet);      break;
         case MsgType::S2C_ZONE_CHANGE_FAIL:
             HandleZoneChangeFail(packet);
@@ -462,9 +519,9 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             HandleZoneInfo(packet);
             break;
         case MsgType::S2C_WHISPER:             HandleWhisper(stats, packet);    break;
-        // 창고 · 버리기 · 정리 — 가방 · 칸 · 땅 · 거래 패킷은 창고꾼 · 버리기꾼 · 정리꾼만 읽는다(나머지 더미는 예전처럼 버린다)
+        // 창고 · 버리기 · 정리 · 사냥 — 가방 · 칸 · 땅 · 거래 패킷은 창고꾼 · 버리기꾼 · 정리꾼 · 사냥꾼만 읽는다(나머지 더미는 예전처럼 버린다)
         case MsgType::S2C_INVENTORY:
-            if (_storageWorker || _discardWorker || _sortWorker)
+            if (_storageWorker || _discardWorker || _sortWorker || _huntWorker)
                 HandleInventory(stats, packet);
             _sortDirty = _sortWorker;   // 심은 가방은 흩어져 있다 — 첫 일은 정리
             break;
@@ -475,16 +532,22 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleDiscardSlot(stats, packet);
             else if (_sortWorker)
                 HandleSortSlot(stats, packet);
+            else if (_huntWorker)
+                HandleHuntSlot(stats, config, packet);
             break;
         case MsgType::S2C_GROUND_ITEM_CREATE:
             if (_discardWorker || _sortWorker)
                 HandleGroundCreate(packet);
+            else if (_huntWorker)
+                HandleHuntGroundCreate(packet);
             break;
         case MsgType::S2C_GROUND_ITEM_DELETE:
             if (_discardWorker)
                 HandleGroundDelete(stats, packet);
             else if (_sortWorker)
                 HandleSortGroundDelete(stats, packet);
+            else if (_huntWorker)
+                HandleHuntGroundDelete(stats, config, packet);
             break;
         case MsgType::S2C_ITEM_DISCARD_FAIL:
             if (_sortWorker)
@@ -495,6 +558,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_PICKUP_FAIL:
             if (_sortWorker)
                 HandleSortPickupFail(stats, packet);
+            else if (_huntWorker)
+                HandleHuntPickupFail(stats, packet);
             else
                 HandlePickupFail(stats, packet);
             break;
@@ -649,7 +714,7 @@ void DummyClient::HandleCreateEntry(StatsLocal& stats, const CreatePlayerEntry& 
     }
 }
 
-void DummyClient::HandleCreateBatch(StatsLocal& stats, const char* packet)
+void DummyClient::HandleCreateBatch(StatsLocal& stats, const MMOStressConfig& config, const char* packet)
 {
     auto* msg = reinterpret_cast<const MSG_S2C_CREATE_PLAYER_BATCH*>(packet);
     uint16_t count = msg->count;
@@ -658,7 +723,12 @@ void DummyClient::HandleCreateBatch(StatsLocal& stats, const char* packet)
     if (count > avail)
         count = avail;
     for (uint16_t i = 0; i < count; ++i)
-        HandleCreateEntry(stats, msg->entries[i]);
+    {
+        if (_storageWorker)
+            HandleCreateEntry(stats, msg->entries[i]);
+        if (_huntWorker)
+            HandleHuntEntry(stats, config, msg->entries[i]);
+    }
 }
 
 // 가방 전체(입장 때 한 장) — 가방 칸만 본다(착용 칸 900~ 은 창고와 상관없다)
@@ -1696,6 +1766,368 @@ void DummyClient::SortTick(StatsLocal& stats, const MMOStressConfig& config, int
     SendSortDiscard(stats, nowMs);
 }
 
+// ─────────────────────────────────────────────────────────────────
+// 사냥 — 사냥꾼만(더미 QA · 12-16 폐가마 굴 뱀). 시험이 사냥터(맵 35 굴 끝 방)의 열린 상자 안에 심는다.
+//   상자 안의 노릴 몬스터를 치고(답을 안 기다린다 — 결과는 피해 패킷) · 떨어진 것을 줍는다(한 번에 하나 · 답을 받은 뒤 다음).
+//   줍기가 먼저다 — 땅의 것은 60초 뒤 사라져 개수가 샌다. 정한 초가 지나면 줍기만 한다.
+//   상자는 막힌 칸이 없는 볼록한 네모라 그 안의 직선 걷기는 벽에 안 닿는다 — 상자 밖으로 나가는 걸음은 시작하지 않는다.
+//   서버 쪽은 MMOServer CombatSystem.cpp(공격) · RewardHandler.cpp GrantKillReward · DropLoot(경험치 · 드롭) · ItemHandler.cpp RecvPickup
+// ─────────────────────────────────────────────────────────────────
+void DummyClient::ClearHuntSession()
+{
+    _huntMobs.clear();
+    _huntGround.clear();
+    _huntTarget       = 0;
+    _huntNextAttackMs = 0;
+    _huntExpLast      = -1;
+    _htPending        = HuntPending{};
+}
+
+bool DummyClient::InHuntBox(const MMOStressConfig& config, float x, float y, float margin)
+{
+    if (config.huntX1 <= 0)
+        return true;   // 상자 없음 — 맵 전체
+    // 칸 번호 양끝 포함 = 좌표 [X0, X1 + 1)
+    return x >= static_cast<float>(config.huntX0) + margin && x < static_cast<float>(config.huntX1 + 1) - margin &&
+           y >= static_cast<float>(config.huntY0) + margin && y < static_cast<float>(config.huntY1 + 1) - margin;
+}
+
+void DummyClient::PublishHuntPicked(StatsLocal& stats)
+{
+    stats.huntPicked[_devCharacterId] = _huntPickedTotal;
+}
+
+void DummyClient::HandleHuntEntry(StatsLocal& stats, const MMOStressConfig& config, const CreatePlayerEntry& e)
+{
+    if (e.displayChar != DISPLAY_MONSTER || config.huntMonsterId <= 0 || e.defId != static_cast<uint16_t>(config.huntMonsterId))
+        return;
+    _huntMobs[e.playerId] = { e.x, e.y };
+    if (!_huntSeenCounted)
+    {
+        _huntSeenCounted = true;
+        stats.huntSeen += 1;
+    }
+}
+
+void DummyClient::HandleHuntDeleteBatch(const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_DELETE_PLAYER_BATCH*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_DELETE_PLAYER_BATCH, entries)) / sizeof(DeletePlayerBatchEntry));
+    if (count > avail)
+        count = avail;
+    for (uint16_t i = 0; i < count; ++i)
+        _huntMobs.erase(msg->entries[i].playerId);
+}
+
+void DummyClient::HandleHuntSector(const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_SECTOR_UPDATES*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_SECTOR_UPDATES, entries)) / sizeof(SectorUpdateEntry));
+    if (count > avail)
+        count = avail;
+    for (uint16_t i = 0; i < count; ++i)
+        HuntPlace(msg->entries[i].playerId, DequantizePos(msg->entries[i].qx), DequantizePos(msg->entries[i].qy));
+}
+
+void DummyClient::HuntPlace(int32_t id, float x, float y)
+{
+    const auto it = _huntMobs.find(id);
+    if (it != _huntMobs.end())
+        it->second = { x, y };
+}
+
+// 막타 — 때린 사람 나 · 남은 체력 0. 사냥꾼은 노릴 몬스터만 치므로 모르는 번호면 예상 밖으로 센다(잡은 수에는 넣는다 — 존 지표와 같은 수여야 한다)
+void DummyClient::HandleHuntDamage(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_DAMAGE*>(packet);
+    if (msg->attackerId != _playerId || msg->remainHp != 0)
+        return;
+    stats.huntKills += 1;
+    if (_huntMobs.find(msg->targetId) == _huntMobs.end())
+        stats.huntUnexpected += 1;
+}
+
+void DummyClient::HandleHuntDeath(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_DEATH*>(packet);
+    _huntMobs.erase(msg->targetId);
+    if (msg->targetId == _huntTarget)
+        _huntTarget = 0;
+    if (msg->targetId == _playerId)
+        stats.huntDeaths += 1;
+}
+
+// 경험치 — 누적값이 온다. 접속 뒤 첫 장(입장 때 한 장 — PlayerPlacement.cpp)은 기준값, 그 뒤는 늘어난 만큼
+void DummyClient::HandleHuntExp(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_EXP*>(packet);
+    if (_huntExpLast >= 0)
+        stats.huntExp += msg->exp - _huntExpLast;
+    _huntExpLast = msg->exp;
+}
+
+// 칸 하나의 최종값 — 줍기는 이것과 땅에서 사라짐(주운 사람 = 나) 둘이 답이다(성공 알림은 따로 없다)
+void DummyClient::HandleHuntSlot(StatsLocal& stats, const MMOStressConfig& config, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY_SLOT*>(packet);
+    if (msg->slot >= STORAGE_SLOT_FIRST)
+        return;   // 창고 · 착용 칸 — 사냥꾼은 안 쓴다
+    if (msg->itemId == 0 || msg->count <= 0)
+        _bagView.erase(msg->slot);
+    else
+        _bagView[msg->slot] = { msg->itemId, msg->count };
+    PublishView(stats);
+
+    HuntPending& p = _htPending;
+    if (!p.active || p.gotSlot)
+    {
+        stats.huntUnexpected += 1;   // 줍기를 안 기다리는데 · 두 번째로 칸이 바뀌었다
+        return;
+    }
+    p.gotSlot = true;
+    FinishHuntPickup(stats, config);
+}
+
+void DummyClient::HandleHuntGroundCreate(const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_GROUND_ITEM_CREATE*>(packet);
+    const auto it = _huntGround.find(msg->groundId);
+    if (it != _huntGround.end())
+    {
+        it->second.item = { msg->itemId, msg->count };   // 같은 번호가 두 번 올 수 있다(Protocol.h) — 처음 본 시각은 그대로
+        return;
+    }
+    const int64_t now = NowMs();
+    HuntPile pile;
+    pile.item    = { msg->itemId, msg->count };
+    pile.x       = msg->x;
+    pile.y       = msg->y;
+    pile.seenMs  = now;
+    pile.retryAt = now;
+    _huntGround.emplace(msg->groundId, pile);
+}
+
+void DummyClient::HandleHuntGroundDelete(StatsLocal& stats, const MMOStressConfig& config, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_GROUND_ITEM_DELETE*>(packet);
+    const auto it = _huntGround.find(msg->groundId);
+    if (msg->reason == static_cast<uint8_t>(GroundItemGone::PICKED) && msg->pickerId == _playerId)
+    {
+        HuntPending& p = _htPending;
+        if (!p.active || p.gotGround || it == _huntGround.end())
+        {
+            stats.huntUnexpected += 1;   // 줍기를 안 기다리는데 · 두 번 · 모르는 것을 내가 주웠다고 한다
+        }
+        else
+        {
+            p.gotGround = true;
+            p.item      = it->second.item;   // 노린 것이 아니어도 된다 — 서버는 2칸 안의 주울 수 있는 가장 가까운 것을 고른다
+        }
+    }
+    if (it != _huntGround.end())
+        _huntGround.erase(it);
+    FinishHuntPickup(stats, config);
+}
+
+void DummyClient::HandleHuntPickupFail(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_PICKUP_FAIL*>(packet);
+    if (msg->reason < MMOStats::PICKUP_FAIL_SLOTS)
+        stats.huntPickupRejected[msg->reason] += 1;
+    HuntPending& p = _htPending;
+    if (!p.active)
+    {
+        stats.huntUnexpected += 1;
+        return;
+    }
+    // 노린 더미는 지우지 않는다 — 땅에 남은 것은 결국 누군가 주워야 한다(남으면 60초 뒤 사라져 개수가 샌다). 사라지면 삭제 패킷이 온다
+    const auto it = _huntGround.find(p.groundId);
+    if (it != _huntGround.end())
+    {
+        const int64_t now = NowMs();
+        it->second.retryAt = msg->reason == static_cast<uint8_t>(PickupFail::NOT_OWNER)
+            ? (std::max)(it->second.seenMs + HUNT_LOCK_MS, now + HUNT_RETRY_MS)   // 남의 것 — 막타 주인 우선 시간이 지난 뒤
+            : now + HUNT_RETRY_MS;                                                // 2칸 안에 없음 등 — 자리가 어긋났을 수 있다
+    }
+    p = HuntPending{};
+}
+
+// 답이 둘 다 왔으면 성공 — 주운 것이 정한 아이템 1개이고 가방이 정확히 그만큼 늘었는지 본다(아니면 이상한 아이템)
+void DummyClient::FinishHuntPickup(StatsLocal& stats, const MMOStressConfig& config)
+{
+    HuntPending& p = _htPending;
+    if (!p.active || !p.gotSlot || !p.gotGround)
+        return;
+    const bool right = p.item.itemId == config.huntDropItemId && p.item.count == 1 &&
+                       SumCounts(_bagView) == SumCounts(p.before) + p.item.count &&
+                       SumItem(_bagView, p.item.itemId) == SumItem(p.before, p.item.itemId) + p.item.count;
+    if (!right)
+        stats.huntOddItems += 1;
+    stats.huntPickupOk += 1;
+    stats.huntPickupItems += p.item.count;
+    _huntPickedTotal += p.item.count;
+    PublishHuntPicked(stats);
+    p = HuntPending{};
+}
+
+void DummyClient::HuntMoveStart(StatsLocal& stats, uint8_t dir)
+{
+    if (_moving && _direction == dir)
+        return;
+    MSG_C2S_MOVE_START msg;
+    msg.header.size = sizeof(msg);
+    msg.header.type = MsgType::C2S_MOVE_START;
+    msg.direction   = dir;
+    msg.x           = _x;
+    msg.y           = _y;
+    if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
+    {
+        stats.sendBufferFull += 1;
+        return;
+    }
+    _direction = dir;
+    _moving    = true;
+    stats.sendPackets += 1;
+    stats.moveStartSent += 1;
+}
+
+// 큰 축 먼저 — 걷는 축의 남은 거리가 한 틱 걸음(속도 7 × 40ms ≈ 0.3칸)보다 많으면 그 축을 이어 간다(두 축이 비슷할 때 틱마다 방향을 안 바꾸게).
+//   그래서 길은 지금 자리와 목표를 꼭짓점으로 하는 네모 안의 ㄱ자다 — 둘 다 상자 안이면 길도 상자 안이다
+bool DummyClient::HuntWalkTo(StatsLocal& stats, float tx, float ty, float within)   // near 는 Windows.h 매크로라 이름으로 못 쓴다
+{
+    const float dx = tx - _x, dy = ty - _y;
+    if (std::hypot(dx, dy) <= within)
+    {
+        if (_moving)
+            SendMoveStop(stats);
+        return true;
+    }
+    if (_moving)
+    {
+        const float along = _direction == DIR_RIGHT ? dx : _direction == DIR_LEFT ? -dx : _direction == DIR_DOWN ? dy : -dy;
+        if (along > 0.3f)
+            return false;
+    }
+    const uint8_t dir = std::fabs(dx) >= std::fabs(dy) ? (dx > 0 ? DIR_RIGHT : DIR_LEFT) : (dy > 0 ? DIR_DOWN : DIR_UP);
+    HuntMoveStart(stats, dir);
+    return false;
+}
+
+// 사냥꾼의 틱 — 줍기 답을 기다리는 동안은 서 있는다 · 줍기가 먼저 · 공격 시간이면 노릴 몬스터 · 할 일이 없으면 선다
+void DummyClient::HuntTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_huntUntilMs == 0)
+    {
+        _huntUntilMs = config.huntForSec > 0 ? nowMs + static_cast<int64_t>(config.huntForSec) * 1000 : INT64_MAX;
+        PublishHuntPicked(stats);   // 0 도 낸다 — 못 주운 사냥꾼도 줄이 있어야 시험이 「안 냄」과 가른다
+    }
+
+    if (_htPending.active)
+    {
+        if (nowMs - _htPending.sentMs > HUNT_ANSWER_MS)
+        {
+            stats.huntNoAnswer += 1;
+            _htPending = HuntPending{};
+        }
+        return;
+    }
+
+    // 1 줍기 — 상자 안 · 다시 볼 때가 된 것 중 가장 가까운 것
+    int32_t pileId = 0;
+    const HuntPile* pile = nullptr;
+    float pileD = 0;
+    for (const auto& [gid, g] : _huntGround)
+    {
+        if (g.retryAt > nowMs || !InHuntBox(config, g.x, g.y, 0.0f))
+            continue;
+        const float d = std::hypot(g.x - _x, g.y - _y);
+        if (pile == nullptr || d < pileD)
+        {
+            pileId = gid;
+            pile   = &g;
+            pileD  = d;
+        }
+    }
+    if (pile != nullptr)
+    {
+        if (pileD > HUNT_PICK_RANGE)
+        {
+            HuntWalkTo(stats, pile->x, pile->y, HUNT_PICK_NEAR);
+            return;
+        }
+        if (_moving)
+            SendMoveStop(stats);
+        MSG_C2S_PICKUP msg{};
+        msg.header.size = sizeof(msg);
+        msg.header.type = MSG_C2S_PICKUP::TYPE;
+        if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
+        {
+            stats.sendBufferFull += 1;
+            return;
+        }
+        stats.sendPackets += 1;
+        stats.huntPickupSent += 1;
+        _htPending          = HuntPending{};
+        _htPending.active   = true;
+        _htPending.groundId = pileId;
+        _htPending.before   = _bagView;
+        _htPending.sentMs   = nowMs;
+        return;
+    }
+
+    // 2 공격 — 지금 대상이 살아 있고 안쪽 상자에 있으면 그대로, 아니면 안쪽 상자의 가장 가까운 것
+    if (nowMs < _huntUntilMs)
+    {
+        auto target = _huntMobs.find(_huntTarget);
+        if (target == _huntMobs.end() || !InHuntBox(config, target->second.x, target->second.y, HUNT_MOB_MARGIN))
+        {
+            target = _huntMobs.end();
+            float best = 0;
+            for (auto it = _huntMobs.begin(); it != _huntMobs.end(); ++it)
+            {
+                if (!InHuntBox(config, it->second.x, it->second.y, HUNT_MOB_MARGIN))
+                    continue;
+                const float d = std::hypot(it->second.x - _x, it->second.y - _y);
+                if (target == _huntMobs.end() || d < best)
+                {
+                    target = it;
+                    best   = d;
+                }
+            }
+        }
+        _huntTarget = target == _huntMobs.end() ? 0 : target->first;
+        if (_huntTarget != 0)
+        {
+            if (!HuntWalkTo(stats, target->second.x, target->second.y, HUNT_REACH))
+                return;
+            if (nowMs < _huntNextAttackMs)
+                return;
+            MSG_C2S_ATTACK msg{};
+            msg.header.size = sizeof(msg);
+            msg.header.type = MsgType::C2S_ATTACK;
+            msg.targetId    = _huntTarget;
+            if (_sendBuf.Enqueue(&msg, sizeof(msg)) == 0)
+            {
+                stats.sendBufferFull += 1;
+                return;
+            }
+            stats.sendPackets += 1;
+            stats.huntAttacks += 1;
+            std::uniform_int_distribution<int> jitter(0, HUNT_ATTACK_JITTER_MS);
+            _huntNextAttackMs = nowMs + HUNT_ATTACK_GAP_MS + jitter(_rng);
+            return;
+        }
+    }
+
+    // 3 할 일이 없다 — 선다
+    if (_moving)
+        SendMoveStop(stats);
+}
+
 void DummyClient::HandleSectorUpdates(const char* packet)
 {
     // 섹터 묶음: count개 엔트리 중 본인 것만 좌표/상태 동기화 (타 플레이어는 더미가 추적 안 함).
@@ -2025,6 +2457,12 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_sortWorker)
     {
         SortTick(stats, config, nowMs);
+        return;
+    }
+    // 사냥꾼 — 상자 안에서만 움직여야 해서 무작위 걷기 · 채팅 · 맵 옮기기 굴림을 안 한다
+    if (_huntWorker)
+    {
+        HuntTick(stats, config, nowMs);
         return;
     }
 
