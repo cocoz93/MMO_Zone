@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) — 그 뒤 조각도 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) — 그 뒤 조각도 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -381,6 +381,114 @@ section('판정기', () => {
     if ((m >= 2) === (k === 'faster')) agree++;
   }
   check(agree === 2000, '모의 몫(≥ T)과 판정 함수의 빨라짐이 뽑은 2,000번 모두 같음', `${agree}/2000`);
+});
+
+// ── 결과 같음(조각 8) — 꾸민 녹음 여덟 × 방식(exact · counts · counts+없어지면 안 되는 종류) 기대 판정 · 못 본 것 칸 · 실행 파일 지문 · 폭 · 불변 조건 · 끝 코드
+section('결과 같음', () => {
+  const S = require('./lib/same');
+  // 꾸민 녹음 — 「<시각> C->S|S->C <종류> <값>」. 서버→클라 종류 A(30) · B~J(10씩) · K(2 — 없어지면 안 되는 종류) = 11종 · 클라 줄은 열 줄마다 · 마지막 줄이 클라 줄(꼬리 없음)
+  const LET = 'ABCDEFGHIJ';
+  const baseRows = (kinds = 10, withK = true) => {
+    const rows = [];
+    let t = 0;
+    const n = 30 + (kinds - 1) * 10;
+    for (let i = 0; i < n; i++) {
+      t++;
+      rows.push(`${t} S->C ${i < 30 ? 'A' : LET[1 + Math.floor((i - 30) / 10)]} v${i}`);
+      if (withK && (i === 50 || i === 80)) { t++; rows.push(`${t} S->C K k${i}`); }
+      if (i % 10 === 9) { t++; rows.push(`${t} C->S move`); }
+    }
+    t++;
+    rows.push(`${t} C->S bye`);
+    return rows;
+  };
+  const text = rows => rows.join('\n') + '\n';
+  const B = baseRows();
+  const ia = B.findIndex(r => / A v29$/.test(r)), ib = B.findIndex(r => / B v30$/.test(r));   // 사이에 클라 줄 하나 — 시각은 두고 서버 줄 둘의 종류 · 값만 맞바꿈
+  const CASES = {
+    같음: { base: [B, B], fresh: B },
+    '한 줄 다름': { base: [B, B], fresh: B.filter(r => !/ A v7$/.test(r)) },
+    '순서만 다름': { base: [B, B], fresh: (() => { const f = B.slice(); const a = f[ia].split(' '), b = f[ib].split(' '); f[ia] = [a[0], a[1], b[2], b[3]].join(' '); f[ib] = [b[0], b[1], a[2], a[3]].join(' '); return f; })() },
+    '내용만 다름': { base: [B, B], fresh: B.map(r => (/ A v5$/.test(r) ? r + 'x' : r)) },
+    '꼬리만 다름': { base: [B, B], fresh: B.concat(Array.from({ length: 20 }, (_, i) => `${1000 + i} S->C A tail${i}`)) },
+    '종류 9개': { base: [baseRows(9, false), baseRows(9, false)], fresh: baseRows(9, false) },
+    '고치기 전 둘이 서로 다름': { base: [B, B.map(r => (/ C v40$/.test(r) ? r + 'y' : r))], fresh: B },
+    '없어지면 안 되는 종류 2건 → 0건': { base: [B, B], fresh: B.filter(r => !/ S->C K /.test(r)) },
+  };
+  const EXPECT = {   // [exact, counts, counts + keep K]
+    같음: ['same', 'same', 'same'],
+    '한 줄 다름': ['different', 'same', 'same'],
+    '순서만 다름': ['different', 'same', 'same'],
+    '내용만 다름': ['different', 'same', 'same'],
+    '꼬리만 다름': ['different', 'same', 'same'],
+    '종류 9개': ['same', 'unreadable', 'unreadable'],
+    '고치기 전 둘이 서로 다름': ['unreadable', 'same', 'same'],
+    '없어지면 안 되는 종류 2건 → 0건': ['different', 'same', 'different'],
+  };
+  const OLD = { files: { 'old.exe': 'sha-old' } }, NEW = { files: { 'new.exe': 'sha-new' } };
+  const recs = (c, over = {}) => [
+    Object.assign({ ok: true, exe_sha256: 'sha-old', data: text(c.base[0]) }, over[0] || {}),
+    Object.assign({ ok: true, exe_sha256: 'sha-old', data: text(c.base[1]) }, over[1] || {}),
+    Object.assign({ ok: true, exe_sha256: 'sha-new', data: text(c.fresh) }, over[2] || {}),
+  ];
+  const KEEP = [{ name: 'K 는 사라지면 안 됨', keep: 'K' }];
+  const run = (mode, c, extra = {}) => S.judgeScene(Object.assign({ mode, recs: recs(c), minKinds: mode === 'counts' ? 10 : null, invariants: [], oldBundle: OLD, newBundle: NEW }, extra));
+  // 꾸민 녹음이 이름대로인가 — 줄에서 시각을 뗀 모음 · 줄 수 · 종류 수
+  const body = rows => rows.map(r => r.split(' ').slice(1).join(' '));
+  const sorted = rows => JSON.stringify(body(rows).slice().sort());
+  const kindsOf = rows => new Set(rows.filter(r => / S->C /.test(r)).map(r => r.split(' ')[2])).size;
+  const FR = n => CASES[n].fresh;
+  check(sorted(FR('순서만 다름')) === sorted(B) && JSON.stringify(body(FR('순서만 다름'))) !== JSON.stringify(body(B)) && FR('한 줄 다름').length === B.length - 1 && FR('내용만 다름').length === B.length
+    && FR('꼬리만 다름').length === B.length + 20 && kindsOf(B) === 11 && kindsOf(FR('종류 9개')) === 9 && FR('없어지면 안 되는 종류 2건 → 0건').length === B.length - 2,
+    '꾸민 녹음이 이름대로 — 순서만(줄 모음 같음) · 한 줄 빠짐 · 줄 수 같음 · 꼬리 20 · 종류 11/9 · K 2줄 빠짐', `종류 ${kindsOf(B)} · 줄 ${B.length}`);
+  const seenKinds = new Set();
+  for (const [name, c] of Object.entries(CASES)) {
+    const got = [run('exact', c).kind, run('counts', c).kind, run('counts', c, { invariants: KEEP }).kind];
+    got.forEach(k => seenKinds.add(k));
+    check(JSON.stringify(got) === JSON.stringify(EXPECT[name]), `꾸민 녹음 「${name}」 → exact · counts · counts+keep = ${EXPECT[name].map(k => S.LABEL[k]).join(' · ')}`, got.map(k => S.LABEL[k]).join(' · '));
+  }
+  check(seenKinds.size === 3, '세 판정(같음 · 다름 · 못 읽음)이 전부 한 번 이상 나옴', [...seenKinds].join(' · '));
+  // 못 본 것 칸 — 방식마다(5절 표). exact 만 빈 칸
+  const ns = m => S.judgeScene({ mode: m, recs: recs(CASES.같음), minKinds: m === 'counts' ? 10 : null, invariants: m === 'invariants' ? [{ name: 'x' }] : [], oldBundle: OLD, newBundle: NEW }).not_seen;
+  check(JSON.stringify(ns('exact')) === '[]' && JSON.stringify(ns('counts')) === JSON.stringify(['순서', '내용', '받는 사람', '폭보다 작은 빠짐']) && JSON.stringify(ns('invariants')) === JSON.stringify(['조건으로 적지 않은 모든 것']),
+    '「못 본 것」 칸 — exact 없음 · counts 순서 · 내용 · 받는 사람 · 폭보다 작은 빠짐 · invariants 조건으로 적지 않은 것', `${JSON.stringify(ns('exact'))} / ${ns('counts')} / ${ns('invariants')}`);
+  const withAdapter = S.judgeScene({ mode: 'exact', recs: recs(CASES.같음, [{ not_seen: ['연결부 메모'] }]), oldBundle: OLD, newBundle: NEW });
+  check(withAdapter.not_seen.length === 0 && withAdapter.adapter_not_seen.join() === '연결부 메모', '연결부가 밝힌 못 본 것은 방식 칸과 따로 그대로 남음', JSON.stringify(withAdapter.adapter_not_seen));
+  // 다름의 근거와 지나간 양
+  const ol = run('exact', CASES['내용만 다름']);
+  check(ol.diffs[0] && ol.diffs[0].old === B.find(r => / A v5$/.test(r)) && ol.diffs[0].new === ol.diffs[0].old + 'x', 'exact 다름 — 처음 갈리는 줄의 옛 · 새 내용을 남김', JSON.stringify(ol.diffs[0]));
+  const tl = run('counts', CASES['꼬리만 다름']);
+  check(tl.read[2].tail === 20 && tl.read[0].tail === 0 && tl.read[2].counted === tl.read[0].counted && tl.read[0].lines === B.length, 'counts 꼬리 — 고친 쪽 꼬리 20줄을 안 셈 · 읽은 줄 · 센 줄 · 뺀 꼬리를 같이 냄', JSON.stringify(tl.read));
+  const nine = run('counts', CASES['종류 9개']);
+  check(nine.kind === 'unreadable' && /종류가 9개 — 최소 10개/.test(nine.why), 'counts 종류 9개 < minKinds 10 → 못 읽음(까닭에 개수)', nine.why);
+  const nocs = S.parseCounts('1 S->C A x\n2 S->C B y\n');
+  check(!nocs.ok && /클라→서버 줄이 없음\(읽은 줄 2/.test(nocs.why), 'counts 녹음에 클라 줄이 없으면 못 읽음 — 읽은 줄 수를 같이', nocs.why);
+  // 폭 — d = max(|b1 − b2|, 평균의 5%, 3) · [작은 쪽 − d, 큰 쪽 + d]
+  const row = (b1, b2, f) => S.countsDiff({ k: b1 }, { k: b2 }, { k: f })[0].ok;
+  check(S.widthOf(100, 100) === 5 && S.widthOf(2, 2) === 3 && S.widthOf(10, 20) === 10 && row(100, 100, 105) && !row(100, 100, 106) && row(10, 20, 30) && !row(10, 20, 31) && row(2, 2, 0),
+    '폭 — 100·100 은 95~105 · 10·20 은 0~30 · 2·2 → 0건도 폭 안(바닥 3 — keep 이 따로 잡는 자리)', `${S.widthOf(100, 100)} · ${S.widthOf(2, 2)} · ${S.widthOf(10, 20)}`);
+  // 실행 파일 지문 — 녹음이 실제로 쓴 실행 파일이 넘긴 묶음의 것이 아니면 못 읽음(옛 · 새 각각)
+  const exNew = S.judgeScene({ mode: 'exact', recs: recs(CASES.같음, [{}, {}, { exe_sha256: 'sha-other' }]), oldBundle: OLD, newBundle: NEW });
+  const exOld = S.judgeScene({ mode: 'exact', recs: recs(CASES.같음, [{}, { exe_sha256: 'sha-new' }]), oldBundle: OLD, newBundle: NEW });
+  check(exNew.kind === 'unreadable' && /고친 이 쓴 실행 파일/.test(exNew.why) && exOld.kind === 'unreadable' && /기준2 이 쓴 실행 파일/.test(exOld.why), '실행 파일 지문이 묶음과 다른 녹음 → 못 읽음(고친 쪽 · 고치기 전 쪽 각각)', `${exNew.why} / ${exOld.why}`);
+  const failed = S.judgeScene({ mode: 'exact', recs: recs(CASES.같음, [{}, {}, { ok: false, why: '끝 코드 3' }]), oldBundle: OLD, newBundle: NEW });
+  check(failed.kind === 'unreadable' && /고친 을 못 뜸 — 끝 코드 3/.test(failed.why), '녹음을 못 뜨면 못 읽음', failed.why);
+  // 불변 조건 — 기능 시험 같은 이름 조건(checks) · keep 은 counts 에서만
+  const inv = (checks, extra = {}) => S.judgeScene(Object.assign({ mode: 'invariants', recs: recs(CASES.같음, checks.map(c => ({ data: undefined, checks: c }))), invariants: [{ name: '봇 테스트 통과' }], oldBundle: OLD, newBundle: NEW }, extra)).kind;
+  const T = { '봇 테스트 통과': true }, F = { '봇 테스트 통과': false };
+  check(inv([T, T, T]) === 'same' && inv([T, T, F]) === 'different' && inv([T, F, T]) === 'unreadable' && inv([T, T, {}]) === 'unreadable',
+    'invariants — 셋 다 참 같음 · 고친 쪽 거짓 다름 · 고치기 전 거짓 못 읽음 · 고친 쪽 값 없음 못 읽음', [inv([T, T, T]), inv([T, T, F]), inv([T, F, T]), inv([T, T, {}])].join(' · '));
+  // keep 은 「한 건이라도 빠지면 다름」 — 기준 100 · 100 에서 99 는 폭(95~105) 안이라 counts 는 같음이지만 keep 은 다름 · 100 · 101 은 같음
+  const kRows = nK => { const r = []; let t = 0; for (let i = 0; i < 100; i++) { t++; r.push(`${t} S->C ${LET[i % 10]} v${i}`); } for (let i = 0; i < nK; i++) { t++; r.push(`${t} S->C K k${i}`); } t++; r.push(`${t} C->S bye`); return r; };
+  const kc = nK => ({ base: [kRows(100), kRows(100)], fresh: kRows(nK) });
+  const k99 = [run('counts', kc(99)).kind, run('counts', kc(99), { invariants: KEEP }).kind, run('counts', kc(100), { invariants: KEEP }).kind, run('counts', kc(101), { invariants: KEEP }).kind];
+  check(JSON.stringify(k99) === JSON.stringify(['same', 'different', 'same', 'same']), 'keep — 기준 100 · 100 에서 99건: counts 만이면 같음(폭 안) · keep 은 다름 · 100 · 101건은 같음(늘어난 것은 빠짐이 아님)', k99.join(' · '));
+  const keepExact = S.judgeScene({ mode: 'exact', recs: recs(CASES.같음), invariants: KEEP, oldBundle: OLD, newBundle: NEW });
+  check(keepExact.kind === 'unreadable' && /counts 방식에서만/.test(keepExact.why), 'keep 조건을 exact 에 주면 못 읽음(종류 수가 없음 — 설정 틀림을 같음으로 안 넘김)', keepExact.why);
+  // 끝 코드 — 다름 1 · 못 읽음 4 · 전부 같음 0
+  const ex = ks => S.exitOfSame(ks.map(kind => ({ kind })));
+  check(ex(['same', 'different', 'unreadable']) === EXIT.blocked && ex(['same', 'unreadable']) === EXIT.unreadable && ex(['same', 'same']) === EXIT.ok && ex([]) === EXIT.unreadable,
+    '끝 코드 — 다름이 하나라도 1 · 못 읽음 4 · 전부 같음 0 · 장면 없음 4', [ex(['same', 'different', 'unreadable']), ex(['same', 'unreadable']), ex(['same', 'same']), ex([])].join(' · '));
 });
 
 (async () => {

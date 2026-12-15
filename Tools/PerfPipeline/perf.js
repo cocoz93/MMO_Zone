@@ -10,6 +10,8 @@
 //     noise     흔들림 표본 — --scene <장면> [--pairs <쌍 수, 기본 20>] [--bundle <묶음>] [--noise <파일>](기본 <판 묶음 뿌리>/noise.json) · 같은 묶음을 옛 · 새 양쪽에
 //     compare   교대 비교 — --scene <고친 장면> --old <묶음> --new <묶음> [--others <장면,장면>](고친 장면이 빨라짐일 때만 · 둘까지) [--noise <파일>]
 //               판정 · 미결은 종료 0 · 못 읽음 4 · 멈춤(옛 것이 못 버팀 · 판을 못 얻음 · 오염 2연속) 5 · 근거 부족 2 · 끝줄 「결과 파일: <판 묶음>/compare-<n>.json」
+//     same      결과 같음 — --old <묶음> --new <묶음> [--scenes <장면,…>](없으면 연결부의 장면 전부) · 장면마다 옛 녹음 둘 · 새 녹음 하나
+//               다름 1 · 못 읽음 4 · 전부 같음 0 · 끝줄 「결과 파일: <판 묶음>/same-<n>.json」
 //     noise · compare · measure 공통 — [--set k=v,…] [--gate enforce|record] [--fake-pc <파일>] [--timeout-sec <초>]
 //     find · round · loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
@@ -21,6 +23,7 @@ const { perfHash } = require('./lib/srchash');
 const lock = require('./lib/lock');
 const { measureOne, newRunRoot, readBundle, exitOf } = require('./lib/measure');
 const { compareScene, collectNoise, LABEL } = require('./lib/compare');
+const { judgeScene, loadCapture, exitOfSame } = require('./lib/same');
 const { config } = require('./lib/paths');
 const { gateFromOptions } = require('./lib/gate');
 
@@ -178,6 +181,51 @@ const COMMANDS = {
       say(`판정: ${final.label}${final.why ? ' — ' + final.why : ''}`);
       say(`결과 파일: ${file}`);
       return exitOfVerdict(final.kind);
+    } finally {
+      lock.release();
+    }
+  },
+  // 결과 같음 — 장면마다 옛 묶음 녹음 둘 · 새 묶음 녹음 하나를 견줌(플랜 5절). 녹음은 연결부 capture, 판정은 lib/same.js
+  async same(opt) {
+    const ob = bundleArg(opt.old, 'old'), nb = bundleArg(opt.new, 'new');
+    if (!ob.bundle || !nb.bundle) { warn([ob.why, nb.why].filter(Boolean).join(' · ')); return EXIT.cannotStart; }
+    let st;
+    try { st = setup(opt); } catch (e) { if (e instanceof AdapterError) throw e; warn(e.message); return EXIT.cannotStart; }
+    const { runRoot, a } = st;
+    const names = typeof opt.scenes === 'string' ? opt.scenes.split(',').filter(Boolean) : a.scenes.map(s => s.name);
+    const unknown = names.filter(n => !a.scenes.some(s => s.name === n));
+    if (!names.length || unknown.length) { warn(`모르는 장면 — ${unknown.join(', ') || '(없음)'} · 연결부 장면: ${a.scenes.map(s => s.name).join(', ')}`); return EXIT.cannotStart; }
+    const owner = lock.hold(`perf same ${a.name}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      let k = 1;
+      while (fs.existsSync(path.join(runRoot, `same-${k}.json`))) k++;
+      say(`결과 같음 — ${a.name} · 방식 ${a.sameMode} · 옛 ${ob.bundle.hash.slice(0, 12)} · 새 ${nb.bundle.hash.slice(0, 12)} · 장면 ${names.join(', ')}`);
+      const results = [];
+      for (const name of names) {
+        const sc = a.scenes.find(s => s.name === name);
+        const caps = [];
+        for (const [tag, b] of [['old1', ob.bundle], ['old2', ob.bundle], ['new', nb.bundle]]) {
+          let c;
+          try { c = await a.capture(b, sc, path.join(runRoot, `same-${k}`, name, tag)); } catch (e) { c = { ok: false, why: `녹음 중 예외 — ${e.message}` }; }
+          caps.push(Object.assign({ tag }, loadCapture(c)));
+        }
+        const v = judgeScene({ mode: a.sameMode, recs: caps, minKinds: a.minKinds, invariants: a.invariants, oldBundle: ob.bundle, newBundle: nb.bundle });
+        results.push(Object.assign({ scene: name }, v, {
+          captures: caps.map(c => ({ tag: c.tag, ok: !!c.ok, why: c.why || null, file: c.file || null, exe_sha256: c.exe_sha256 || null, bytes: c.data ? c.data.length : null, checks: c.checks || null })),
+        }));
+        say(`${name}: ${v.label}${v.why ? ' — ' + v.why : ''}`);
+      }
+      const notSeen = [...new Set(results.flatMap(r => r.not_seen || []))];
+      const adapterNotSeen = [...new Set(results.flatMap(r => r.adapter_not_seen || []))];
+      say(`못 본 것(방식 ${a.sameMode}): ${notSeen.length ? notSeen.join(' · ') : '없음'}${adapterNotSeen.length ? ` · 연결부가 밝힌 것: ${adapterNotSeen.join(' · ')}` : ''}`);
+      const code = exitOfSame(results);
+      const file = path.join(runRoot, `same-${k}.json`);
+      fs.writeFileSync(file, JSON.stringify({ at: new Date().toISOString(), adapter: a.name, mode: a.sameMode, min_kinds: a.minKinds, invariants: a.invariants,
+        bundles: { old: { hash: ob.bundle.hash, source: ob.bundle.source || null, dir: ob.bundle.dir }, new: { hash: nb.bundle.hash, source: nb.bundle.source || null, dir: nb.bundle.dir } },
+        scenes: results, exit: code }, null, 2) + '\n');
+      say(`결과 파일: ${file}`);
+      return code;
     } finally {
       lock.release();
     }

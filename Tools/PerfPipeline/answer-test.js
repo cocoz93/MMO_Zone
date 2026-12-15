@@ -2,7 +2,7 @@
 // 성능 공정 정답 시험 — 프로세스를 띄우는 무거운 시험(표적 빌드 · 판). 몸통의 순수한 부분은 selftest.js
 //   쓰는 법: node Tools/PerfPipeline/answer-test.js [--only <묶음 이름 일부>]    1분 안팎 · 결과물은 build-vs/perf-runs/answer-test/<시각>/
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) — 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
+//   묶음: 측정기(조각 4) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) — 정답 심은 시험 T1~T18(조각 9~) 등은 조각마다 더한다
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 const fs = require('fs');
 const path = require('path');
@@ -316,6 +316,65 @@ section('T15', async () => {
   const h = perf(['compare', '--adapter', SCRIPTED, '--scene', 'a', '--old', B.old, '--new', B['new-good'], '--run-root', path.join(R, 'insufficient'), '--noise', empty, '--fake-pc', good]);
   const hj = readJson(resultOf(h) || '') || {};
   check(h.status === EXIT.cannotStart && hj.final && hj.final.kind === 'insufficient' && ((hj.fixed || {}).batches || []).length === 0, '흔들림 표본이 없으면 판 없이 「근거 부족」 종료 2', `${h.status} · ${hj.final && hj.final.label}`);
+});
+
+// ── 결과 같음(조각 8) — 표적. 느린 빌드 대 같은 빌드 · F1(결과 같음) · F4a~F4d(결과를 바꾸는 수정)을 손으로 넣은 빌드 → perf.js same. 대본 연결부로 실행 파일 지문 어긋남
+section('결과 같음', async () => {
+  const { applyFix } = require('./test/apply-fix');
+  const RR = path.join(OUT, 'same');
+  const b0 = perf(['build', '--adapter', 'target', '--run-root', RR]);
+  const slow = resultOf(b0) && path.dirname(resultOf(b0));
+  const B = {};
+  for (const id of ['F1', 'F4a', 'F4b', 'F4c', 'F4d']) {
+    const w = path.join(RR, 'work-' + id);
+    fs.cpSync(path.join(RR, 'work'), w, { recursive: true });
+    const fx = applyFix(path.join(TOOL, 'native', 'target', 'fixes', `${id}.json`), w);
+    const b = fx.ok ? perf(['build', '--adapter', 'target', '--run-root', RR, '--work', w]) : null;
+    B[id] = b && b.status === EXIT.ok ? path.dirname(resultOf(b)) : null;
+    if (!B[id]) check(false, `${id} 빌드`, fx.ok ? lastLine(b.stderr) : fx.why);
+  }
+  check(slow && Object.values(B).every(Boolean), '느린 빌드 + F1 · F4a · F4b · F4c · F4d 를 손으로 넣은 빌드 여섯', Object.keys(B).filter(k => !B[k]).join(',') || '여섯');
+  const same = (newB, extra = []) => {
+    const r = perf(['same', '--adapter', 'target', '--old', slow, '--new', newB, '--run-root', RR, ...extra]);
+    const j = readJson(resultOf(r) || '') || {};
+    const by = {};
+    for (const s of j.scenes || []) by[s.scene] = s;
+    return { r, j, by, k: ['dense', 'sparse', 'churn'].map(n => (by[n] ? by[n].kind : '-')).join(' · ') };
+  };
+  const c0 = same(slow);
+  check(c0.r.status === EXIT.ok && c0.k === 'same · same · same' && (c0.j.scenes || []).every(s => s.captures.length === 3 && s.captures.every(c => c.ok && c.bytes > 0)),
+    '대조 — 느린 빌드끼리 → 장면 셋 모두 같음 · 종료 0(녹음 셋씩 · 바이트가 있음)', `${c0.r.status} · ${c0.k}`);
+  check(JSON.stringify((c0.j.scenes || [])[0] && c0.j.scenes[0].not_seen) === '[]' && /못 본 것\(방식 exact\): 없음/.test(c0.r.stdout), 'exact 의 「못 본 것」 칸은 빈 칸 · 화면에도 「없음」', lastLine(c0.r.stdout.split(/\r?\n/).slice(-3).join(' | ')));
+  const c1 = same(B.F1);
+  check(c1.r.status === EXIT.ok && c1.k === 'same · same · same', 'F1(격자 칸 찾기) → 장면 셋 모두 같음 · 종료 0', `${c1.r.status} · ${c1.k}`);
+  const ca = same(B.F4a);
+  check(ca.r.status === EXIT.blocked && ca.k === 'different · different · different', 'F4a(시야 검사 일부 건너뜀) → 다름 · 종료 1', `${ca.r.status} · ${ca.k} · ${ca.by.dense && ca.by.dense.why}`);
+  // F4b · F4c 는 꾸민 대로의 차이인가 — 바이트 대조로 확인(F4b 는 줄 모음이 같고 순서만, F4c 는 줄 수 · 줄마다 앞 다섯 칸이 같고 마지막 값만)
+  const lines = (r, tag) => fs.readFileSync(r.by.dense.captures.find(c => c.tag === tag).file, 'utf8').split('\n');
+  const cb = same(B.F4b);
+  const bo = lines(cb, 'old1'), bn = lines(cb, 'new');
+  check(cb.r.status === EXIT.blocked && cb.by.dense && cb.by.dense.kind === 'different' && JSON.stringify(bo.slice().sort()) === JSON.stringify(bn.slice().sort()),
+    'F4b(정렬 뺌) → dense 다름 · 종료 1 — 줄 모음은 같고 순서만 다름', `${cb.r.status} · ${cb.k} · 줄 ${bo.length}/${bn.length}`);
+  const cc = same(B.F4c);
+  const co = lines(cc, 'old1'), cn = lines(cc, 'new');
+  const head = l => l.split(' ').slice(0, 6).join(' ');
+  check(cc.r.status === EXIT.blocked && cc.by.dense && cc.by.dense.kind === 'different' && co.length === cn.length && co.every((l, i) => head(l) === head(cn[i])) && co.some((l, i) => l !== cn[i]),
+    'F4c(거리 어림) → dense 다름 · 종료 1 — 줄 수 · 순서 · 앞 여섯 칸이 같고 E 줄 마지막 값만 다름', `${cc.r.status} · ${cc.k} · 줄 ${co.length}/${cn.length}`);
+  const cd = same(B.F4d);
+  check(cd.r.status === EXIT.blocked && cd.k === 'same · same · different' && /churn: 다름/.test(cd.r.stdout), 'F4d(나간 개체 정리 건너뜀) → dense · sparse 같음 · churn 녹음에서 다름 · 종료 1', `${cd.r.status} · ${cd.k}`);
+  const cd1 = same(B.F4d, ['--scenes', 'dense']);
+  check(cd1.r.status === EXIT.ok && cd1.k === 'same · - · -', '대조 — F4d 를 고친 장면 dense 만 보면 같음(그래서 장면마다 본다)', `${cd1.r.status} · ${cd1.k}`);
+  // 실행 파일 지문 — 묶음에 적힌 것과 녹음이 실제로 쓴 것이 다르면 못 읽음(대본 연결부 — 묶음 안 스크립트 끝에 한 줄을 붙임)
+  const RS = path.join(OUT, 'same-scripted');
+  const bs = perf(['build', '--adapter', SCRIPTED, '--script', path.join(SCRIPTS, 'basic.json'), '--run-root', RS]);
+  const sb = resultOf(bs) && path.dirname(resultOf(bs));
+  const tampered = path.join(RS, 'tampered');
+  fs.cpSync(sb, tampered, { recursive: true });
+  fs.appendFileSync(path.join(tampered, 'scripted-child.js'), '// 묶음 뒤에 바뀜\n');
+  const sc = (newB) => { const r = perf(['same', '--adapter', SCRIPTED, '--script', path.join(SCRIPTS, 'basic.json'), '--old', sb, '--new', newB, '--run-root', RS, '--scenes', 'a']); return { r, j: readJson(resultOf(r) || '') || {} }; };
+  const s0 = sc(sb), s1 = sc(tampered);
+  const w1 = ((s1.j.scenes || [])[0] || {}).why || '';
+  check(s0.r.status === EXIT.ok && s1.r.status === EXIT.unreadable && /고친 이 쓴 실행 파일/.test(w1), '실행 파일 지문이 묶음과 다른 녹음 → 못 읽음 종료 4(대조: 그대로면 같음 종료 0)', `${s0.r.status} · ${s1.r.status} · ${w1}`);
 });
 
 (async () => {

@@ -1,0 +1,14 @@
+{
+  "id": "F4d",
+  "kind": "결과를 바꾸는 수정",
+  "target": "S2 buildNotifications — 나간 개체 정리(dropDeparted)를 건너뜀",
+  "why": "churn 장면에서만 타는 갈래 — 건너뛰면 사라진 개체가 X(사라짐) 대신 L(나감)으로 알려진다. dense · sparse 는 나간 개체가 없어 출력이 같다",
+  "expect": "dense · sparse 출력 같음 · churn 만 다름 → 고친 장면이 dense 여도 churn 녹음에서 막힘",
+  "edits": [
+    {
+      "file": "game/notify.cpp",
+      "find": "    if (core::departedCount() > 0) dropDeparted(st, tick);\n",
+      "replace": ""
+    }
+  ]
+}
