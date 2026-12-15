@@ -58,6 +58,7 @@ bool CWorldPresence::Enter(SessionId session, const LinkOnlineEntry& entry)
 
     if (!person.name.empty())
         _byName[person.name] = entry.characterId;
+    ++_onlineByZone[ToInt(person.zoneId)];
     _people[entry.characterId] = std::move(person);
     return true;
 }
@@ -104,5 +105,7 @@ void CWorldPresence::ErasePerson(std::unordered_map<int64_t, Person>::iterator i
     const auto name = _byName.find(it->second.name);
     if (name != _byName.end() && name->second == it->first)
         _byName.erase(name);
+    const int id = ToInt(it->second.zoneId);
+    if (--_onlineByZone[id]==0) _onlineByZone.erase(id);
     _people.erase(it);
 }

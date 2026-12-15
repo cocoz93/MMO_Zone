@@ -1,4 +1,5 @@
 ﻿#include "AccountDb.h"
+#include <Deployment/Rollout.h>
 
 #ifdef _WIN32
 #include <winsock2.h>   // mysql.h 이전에 — 구버전 winsock.h 가 끌려오지 않게
@@ -93,6 +94,8 @@ namespace
             conn.NoteStmtError(stmt, "accounts insert bind");
             return InsertOutcome::Failed;
         }
+        Rollout::WriteTransaction tx(conn);
+        if (!tx.Ready()) return InsertOutcome::Failed;
         if (mysql_stmt_execute(stmt) != 0)
         {
             // 유일 키에 막힌 것은 실패가 아니다 — 실패 표시 없이 돌아가 다시 읽는다
@@ -102,7 +105,7 @@ namespace
             return InsertOutcome::Failed;
         }
         outId = static_cast<int64_t>(mysql_stmt_insert_id(stmt));
-        return InsertOutcome::Inserted;
+        return tx.Commit(outId) ? InsertOutcome::Inserted : InsertOutcome::Failed;
     }
 
     bool TouchLastLogin(CDbConnection& conn, int64_t id)
@@ -115,12 +118,14 @@ namespace
         std::memset(&in, 0, sizeof(in));
         in.buffer_type = MYSQL_TYPE_LONGLONG;
         in.buffer = &id;
+        Rollout::WriteTransaction tx(conn);
+        if (!tx.Ready()) return false;
         if (mysql_stmt_bind_param(stmt, &in) != 0 || mysql_stmt_execute(stmt) != 0)
         {
             conn.NoteStmtError(stmt, "accounts update");
             return false;
         }
-        return true;
+        return tx.Commit(id);
     }
 
     // ── 계정 우편 바인딩 — CharacterDb.cpp 와 같은 꼴 ──
@@ -155,11 +160,13 @@ namespace
     }
 
     // 결과 없는 문장. 실패하면 false — 실패 표시까지 끝낸다
-    bool ExecStmt(CDbConnection& conn, const char* sql, MYSQL_BIND* binds, const char* what, int64_t* affected = nullptr)
+    bool ExecStmt(CDbConnection& conn, const char* sql, MYSQL_BIND* binds, const char* what, int64_t account, int64_t* affected = nullptr)
     {
         MYSQL_STMT* stmt = static_cast<MYSQL_STMT*>(conn.Prepare(sql));
         if (stmt == nullptr)
             return false;
+        Rollout::WriteTransaction tx(conn);
+        if (!tx.Ready()) return false;
         if (mysql_stmt_bind_param(stmt, binds) != 0 || mysql_stmt_execute(stmt) != 0)
         {
             conn.NoteStmtError(stmt, what);
@@ -167,7 +174,7 @@ namespace
         }
         if (affected != nullptr)
             *affected = static_cast<int64_t>(mysql_stmt_affected_rows(stmt));
-        return true;
+        return tx.Commit(account);
     }
 
     uint32_t ClampRemain(int64_t sec)
@@ -269,7 +276,7 @@ namespace
             return write;
         }
         MYSQL_BIND binds[3] = { BindLong(mailId), BindLong(account), BindLong(character) };
-        write.ok = ExecStmt(conn, sql, binds, what, &write.rows);
+        write.ok = ExecStmt(conn, sql, binds, what, account, &write.rows);
         return write;
     }
 }
@@ -483,7 +490,7 @@ CAccountDb::MailOne CAccountDb::ReadMail(CDbConnection& conn, int64_t account, i
     MYSQL_BIND binds[2] = { BindLong(mailId), BindLong(account) };
     if (!ExecStmt(conn,
             "UPDATE account_mail SET read_at=COALESCE(read_at, NOW(3)) WHERE mail_id=? AND account_id=? AND " ACC_MAIL_ALIVE,
-            binds, "account_mail read"))
+            binds, "account_mail read",account))
         return one;
     return SelectOne(conn, account, mailId);
 }
@@ -502,7 +509,7 @@ CAccountDb::MailOne CAccountDb::ClaimMail(CDbConnection& conn, int64_t account, 
     if (!ExecStmt(conn,
             "UPDATE account_mail SET state=1, claim_character_id=?, claim_at=NOW(3) "
             "WHERE mail_id=? AND account_id=? AND state=0 AND expires_at>NOW(3)",
-            binds, "account_mail claim"))
+            binds, "account_mail claim",account))
         return one;
     return SelectOne(conn, account, mailId);
 }
@@ -533,7 +540,7 @@ CAccountDb::MailWrite CAccountDb::EraseMail(CDbConnection& conn, int64_t account
     MYSQL_BIND binds[2] = { BindLong(mailId), BindLong(account) };
     write.ok = ExecStmt(conn,
         "UPDATE account_mail SET state=3, done_at=NOW(3) WHERE mail_id=? AND account_id=? AND state=0 AND money=0 AND attach=''",
-        binds, "account_mail erase", &write.rows);
+        binds, "account_mail erase",account, &write.rows);
     return write;
 }
 
@@ -571,7 +578,7 @@ CAccountDb::MailWrite CAccountDb::SendMail(CDbConnection& conn, const SendReques
             "INSERT INTO account_mail(account_id, batch_id, sent_by, title, body, money, attach, expires_at) "
             "SELECT account_id, NULLIF(?, 0), ?, ?, ?, ?, ?, DATE_ADD(NOW(3), INTERVAL ? DAY) FROM accounts WHERE account_id=? "
             "ON DUPLICATE KEY UPDATE batch_id=batch_id",
-            binds, "account_mail send one", &write.rows);
+            binds, "account_mail send one",target, &write.rows);
     }
     else
     {
@@ -579,7 +586,7 @@ CAccountDb::MailWrite CAccountDb::SendMail(CDbConnection& conn, const SendReques
             "INSERT INTO account_mail(account_id, batch_id, sent_by, title, body, money, attach, expires_at) "
             "SELECT account_id, ?, ?, ?, ?, ?, ?, DATE_ADD(NOW(3), INTERVAL ? DAY) FROM accounts "
             "ON DUPLICATE KEY UPDATE batch_id=batch_id",
-            binds, "account_mail send all", &write.rows);   // binds[7](target) 은 안 쓴다 — 자리표 수만큼만 읽힌다
+            binds, "account_mail send all",0, &write.rows);   // binds[7](target) 은 안 쓴다 — 자리표 수만큼만 읽힌다
     }
     return write;
 }
