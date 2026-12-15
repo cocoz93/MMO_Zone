@@ -88,7 +88,7 @@ function create(ctx = {}) {
     if (!fs.existsSync(f)) return { unreadable: `보고 파일 없음: ${f}` };
     let r;
     try { r = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return { unreadable: `보고 파일이 깨짐: ${f} — ${e.message}` }; }
-    return { primary: r.primary, secondary: r.secondary, control: r.control || {}, required: r.required || {}, passed: r.passed, applied: r.applied, phases: r.phases, segments: r.segments, raw: f };
+    return { primary: r.primary, secondary: r.secondary, control: r.control || {}, required: r.required || {}, passed: r.passed, applied: r.applied, phases: r.phases, segments: r.segments, moved: r.moved || null, raw: f };
   }
 
   // 결과 같음 녹음 — 대본의 output 줄을 output.txt 로(장면 · 묶음마다 대본이 정한 그대로)
@@ -127,7 +127,8 @@ function create(ctx = {}) {
     gateProfile: head.gateProfile || { mode: 'record', cooldown: false },
     threadedPaths: Array.isArray(head.threadedPaths) ? head.threadedPaths : [],   // 한 바퀴의 동시성 관문 시험(조각 11 · 12) — 머리에 적으면 그 경로를 고친 바퀴가 관문을 돌고 tsan: null 이라 「미검증 → 채택」
     tsan: null,
-    longrun: { scene: (head.scenes && head.scenes[0] && head.scenes[0].name) || 'a', length: 1, memory: rep => (rep && Array.isArray(rep.segments) ? rep.segments : []) },
+    // 장시간 판(조각 13) — 대본의 segments(구간 끝 메모리 바이트 — 수 또는 { bytes })를 그대로. 판 인자 long 은 안 넘긴다(대본 값이 길이와 무관)
+    longrun: { scene: (head.scenes && head.scenes[0] && head.scenes[0].name) || 'a', length: 1, memory: rep => (rep && Array.isArray(rep.segments) ? rep.segments.map((s, i) => (typeof s === 'number' ? { at: i + 1, bytes: s } : s)) : []) },
     restore: () => ({ ok: true, killed: stop(), changed: [] }),
     fixRules: ['script.json 의 값만 고친다 — 시험 전용 연결부'],
     ready: bundle => {

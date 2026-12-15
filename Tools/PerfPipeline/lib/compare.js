@@ -75,7 +75,7 @@ async function runBatch({ adapter, scene, bundles, N, order, retries, skew, runR
         const cls = classOf(r.outcome), dirty = cls === 'contam' || (r.contam || []).length > 0;
         const L = { seq, role, slot, order: ord[slot], attempt, outcome: r.outcome, why: r.why, class: cls, contaminated: dirty,
           contam: (r.contam || []).map(c => c.check), run_dir: r.runDir,
-          p: rep ? rep.primary.value : null, s: rep ? rep.secondary.value : null };
+          p: rep ? rep.primary.value : null, s: rep ? rep.secondary.value : null, moved: rep ? rep.moved || null : null };
         launches.push(L);
         res[role] = L;
         if (dirty) contam[role]++;

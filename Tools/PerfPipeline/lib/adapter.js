@@ -59,6 +59,7 @@ const SHAPES = {
     if (!isObj(v)) return '객체여야 함';
     if (!isStr(v.scene)) return 'scene 이 빠짐';
     if (!(Number.isFinite(v.length) && v.length > 0)) return 'length(판 길이)가 양수가 아님';
+    // memory(보고) → 구간 끝마다 [{ at, bytes }](구간 수 = 설정 longrun.segments · 어느 메모리를 셀지는 연결부가 정한다 — lib/longrun.js 가 bytes 로 판정)
     if (!isFn(v.memory)) return 'memory(보고 → 구간별 메모리 표본)가 함수가 아님';
     return null;
   },

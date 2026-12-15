@@ -6,6 +6,7 @@
 //     jitter_pct = seq 로 정한 흔들림(-1 ~ 1 × 폭) · drift_pct = seq 에 비례하는 흐름 — 같은 seq 면 늘 같은 값(결정적)
 //   end — ok(보고를 쓰고 0) · die(보고 없이 exit_code, 기본 3) · hang(끝없이 기다림 — 측정기가 시간 초과로 끈다) · noreport(보고 없이 0)
 //   applied — 적용된 설정을 넘긴 것과 다르게 꾸민다(「넘긴 설정과 다름」 시험). --capture 면 output(줄 배열)을 output.txt 로 쓰고 끝
+//   segments — 장시간 판의 구간 끝 메모리(조각 13) · moved — 연결부의 「막는 쪽이 판정 지표 밖으로 옮겨 감」 알림(조각 13 반복이 멈춘다)
 const fs = require('fs');
 const path = require('path');
 
@@ -52,7 +53,9 @@ function main() {
   const v = merge(script.defaults, (script.scenes_values || {})[a.scene], role && (script.roles || {})[role], (script.runs || {})[String(seq)]);
   const ctx = { seq, pair };
   if (a.capture) {
-    const lines = valueOf(v.output, ctx, 7) || [];
+    // output = 줄 배열 그대로(값 꼴의 「배열 = 쌍 자리마다」를 안 탄다 — 녹음에는 쌍 자리가 없고, 그 규칙이면 배열이 줄 하나로 줄어 죽었다)
+    const o = v.output;
+    const lines = o === undefined || o === null ? [] : Array.isArray(o) ? o.map(String) : [String(o)];
     fs.writeFileSync(path.join(a['out-dir'], 'output.txt'), lines.map(l => l + '\n').join(''));
     return 0;
   }
@@ -70,7 +73,7 @@ function main() {
     primary: valueOf(v.primary, ctx, 1), secondary: valueOf(v.secondary, ctx, 2), control,
     required: v.required || null, passed: v.passed || null,
     applied: Object.assign(args, v.applied || {}),
-    phases: v.phases || null, segments: v.segments || null,
+    phases: v.phases || null, segments: v.segments || null, moved: v.moved || null,
   };
   fs.writeFileSync(path.join(a['out-dir'], 'report.json'), JSON.stringify(rep, null, 2) + '\n');
   return Number.isInteger(v.exit_code) ? v.exit_code : 0;

@@ -26,7 +26,14 @@
 //               잠정 채택은 <판 묶음>/adopted/<n>.json 에 남고 커밋하지 않는다(--commit-on-adopt 는 확정 때만 — 조각 13)
 //               동시성 관문(lib/tsan.js — WSL TSAN): 경합 → 기각 · 검사 불능 → 미결 · 미검증 → 채택하고 기록에 「동시성 미검증」
 //               [--tsan-check <cpp>](시험 전용 — 확인용 프로그램을 바꿔치기. 경고가 안 나는 것을 주면 관문은 「미검증」)
-//     loop · confirm · check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
+//     loop      반복(플랜 2.2 · 8.2) — round 의 인자 + [--find <find-N.json>](바퀴마다 표본 판 대신 그 결과를 다시 씀) · 바퀴마다 남은 후보 가운데 몫이 가장 큰 것
+//               멈출 조건까지 되풀이하고 정상으로 멈췄는데 잠정 채택이 있으면 끝에 장시간 판으로 확정(confirm 과 같음) · [--commit-on-adopt](확정 때만 듣는다)
+//               정상 끝(후보 몫 미만 · 연속 기각 · 막는 쪽이 옮겨 감 · 후보 없음) 0 · 멈춤 · 못 읽음 · 시작 못 함은 그 끝 코드 · 끝줄 「결과 파일: <판 묶음>/loop-<n>/loop.json」
+//               기록 끝에 반복 전체의 기대 거짓 채택 수와 멈춘 까닭 한 가지
+//     confirm   장시간 판 · 확정(플랜 4.6) — --run-root <잠정 채택이 있는 판 묶음> [--commit-on-adopt](작업 폴더가 git 저장소 뿌리일 때 확정한 채택의 파일만 커밋)
+//               옛 것(첫 잠정 채택의 옛 묶음) · 새 것(마지막 잠정 채택의 새 묶음)을 장시간 판 하나씩 → 실패하면 마지막 채택부터 빼고 다시(두 번까지)
+//               확정 · 모두 빠짐 · 미결 · 잠정 채택 없음 0 · 못 읽음 4 · 멈춤(옛 것이 못 버팀 · 되돌린 지문이 다름) 5 · 끝줄 「결과 파일: <판 묶음>/confirm-<n>/confirm.json」
+//     check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
 //   끝 코드 = lib/paths.js 의 EXIT
 const fs = require('fs');
 const path = require('path');
@@ -42,6 +49,8 @@ const { gateFromOptions } = require('./lib/gate');
 const { findCore } = require('./lib/find');
 const { fixCore } = require('./lib/fix');
 const { runRound } = require('./lib/round');
+const { runLoop } = require('./lib/loop');
+const { confirmCore } = require('./lib/longrun');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -267,6 +276,40 @@ const COMMANDS = {
       lock.release();
     }
   },
+  // 반복(플랜 2.2 · 8.2 · 7절 조각 13) — 순서는 lib/loop.js. 잠금은 처음부터 확정까지 여기서 쥔다
+  async loop(opt) {
+    if (typeof opt.scene !== 'string') { warn('고친 장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
+    let st;
+    try { st = setup(opt); } catch (e) { if (e instanceof AdapterError) throw e; warn(e.message); return EXIT.cannotStart; }
+    const { root, runRoot, a, gate, cfg, noiseFile, timeoutMs, set } = st;
+    const owner = lock.hold(`perf loop ${a.name} ${opt.scene}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      say(`반복 — ${a.name} · 고친 장면 ${opt.scene}`);
+      const r = await runLoop({ opt, root, runRoot, a, adapterOf: o => adapterOf(o, { runRoot }), cfg, gate, noiseFile, timeoutMs, set, log: say, warn });
+      say(`결과 파일: ${r.file}`);
+      return r.code;
+    } finally {
+      lock.release();
+    }
+  },
+  // 장시간 판 · 확정(플랜 4.6) — round 만 돌렸을 때. 몸은 lib/longrun.js confirmCore(반복 끝과 같이 씀)
+  async confirm(opt) {
+    if (typeof opt['run-root'] !== 'string') { warn('판 묶음을 안 줌 — --run-root <잠정 채택이 있는 판 묶음>'); return EXIT.cannotStart; }
+    let st;
+    try { st = setup(opt); } catch (e) { if (e instanceof AdapterError) throw e; warn(e.message); return EXIT.cannotStart; }
+    const { root, runRoot, a, gate, timeoutMs } = st;
+    const owner = lock.hold(`perf confirm ${a.name}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      say(`장시간 판 · 확정 — ${a.name} · ${runRoot}`);
+      const r = await confirmCore({ opt, root, runRoot, a, gate, timeoutMs, log: say });
+      say(`결과 파일: ${r.file}`);
+      return r.code;
+    } finally {
+      lock.release();
+    }
+  },
   async measure(opt) {
     if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
     const root = repoRoot();
@@ -310,7 +353,7 @@ const COMMANDS = {
   },
 };
 // 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절)
-const LATER = { loop: 13, confirm: 13, check: 17, verify: 17 };
+const LATER = { check: 17, verify: 17 };
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);

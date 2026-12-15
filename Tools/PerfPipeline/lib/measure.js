@@ -167,6 +167,7 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
     primary: { name: adapter.metrics.primary.name, better: adapter.metrics.primary.better, value: rep.primary },
     secondary: { name: adapter.metrics.secondary.name, better: adapter.metrics.secondary.better, value: rep.secondary },
     control: rep.control || {}, required: rep.required || {}, passed: rep.passed, self_clock: adapter.selfClock(rep) || null, raw: rep.raw || null,
+    moved: rep.moved || null,   // 연결부의 알림 — 막는 쪽이 판정 지표 밖으로 옮겨 감(반복이 멈춘다 — 플랜 8.2). 없으면 null
   };
   writeJson(path.join(runDir, 'report.json'), out);
   if (diff.length) return finish('settingsMismatch', '넘긴 설정과 적용된 설정이 다름 — ' + diff.join(' · '), { settings_diff: diff });

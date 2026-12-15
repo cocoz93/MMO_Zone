@@ -293,7 +293,9 @@ void tickEnd(int tick) {
     if (tick != g_ticksDone) return;
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_tickT0).count();
     g_maxTickMs = std::max(g_maxTickMs, ms);
-    g_maxTickUnits = std::max(g_maxTickUnits, g_units - g_tickUnits0);   // 배율(reportFactor)을 안 입힌 날 값 — 흔들림 · 순번 흐름 시험 인자에도 안 흔들린다
+    // 배율(reportFactor)을 안 입힌 날 값 — 흔들림 · 순번 흐름 시험 인자에도 안 흔들린다
+    // 첫 틱(0)은 뺀다 — 데워지는 틱(보관함 · 캐시를 처음 채우는 고침은 첫 틱만 옛 것만큼 일하고 뒤로는 적게 한다 → 평균의 두 배를 넘어 「지연」으로 잘못 걸림. 조각 13 F7 sparse)
+    if (tick > 0) g_maxTickUnits = std::max(g_maxTickUnits, g_units - g_tickUnits0);
     ++g_ticksDone;
     for (int t : g_segmentTicks)
         if (t == g_ticksDone) g_segments.push_back({g_ticksDone, g_liveBytes, platform::privateBytes()});

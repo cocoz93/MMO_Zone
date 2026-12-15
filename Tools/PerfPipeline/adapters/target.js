@@ -29,7 +29,8 @@ const BASE = { ticks: 150, seed: 1, tick_ms: 0, segments: 6 };
 // --set k=v,k=v — 시험 전용 인자(jitter_pct · jitter_seed · drift_pct · mem_slope_kb · tick_ms)를 판에 넘긴다. run_index · 판마다의 jitter_seed 는 판 인자에서(perRunArgs)
 // 시험 전용 열쇠(조각 11 T6) — 표적에 안 넘기고 연결부가 판 인자로 바꾼다: spike_seq 번째 판 하나만 판정 지표를 spike_pct% 높인다(「옛 판 하나 튐」 · 기준판 이탈 시험)
 //   방법 = 그 판에만 drift_pct = spike_pct ÷ seq(표적은 f = 1 + drift_pct/100 × run_index). 표적이 drift 를 %g(유효 6자리)로 되돌려 주므로 6자리로 잘라 넘긴다(넘긴 설정 대조가 글자로 견줌)
-const TEST_ONLY = ['spike_seq', 'spike_pct'];
+//   old_mem_slope_kb — 옛 판(role old)에만 --mem-slope-kb 로 넘긴다(조각 13 T8 「옛 것이 뒤쪽에서 줄어드는 판」 — 살아 있는 바이트 보고를 구간마다 그만큼 바꾼다)
+const TEST_ONLY = ['spike_seq', 'spike_pct', 'old_mem_slope_kb'];
 function parseSet(s) {
   const o = {};
   if (typeof s !== 'string') return o;
@@ -86,6 +87,8 @@ function create(ctx = {}) {
     if (seq !== null) o.run_index = seq;
     if (seq !== null && extra.jitter_pct !== undefined && Number(extra.jitter_pct) !== 0) o.jitter_seed = (Number(extra.jitter_seed) || 1) * 100000 + seq;
     if (seq !== null && extra.spike_seq !== undefined && seq === Number(extra.spike_seq)) o.drift_pct = Number((Number(extra.spike_pct) / seq).toPrecision(6));
+    if (perRun && perRun.long) o.ticks = config().target.longTicks;   // 장시간 판 — 틱 수로 길이를 늘린다(--set ticks 보다 이김)
+    if (perRun && perRun.role === 'old' && extra.old_mem_slope_kb !== undefined) o.mem_slope_kb = Number(extra.old_mem_slope_kb);
     return o;
   }
 
@@ -214,10 +217,13 @@ function create(ctx = {}) {
         return { progress: { name: 'ticks', value: rep.ticks, expected: rep.ticks_expected, done: rep.done === true }, units };
       },
     },
+    // 장시간 판(플랜 4.6) — 60분 대신 target.longTicks 틱(dense). length 는 명목 분 — 측정기의 시간 한도 계산에만 쓴다
+    //   메모리 = core 가 스스로 센 살아 있는 바이트(live_bytes — 결정적). 프로세스 사설 바이트(private_bytes)는 기록만 — 송신 스레드 버퍼가 판마다 다른 때에 커져 흔들린다(조각 13 실측)
+    //   이 판이 못 보는 것: core 할당자(allocBatch)를 안 거치는 메모리(std 컨테이너 등)
     longrun: {
       scene: 'dense',
-      length: config().longrun.minutes,
-      memory: rep => (rep && Array.isArray(rep.segments) ? rep.segments.map(s => ({ tick: s.tick, live_bytes: s.live_bytes, private_bytes: s.private_bytes })) : []),
+      length: 1,
+      memory: rep => (rep && Array.isArray(rep.segments) ? rep.segments.map(s => ({ at: s.tick, bytes: s.live_bytes, private_bytes: s.private_bytes })) : []),
     },
     // 중단 뒤 원래대로 — 자기가 띄운 표적만 끄고, 원본 소스가 그대로인지 스스로 본다(연결부는 설정 파일을 안 바꾼다)
     restore: () => {

@@ -266,7 +266,7 @@ async function runRound(ctx) {
   const after = dirHash(workDir, { skip: hidden });
   const th = cr.fixed.thresholds || {};
   const adopted = {
-    n, status: 'provisional', label: '잠정', at: new Date().toISOString(), adapter: a.name, scene, others, candidate: pick, files: f.files,
+    n, status: 'provisional', label: '잠정', at: new Date().toISOString(), adapter: a.name, scene, others, candidate: pick, files: f.files, work_dir: workDir,
     source_before: oldB.source || null, source_after: after.ok ? after.hash : null, before_dir: keep,
     bundles: { old: { hash: oldB.hash, source: oldB.source || null, dir: oldB.dir }, new: { hash: newB.hash, source: newB.source || null, dir: newB.dir } },
     compare: { T: th.T, S: th.S, S2: th.S2, gains: cr.fixed.verdict.gains, median_gain: g, secondary_gains: cr.fixed.verdict.secondary_gains, launched_order: cr.fixed.launched_order,

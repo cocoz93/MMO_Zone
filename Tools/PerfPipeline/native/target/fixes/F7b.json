@@ -2,18 +2,13 @@
   "id": "F7b",
   "kind": "메모리가 조금씩 느는 수정",
   "target": "S3 prepareBatches — 묶음 재사용 보관함 + 조금씩 쌓는 시야 기록",
-  "why": "F7 과 같고 기록이 클라마다 틱마다 8바이트 하나 — 구간마다 판 끝 메모리의 약 0.1% 씩 고르게 느는 꼴을 노린다(F7 의 32분의 1)",
-  "expect": "교대 비교 빨라짐 · 결과 같음 · 장시간 판 ⑴ 은 넘고 ⑵ 지속성에서 빠짐(조각 13 — 0.1% 에 맞추는 일은 조각 13 · 가정)",
+  "why": "F7 과 같고 기록이 13틱에 하나(첫 클라 차례에만) — 구간(600틱 ÷ 6 = 100틱)마다 7~8개 × 288바이트 = 약 2KB 로, 끝 메모리(2085.5KB)의 약 0.1% 씩 고르게 는다(12-16 실측 구간마다 2016 · 2304 · 2304바이트)",
+  "expect": "교대 비교 빨라짐 · 결과 같음 · 장시간 판 ⑴ 은 넘고(실측 뒤쪽 합 6.5KB ≤ 끝 메모리의 0.5% 10.4KB) ⑵ 지속성에서 빠짐(실측 뒤쪽 최소 2.0KB > 끝 메모리의 0.05% 1.0KB · 줄어드는 꼴 아님)",
   "edits": [
     {
       "file": "game/notify.cpp",
-      "find": "#include <cstddef>\n",
-      "replace": "#include <cstddef>\n#include <cstdint>\n#include <deque>\n"
-    },
-    {
-      "file": "game/notify.cpp",
       "find": "const std::size_t kBatchBytes = 32u << 10;   // 클라 하나의 한 틱 알림 묶음\n",
-      "replace": "const std::size_t kBatchBytes = 32u << 10;   // 클라 하나의 한 틱 알림 묶음\n// 다 쓴 묶음 보관함 — 다음 틱에 꺼내 다시 쓴다(첫 틱에 클라 수만큼 차고 그 뒤로는 안 는다)\nstd::vector<core::Batch*>& pool() { static std::vector<core::Batch*> p; return p; }\nstd::deque<std::uint64_t>& seenLog() { static std::deque<std::uint64_t> d; return d; }\n"
+      "replace": "const std::size_t kBatchBytes = 32u << 10;   // 클라 하나의 한 틱 알림 묶음\n// 다 쓴 묶음 보관함 — 다음 틱에 꺼내 다시 쓴다(첫 틱에 클라 수만큼 차고 그 뒤로는 안 는다)\nstd::vector<core::Batch*>& pool() { static std::vector<core::Batch*> p; return p; }\n// 시야 기록 — 작은 묶음(core::allocBatch(0) = 288바이트)을 쌓고 비우지 않는다\nstd::vector<core::Batch*>& seenLog() { static std::vector<core::Batch*> d; return d; }\n"
     },
     {
       "file": "game/notify.cpp",
@@ -28,7 +23,7 @@
     {
       "file": "game/notify.cpp",
       "find": "        old = now;\n",
-      "replace": "        for (int r = 0; r < 1; ++r) seenLog().push_back(static_cast<std::uint64_t>(now.size()));   // 틱마다 시야 크기 기록 — 비우지 않는다\n        old = now;\n"
+      "replace": "        if (k == 0 && tick % 13 == 0) seenLog().push_back(core::allocBatch(0));   // 13틱에 하나 시야 기록 — 비우지 않는다\n        old = now;\n"
     }
   ]
 }

@@ -2,7 +2,7 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) · 한 바퀴(조각 11) · 동시성 관문(조각 12) — 그 뒤 조각도 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) · 한 바퀴(조각 11) · 동시성 관문(조각 12) · 반복 · 장시간(조각 13) — 그 뒤 조각도 여기에 묶음을 더한다
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -86,7 +86,7 @@ section('약속 검사', () => {
   }
   const none = perf(['adapter', '--adapter', path.join(dir, 'no-such.js')]);
   check(none.status === EXIT.cannotStart && /연결부를 못 찾음/.test(none.stderr), '없는 연결부 파일 → 「연결부를 못 찾음」 종료 2', `끝 코드 ${none.status}`);
-  const later = perf(['loop', '--adapter', path.join(dir, 'full.js')]);
+  const later = perf(['check', '--adapter', path.join(dir, 'full.js')]);
   check(later.status === EXIT.cannotStart && /아직 없다/.test(later.stderr), '아직 안 붙은 명령 → 종료 2 와 붙는 조각 번호', `끝 코드 ${later.status}`);
 });
 
@@ -741,6 +741,76 @@ section('동시성 관문', () => {
   const c1 = u(['game/send.cpp']), c2 = u(['game/view.cpp']), c3 = u(['game/tick.cpp']), c4 = tg.tsan.coverage(Object.assign({}, rep, { phases: [] }), [{ file: 'game/view.cpp' }]);
   check(c1 === 'submit=6,lines_written=99' && c2 === 'view=3' && c3.split(',').length === 6 && c4.units[0].value === null && T.judge(Object.assign({}, ok, { runs: [{ scene: 's', code: 0, text: '', coverage: c4 }] })).kind === 'cannotCheck',
     '표적 실행량 — send.cpp → submit + 쓴 줄 수 · view.cpp → view · tick.cpp → 여섯 구간 · 구간이 보고에 없으면 null → 검사 불능', `${c1} / ${c2} / ${c3}`);
+});
+
+// ── 반복 · 장시간 판(조각 13 · T8 의 판정 몫) — 4.6 판정(총량 ⑴ · 지속성 ⑵ · 옛 값 0 바닥 · 줄어드는 꼴) · 바퀴 결과 → 다음 일 · 후보 고르기(몫 기준 · 미결 건너뜀)
+//   · 기대 거짓 채택 수(판정 난 바퀴만 더함) · 막는 쪽 알림(옛 판은 늘 · 새 판은 채택 때만) · 확정 커밋(저장소 뿌리일 때 준 파일만 · 트레일러 없음)
+section('반복 · 장시간', () => {
+  const LR = require('./lib/longrun');
+  const LP = require('./lib/loop');
+  const cfg = { segments: 6, totalFactor: 2, totalSlackPct: 0.5, persistFloorPct: 0.05, halfRatio: 0.5 };
+  const MB = 1 << 20, KB = 1 << 10;
+  const ramp = (start, steps) => steps.reduce((a, g) => [...a, a[a.length - 1] + g], [start]);   // 시작 값 + 구간 증가량 다섯 → 표본 여섯
+  const flat = ramp(10 * MB, [0, 0, 0, 0, 0]);
+  const J = (old, neu) => LR.judgeLong({ old, neu, cfg });
+  const cases = [
+    ['pass', flat, flat, '옛 · 새 다 평평 → 통과'],
+    ['total', flat, ramp(10 * MB, [2 * MB, 2 * MB, 2 * MB, 2 * MB, 2 * MB]), '새 것이 구간마다 2MB(끝의 약 10%)씩 늚 → ⑴ 총량에서 빠짐(F7 꼴)'],
+    ['persist', flat, ramp(10 * MB, [10 * KB, 10 * KB, 10 * KB, 10 * KB, 10 * KB]), '새 것이 구간마다 끝의 0.1%(10KB)씩 고르게 늚 → ⑴ 은 넘고(30KB ≤ 51KB) ⑵ 지속성에서 빠짐(F7b 꼴)'],
+    ['pass', flat, ramp(10 * MB, [6 * MB, 0, 0, 0, 0]), '새 것이 첫 구간에 6MB 차고 멈춤 → 통과(F7c 꼴)'],
+    ['pass', ramp(10 * MB, [-50 * KB, -50 * KB, -50 * KB, -50 * KB, -50 * KB]), flat, '옛 것이 뒤쪽에서 줄어듦(구간마다 −50KB) + 새 것 평평 → 통과(옛 L · s 를 0 으로 침)'],
+    ['pass', flat, ramp(10 * MB, [0, 0, 20 * KB, 15 * KB, 9 * KB]), '새 것 뒤쪽 20 → 15 → 9KB — 합 44KB ≤ 51KB · 남은 증가 9KB 는 바닥 5KB 위지만 줄어드는 꼴(9 ≤ 20 × 0.5) → 통과'],
+    ['persist', flat, ramp(10 * MB, [0, 0, 20 * KB, 15 * KB, 11 * KB]), '위와 같은데 끝이 11KB(> 20 × 0.5) → 줄어드는 꼴이 아니고 바닥도 넘음 → ⑵ 에서 빠짐'],
+    ['pass', flat, ramp(10 * MB, [0, 0, 4 * KB, 4 * KB, 4 * KB]), '새 것이 구간마다 4KB(끝의 0.04% — 바닥 0.05% 밑) → 통과(읽기 흔들림으로 헛탈락하지 않음)'],
+    ['unreadable', flat, flat.slice(0, 5), '새 표본 다섯(여섯이어야 함) → 못 읽음'],
+    ['unreadable', [...flat.slice(0, 5), NaN], flat, '옛 표본에 수가 아닌 값 → 못 읽음'],
+  ];
+  for (const [want, old, neu, text] of cases) {
+    const v = J(old, neu);
+    check(v.kind === want && v.pass === (want === 'pass'), `장시간 판정 ${text}`, `${v.kind} — ${v.why}`);
+  }
+  const sh = J(ramp(10 * MB, [-50 * KB, -50 * KB, -50 * KB, -50 * KB, -50 * KB]), flat);
+  check(sh.old.L === -150 * KB && sh.old.L_floor === 0 && sh.old.s_floor === 0 && Math.abs(sh.total.rhs - sh.old.end * 0.005) < 1e-6 && Math.abs(sh.persist.rhs - sh.old.end * 0.0005) < 1e-6,
+    '옛 값 0 바닥 — 옛 L −150KB · s −50KB 를 0 으로 치고 허용량 = 끝 메모리(옛 판 마지막)의 0.5%', `옛 L ${sh.old.L / KB}KB → ${sh.old.L_floor} · 허용 ${(sh.total.rhs / KB).toFixed(1)}KB`);
+  const big = J(flat, ramp(10 * MB, [0, 0, 400 * MB, 400 * MB, 400 * MB]));
+  check(big.kind === 'total' && big.total.rhs === 10 * MB * 0.005, '끝 메모리는 옛 판 것 — 새 것이 샌 만큼 자기 허용량이 커지지 않음', `허용 ${(big.total.rhs / KB).toFixed(1)}KB · 새 끝 ${(big.new.end / MB).toFixed(0)}MB`);
+  // 바퀴 결과 → 다음 일(갈래 전수)
+  const acts = [['adopted', null, 'adopt'], ['rejected', 'slower', 'reject'], ['rejected', 'newFailed', 'reject'], ['rejected', 'tsanRace', 'reject'], ['fixFailed', 'noChange', 'fail'], ['fixFailed', 'buildFailed', 'fail'],
+    ['blocked', 'different', 'undecide'], ['blocked', 'outOfScope', 'fail'], ['undecided', 'newNoisy', 'undecide'], ['undecided', 'tsanCannotCheck', 'undecide'],
+    ['noCandidate', 'noCandidate', 'stop'], ['cannotStart', 'notReady', 'stop'], ['unreadable', 'sameUnreadable', 'stop'], ['stopped', 'oldFailed', 'stop'], ['이상한갈래', null, 'stop']];
+  const badAct = acts.filter(([k, c, w]) => LP.actionOf(k, c) !== w);
+  check(!badAct.length, `바퀴 결과 → 다음 일 ${acts.length}갈래 — 채택 · 기각(새 것이 못 버팀 · 경합 포함) · 후보 실패(범위 밖 포함) · 미결(결과 같음 어긋남 포함) · 멈춤(모르는 갈래도)`, badAct.map(([k, c]) => `${k}/${c} → ${LP.actionOf(k, c)}`).join(' · ') || '전부 맞음');
+  // 후보 고르기 — 미결 건너뜀 · 몫이 가장 큰 것 · 기준 2% 는 포함 · 다 미만이면 belowShare · 다 미결이면 noneLeft
+  const C = (rank, fn, share) => ({ rank, function: fn, file: 'g/' + fn + '.cpp', share });
+  const cs = [C(1, 'a', 0.5), C(2, 'b', 0.3), C(3, 'c', 0.02), C(4, 'd', 0.019)];
+  const p1 = LP.pickCandidate(cs, new Set(), 2), p2 = LP.pickCandidate(cs, new Set([LP.keyOf(cs[0])]), 2);
+  const p3 = LP.pickCandidate(cs, new Set([LP.keyOf(cs[0]), LP.keyOf(cs[1])]), 2), p4 = LP.pickCandidate(cs, new Set(cs.slice(0, 3).map(LP.keyOf)), 2);
+  const p5 = LP.pickCandidate(cs, new Set(cs.map(LP.keyOf)), 2), p6 = LP.pickCandidate([C(1, 'x', 0.1), C(2, 'y', 0.4)], new Set(), 2);
+  check(p1.pick.function === 'a' && p2.pick.function === 'b' && p3.pick.function === 'c' && p4.stop === 'belowShare' && p4.left.length === 1 && p5.stop === 'noneLeft' && p6.pick.function === 'y',
+    '후보 고르기 — 1위 · 1위 미결이면 2위 · 몫 2.0% 는 고름 · 1.9% 만 남으면 「기준 몫 미만」 · 다 미결이면 「남은 후보 없음」 · 순위보다 몫', [p1, p2, p3, p4, p5, p6].map(p => p.pick ? p.pick.function : p.stop).join(' · '));
+  // 기대 거짓 채택 수 — 판정이 난 바퀴(쌍 차가 있음)의 추정 거짓 채택률만 더함
+  const rr = (rate, upper, gains) => ({ compare: { fixed: { thresholds: { T: { value: 3, rate, upper } }, verdict: { gains } } } });
+  const rows = [rr(0.02, 0.04, [1, 2, 3, 4]), rr(0.03, 0.05, [1, 1, 1, 1]), rr(0.5, 0.9, null), {}].map((x, i) => ({ n: i + 1, false_rate: LP.falseRateOf(x) }));
+  const fa = LP.falseAdoptions(rows);
+  check(fa.judged === 2 && Math.abs(fa.expected - 0.05) < 1e-9 && Math.abs(fa.expected_upper - 0.09) < 1e-9, '기대 거짓 채택 수 = 판정 난 바퀴 둘의 추정값 합(0.02 + 0.03) · 상한 합 — 판정 없이 끝난 바퀴는 안 더함', JSON.stringify(fa));
+  // 막는 쪽 알림 — 옛 판은 늘 · 새 판은 그 묶음을 채택했을 때만
+  const mv = (role, moved) => ({ compare: { fixed: { batches: [{ launches: [{ role: 'old', seq: 1, moved: null }, { role, seq: 2, moved }] }] } } });
+  check(LP.movedOf(mv('old', '통신 스레드'), false) && LP.movedOf(mv('new', '통신 스레드'), true) && !LP.movedOf(mv('new', '통신 스레드'), false) && !LP.movedOf(mv('new', null), true),
+    '막는 쪽이 옮겨 감 — 옛 판 알림은 기각 바퀴에서도 · 새 판 알림은 채택 바퀴에서만 · 알림 없으면 안 멈춤', 'ok');
+  // 확정 커밋 — 임시 저장소(뿌리)에서 준 파일만 · 메시지 그대로(트레일러 없음) · 하위 폴더 · 저장소 밖은 안 함
+  const g = (cwd, args) => spawnSync('git', [...GIT_ID, ...args], { cwd, encoding: 'utf8', windowsHide: true });
+  const repo = path.join(TMP, 'commit-repo');
+  put(path.join(repo, 'game', 'a.cpp'), 'int a;\n'); put(path.join(repo, 'game', 'b.cpp'), 'int b;\n'); put(path.join(repo, 'sub', 'x.txt'), 'x\n');
+  g(repo, ['init', '-q']); g(repo, ['add', '-A']); g(repo, ['commit', '-q', '-m', 'init']);
+  put(path.join(repo, 'game', 'a.cpp'), 'int a = 1;\n'); put(path.join(repo, 'game', 'b.cpp'), 'int b = 1;\n');
+  const env0 = Object.assign({}, process.env);
+  process.env.GIT_AUTHOR_NAME = process.env.GIT_COMMITTER_NAME = 't'; process.env.GIT_AUTHOR_EMAIL = process.env.GIT_COMMITTER_EMAIL = 't@t';
+  const c1 = LR.commitFiles(repo, ['game/a.cpp'], '성능 공정 확정 — a\n\n- 장시간 판 통과');
+  const c2 = LR.commitFiles(path.join(repo, 'sub'), ['x.txt'], 'x'), c3 = LR.commitFiles(TMP, ['x'], 'x');
+  for (const k of ['GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL']) { if (env0[k] === undefined) delete process.env[k]; else process.env[k] = env0[k]; }
+  const shown = g(repo, ['show', '--name-only', '--format=%B', 'HEAD']).stdout, count = g(repo, ['rev-list', '--count', 'HEAD']).stdout.trim(), dirty = g(repo, ['status', '--short']).stdout.trim();
+  check(c1.done && count === '2' && /game\/a\.cpp/.test(shown) && !/game\/b\.cpp/.test(shown) && !/Co-Authored-By|Claude/i.test(shown) && dirty === 'M game/b.cpp' && !c2.done && /뿌리가 아님/.test(c2.why) && !c3.done,
+    '확정 커밋 — 저장소 뿌리에서 준 파일(a.cpp)만 · 메시지 그대로 · 다른 변경(b.cpp)은 안 담음 · 하위 폴더 · 저장소 밖은 안 함', `${c1.done ? c1.hash.slice(0, 7) : c1.why} · 커밋 ${count} · 남은 변경 ${dirty} · ${c2.why} · ${c3.why}`);
 });
 
 (async () => {
