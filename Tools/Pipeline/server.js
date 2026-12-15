@@ -291,6 +291,15 @@ function countLine(r, st) {
     : !g ? 'QA 개수 대조 — 아이템 · 돈이 안 오가는 기능(설계)이라 건너뜀' : `QA 개수 대조 — [개수 ${r.testName}] 칸 ${countCells(r, st)}개`;
 }
 
+// 마지막 단계를 승인하면 기준 DB 를 새로 뜬다(12-15 공정 다지기 4-C) — 이번 건까지 들어간 시험 DB 가 다음 건의 DB 업그레이드 시험(bot_db_upgrade)의 「옛 버전」이 된다
+//   승인은 이미 끝났다 — 못 떠도 승인을 무르지 않고 기록에 남긴다. 뜬 파일(Tests/BotTest/fixtures)은 이번 건 커밋에 같이 넣는다
+function refreshFixture(r, st) {
+  exec(DEF.fixtureCmd, st, r).then(a => {
+    st.log += a.code === 0 ? '\n기준 DB 새로 뜸 — Tests/BotTest/fixtures 를 이번 건 커밋에 같이 넣을 것\n' : `\n기준 DB 못 뜸(끝 코드 ${a.code}) — 손으로 ${DEF.fixtureCmd.join(' ')}\n`;
+    save(r);
+  });
+}
+
 function approve(r, i, body, by = 'human') {
   const st = r.stages[i], def = DEF.stages[st.key];
   if (st.status !== 'pass' && st.status !== 'manual') throw new Refuse('통과했거나 사람이 직접 한 단계만 승인한다');
@@ -323,6 +332,7 @@ function approve(r, i, body, by = 'human') {
   st.approvedBy = by;
   if (r.stages[i + 1] && r.stages[i + 1].status === 'waiting') r.stages[i + 1].status = 'ready';
   save(r);
+  if (i === r.stages.length - 1 && DEF.fixtureCmd) refreshFixture(r, st);
   startNext(r, i + 1, by);
 }
 

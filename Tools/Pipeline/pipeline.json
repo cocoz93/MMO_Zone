@@ -1,10 +1,11 @@
 {
-  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서. 단계 하나 = 툴 화면 카드 하나. approve = 기본 승인 방식(human = 사람이 누름 · auto = 기계 판정이 통과면 스스로 승인하고 다음 단계로) · fixed = 사람 승인을 끌 수 없음 · 요청마다 화면에서 바꾼다. repeat = 실행기에 같은 시험을 N번 돌리게 해 한 번이라도 판정이 다르면 「흔들림」으로 실패(12-15 4-D · N=3 은 이동 치트 채점 때 숨긴 시험을 판마다 3번씩 돌린 관행). 통과 판정은 여기서 안 하고 실행기(Tests/BotTest/run-bot-tests.js)의 결과 파일을 받는다",
+  "comment": "AI 공정 단계 정의 — 툴(server.js)이 읽는다. 사람용 설명은 공정 정의서. 단계 하나 = 툴 화면 카드 하나. approve = 기본 승인 방식(human = 사람이 누름 · auto = 기계 판정이 통과면 스스로 승인하고 다음 단계로) · fixed = 사람 승인을 끌 수 없음 · 요청마다 화면에서 바꾼다. repeat = 실행기에 같은 시험을 N번 돌리게 해 한 번이라도 판정이 다르면 「흔들림」으로 실패(12-15 4-D · N=3 은 이동 치트 채점 때 숨긴 시험을 판마다 3번씩 돌린 관행). fixtureCmd = 마지막 단계를 승인하면 부르는 기준 DB 뜨기(12-15 4-C) — 다음 건의 DB 업그레이드 시험(bot_db_upgrade)이 「옛 버전」으로 쓴다. 통과 판정은 여기서 안 하고 실행기(Tests/BotTest/run-bot-tests.js)의 결과 파일을 받는다",
   "lines": {
     "main": { "title": "본 줄기 (새 기능 · 스킬 · 맵 · 테이블)", "stages": ["design", "test", "implement", "qa", "regression", "critical"] },
     "bug": { "title": "버그 가지", "stages": ["reproduce", "test", "fix", "qa", "regression", "critical"] }
   },
   "aiCommand": ["claude", "-p", "--append-system-prompt", "공정의 단계 하나만 맡는다. 이 리포 폴더 안에서만 읽고 고친다. 커밋하지 않고 원격에 올리지 않는다. 되묻지 않고 끝까지 하고, 띄운 프로세스는 pid 로 끈다."],
+  "fixtureCmd": ["node", "Tests/BotTest/db-fixture.js"],
   "checks": {
     "mutation": { "title": "구현 변이", "stages": ["implement", "fix"], "how": "node Tests/BotTest/mutate.js --test {testName} --base <구현 전 커밋>" },
     "web": { "title": "웹 왕복", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js web -- <웹 왕복 명령>" },
@@ -48,7 +49,7 @@
     },
     "regression": {
       "title": "주변 회귀", "who": "machine", "approve": "auto",
-      "pass": "주요 · QA 를 뺀 봇 테스트 전부 통과 · 공유 헤더를 쓰는 클라 셋 빌드됨",
+      "pass": "주요 · QA 를 뺀 봇 테스트 전부 통과(DB 업그레이드 시험 bot_db_upgrade — 지난 판 기준 DB 에 새 schema.sql 을 덮어 옛 캐릭터의 가방 · 창고 · 돈이 그대로 — 포함) · 공유 헤더를 쓰는 클라 셋 빌드됨",
       "cmd": ["node", "Tests/BotTest/run-bot-tests.js", "--except", "critical"]
     },
     "critical": {

@@ -27,6 +27,8 @@ put('MMOServer/a.cpp', 'int A;\r\n');
 put('WebClient/live.html', '<p>a</p>\n');
 put('WebClient/proto.js', '// a\n');
 put('msbuild.exe', '');
+// 기준 DB 뜨기(4-C) 가짜 — 불렸다는 표시만 남긴다(진짜는 mysqldump 로 시험 DB 를 뜬다)
+put('Tests/BotTest/db-fixture.js', "require('fs').writeFileSync('tmp/fixture-called', String(Date.now())); console.log('가짜 기준 DB');\n");
 put('.gitignore', 'build-vs/\ntmp/\nplan.json*\nmsbuild.exe\n');
 fs.mkdirSync(path.join(ROOT, 'tmp'));
 for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 't']]) spawnSync('git', a, { cwd: ROOT });
@@ -108,6 +110,18 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   // ── 정상 길
   let f = await upTo('끝');
   check(!f.stuck && approvedCount(f) === 6, '정상 — 여섯 단계를 차례로 승인', f.stuck || `승인 ${approvedCount(f)}/6`);
+  // 마지막 단계 승인 → 기준 DB 를 새로 뜬다(4-C) — 승인 뒤 따로 돌아서 기록에 줄이 붙을 때까지 기다린다
+  const MARK = path.join(ROOT, 'tmp', 'fixture-called');
+  const FIXTURE_LINE = /기준 DB (새로 뜸|못 뜸)[^\n]*/;   // 가짜가 내는 「가짜 기준 DB」 와 안 헷갈리게 결과 줄만
+  for (let t = 0; t < 100 && !FIXTURE_LINE.test(f.st('critical').log); t++) { await new Promise(z => setTimeout(z, 60)); await f.refresh(); }
+  check(fs.existsSync(MARK) && f.st('critical').log.includes('기준 DB 새로 뜸'), '여섯 다 승인 → 기준 DB 를 새로 뜸(db-fixture.js)', (f.st('critical').log.match(FIXTURE_LINE) || ['기록 없음'])[0]);
+  if (fs.existsSync(MARK)) fs.unlinkSync(MARK);
+  {
+    const g = await upTo('critical');
+    await g.run('critical', CRIT);
+    await new Promise(z => setTimeout(z, 400));
+    check(g.st('critical').status === 'pass' && !g.st('critical').approved && !fs.existsSync(MARK), '주요 테스트를 돌렸지만 승인 전 → 기준 DB 안 뜸', g.st('critical').status);
+  }
 
   // ── 앞 단계를 다시 하면 뒤가 풀린다
   await f.run('implement', PASS_CELL);

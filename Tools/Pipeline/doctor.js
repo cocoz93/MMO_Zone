@@ -94,31 +94,32 @@ for (const [dll, from] of [['libmysql.dll', 'lib'], ['libssl-3-x64.dll', 'bin'],
   if (fs.existsSync(path.join(BIN, dll))) ok('리포', `Run/bin/${dll}`, '');
   else miss('리포', `Run/bin/${dll}`, `서버가 실행될 때 읽는다 — "${path.join(MYSQL_DIR, from, dll)}" 를 Run/bin 에 복사한다`);
 }
-{
-  if (!rootOk) miss('리포', '시험 DB gamedb_test · accountdb_test', 'MySQL · 로그인 경로 mmo_root 가 없어 못 봄 — 위를 먼저 갖춘 뒤 node Tools/Pipeline/make-test-db.js');
-  else {
-    const want = { gamedb_test: [], accountdb_test: [] };
-    const re = /CREATE TABLE IF NOT EXISTS (?:(\w+)\.)?(\w+)/g;
-    for (const [f, db] of [['MMOServer/MMOServer/DB/schema.sql', 'gamedb_test'], ['AccountServer/DB/schema.sql', 'accountdb_test']]) {
-      const t = fs.readFileSync(path.join(ROOT, f), 'utf8'); let m;
-      while ((m = re.exec(t))) want[db].push(m[2]);
-    }
-    const lack = [];
-    for (const db of Object.keys(want)) {
-      const r = run(MYSQL, ['--login-path=mmo_root', '-N', '-B', '-e', `SELECT table_name FROM information_schema.tables WHERE table_schema='${db}'`]);
-      const have = new Set(r && r.status === 0 ? r.stdout.split(/\r?\n/).filter(Boolean).map(s => s.toLowerCase()) : []);
-      for (const t of want[db]) if (!have.has(t.toLowerCase())) lack.push(`${db}.${t}`);
-    }
-    const login = [];
-    if (pw) for (const [u, db] of [['game_server', 'gamedb_test'], ['character_server', 'gamedb_test'], ['account_server', 'accountdb_test']]) {
-      const r = run(MYSQL, ['-h', '127.0.0.1', '-u', u, db, '-N', '-B', '-e', 'SELECT 1'], { env: Object.assign({}, process.env, { MYSQL_PWD: pw }) });
-      if (!r || r.status !== 0) login.push(u);
-    }
-    const n = want.gamedb_test.length + want.accountdb_test.length;
-    if (!lack.length && !login.length && pw) ok('리포', '시험 DB gamedb_test · accountdb_test', `스키마의 테이블 ${n}개 · 서버 계정 셋 접속`);
-    else miss('리포', '시험 DB gamedb_test · accountdb_test', [lack.length ? `없는 테이블: ${lack.join(' · ')}` : '', login.length ? `못 들어가는 계정: ${login.join(' · ')}` : '', !pw ? '암호 파일이 없어 계정 접속은 못 봄' : '']
-      .filter(Boolean).join(' / ') + ' — node Tools/Pipeline/make-test-db.js');
+// 시험 DB 한 벌 — 스키마의 테이블이 다 있고 서버 계정 셋이 들어가는가. 둘째 벌(*_upgrade_test)은 DB 업그레이드 시험(bot_db_upgrade)이 기준 DB 로 갈아엎는 자기 DB 다
+for (const suffix of ['_test', '_upgrade_test']) {
+  const G = 'gamedb' + suffix, A = 'accountdb' + suffix, label = `시험 DB ${G} · ${A}`;
+  const how = 'node Tools/Pipeline/make-test-db.js' + (suffix === '_test' ? '' : ' --suffix ' + suffix);
+  if (!rootOk) { miss('리포', label, 'MySQL · 로그인 경로 mmo_root 가 없어 못 봄 — 위를 먼저 갖춘 뒤 ' + how); continue; }
+  const want = { [G]: [], [A]: [] };
+  const re = /CREATE TABLE IF NOT EXISTS (?:(\w+)\.)?(\w+)/g;
+  for (const [f, db] of [['MMOServer/MMOServer/DB/schema.sql', G], ['AccountServer/DB/schema.sql', A]]) {
+    const s = fs.readFileSync(path.join(ROOT, f), 'utf8'); let m;
+    while ((m = re.exec(s))) want[db].push(m[2]);
   }
+  const lack = [];
+  for (const db of Object.keys(want)) {
+    const r = run(MYSQL, ['--login-path=mmo_root', '-N', '-B', '-e', `SELECT table_name FROM information_schema.tables WHERE table_schema='${db}'`]);
+    const have = new Set(r && r.status === 0 ? r.stdout.split(/\r?\n/).filter(Boolean).map(s => s.toLowerCase()) : []);
+    for (const tb of want[db]) if (!have.has(tb.toLowerCase())) lack.push(`${db}.${tb}`);
+  }
+  const login = [];
+  if (pw) for (const [u, db] of [['game_server', G], ['character_server', G], ['account_server', A]]) {
+    const r = run(MYSQL, ['-h', '127.0.0.1', '-u', u, db, '-N', '-B', '-e', 'SELECT 1'], { env: Object.assign({}, process.env, { MYSQL_PWD: pw }) });
+    if (!r || r.status !== 0) login.push(u);
+  }
+  const n = want[G].length + want[A].length;
+  if (!lack.length && !login.length && pw) ok('리포', label, `스키마의 테이블 ${n}개 · 서버 계정 셋 접속`);
+  else miss('리포', label, [lack.length ? `없는 테이블: ${lack.join(' · ')}` : '', login.length ? `못 들어가는 계정: ${login.join(' · ')}` : '', !pw ? '암호 파일이 없어 계정 접속은 못 봄' : '']
+    .filter(Boolean).join(' / ') + ' — ' + how);
 }
 {
   if (fs.existsSync(path.join(ROOT, 'build-vs', 'CMakeCache.txt'))) ok('리포', '빌드 폴더 build-vs', '');
