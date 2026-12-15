@@ -45,9 +45,37 @@ AI가 「다 됐습니다」라고 한 말은 통과로 치지 않습니다. 서
 
 **테스트 단계를 사람에게 남겨 둔 까닭:** 이동 치트에서 AI가 설계와 반대인 동작을 정상이라고 테스트에 적었습니다. 기계 판정은 통과였고, 승인하면서 테스트를 읽다가 잡아 돌려보냈습니다. 「이 테스트가 우리가 원하는 동작을 보는가」는 사람이 봐야 합니다.
 
+## 처음 설치
+
+새 PC에서는 이 순서로 합니다. 다 됐는지는 `node Tools/Pipeline/doctor.js` 한 번으로 봅니다. 빠진 것마다 받는 법을 한 줄로 알려 주고, 하나라도 빠지면 끝 코드 1입니다.
+
+1. **깔 것** — Claude Code만 유료 계정이고 나머지는 무료입니다.
+   - Node.js 22 이상 · git · CMake 3.20 이상
+   - Visual Studio 2022 — 설치 프로그램에서 「C++를 사용한 데스크톱 개발」
+   - MySQL Community Server 8.0 — 기본 경로 `C:\Program Files\MySQL\MySQL Server 8.0`. 서버 계정의 인증 방식(`mysql_native_password`)이 8.4는 기본으로 꺼져 있고 9.0부터는 없습니다.
+   - 크롬 — 웹 확인이 화면 없는 크롬을 띄웁니다.
+   - Claude Code(Anthropic의 명령줄 도구) — AI 단계에만 씁니다. 깔고 `claude`로 한 번 로그인합니다.
+2. **받기** — 서브모듈 둘(ServerCore · LockFree)까지 받습니다. 이미 받았으면 `git submodule update --init`입니다.
+   ```
+   git clone --recurse-submodules <저장소 주소>
+   ```
+3. **MySQL root 로그인 경로** — 봇 테스트가 시험 행을 심을 때 씁니다. root 암호는 물어볼 때 칩니다.
+   ```
+   "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql_config_editor.exe" set --login-path=mmo_root --host=127.0.0.1 --user=root --password
+   ```
+4. **`Run/bin`에 git이 무시하는 파일 넷**
+   - `DbPassword.local.ini` — 같은 폴더의 `DbPassword.local.ini.example`을 복사하고 `Password=`에 서버 계정 암호를 정해 적습니다. 리포에 올리지 않습니다.
+   - `libmysql.dll`은 MySQL 폴더의 `lib`에서, `libssl-3-x64.dll` · `libcrypto-3-x64.dll`은 `bin`에서 복사합니다.
+5. **시험 DB** — `gamedb_test` · `accountdb_test`와 서버 계정 셋(암호는 4번 파일)을 만듭니다. 진짜 DB(`gamedb` · `accountdb`)는 건드리지 않고, 몇 번 돌려도 같습니다.
+   ```
+   node Tools/Pipeline/make-test-db.js
+   ```
+6. **빌드 폴더** — 아래 「실행」의 첫 줄입니다.
+7. **점검** — `node Tools/Pipeline/doctor.js`가 「다 있음」이면 끝입니다.
+
 ## 실행
 
-저장소 맨 위 폴더에서 실행합니다. Windows · Node.js · Visual Studio · MySQL, AI 단계는 Claude Code(Anthropic의 명령줄 도구)가 필요합니다.
+저장소 맨 위 폴더에서 실행합니다. Windows · Node.js · Visual Studio · MySQL, AI 단계는 Claude Code(Anthropic의 명령줄 도구)가 필요합니다. 처음이면 위 「처음 설치」부터 합니다.
 
 ```
 cmake -S . -B build-vs -G "Visual Studio 17 2022" -A x64      처음 한 번
@@ -62,9 +90,11 @@ node Tools/Pipeline/selftest.js    도구 자체 시험 (서버 · DB를 건드�
 | `pipeline.json` | 단계 · 통과 조건 · AI에 보낼 글 |
 | `server.js` · `index.html` | 단계 실행과 승인 · 화면 |
 | `record-check.js` | 웹 · 빌드 검사 결과를 파일로 남김 |
+| `doctor.js` · `make-test-db.js` | 설치 점검 · 시험 DB 만들기 |
 | [`../../Tests/BotTest/`](../../Tests/BotTest/) | 봇 테스트 · 실행기 · 일부러 틀리기 · 통과 판정 |
 
 ## 아직 안 한 것
 
 - 맵과 스킬은 이 공정으로 돌려 보지 않았습니다.
 - AI가 작업 폴더 밖을 건드리지 않게 하는 것은 지시로만 막습니다.
+- 「처음 설치」는 이 PC에서 새로 받은 사본으로만 따라 해 봤습니다. 아무것도 안 깔린 PC에서는 돌려 보지 않았습니다.
