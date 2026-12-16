@@ -33,6 +33,8 @@ put('WebClient/proto.js', '// a\n');
 put('msbuild.exe', '');
 // 기준 DB 뜨기(4-C) 가짜 — 불렸다는 표시만 남긴다(진짜는 mysqldump 로 시험 DB 를 뜬다)
 put('Tests/BotTest/db-fixture.js', "require('fs').writeFileSync('tmp/fixture-called', String(Date.now())); console.log('가짜 기준 DB');\n");
+// 성능 검사(perf — 기계 판정) 가짜 — 화면 서버가 부르는 perf.js verify 를 tmp/perf-verify.json 대로 답한다(없으면 통과). 불린 인자는 tmp/perf-verify-calls 에 한 줄씩
+put('Tools/PerfPipeline/perf.js', "const fs = require('fs'); let p = { exit: 0, line: '성능 검사 통과 — 가짜' }; try { p = JSON.parse(fs.readFileSync('tmp/perf-verify.json', 'utf8')); } catch (e) { /* 없으면 통과 */ }\nfs.appendFileSync('tmp/perf-verify-calls', process.argv.slice(2).join(' ') + '\\n'); console.log(p.line); process.exit(p.exit);\n");
 put('.gitignore', 'build-vs/\ntmp/\nplan.json*\nmsbuild.exe\nbin/\nhome/\n');
 fs.mkdirSync(path.join(ROOT, 'tmp'));
 // 원격 = 가짜 리포 안의 빈 저장소(감사가 git ls-remote 로 본다)
@@ -108,6 +110,9 @@ async function upTo(key, checks = NONE) {
   return f;
 }
 const approvedCount = f => f.r.stages.filter(s => s.approved).length;
+const PERF_PLAN = path.join(ROOT, 'tmp', 'perf-verify.json'), PERF_CALLS = path.join(ROOT, 'tmp', 'perf-verify-calls');
+const perfVerify = p => { if (p) fs.writeFileSync(PERF_PLAN, JSON.stringify(p)); else if (fs.existsSync(PERF_PLAN)) fs.unlinkSync(PERF_PLAN); };
+const perfCalls = () => (fs.existsSync(PERF_CALLS) ? fs.readFileSync(PERF_CALLS, 'utf8').split('\n').filter(l => l.trim() === 'verify').length : 0);
 const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.error : ''}`.slice(0, 160);
 
 (async () => {
@@ -417,6 +422,32 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   await f.settle();
   check(f.st('test').status === 'ready' && f.st('test').log.includes('자동 시작 못 함'), 'AI 실제 호출 · 시험 이름 없이 설계 승인 → 테스트를 시작 못 하고 까닭 남김', by(f) + ' · ' + f.st('test').log.slice(0, 80));
 
+  // ── 성능 검사(perf — 기계 판정 · 주요 테스트 단계) — 화면 서버가 perf.js verify 의 끝 코드 · 끝줄을 그대로 쓴다(사람이 고른 「해당 없음」은 안 먹음)
+  {
+    const d = await Flow.make();
+    await d.name('bot_mail', CELL);
+    await d.checks(NONE);   // 넷만 정함 — perf 는 안 정함
+    await d.run('design');
+    c = await d.approve('design', { plan: '설계 본문 가나다' });
+    check(c.ok && d.st('design').approved, '[perf] 설계 단계가 perf 를 묻지 않음 — 넷만 정해도 설계 승인', why(d, 'design', c));
+    const g = await upTo('critical');
+    await g.run('critical', CRIT);
+    perfVerify({ exit: 1, line: '성능 검사 막힘 — 가짜 까닭 가나다' });
+    let n0 = perfCalls();
+    c = await g.approve('critical');
+    check(!c.ok && /성능 비교: 성능 검사 막힘 — 가짜 까닭 가나다/.test(c.body.error || '') && perfCalls() === n0 + 1 && !g.st('critical').approved, '[perf] verify 가 막음(끝 코드 1) → 주요 테스트 승인 못 함 · 그 끝줄이 그대로', why(g, 'critical', c));
+    await g.checks(Object.assign({}, NONE, { perf: { need: false, why: '사람이 고른 해당 없음' } }));
+    n0 = perfCalls();
+    c = await g.approve('critical');
+    check(!c.ok && /가짜 까닭 가나다/.test(c.body.error || '') && perfCalls() === n0 + 1 && !g.st('critical').approved, '[perf] 사람이 「해당 없음 + 까닭」을 골라도 안 먹음 — verify 로 막힘', why(g, 'critical', c));
+    perfVerify(null);
+    n0 = perfCalls();
+    c = await g.approve('critical');
+    check(c.ok && g.st('critical').approved && perfCalls() === n0 + 1 && (g.r.checks.perf || {}).why === '성능 검사 통과 — 가짜', '[perf] verify 가 통과(끝 코드 0) → 주요 테스트 승인 · 통과 끝줄이 검사 칸에', why(g, 'critical', c));
+  }
+  const noPerf = await upTo('critical');   // 아래 「꺼졌다 켜짐」에서 기록의 perf 열쇠를 지운다(perf 를 더하기 전 기록)
+  await noPerf.run('critical', CRIT);
+
   // ── 버그 가지 · 잠금 · 서버가 꺼졌다 켜짐
   f = await Flow.make('bug');
   await f.name('bot_mail', CELL);
@@ -444,11 +475,19 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   const oldSaved = JSON.parse(fs.readFileSync(oldRec, 'utf8'));
   delete oldSaved.gates;   // 승인 방식이 생기기 전 기록
   fs.writeFileSync(oldRec, JSON.stringify(oldSaved));
+  const npRec = path.join(ROOT, 'build-vs', 'pipeline-runs', noPerf.id + '.json');
+  const npSaved = JSON.parse(fs.readFileSync(npRec, 'utf8'));
+  delete npSaved.checks.perf;   // perf 를 더하기 전 기록
+  fs.writeFileSync(npRec, JSON.stringify(npSaved));
   await up();
   await f.refresh();
   check(f.st('implement').approved && f.st('regression').status === 'fail', '도는 중에 꺼졌다 켜짐 → 승인은 남고 그 단계는 실패로', f.st('regression').status);
   await old.refresh();
   check(Object.values(old.r.gates || {}).length === 6 && Object.values(old.r.gates).every(v => v === 'human'), '승인 방식이 없는 옛 기록 → 전부 사람으로 읽음', gatesOf(old));
+  await noPerf.refresh();
+  const np0 = (noPerf.r.checks || {}).perf;   // 화면(index.html 의 검사 표)이 r.checks[k].need 를 읽는다 — 빠진 열쇠면 그 줄에서 죽는다
+  c = await noPerf.approve('critical');
+  check(!!np0 && np0.need === null && c.ok && noPerf.st('critical').approved && (noPerf.r.checks.perf || {}).need === true, '[perf] 검사 칸에 perf 열쇠가 없는 옛 기록 → 읽을 때 perf 칸을 미결로 채움 · 서버가 안 죽고 verify 로 판정해 승인', `읽은 perf 칸 ${JSON.stringify(np0)} · ${c.status} · ${c.ok ? '' : c.body.error}`);
 
   await down();
   console.log(`== pipeline_selftest ${total - bad}/${total}`);

@@ -12,7 +12,8 @@
     "mutation": { "title": "구현 변이", "stages": ["implement", "fix"], "how": "node Tests/BotTest/mutate.js --test {testName} --base <구현 전 커밋>" },
     "web": { "title": "웹 왕복", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js web -- node Tests/BotTest/run-bot-tests.js --test bot_web_<기능> --no-clients — 진짜 서버 판(화면에서 누름 → 서버 지표 → DB · 예 bot_web_bag_sort). 가짜 연결 판(WebClient/tools/check-bag-sort.js 처럼 바이트를 숫자로)은 빨라서 고치는 동안 쓴다" },
     "featureOff": { "title": "기능 끈 빌드", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js featureOff -- <끈 빌드와 시험 명령>" },
-    "qaMutation": { "title": "QA 변이", "stages": ["qa"], "how": "node Tests/BotTest/mutate.js --test bot_dummy_qa --files <서버 파일:줄-줄>" }
+    "qaMutation": { "title": "QA 변이", "stages": ["qa"], "how": "node Tests/BotTest/mutate.js --test bot_dummy_qa --files <서버 파일:줄-줄>" },
+    "perf": { "title": "성능 비교", "stages": ["critical"], "machine": ["node", "Tools/PerfPipeline/perf.js", "verify"], "adapter": "mmo-zone", "how": "기계 판정 — 사람이 「필요 · 해당 없음」을 안 고른다. 승인 때 machine 명령(perf.js verify)의 끝 코드 · 끝줄을 그대로 쓴다. 서버 쪽(성능 지문)이 바뀌었으면 node Tools/PerfPipeline/perf.js check 로 기준 묶음과 교대 비교(연결부 adapter · 필수 장면 전부) — 안 바뀌었으면 지난 결과가 그대로 맞는다" }
   },
   "stages": {
     "design": {

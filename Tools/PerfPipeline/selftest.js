@@ -91,8 +91,8 @@ section('약속 검사', () => {
   }
   const none = perf(['adapter', '--adapter', path.join(dir, 'no-such.js')]);
   check(none.status === EXIT.cannotStart && /연결부를 못 찾음/.test(none.stderr), '없는 연결부 파일 → 「연결부를 못 찾음」 종료 2', `끝 코드 ${none.status}`);
-  const later = perf(['check', '--adapter', path.join(dir, 'full.js')]);
-  check(later.status === EXIT.cannotStart && /아직 없다/.test(later.stderr), '아직 안 붙은 명령 → 종료 2 와 붙는 조각 번호', `끝 코드 ${later.status}`);
+  const later = perf(['nosuch', '--adapter', path.join(dir, 'full.js')]);
+  check(later.status === EXIT.cannotStart && /모르는 명령: nosuch/.test(later.stderr), '모르는 명령 → 종료 2 와 그 이름(조각 17 뒤 아직 안 붙은 명령은 없음)', `끝 코드 ${later.status}`);
 });
 
 // ── 자기 지문(조각 1) — git 이 실패하는 폴더 · 파일 0개 · 필수 경로 빠짐 · CMakeLists.txt 에 표식 줄 없음 → 전부 「지문 읽기 실패」(값을 내지 않음)
@@ -951,6 +951,74 @@ section('MMO 설정 사본', () => {
   threw = '';
   try { setIni(src, 'Server', 'Port', '가'); } catch (e) { threw = e.message; }
   check(/ASCII/.test(threw), 'ASCII 가 아닌 값 → 예외', threw);
+});
+
+// ── T10(조각 17) — perf.js verify: 지금 성능 지문으로 통과한 check 결과가 있는가. 가짜 리포(성능 지문 · 컨텐츠 지문이 실제로 셈)에 결과 파일을 하나씩 두고 부른다
+//   연결부 이름은 가짜 리포의 Tools/Pipeline/pipeline.json(checks.perf.adapter = mmo-zone) · 필수 장면은 그 연결부(adapters/mmo-zone.js)의 것
+section('T10 컨텐츠 공정 연결', () => {
+  const root = fakeRepo('t10', {
+    'MMOServer/a.cpp': 'int a;\n', 'CMakeLists.txt': CMAKE_OK, 'Tests/BotTest/x.cpp': 'int t;\n', '.gitignore': 'build-vs/\n',
+    'Tools/Pipeline/pipeline.json': JSON.stringify({ checks: { perf: { title: '성능 비교', stages: ['critical'], machine: ['node', 'Tools/PerfPipeline/perf.js', 'verify'], adapter: 'mmo-zone' } } }),
+  });
+  const dir = path.join(root, 'build-vs', 'pipeline-checks');
+  const h = perfHash(root);
+  const content = require(path.join(root, 'Tests', 'BotTest', 'bot-tool-common.js')).sourceHash(root);
+  const req = require('./adapters/mmo-zone').SCENES.filter(s => s.required).map(s => s.name);
+  check(h.ok && req.length > 0, 'T10 준비 — 가짜 리포의 성능 지문 · mmo-zone 필수 장면', `${h.hash || h.why} · ${req.join(',')}`);
+  const verify = () => { const x = perf(['verify'], { PERF_REPO_ROOT: root }); return { code: x.status, line: (x.stdout + x.stderr).trim().split(/\r?\n/).pop() || '' }; };
+  const only = (over, name = 'perf-20261216-000000.json') => {
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (over === null) return;
+    put(path.join(dir, name), JSON.stringify(Object.assign({ kind: 'perf', ok: true, exit: 0, sourceHash: content, perfHash: h.hash, adapter: 'mmo-zone', scenes: req, required: req, complete: true }, over)));
+  };
+  const blocked = [
+    ['결과 파일이 없음', null, /결과 파일이 없음/],
+    ['성능 지문이 다름', { perfHash: '0123456789ab' }, /성능 지문이 다름/],
+    ['ok 가 거짓', { ok: false }, /통과가 아님/],
+    ['연결부가 target', { adapter: 'target' }, /연결부가 다름\(결과 target/],
+    ['연결부가 scripted', { adapter: 'scripted' }, /연결부가 다름\(결과 scripted/],
+    ['필수 장면이 빠짐', { scenes: [] }, /필수 장면이 빠짐/],
+    ['끝까지 안 돎', { complete: false }, /끝까지 안 돎/],
+    ['다른 검사의 결과', { kind: 'web' }, /다른 검사의 결과/],
+  ];
+  for (const [what, over, want] of blocked) {
+    only(over);
+    const v = verify();
+    check(v.code === EXIT.blocked && want.test(v.line) && /perf\.js check/.test(v.line), `T10 ${what} → 막힘(종료 1) · 끝줄에 까닭`, `${v.code} · ${v.line}`);
+  }
+  only({});
+  let v = verify();
+  check(v.code === EXIT.ok && /이 소스로 잰 결과 build-vs\/pipeline-checks\/perf-/.test(v.line), 'T10 맞는 파일 → 통과(종료 0) · 「이 소스로 잰 결과」', `${v.code} · ${v.line}`);
+  // 막는 것과 통과하는 것이 같이 있으면 — 통과하는 것이 있으면 통과(새 결과가 막혀도 같은 지문의 옛 통과가 있음)
+  only({ ok: false }, 'perf-20261216-000002.json');
+  put(path.join(dir, 'perf-20261216-000001.json'), JSON.stringify({ kind: 'perf', ok: true, exit: 0, sourceHash: content, perfHash: h.hash, adapter: 'mmo-zone', scenes: req, required: req, complete: true }));
+  v = verify();
+  check(v.code === EXIT.ok && /perf-20261216-000001/.test(v.line), 'T10 새 결과가 막혀도 같은 성능 지문의 통과 결과가 있으면 통과 — 그 파일 이름', `${v.code} · ${v.line}`);
+  // 시험 코드만 바뀜 — 성능 지문은 같고 컨텐츠 지문은 다름 → 기계가 내는 「해당 없음」
+  only({});
+  put(path.join(root, 'Tests', 'BotTest', 'x.cpp'), 'int t2;\n');
+  put(path.join(root, 'CMakeLists.txt'), CMAKE_OK + 'add_bot_test(bot_b b.cpp "")\r\n');
+  v = verify();
+  check(v.code === EXIT.ok && /서버 쪽이 안 바뀜\(성능 지문 [0-9a-f]{12}\) · 지난 결과 build-vs\/pipeline-checks\/perf-/.test(v.line), 'T10 시험 코드 · 표식 뒤만 바뀜 → 기계가 「해당 없음」(서버 쪽이 안 바뀜 — 지난 결과)', `${v.code} · ${v.line}`);
+  put(path.join(root, 'MMOServer', 'a.cpp'), 'int a2;\n');
+  v = verify();
+  check(v.code === EXIT.blocked && /성능 지문이 다름/.test(v.line), 'T10 서버 소스가 바뀜 → 지난 결과로 안 통과(막힘)', `${v.code} · ${v.line}`);
+  // 지문 읽기 실패 · 빈 입력 → 거부(값으로 넘어가지 않음)
+  for (const [what, r2, want] of [
+    ['지문 읽기 실패(git 이 실패)', fakeRepo('t10-nogit', { 'MMOServer/a.cpp': 'int a;\n', 'CMakeLists.txt': CMAKE_OK, 'Tools/Pipeline/pipeline.json': JSON.stringify({ checks: { perf: { adapter: 'mmo-zone' } } }) }, { git: false }), /git ls-files 끝 코드/],
+    ['빈 입력(파일 0개)', fakeRepo('t10-empty', { '.gitignore': '*.tmp\nbuild-vs/\n', 'MMOServer/x.tmp': 'x', 'Tools/Pipeline/pipeline.json': JSON.stringify({ checks: { perf: { adapter: 'mmo-zone' } } }) }), /파일이 0개/],
+  ]) {
+    put(path.join(r2, 'build-vs', 'pipeline-checks', 'perf-20261216-000000.json'), JSON.stringify({ kind: 'perf', ok: true, perfHash: '', adapter: 'mmo-zone', scenes: req, complete: true }));
+    const x = perf(['verify'], { PERF_REPO_ROOT: r2 });
+    const line = (x.stdout + x.stderr).trim().split(/\r?\n/).pop() || '';
+    check(x.status === EXIT.hashFail && /성능 검사 거부 — 지문 읽기 실패/.test(line) && want.test(line), `T10 ${what} → 거부(종료 3)`, `${x.status} · ${line}`);
+  }
+  // 머지 전 검사의 연결부 자리에 시험용 이름 · 빈 칸 → 거부
+  for (const [what, perfDef] of [['시험용 연결부(target)', { adapter: 'target' }], ['연결부 칸 없음', {}]]) {
+    put(path.join(root, 'Tools', 'Pipeline', 'pipeline.json'), JSON.stringify({ checks: { perf: perfDef } }));
+    const x = verify();
+    check(x.code === EXIT.cannotStart && /성능 검사 거부 — .*(시험용 연결부|checks\.perf\.adapter 가 없음)/.test(x.line), `T10 pipeline.json 의 ${what} → 거부(종료 2)`, `${x.code} · ${x.line}`);
+  }
 });
 
 section('결과 폴더', () => {

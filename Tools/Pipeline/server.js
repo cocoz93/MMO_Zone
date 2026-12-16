@@ -22,7 +22,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { sourceHash, WEB_FILES } = require('../../Tests/BotTest/bot-tool-common.js');
 const guard = require('./guard.js');
 
@@ -42,7 +42,7 @@ for (const f of fs.readdirSync(RUNS).filter(f => f.endsWith('.json'))) {
     const r = JSON.parse(fs.readFileSync(path.join(RUNS, f), 'utf8'));
     for (const s of r.stages) if (s.status === 'running') { s.status = 'fail'; s.log += '\n(툴이 꺼져 중단됨)\n'; }
     r.cell = r.cell || '';
-    r.checks = r.checks || emptyChecks();
+    r.checks = Object.assign(emptyChecks(), r.checks);   // 옛 기록에 없는 검사 열쇠(나중에 더한 perf 등)는 미결로 채운다 — 통째로 없을 때만 채우면 checkProblem 이 죽는다
     r.gates = r.gates || Object.fromEntries(r.stages.map(s => [s.key, 'human'])); // 승인 방식이 생기기 전 기록은 전부 사람 — 기본값(auto)으로 읽으면 옛 실행이 저절로 승인된다
     runs.set(r.id, r);
   } catch (e) { /* 깨진 기록은 건너뛴다 */ }
@@ -244,6 +244,7 @@ function startNext(r, i, by) {
 
 // 필수 검사 하나의 결과 파일이 쓸 만한가 — 비었으면 null, 아니면 막는 까닭
 function checkProblem(r, key) {
+  if (DEF.checks[key].machine) return machineProblem(r, key);
   const c = r.checks[key], title = DEF.checks[key].title;
   if (c.need === false) return c.why ? null : `${title}: 「해당 없음」의 까닭이 없음`;
   if (c.need !== true) return `${title}: 필요한지 안 정함`;
@@ -263,6 +264,17 @@ function checkProblem(r, key) {
   if (x.kind !== key) return `${title}: 다른 검사의 결과(${x.kind})`;
   if (!x.ok) return `${title}: 실패한 결과(끝 코드 ${x.exit})`;
   if (key === 'web' && x.webHash !== sourceHash(ROOT, WEB_FILES)) return `${title}: 그 뒤에 웹 파일이 바뀜`;
+  return null;
+}
+
+// 기계 판정 검사(perf — 성능 공정 조각 17) — 사람이 고른 「필요 · 해당 없음」 · 결과 파일 칸을 안 보고 machine 명령(perf.js verify)의 끝 코드 · 끝줄을 그대로 쓴다
+//   통과면 그 끝줄(「이 소스로 잰 결과」 · 「서버 쪽이 안 바뀜 — 지난 결과」)을 검사 칸에 남긴다
+function machineProblem(r, key) {
+  const d = DEF.checks[key], cmd = d.machine;
+  const x = spawnSync(cmd[0] === 'node' ? process.execPath : cmd[0], cmd.slice(1), { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 300000 });
+  const last = `${x.stdout || ''}${x.stderr || ''}`.trim().split(/\r?\n/).pop() || (x.error ? `못 띄움 — ${x.error.message}` : '출력 없음');
+  if (x.status !== 0) return `${d.title}: ${last}${x.status === null ? '' : ` (끝 코드 ${x.status})`}`;
+  r.checks[key] = { need: true, why: last, file: '' };
   return null;
 }
 
@@ -321,6 +333,7 @@ function approve(r, i, body, by = 'human') {
     if (typeof body.plan === 'string' && body.plan.trim()) st.plan = body.plan.trim();
     if (!st.plan) bad.push('설계 · 재현 내용이나 문서 경로를 적을 것 — 다음 단계의 AI 에 그대로 넘어간다');
     for (const k of Object.keys(DEF.checks)) {
+      if (DEF.checks[k].machine) continue;   // 기계 판정(perf) — 사람에게 안 묻는다
       const c = r.checks[k];
       if (c.need === null || (c.need === false && !c.why)) bad.push(`${DEF.checks[k].title}: 「필요」 또는 「해당 없음 + 까닭」을 정할 것`);
     }

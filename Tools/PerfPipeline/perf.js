@@ -33,7 +33,12 @@
 //     confirm   장시간 판 · 확정(플랜 4.6) — --run-root <잠정 채택이 있는 판 묶음> [--commit-on-adopt](작업 폴더가 git 저장소 뿌리일 때 확정한 채택의 파일만 커밋)
 //               옛 것(첫 잠정 채택의 옛 묶음) · 새 것(마지막 잠정 채택의 새 묶음)을 장시간 판 하나씩 → 실패하면 마지막 채택부터 빼고 다시(두 번까지)
 //               확정 · 모두 빠짐 · 미결 · 잠정 채택 없음 0 · 못 읽음 4 · 멈춤(옛 것이 못 버팀 · 되돌린 지문이 다름) 5 · 끝줄 「결과 파일: <판 묶음>/confirm-<n>/confirm.json」
-//     check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
+//     check     머지 전 성능 검사(조각 17) — 기준 묶음(build-vs/perf-runs/baseline/)과 지금 작업 폴더의 빌드를 필수 장면마다 교대 비교(4.4 다른 장면 규칙)
+//               [--init](비교 없이 지금 빌드를 기준으로 — 기준이 있으면 거부) [--work <작업 폴더>] [--noise <파일>] [--set …] [--gate …] [--fake-pc …]
+//               통과 0 · 느려짐 1 · 근거 부족 2 · 지문 읽기 실패 3 · 못 읽음 4 · 끝까지 못 돎 · 도중에 소스가 바뀜 5 · 끝줄 「결과 파일: build-vs/pipeline-checks/perf-<시각>.json」
+//               통과하면 대상 묶음이 다음 기준이 된다(lib/check.js)
+//     verify    지금 성능 지문으로 통과한 check 결과가 있는가 — 컨텐츠 공정 화면 서버(Tools/Pipeline/server.js)가 주요 테스트 승인 때 부른다
+//               연결부는 Tools/Pipeline/pipeline.json 의 checks.perf.adapter · 필수 장면 다 · 끝까지 돎 · ok. 통과 0 · 막힘 1 · 지문 읽기 실패 3 · 끝줄이 그 까닭
 //     tidy      결과 폴더 돌려 쓰기 — 시험 도구(answer-test · selftest · mutate)의 시각 항목을 최근 runs.keep 개만 남기고 앞뒤 디스크 여유를 찍는다(lib/runs.js)
 //   빌드 · 판을 띄우는 명령(build · measure · noise · compare · same · find · fix · round · loop · confirm · check)은 시작 전에 디스크 여유를 본다 —
 //     runs.minFreeMB 아래면 「디스크 여유 부족 — <드라이브> 여유 <n>MB …」 종료 2(빌드 도중에 실패하지 않게)
@@ -55,6 +60,7 @@ const { runRound } = require('./lib/round');
 const { runLoop } = require('./lib/loop');
 const { confirmCore } = require('./lib/longrun');
 const runs = require('./lib/runs');
+const { checkCore, verifyCore } = require('./lib/check');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -371,9 +377,40 @@ const COMMANDS = {
       lock.release();
     }
   },
+  // 머지 전 성능 검사 — 기준 묶음 대 지금 빌드(필수 장면 전부). 잠금을 쥐고 돈다
+  async check(opt) {
+    let st;
+    try { st = setup(opt); } catch (e) { if (e instanceof AdapterError) throw e; warn(e.message); return EXIT.cannotStart; }
+    const { root, runRoot, a, gate, cfg, noiseFile, timeoutMs, set } = st;
+    const owner = lock.hold(`perf check ${a.name}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      const build = async () => {
+        const miss = await a.ready(null);
+        if (miss.length) throw new Error('준비 안 됨 — ' + miss.join(' · '));
+        return a.build(typeof opt.work === 'string' ? path.resolve(opt.work) : a.workDir);
+      };
+      const r = await checkCore({ root, adapter: a, init: !!opt.init, build, base: { noiseFile, cfg, runRoot, root, gate, timeoutMs, log: say, set }, log: say });
+      if (r.why) { warn(r.why); return r.exit; }
+      if (r.init) { say(`결과 파일: ${path.join(r.baseline, 'baseline.json')}`); return r.exit; }
+      say(`성능 검사 ${r.out.ok ? '통과' : '막힘'} — 끝까지 ${r.out.complete ? '돎' : '못 돎'} · ${r.out.results.map(x => `${x.scene} ${x.label || x.kind}`).join(' · ')}${r.out.changed_during ? ' · 도는 중 소스가 바뀜' : ''}`);
+      if (r.out.baseline_updated) say(`다음 기준 묶음 = 이번 대상 — ${r.out.baseline_updated}`);
+      say(`결과 파일: ${r.file}`);
+      return r.exit;
+    } finally {
+      lock.release();
+    }
+  },
+  // 지금 성능 지문으로 통과한 check 결과가 있는가 — 끝줄 하나와 끝 코드(컨텐츠 공정 화면 서버가 그대로 쓴다). 판을 안 띄우고 잠금도 안 쥔다
+  verify() {
+    const root = repoRoot();
+    const r = verifyCore({ root, loadAdapter: name => loadAdapter(name, { root, opt: {} }) });
+    say(r.line);
+    return r.exit;
+  },
 };
-// 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절)
-const LATER = { check: 17, verify: 17 };
+// 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절). 지금은 없음
+const LATER = {};
 const DISK_CMDS = new Set(['build', 'measure', 'noise', 'compare', 'same', 'find', 'fix', 'round', 'loop', 'confirm', 'check']);
 
 async function main() {

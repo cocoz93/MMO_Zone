@@ -8,7 +8,7 @@
 //     AI 가 안 서면(인증 · 네트워크 · 실행 파일 · 샌드박스) 그 칸만 「미검증」 + 정확한 오류 문구. 보통은 `--live --only 진짜` 로 그것만
 //   리포 뿌리는 lib/paths.js 의 repoRoot() 하나 — 사본(build-vs/perf-runs/mutate/<번호>/)에서 돌면 PERF_REPO_ROOT 가 뿌리
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · MMO 연결부(조각 16) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12 · 13) · 반복(조각 13 — 8.2 멈출 조건) · 진짜 AI(조각 15 T13 — --live 일 때만)
+//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 성능 검사(조각 17) · MMO 연결부(조각 16) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12 · 13) · 반복(조각 13 — 8.2 멈출 조건) · 진짜 AI(조각 15 T13 — --live 일 때만)
 //   끝줄 「· 미검증 k」 = 환경 예외 칸(TSAN 환경 · 진짜 AI)이 환경이 안 서서 통과 · 실패로 안 센 수(정확한 오류 문구는 그 칸 줄에)
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 //   결과물 폴더는 최근 runs.keep 벌만 남긴다(lib/runs.js — 지금 판 · 도는 중인 판 · .perf-keep 고정은 안 지움) · 시작 전 디스크 여유가 runs.minFreeMB 아래면 종료 2
@@ -431,6 +431,62 @@ section('MMO 연결부', async () => {
   check(Object.keys(ini0).length >= 3 && Object.keys(ini0).every(n => ini0[n] === ini1[n]), '리포 Run/bin/*.ini — 판 넷 · 찍어 보기 앞뒤 sha256 같음', `${Object.keys(ini0).length}개`);
   const left = spawnSync('powershell', ['-NoProfile', '-Command', "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*mmo-zone-fake.js*' }).Count"], { encoding: 'utf8', windowsHide: true });
   check(String(left.stdout).trim() === '0', '가짜 서버 · 더미 · Prometheus 가 판마다 다 꺼짐(남은 가짜 프로세스 0)', String(left.stdout).trim());
+});
+
+// ── 성능 검사(조각 17) — perf.js check 를 대본 연결부로. 리포 뿌리 = 가짜 git 리포(PERF_REPO_ROOT — 성능 지문을 실제로 셈) — 기준 묶음 · 결과 파일이 그 안에 생긴다
+//   기준 없음 → 거부 · --init → 기준 굳힘 · 다시 --init → 거부 · 빠른 새 것 → 통과 + 기준이 새 것으로 · 느린 새 것 → 막힘(기준 그대로) · 새 것이 죽음 → 끝까지 못 돎
+//   대본 연결부의 결과는 verify 가 안 받는다(머지 전 검사의 연결부 = 가짜 리포 pipeline.json 의 mmo-zone)
+section('성능 검사', async () => {
+  const R = path.join(OUT, 'check'), root = path.join(R, 'repo');
+  const put = (f, t) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, t); };
+  put(path.join(root, 'MMOServer', 'a.cpp'), 'int a;\n');
+  put(path.join(root, 'CMakeLists.txt'), 'project(x)\r\nadd_executable(a MMOServer/a.cpp)\r\nenable_testing()\r\n');
+  put(path.join(root, 'Tests', 'BotTest', 'bot-tool-common.js'), fs.readFileSync(botCommon()));
+  put(path.join(root, 'Tools', 'Pipeline', 'pipeline.json'), JSON.stringify({ checks: { perf: { adapter: 'mmo-zone' } } }));
+  put(path.join(root, '.gitignore'), 'build-vs/\n');
+  for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-qm', 't']]) spawnSync('git', a, { cwd: root, windowsHide: true });
+  const E = { PERF_REPO_ROOT: root };
+  const good = path.join(R, 'fake-pc-good.json');
+  put(good, '{}');
+  const NF = path.join(R, 'noise.json');
+  for (const sc of ['a', 'b']) {
+    const n = perf(['noise', '--adapter', SCRIPTED, '--script', path.join(SCRIPTS, 't15-noise.json'), '--scene', sc, '--run-root', path.join(R, 'noise-' + sc), '--noise', NF, '--fake-pc', good], E);
+    check(n.status === EXIT.ok, `성능 검사 준비 — 장면 ${sc} 흔들림 표본 20쌍`, `${n.status} · ${lastLine(n.stderr) || lastLine(n.stdout)}`);
+  }
+  const W = {};
+  const slow = Object.assign(readJson(path.join(SCRIPTS, 't15-old.json')), { comment: '성능 검사 — 그때 기준(빠른 새 것 900 · 450)보다 10% 느림' });
+  slow.defaults = Object.assign({}, slow.defaults, { primary: 990, secondary: 495 });
+  for (const [name, script] of [['old', 't15-old.json'], ['fast', 't15-new-good.json'], ['slow', slow], ['die', 't15-new-die.json']]) {
+    W[name] = path.join(R, 'work-' + name);
+    put(path.join(W[name], 'script.json'), typeof script === 'string' ? fs.readFileSync(path.join(SCRIPTS, script)) : JSON.stringify(script));
+  }
+  let k = 0;
+  const CHECK = (...extra) => perf(['check', '--adapter', SCRIPTED, '--noise', NF, '--fake-pc', good, '--run-root', path.join(R, 'runs-' + (++k)), ...extra], E);
+  const BASE = path.join(root, 'build-vs', 'perf-runs', 'baseline');
+  const baseHash = () => (readJson(path.join(BASE, 'bundle.json')) || {}).hash;
+  const c0 = CHECK('--work', W.fast);
+  check(c0.status === EXIT.cannotStart && /기준 묶음이 없음/.test(c0.stderr) && !fs.existsSync(path.join(root, 'build-vs', 'pipeline-checks')), 'check — 기준 묶음이 없으면 종료 2 · 결과 파일 안 씀', `${c0.status} · ${lastLine(c0.stderr)}`);
+  const ci = CHECK('--init', '--work', W.old);
+  const bj = readJson(path.join(BASE, 'baseline.json')) || {};
+  check(ci.status === EXIT.ok && bj.adapter === 'scripted' && bj.init === true && /^[0-9a-f]{64}$/.test(baseHash() || ''), 'check --init → 비교 없이 기준 묶음을 굳힘(baseline.json · bundle.json)', `${ci.status} · ${lastLine(ci.stdout + ci.stderr)}`);
+  const h0 = baseHash();
+  const ci2 = CHECK('--init', '--work', W.fast);
+  check(ci2.status === EXIT.cannotStart && /이미 있음/.test(ci2.stderr) && baseHash() === h0, 'check --init 을 다시 → 기준이 있어 거부(종료 2) · 기준 그대로', `${ci2.status} · ${lastLine(ci2.stderr)}`);
+  const cf = CHECK('--work', W.fast);
+  const fj = readJson(resultOf(cf) || '') || {};
+  check(cf.status === EXIT.ok && fj.kind === 'perf' && fj.ok === true && fj.complete === true && fj.exit === 0 && same(fj.scenes, ['a', 'b']) && same(fj.required, ['a', 'b']) && fj.adapter === 'scripted'
+    && /^[0-9a-f]{12}$/.test(fj.perfHash || '') && fj.baseline.hash === h0 && fj.target.hash !== h0 && fj.results.every(r => r.kind === 'ok' && r.gains && r.gains.length === 4 && Number.isFinite(r.S)) && /pipeline-checks[\\/]perf-\d{8}-\d{6}(-\d+)?\.json$/.test(resultOf(cf) || ''),
+    'check 빠른 새 것 → 통과(종료 0) · 결과 파일 칸(성능 지문 · 기준 · 대상 지문 · 연결부 · 장면 · 끝까지 · 쌍 차 · 문턱)', `${cf.status} · ${lastLine(cf.stdout + cf.stderr)}`);
+  check(baseHash() === fj.target.hash && fj.baseline_updated, 'check 통과 → 대상 묶음이 다음 기준', `${String(baseHash()).slice(0, 12)} · 대상 ${String(fj.target && fj.target.hash).slice(0, 12)}`);
+  const h1 = baseHash();
+  const cs = CHECK('--work', W.slow);
+  const sj = readJson(resultOf(cs) || '') || {};
+  check(cs.status === EXIT.blocked && sj.ok === false && sj.complete === true && sj.results.some(r => r.kind === 'rejected') && baseHash() === h1, 'check 느린 새 것(10%) → 막힘(종료 1) · ok 거짓 · 기준 그대로', `${cs.status} · ${(sj.results || []).map(r => `${r.scene} ${r.label}`).join(' · ')}`);
+  const cd = CHECK('--work', W.die);
+  const dj = readJson(resultOf(cd) || '') || {};
+  check(cd.status === EXIT.stopped && dj.ok === false && dj.complete === false && baseHash() === h1, 'check 새 것이 죽음 → 끝까지 못 돎(종료 5) · complete 거짓 · 기준 그대로', `${cd.status} · ${(dj.results || []).map(r => `${r.scene} ${r.label}`).join(' · ')}`);
+  const v = perf(['verify'], E);
+  check(v.status === EXIT.blocked && /연결부가 다름\(결과 scripted · 머지 전 검사 mmo-zone\)/.test(lastLine(v.stdout)), 'verify — 대본 연결부로 통과한 결과는 머지 전 검사가 안 받음(연결부가 다름)', `${v.status} · ${lastLine(v.stdout)}`);
 });
 
 // ── 결과 같음(조각 8) — 표적. 느린 빌드 대 같은 빌드 · F1(결과 같음) · F4a~F4d(결과를 바꾸는 수정)을 손으로 넣은 빌드 → perf.js same. 대본 연결부로 실행 파일 지문 어긋남
