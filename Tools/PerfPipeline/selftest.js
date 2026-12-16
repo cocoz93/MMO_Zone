@@ -824,6 +824,58 @@ section('반복 · 장시간', () => {
 // ── 결과 폴더 · 디스크 여유(묶음 5 수리) — 가짜 리포 뿌리(임시 폴더)의 build-vs/perf-runs 에서. 진짜 결과 폴더는 안 건드린다
 //   돌려 쓰기: 최근 K 개만 · 지금 판 · 도는 중인 판 · 고정한 판은 남김 · 꼴이 아닌 이름 · 다른 부모는 손대지 않음 · 같은 초의 번호(-2 · -10)를 숫자로
 //   디스크 여유: 문턱이 크면 막고 드라이브 · 여유 MB 를 냄 · 0 이면 통과 · 도구 셋(answer-test · mutate-perf · perf.js)이 시작 전에 멈춤 · 돌려 쓰기가 도구에 이어져 있음
+// ── MMO 준비(조각 20) — adapters/mmo-zone-ready.js. 가짜 「원 리포」 · 가짜 작업 폴더(git 이 준비물을 무시) — 준비물 하나가 빠지면 ready 가 그 이름을 냄 ·
+//   fill 은 빠진 것만 바이트 그대로 복사하고 sha256 이 원본과 같음 · git status 에 안 나옴을 본다. 암호 파일은 가짜 값(진짜 암호 파일은 안 읽는다)
+section('MMO 준비', () => {
+  const READY = require('./adapters/mmo-zone-ready');
+  const from = path.join(TMP, 'mmo-origin'), root = path.join(TMP, 'mmo-work');
+  const body = item => (item === READY.SECRET ? 'Password=fake-not-secret\r\n' : `fake ${item}\n`);
+  for (const [item, kind] of READY.COPY) put(path.join(from, item, kind === 'dir' ? 'index.js' : ''), body(item));
+  put(path.join(root, '.gitignore'), '*.dll\nRun/bin/DbPassword.local.ini\nWebClient/node_modules/\nMonitoring/prometheus-*/\nbuild-vs/\n');
+  put(path.join(root, 'MMOServer', 'a.cpp'), 'int a;\n');
+  // 전역 무시 목록(내 PC 의 core.excludesFile — *.dll 을 무시함)을 끄고 이 폴더의 .gitignore 만으로 보게 한다
+  const noGlobal = path.join(TMP, 'mmo-empty-excludes');
+  put(noGlobal, '');
+  for (const a of [['init', '-q'], ['config', 'core.excludesFile', noGlobal], ['add', '-A'], [...GIT_ID, 'commit', '-qm', 't']]) spawnSync('git', a, { cwd: root });
+  const miss0 = READY.ready(root, { build: false });
+  check(READY.COPY.every(([item]) => miss0.some(m => m.startsWith(item + ' 없음'))) && miss0.length === READY.COPY.length, `준비물 ${READY.COPY.length}개가 다 없는 폴더 → ready 가 이름 ${READY.COPY.length}개`, miss0.join(' / '));
+  const recs = READY.fill(root, from);
+  check(recs.length === READY.COPY.length && recs.every(r => r.copied && r.same === true && r.ignored === true && !r.why), 'fill — 빠진 것만 복사 · sha256 원본과 같음 · git status 에 안 나옴(무시됨)', recs.map(r => `${r.item} ${r.copied ? '복사' : '-'} ${r.same} ${r.ignored}`).join(' / '));
+  check(READY.ready(root, { build: false }).length === 0, 'fill 뒤 ready → 빠진 것 없음');
+  for (const [item, kind] of READY.COPY) {
+    const p = path.join(root, item, kind === 'dir' ? 'index.js' : '');
+    const keepBytes = fs.readFileSync(p);
+    fs.unlinkSync(p);
+    const m = READY.ready(root, { build: false });
+    check(m.length === 1 && m[0].startsWith(item + ' 없음'), `${item} 하나만 빠짐 → ready 가 그 이름 하나`, m.join(' / '));
+    fs.writeFileSync(p, keepBytes);
+  }
+  // 암호 파일 — 있는데 Password= 가 비면 빠짐으로(값은 안 냄)
+  const sec = path.join(root, READY.SECRET), secBytes = fs.readFileSync(sec);
+  fs.writeFileSync(sec, 'Password=\r\n');
+  const ms = READY.ready(root, { build: false });
+  check(ms.length === 1 && /Password= 가 비어 있음/.test(ms[0]) && !/fake-not-secret/.test(ms.join('')), '암호 파일의 Password= 가 비면 → 「비어 있음」 하나 · 값은 안 찍음', ms.join(' / '));
+  fs.writeFileSync(sec, secBytes);
+  // 원본과 다른 바이트가 이미 있으면 덮지 않고 「다름」
+  fs.writeFileSync(path.join(root, READY.COPY[0][0]), 'changed\n');
+  const r2 = READY.fill(root, from).find(r => r.item === READY.COPY[0][0]);
+  check(r2 && r2.copied === false && r2.same === false, 'fill — 이미 있는 파일은 덮지 않고 원본과 다르면 「다름」', JSON.stringify(r2));
+  // 추적 파일이 되는 자리(무시 안 됨)면 「git status 에 나옴」
+  const loose = path.join(TMP, 'mmo-work-noignore');
+  put(path.join(loose, 'MMOServer', 'a.cpp'), 'int a;\n');
+  for (const a of [['init', '-q'], ['config', 'core.excludesFile', noGlobal], ['add', '-A'], [...GIT_ID, 'commit', '-qm', 't']]) spawnSync('git', a, { cwd: loose });
+  const r3 = READY.fill(loose, from).find(r => r.item === READY.COPY[0][0]);
+  check(r3 && r3.ignored === false, 'fill — git 이 무시하지 않는 자리에 복사하면 「git status 에 나옴」', JSON.stringify(r3));
+  // 빌드 쪽 — 구성 결과의 Release 디버그 정보 형식(빈 값 · 채운 값)
+  const vcx = (fmt) => `<Project><ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'"><ClCompile><DebugInformationFormat>ProgramDatabase</DebugInformationFormat></ClCompile></ItemDefinitionGroup><ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'"><ClCompile><DebugInformationFormat>${fmt}</DebugInformationFormat></ClCompile></ItemDefinitionGroup></Project>`;
+  put(path.join(root, 'build-vs', 'MMOServer.vcxproj'), vcx('\r\n      '));
+  const d0 = READY.releaseDebugFormat(root);
+  check(d0.ok === false && /비어 있음/.test(d0.why), 'Release 디버그 정보 형식이 빈 구성 → 거짓(Debug 칸의 값을 안 빌려 옴)', JSON.stringify(d0));
+  put(path.join(root, 'build-vs', 'MMOServer.vcxproj'), vcx('ProgramDatabase'));
+  check(READY.releaseDebugFormat(root).value === 'ProgramDatabase', 'Release 디버그 정보 형식이 채워진 구성 → 그 값');
+  check(READY.configureArgs(root).includes(`-DCMAKE_CXX_FLAGS_RELEASE=${READY.CXX_FLAGS_RELEASE}`) && /\/Zi\b/.test(READY.CXX_FLAGS_RELEASE), '구성 인자 — Release 컴파일 옵션에 /Zi');
+});
+
 section('결과 폴더', () => {
   const FR = path.join(TMP, 'runs-root');
   const keep = 3;
