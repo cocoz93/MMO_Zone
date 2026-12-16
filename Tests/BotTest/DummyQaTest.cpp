@@ -41,13 +41,20 @@
 //     강화꾼은 강화하고 가끔 정리 · 끼우기 · 일부러 틀린다(NPC 0 · 아이템 번호 · 단계 · 금창약 칸 · 빈 칸) → 창 끝 15초 전에 멈춘 뒤 대조:
 //     E0 심기 · E1 전제 · E2 보냄 = 답 · E3 더미 = 존 · E4 지나간 양 · E5 확률 · E6 능력치 · E7 돈 · E8 단계 · E9 아이템(E7~E9 = 개수 대조 [개수 bot_item_enhance]).
 //     서버는 리포의 강화 표 그대로다(격리 사본을 안 바꾼다). 강화꾼은 칸 장부(C1)를 안 낸다 — 자기 지표(mmo_dummy_enhance_*)로 따로 견준다
+//   친구 목록(12-16 · 설계 「친구 목록」 13절): 더미 열에 하나 꼴(번호 % FRIEND_EVERY_N == N − 4 — 끝자리 6 · 300명이면 서른)이 「친구꾼」이다. 자리는 안 심는다(친구는 어디서나 된다).
+//     친구꾼끼리 고리 — 이웃 둘(서로 추가할 수 있다) · 남 하나(나를 절대 안 추가한다)를 이름으로 추가 · 삭제하고, 가끔 일부러 틀리고(나 · 없는 이름 · 이미 있음 · 목록에 없음)
+//     스스로 끊고 다시 들어온다 → 창 끝 15초 전에 멈추고 8초 뒤 더미가 끝 상태를 견준다 → 대조: F0 지난 줄 지움 · F1 전제 · F2 보냄 = 결과 · F3 더미 = 존 · F4 존 ↔ 월드 ·
+//     F5 남에게 안 샘 · F6 다시 들어온 뒤 목록 = 장부 · F7 끝 상태 · F8 지나간 양 · F9 DB = 장부. 아이템 · 돈이 안 오가 개수 꼬리표는 없다(설계 맨 앞 줄).
+//     설계의 자리(N × 3 / 4 — 끝자리 7)는 강화꾼이 먼저 써서 N − 4(끝자리 6)로 옮겼다
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <iterator>   // std::back_inserter(친구 F9)
 #include <map>
+#include <set>        // 친구 F9 — (주인, 친구) 줄 묶음
 #include <string>
 #include <utility>
 #include <vector>
@@ -173,6 +180,24 @@ namespace
     const char* const ENHANCE_REASONS[ENHANCE_REASON_COUNT] = { "dead", "no_npc", "not_in_reach", "not_smith", "bad_slot", "item_changed", "level_changed",
                                                                 "not_equip", "in_trade", "max_level", "not_enough_money" };   // 와이어 EnhanceResult 2~12 순서 · 존과 같은 이름
     constexpr int ENHANCE_MIXED[ENHANCE_REASON_COUNT] = { 0, 1, 0, 0, 1, 1, 1, 1, 0, 2, 0 };   // 1 = 일부러 섞는 다섯(> 0) · 0 = 안 나와야 · 2 = 값만 찍음(max_level — 다 올린 사람에게 자연히 난다)
+    // 친구 목록(12-16 · 설계 「친구 목록」 13절) — 300명이면 친구꾼 서른(번호 % N == N − 4 · 끝자리 6 — 위 일꾼 0 · 5 · 2 · 37 · 9 · 8 · 7 과 안 겹친다).
+    //   설계의 자리(N × 3 / 4 = 7)는 강화꾼이 먼저 썼다. 몫 10% 는 창고 · 버리기 · 정리와 같다(한 명이 초당 2.5번쯤 · 다시 접속은 그 10% 라 서른이면 초당 7.5번쯤 — 계산값)
+    constexpr int FRIEND_EVERY_N = 10;
+    constexpr int FRIEND_PROB = 10;
+    const char* const FRIEND_OPS[2] = { "add", "remove" };
+    //   결과 라벨 — 더미는 op 마다 열 칸(0 ok · 1~9 FriendFail) · 존은 op 마다 생길 수 있는 것만(FriendHandler.cpp). mixed 1 = 일부러 섞는 넷(> 0) · 0 = 안 나와야
+    struct FriendLabel
+    {
+        int op;
+        const char* result;
+        int mixed;   // 1 = > 0 이어야 · 0 = 0 이어야 · 2 = ok(F8 이 따로 본다)
+    };
+    const FriendLabel FRIEND_LABELS[] = {
+        { 0, "ok", 2 }, { 0, "not_found", 1 }, { 0, "self", 1 }, { 0, "already", 1 }, { 0, "full", 0 }, { 0, "bad_name", 0 }, { 0, "busy", 0 }, { 0, "db_error", 0 }, { 0, "no_character", 0 },
+        { 1, "ok", 2 }, { 1, "not_friend", 1 }, { 1, "bad_name", 0 }, { 1, "busy", 0 }, { 1, "db_error", 0 }, { 1, "no_character", 0 } };
+    //   더미 쪽에만 있는 칸(존이 그 op 에 안 내는 결과) — 0 이어야 한다
+    const FriendLabel FRIEND_DUMMY_ONLY[] = { { 0, "not_friend", 0 }, { 1, "not_found", 0 }, { 1, "self", 0 }, { 1, "already", 0 }, { 1, "full", 0 } };
+    const char* const FRIEND_MODES[5] = { "login", "resync", "add", "remove", "moving" };
 
     // 격리 사본 INI 에 키 줄이 없으면 [section] 머리 바로 밑에 「key=0」 을 더한다 — sb.Ini 는 있는 키만 고친다(못 찾으면 오류로 쌓는다).
     //   강화꾼 키(12-16)는 Run/bin/MMOStressConfig.ini(CP949)에 안 넣는다(설계 10절 — 기본값은 더미 코드의 0) — 그래서 시험이 사본에만 줄을 만든다. 더하는 것은 ASCII 한 줄이라 CP949 를 안 깬다
@@ -633,6 +658,12 @@ int main()
     sb.Ini("MMOStressConfig.ini", "Scenario", "EnhanceEveryN", ENHANCE_EVERY_N);
     sb.Ini("MMOStressConfig.ini", "Scenario", "EnhanceProbability", ENHANCE_PROB);
     sb.Ini("MMOStressConfig.ini", "Test", "EnhanceForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 새 요청을 멈추고 기다리던 답만 받는다
+    AddIniKey(sb, "MMOStressConfig.ini", "Scenario", "FriendEveryN");   // 강화꾼 키와 같은 까닭(Run/bin 의 INI 는 CP949 라 안 넣는다 · 기본값은 더미 코드의 0)
+    AddIniKey(sb, "MMOStressConfig.ini", "Scenario", "FriendProbability");
+    AddIniKey(sb, "MMOStressConfig.ini", "Test", "FriendForSec");
+    sb.Ini("MMOStressConfig.ini", "Scenario", "FriendEveryN", FRIEND_EVERY_N);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "FriendProbability", FRIEND_PROB);
+    sb.Ini("MMOStressConfig.ini", "Test", "FriendForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 멈춘다(대조를 읽을 때 길 위에 하나도 없게 · 멈춘 뒤 8초에 더미가 끝 상태를 견준다)
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
     Check(sb.Errors().empty(), "격리 폴더 준비 — 더미 " + std::to_string(clients) + "명 · " + std::to_string(seconds) + "초");
@@ -640,6 +671,22 @@ int main()
     Db db;
     std::string seedErr;
     Check(SeedNames(db, clients, seedErr), "더미 이름 행 " + std::to_string(clients) + "개 심기 (" + DummyName(0) + "~) " + seedErr);
+
+    // F0 — 지난 실행의 친구 줄을 지운다(더미 번호 대역 · 주인 · 친구 둘 다). 남으면 입장 목록이 장부와 달라 F6 · F9 가 흔들린다. 지나간 양 = 지운 줄 수
+    const std::string friendRange = "BETWEEN " + std::to_string(DEV_BASE) + " AND " + std::to_string(DEV_BASE + clients - 1);
+    const std::string friendWhere = " WHERE character_id " + friendRange + " OR friend_id " + friendRange + ";";
+    const int64_t friendBefore = DbInt(db, "SELECT COUNT(*) FROM character_friend" + friendWhere);
+    std::string friendErr;
+    const bool friendCleared = db.Exec(GAME_DB, "DELETE FROM character_friend" + friendWhere, &friendErr);
+    const int64_t friendLeft = DbInt(db, "SELECT COUNT(*) FROM character_friend" + friendWhere);
+    Check(friendCleared && friendBefore >= 0 && friendLeft == 0,
+          "F0 지난 친구 줄 지움 — 지운 줄 " + S(static_cast<double>(friendBefore)) + " · 남은 줄 " + S(static_cast<double>(friendLeft)) + " (기대 0 · -1 = 못 읽음) " + friendErr);
+    //   친구꾼 = 더미 번호 N−4 · 2N−4 … (더미 매니저와 같은 규칙 · 300명 · N 10 이면 6 · 16 … 296)
+    std::vector<long long> friendIds;
+    for (int i = FRIEND_EVERY_N - 4; i < clients; i += FRIEND_EVERY_N)
+        friendIds.push_back(DEV_BASE + i);
+    const int friendWorkers = static_cast<int>(friendIds.size());
+    const std::string friendList = friendWorkers > 0 ? IdList(friendIds) : std::string("0");
 
     // 창고꾼 = 더미 번호 0 · N · 2N … (더미가 같은 규칙으로 자기 몫을 정한다 — DummyManager)
     std::vector<long long> workerIds;
@@ -839,13 +886,13 @@ int main()
             break;
         const double q = set.MetricSum(mon, "mmo_db_queue_depth", 0);
         queueMax = q > queueMax ? q : queueMax;
-        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s · 배후 성공 %s · 강화 보냄 %s\n", (elapsed + SAMPLE_MS) / 1000,
+        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s · 배후 성공 %s · 강화 보냄 %s · 친구 요청 %s\n", (elapsed + SAMPLE_MS) / 1000,
                     S(set.Metric(mon, "mmo_players_ingame")).c_str(), S(set.Metric(dmon, "mmo_dummy_disconnect_from_server_total")).c_str(), S(q).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_whisper_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_storage_sent_total")).c_str(),
                     S(set.MetricSum(dmon, "mmo_dummy_ground_sent_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_sort_sent_total")).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_hunt_kills_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str(),
                     S(set.MetricSum(dmon, "mmo_dummy_portal_ok_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_blink_ok_total")).c_str(),
-                    S(set.Metric(dmon, "mmo_dummy_enhance_sent_total")).c_str());
+                    S(set.Metric(dmon, "mmo_dummy_enhance_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_friend_sent_total")).c_str());
     }
     const Ticks t1 = ReadTicks(set, mon);
 
@@ -944,6 +991,131 @@ int main()
         Check(dSent >= clients && dRecv > 0 && dFail[0] > 0 && dFail[1] > 0 && dFail[2] == 0 && dFail[3] == 0,
               "W7 지나간 양 — 보냄 " + S(dSent) + "(기대 " + std::to_string(clients) + " 이상) · 받음 " + S(dRecv) + " · 없음 " + S(dFail[0]) + " · 나 " + S(dFail[1]) +
               " (기대 > 0) · 빈 말 " + S(dFail[2]) + " · 월드 끊김 " + S(dFail[3]) + " (기대 0)");
+    }
+
+    // ── 친구 대조(12-16 · 설계 「친구 목록」 13-5) — 친구꾼은 입장 뒤 whisperSec 초에 멈췄고, 멈춘 뒤 8초에 더미가 끝 상태를 한 번 견줬다(창 끝 15초 전 · 한 번에 요청 하나) ──
+    //   더미가 친구 요청을 내는 유일한 손님이라 존 지표의 기준값을 안 뺀다. -1 = 못 읽음 — 칸마다 「다 읽혔나」를 같이 본다.
+    //   아이템 · 돈이 안 오가 개수 꼬리표 칸은 없다(설계 맨 앞 줄 「아니오」)
+    {
+        const auto D = [&](const std::string& k) { return set.Metric(dmon, k); };
+        const auto Z = [&](const std::string& k) { return set.Metric(mon, k); };
+        const auto W = [&](const std::string& k) { return set.Metric(wmon, k); };
+        bool read = true;
+        const auto R = [&](double v) { read = read && v >= 0; return v; };
+        const auto label = [](const FriendLabel& l) { return std::string("{op=\"") + FRIEND_OPS[l.op] + "\",result=\"" + l.result + "\"}"; };
+
+        // F1 전제 — 더미가 센 친구꾼 = 시험이 센 수(번호 % 10 == 6) · 5 이상(고리의 「남」이 이웃과 안 겹치는 최소)
+        const double dWorkersF = D("mmo_dummy_friend_workers");
+        Check(dWorkersF == friendWorkers && friendWorkers >= 5,
+              "F1 전제 — 더미가 센 친구꾼 " + S(dWorkersF) + " (기대 " + std::to_string(friendWorkers) + " · 5 이상" + (friendWorkers >= 5 ? "" : " — 더미 수를 50 이상으로") + ")");
+
+        // F2 더미 쪽 짝 — op 마다 보냄 = Σ 결과 · 답 없음 0 · 엉뚱한 답 0 · 기대와 다른 답 0
+        double dSent[2], dResultSum[2] = { 0, 0 };
+        for (int op = 0; op < 2; ++op)
+            dSent[op] = R(D(std::string("mmo_dummy_friend_sent_total{op=\"") + FRIEND_OPS[op] + "\"}"));
+        for (const FriendLabel& l : FRIEND_LABELS)
+            dResultSum[l.op] += R(D("mmo_dummy_friend_result_total" + label(l)));
+        for (const FriendLabel& l : FRIEND_DUMMY_ONLY)
+            dResultSum[l.op] += R(D("mmo_dummy_friend_result_total" + label(l)));
+        const double dNoAns = R(D("mmo_dummy_friend_no_answer_total")), dOdd = R(D("mmo_dummy_friend_odd_total")), dUnexp = R(D("mmo_dummy_friend_unexpected_total"));
+        Check(read && dSent[0] == dResultSum[0] && dSent[1] == dResultSum[1] && dNoAns == 0 && dOdd == 0 && dUnexp == 0,
+              "F2 더미 보냄 = Σ 결과 — 추가 " + S(dSent[0]) + " = " + S(dResultSum[0]) + " · 삭제 " + S(dSent[1]) + " = " + S(dResultSum[1]) + " · 답 없음 " + S(dNoAns) +
+              " · 엉뚱한 답 " + S(dOdd) + " · 기대와 다른 답 " + S(dUnexp) + " (기대 0 · 0 · 0)");
+
+        // F3 더미 = 존 — op 마다 보냄 = 존 requests · op · 결과마다 더미 = 존 · 존이 안 내는 결과는 더미도 0
+        double zReq[2];
+        for (int op = 0; op < 2; ++op)
+            zReq[op] = R(Z(std::string("mmo_friend_requests_total{op=\"") + FRIEND_OPS[op] + "\"}"));
+        bool resultsMatch = true;
+        std::string resultNote;
+        for (const FriendLabel& l : FRIEND_LABELS)
+        {
+            const double d = R(D("mmo_dummy_friend_result_total" + label(l))), z = R(Z("mmo_friend_results_total" + label(l)));
+            resultsMatch = resultsMatch && d == z;
+            resultNote += std::string(resultNote.empty() ? "" : " · ") + FRIEND_OPS[l.op] + "/" + l.result + " " + S(d) + "/" + S(z);
+        }
+        bool dummyOnlyZero = true;
+        for (const FriendLabel& l : FRIEND_DUMMY_ONLY)
+            dummyOnlyZero = dummyOnlyZero && D("mmo_dummy_friend_result_total" + label(l)) == 0;
+        std::printf("  [친구] 더미 보냄 추가 %s · 삭제 %s · 결과 더미/존 %s\n", S(dSent[0]).c_str(), S(dSent[1]).c_str(), resultNote.c_str());
+        Check(read && dSent[0] == zReq[0] && dSent[1] == zReq[1] && resultsMatch && dummyOnlyZero,
+              "F3 더미 = 존 — 요청 추가 " + S(dSent[0]) + "/" + S(zReq[0]) + " · 삭제 " + S(dSent[1]) + "/" + S(zReq[1]) + " · 결과 " + (resultsMatch ? "같음" : "다름 (" + resultNote + ")") +
+              " · 존이 안 내는 결과 더미 0 " + (dummyOnlyZero ? "예" : "아니오"));
+
+        // F4 존 ↔ 월드 — 모드마다 존 watch_sent = 월드 watch_received(resync · moving 은 0 — 월드를 안 끄고 채널을 안 옮긴다) · STATUS · NOTICE 짝
+        bool modesOk = true;
+        std::string modeNote;
+        for (int m = 0; m < 5; ++m)
+        {
+            const std::string lb = std::string("{mode=\"") + FRIEND_MODES[m] + "\"}";
+            const double z = R(Z("mmo_friend_watch_sent_total" + lb)), w = R(W("mmo_world_friend_watch_received_total" + lb));
+            modesOk = modesOk && z == w && (m != 1 && m != 4 ? true : z == 0);
+            modeNote += std::string(m ? " · " : "") + FRIEND_MODES[m] + " " + S(z) + "/" + S(w);
+        }
+        const double wStatus = R(W("mmo_world_friend_status_sent_total")), zStatus = R(Z("mmo_friend_world_recv_total{kind=\"status\"}"));
+        double wNotice = 0;
+        for (const char* c : { "online", "offline", "refresh" })
+            wNotice += R(W(std::string("mmo_world_friend_notice_sent_total{change=\"") + c + "\"}"));
+        double zApplied = 0;
+        for (const char* c : { "online", "offline", "refresh" })
+            zApplied += R(Z(std::string("mmo_friend_notice_applied_total{change=\"") + c + "\"}"));
+        const double zNotice = R(Z("mmo_friend_world_recv_total{kind=\"notice\"}")), zGone = R(Z("mmo_friend_world_gone_total{kind=\"notice\"}"));
+        const double zIgnored = R(Z("mmo_friend_notice_ignored_total"));
+        const double wFailed = R(W("mmo_world_friend_send_failed_total")), wStale = R(W("mmo_world_friend_watch_stale_total"));
+        Check(read && modesOk, "F4 존 watch_sent = 월드 watch_received (" + modeNote + ") · resync · moving 0");
+        Check(read && wStatus == zStatus && wStatus > 0, "F4 월드 status_sent " + S(wStatus) + " = 존 world_recv{status} " + S(zStatus) + " (> 0)");
+        Check(read && wNotice == zNotice && zNotice == zApplied + zGone + zIgnored,
+              "F4 월드 Σnotice_sent " + S(wNotice) + " = 존 world_recv{notice} " + S(zNotice) + " = Σnotice_applied " + S(zApplied) + " + world_gone " + S(zGone) + " + notice_ignored " + S(zIgnored));
+        Check(read && wFailed == 0 && wStale == 0, "F4 월드 send_failed " + S(wFailed) + " · watch_stale " + S(wStale) + " (기대 0 · 0)");
+
+        // F5 남에게 안 샘 — 남(나를 절대 안 추가하는 사람)에 관한 알림 · 장부 밖 사람의 접속 1 이 0. 지나간 양 = 본 접속 1 · 받은 바뀜 줄
+        const double dLeak = R(D("mmo_dummy_friend_leak_total")), dMis = R(D("mmo_dummy_friend_misdelivered_total")), dOnline = R(D("mmo_dummy_friend_online_seen_total"));
+        double dUpdates = 0;
+        for (const char* c : { "added", "removed", "online", "offline", "refresh" })
+            dUpdates += R(D(std::string("mmo_dummy_friend_update_recv_total{change=\"") + c + "\"}"));
+        Check(read && dLeak == 0 && dMis == 0 && dOnline > 0 && dUpdates > 0,
+              "F5 남에게 안 샘 — 남에 관한 것 " + S(dLeak) + " · 장부 밖 접속 1 " + S(dMis) + " (기대 0 · 0) · 지나간 양 접속 1 " + S(dOnline) + " · 받은 바뀜 줄 " + S(dUpdates) + " (기대 > 0)");
+
+        // F6 다시 접속한 뒤 목록 = 더미 장부 — 목록이 DB 에 남아 다시 들어와도 그대로인가(섞어 쓰는 중에)
+        const double dRelogin = R(D("mmo_dummy_friend_relogin_total")), dChecked = R(D("mmo_dummy_friend_relogin_checked_total"));
+        const double dMismatch = R(D("mmo_dummy_friend_relogin_mismatch_total"));
+        Check(read && dMismatch == 0 && dChecked == dRelogin && dRelogin > 0,
+              "F6 다시 들어온 뒤 첫 목록 = 더미 장부 — 다름 " + S(dMismatch) + " (기대 0) · 견줌 " + S(dChecked) + " = 다시 접속 " + S(dRelogin) + " (> 0)");
+
+        // F7 끝 상태 — 친구꾼 W 가 보는 줄 Y 마다 접속 = (Y 의 장부에 W) && Y 가 들어와 있음 · W 의 줄 집합 = W 의 장부
+        const double vChecked = R(D("mmo_dummy_friend_view_checked")), vWrong = R(D("mmo_dummy_friend_view_wrong"));
+        const double vRows = R(D("mmo_dummy_friend_view_rows")), vMutual = R(D("mmo_dummy_friend_view_mutual_online"));
+        Check(read && vChecked == 1 && vWrong == 0 && vRows > 0 && vMutual > 0,
+              "F7 끝 상태 — 견줌 " + S(vChecked) + " · 틀림 " + S(vWrong) + " (기대 1 · 0) · 본 줄 " + S(vRows) + " · 서로 추가 · 접속 중 " + S(vMutual) + " (기대 > 0)");
+
+        // F8 지나간 양 — 성공 둘 · 섞은 넷 > 0 · 안 섞은 다섯 0 · 들어옴 · 나감 알림 > 0 · 더미가 받은 목록 = 존이 보낸 목록(≥ 더미 수)
+        bool mixedSeen = true, otherZero = true;
+        std::string mixedNote, otherNote;
+        double addOk = -1, removeOk = -1;
+        for (const FriendLabel& l : FRIEND_LABELS)
+        {
+            const double z = Z("mmo_friend_results_total" + label(l));
+            if (l.mixed == 2)
+                (l.op == 0 ? addOk : removeOk) = z;
+            else if (l.mixed == 1)
+            {
+                mixedSeen = mixedSeen && z > 0;
+                mixedNote += std::string(mixedNote.empty() ? "" : " · ") + l.result + " " + S(z);
+            }
+            else
+            {
+                otherZero = otherZero && z == 0;
+                otherNote += std::string(otherNote.empty() ? "" : " · ") + FRIEND_OPS[l.op] + "/" + l.result + " " + S(z);
+            }
+        }
+        const double zOnline = R(Z("mmo_friend_update_sent_total{change=\"online\"}")), zOffline = R(Z("mmo_friend_update_sent_total{change=\"offline\"}"));
+        double zLists = 0;
+        for (const char* w : { "enter", "world_reply", "world_down" })
+            zLists += R(Z(std::string("mmo_friend_list_sent_total{why=\"") + w + "\"}"));
+        const double dLists = R(D("mmo_dummy_friend_list_recv_total"));
+        Check(read && addOk > 0 && removeOk > 0 && mixedSeen && otherZero && zOnline > 0 && zOffline > 0 && dLists == zLists && dLists >= clients,
+              "F8 지나간 양 — 성공 추가 " + S(addOk) + " · 삭제 " + S(removeOk) + " · 섞은 넷 " + mixedNote + " (기대 > 0) · 안 섞은 다섯 " + otherNote + " (기대 0) · 들어옴 알림 " + S(zOnline) +
+              " · 나감 알림 " + S(zOffline) + " (기대 > 0) · 더미가 받은 목록 " + S(dLists) + " = 존이 보낸 목록 " + S(zLists) + " (기대 같음 · " + std::to_string(clients) + " 이상)");
     }
 
     // ── 창고 대조 — 창고꾼은 입장 뒤 whisperSec 초에 멈췄다(창 끝 15초 전). 한 번에 요청 하나라 멈춘 뒤 길 위에 남은 것이 없다 ──
@@ -1377,6 +1549,14 @@ int main()
         else if (::sscanf_s(k.c_str(), "mmo_dummy_enhance_cell{character=\"%lld\",slot=\"%d\",item=\"%d\"}", &who, &slot, &item) == 3)
             enhCellOf[{ who, slot }] = { item, static_cast<int>(v) };
     }
+    //   친구꾼 — 사람마다 아는 자기 친구(장부). F9 가 더미를 내보낸 뒤 DB character_friend active 줄과 견준다
+    std::set<std::pair<long long, long long>> friendRowsDummy;
+    for (const auto& [k, v] : dummyLast)
+    {
+        long long who = 0, mate = 0;
+        if (v == 1 && ::sscanf_s(k.c_str(), "mmo_dummy_friend_row{character=\"%lld\",friend=\"%lld\"}", &who, &mate) == 2)
+            friendRowsDummy.insert({ who, mate });
+    }
 
     // ── 창고 S5 · S6 — 더미를 내보낸다(나갈 때 저장) → 존이 비고 남은 저장이 0 이 된 뒤 DB 를 읽는다. 위 칸은 전부 더미 지표를 다 읽은 뒤다 ──
     {
@@ -1663,6 +1843,35 @@ int main()
             Check(settled && enhWhole == enhancers,
                   "[개수 bot_item_enhance] E9 아이템 — 아이템별 개수가 심은 그대로(낡은 단검 3 · 엄니 단검 1 · 독니검 1 · 금창약 5)인 강화꾼 " + S(static_cast<double>(enhWhole)) + "/" +
                   std::to_string(enhancers));
+        }
+
+        // F9 — 친구꾼의 DB 줄 = 더미 장부(내보낸 뒤 · 저장이 끝난 뒤). 친구 줄은 저장 묶음 밖(요청마다 DB 답 뒤에 성공)이라 내보내기와 상관없지만 같은 자리에서 본다
+        {
+            bool friendRead = false;
+            const std::string ftext = db.Run(GAME_DB, "SELECT character_id, friend_id FROM character_friend WHERE character_id IN (" + friendList + ") AND active=1;", friendRead);
+            std::set<std::pair<long long, long long>> friendRowsDb;
+            size_t pos = 0;
+            while (friendRead && pos < ftext.size())
+            {
+                size_t end = ftext.find('\n', pos);
+                if (end == std::string::npos)
+                    end = ftext.size();
+                long long who = 0, mate = 0;
+                if (::sscanf_s(ftext.substr(pos, end - pos).c_str(), "%lld\t%lld", &who, &mate) == 2)
+                    friendRowsDb.insert({ who, mate });
+                pos = end + 1;
+            }
+            std::vector<std::pair<long long, long long>> onlyDb, onlyDummy;
+            std::set_difference(friendRowsDb.begin(), friendRowsDb.end(), friendRowsDummy.begin(), friendRowsDummy.end(), std::back_inserter(onlyDb));
+            std::set_difference(friendRowsDummy.begin(), friendRowsDummy.end(), friendRowsDb.begin(), friendRowsDb.end(), std::back_inserter(onlyDummy));
+            std::string note;
+            for (size_t k = 0; k < onlyDb.size() && k < 3; ++k)
+                note += " · DB 에만 " + std::to_string(onlyDb[k].first) + "→" + std::to_string(onlyDb[k].second);
+            for (size_t k = 0; k < onlyDummy.size() && k < 3; ++k)
+                note += " · 더미에만 " + std::to_string(onlyDummy[k].first) + "→" + std::to_string(onlyDummy[k].second);
+            Check(settled && friendRead && onlyDb.empty() && onlyDummy.empty() && !friendRowsDb.empty(),
+                  "F9 DB = 더미 장부 — 친구꾼의 active 줄 " + std::to_string(friendRowsDb.size()) + " · 더미 장부 줄 " + std::to_string(friendRowsDummy.size()) + " · 다른 줄 " +
+                  std::to_string(onlyDb.size() + onlyDummy.size()) + " (기대 0 · 줄 > 0)" + note);
         }
 
         // C1 — 사람 · 칸 · 아이템 · 개수를 하나씩

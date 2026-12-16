@@ -16,6 +16,9 @@
 #include "Inventory.h"   // USE_INVENTORY — 헤더 안에서 스스로 토글을 본다
 #include "RoomLockoutBlob.h"   // 보스방 잠금 목록의 칸 꼴
 #include "QuestLog.h"    // USE_QUEST — 헤더 안에서 스스로 토글을 본다
+#if USE_FRIEND
+#include "FriendBook.h"  // 친구 목록 사본 — 토글을 안 보는 순수 자료라 여기서 가른다
+#endif
 
 #if USE_MAIL
 struct MailDraft;   // 우편 대기 문장 — 정의는 MailDraft.h(DB 헤더를 여기서 안 읽는다 · 생성자·소멸자가 Player.cpp 에 있어 앞 선언으로 된다)
@@ -37,6 +40,7 @@ class CPlayer : public CCharacter
     friend class CChannelMoveFlow; // 다른 존 서버로 채널 바꾸기 — 저장·답을 기다리는 동안 세션 번호로 사람을 다시 찾는다
     friend class CMailHandler;     // 우편 — 우편 잡에 세션 번호를 실어 회신이 오면 그 번호로 사람을 다시 찾는다(USE_MAIL)
     friend class CCombatHandler;   // 외우는 주문 — 외우는 사람을 세션 번호로 들고 틱마다 그 번호로 다시 찾는다(TickCasts · USE_SKILL · 12-09)
+    friend class CFriendHandler;   // 친구 — 친구 잡 · 월드 패킷의 받는 사람을 세션 번호로 들고 다시 찾는다(USE_FRIEND · 12-16)
 
 public:
     CPlayer();
@@ -253,6 +257,11 @@ public:
     // ── 퀘스트 진행 ── 정본(QuestLog.h). 바꾸는 곳은 CQuestSystem 하나(불러오기 빼고). 처치마다 세기가 진행 중 목록만 훑는다.
     //   맨 끝에 두는 까닭 — 가방과 같다(받기 · 완료 · 처치 때만 본다 · 이동 쪽 필드를 밀지 않게)
     CQuestLog _quests;
+#endif
+
+#if USE_FRIEND
+    // ── 친구 목록 ── 사본(정본은 DB character_friend · FriendBook.h). 고치는 곳은 CFriendHandler 하나. 요청 · 알림 때만 본다 — 맨 끝(가방과 같은 까닭)
+    CFriendBook _friends;
 #endif
 
 private:

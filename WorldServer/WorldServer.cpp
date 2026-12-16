@@ -44,6 +44,7 @@ CWorldServer::CWorldServer(const WorldServerConfig& config, const ServerLinkConf
     , _mailRelay(_peers, _account, _monitor, _presence, link.replyTimeoutSec)
     , _mailSignal(_peers, _monitor, _presence)
     , _whisper(_peers, _monitor, _presence)
+    , _friend(_peers, _monitor, _presence)
     , _accountTable(LINK_PACKET_FIRST, LINK_PACKET_LAST)
     , _zoneTable(LINK_PACKET_FIRST, LINK_PACKET_LAST)
     , _coreMetrics(_monitor)
@@ -66,6 +67,7 @@ bool CWorldServer::RegisterRoutes()
     ok = _mailRelay.RegisterRoutes(_zoneTable, _accountTable) && ok;
     ok = _mailSignal.RegisterRoutes(_zoneTable, _accountTable) && ok;
     ok = _whisper.RegisterRoutes(_zoneTable) && ok;
+    ok = _friend.RegisterRoutes(_zoneTable) && ok;
     return ok;
 }
 
@@ -154,6 +156,7 @@ void CWorldServer::Periodic(int64_t nowMs)
     _peers.Tick(nowMs);
     _partyFlow.Tick(nowMs);
     _mailRelay.Tick(nowMs);
+    _friend.Tick(nowMs);   // 옮겨 가는 사람의 시한 · 친구 알림 내보내기 예산(주기마다 채움)
 
     if (nowMs >= _nextSweepMs)
     {
@@ -193,7 +196,10 @@ void CWorldServer::OnZoneRegister(SessionId sessionId, CSerialBuffer* msg)
 void CWorldServer::OfflineAll(const std::vector<CharacterId>& removed)
 {
     for (const CharacterId id : removed)
+    {
         _partyFlow.Offline(id);
+        _friend.Offline(id);   // 존 서버가 죽거나 다시 등록함 — 다른 존의 친구에게 나감 알림(옮겨 가는 중이면 미룬다)
+    }
 }
 
 bool CWorldServer::CheckRegistered(SessionId sessionId)
@@ -261,7 +267,10 @@ void CWorldServer::OnCharLeave(SessionId sessionId, CSerialBuffer* msg)
     // 채널 이동은 새 존 서버의 입장 알림이 먼저 올 수 있다 — 그러면 장부의 줄이 새 존 서버 것이라 Leave 가 false 고 오프라인이 아니다
     const CharacterId id{ packet.characterId };
     if (_presence.Leave(sessionId, id))
+    {
         _partyFlow.Offline(id);
+        _friend.Offline(id);   // 옮겨 가는 중(MOVING)이면 나감 알림을 미룬다 — 새 존의 입장이 먼저 왔으면 Leave 가 false 라 여기 안 온다
+    }
     else
         _partyFlow.ResendToOldZone(sessionId, id);
 }
@@ -336,5 +345,6 @@ std::string CWorldServer::BuildMetricsText()
     _mailRelay.WriteMetrics(ss);
     _mailSignal.WriteMetrics(ss);
     _whisper.WriteMetrics(ss);
+    _friend.WriteMetrics(ss);
     return ss.str();
 }

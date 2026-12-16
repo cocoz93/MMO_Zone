@@ -200,7 +200,75 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
             _clients.back()->SetEnhanceWorker(&_enhanceTable);
             _stats.enhanceWorkers.fetch_add(1, std::memory_order_relaxed);
         }
+        // 친구꾼 — 같은 시험이 같은 규칙(번호 % N == N − 4)으로 센다(12-16). N = 10 이면 끝자리 6 이라 창고 0 · 버리기 5 · 정리 2 · 사냥 37 · 포털 9 · 배후 8 · 강화 7 과 안 겹친다
+        //   (설계는 N × 3 / 4 = 7 이었으나 그 자리는 강화꾼이 먼저 썼다). 자리는 안 심는다 — 친구는 어디서나 된다. 고리는 다 모은 뒤 아래에서 잇는다
+        else if (config.friendEveryN >= 5 && i % config.friendEveryN == config.friendEveryN - 4)
+        {
+            _friendRing.push_back(_clients.back().get());
+        }
     }
+    // 친구꾼 고리 — 차례 k 의 후보 = 이웃 k−1 · k+1(서로 추가할 수 있다) · 남 k+2(그의 후보는 k+1 · k+3 · k+4 라 k 를 절대 추가하지 않는다).
+    //   다섯 명 미만이면 남이 이웃과 겹쳐(k+2 ≡ k−1 · k+3 ≡ k) 「남에게 안 샘」 판정이 성립하지 않는다 — 그때는 친구꾼이 없다(시험 F1 이 잡는다)
+    const size_t ring = _friendRing.size();
+    if (ring >= 5)
+    {
+        for (size_t k = 0; k < ring; ++k)
+            _friendRing[k]->SetFriendWorker(_friendRing[(k + ring - 1) % ring], _friendRing[(k + 1) % ring], _friendRing[(k + 2) % ring], &_friendGoAtMs);
+        _stats.friendWorkers.store(static_cast<int64_t>(ring), std::memory_order_relaxed);
+    }
+    else
+        _friendRing.clear();
+}
+
+// 친구꾼 끝 상태 대조 — 모든 친구꾼이 요청을 멈추고 FRIEND_SETTLE_MS 가 지난 뒤 한 번(설계 13-3 「끝 상태 대조」).
+//   같은 네트워크 스레드라 남의 장부 · 줄을 잠금 없이 읽는다. W 가 보는 줄 Y 의 기대 접속 = Y 의 장부에 W 가 있고 Y 가 들어와 있음.
+//   W 의 줄 번호 집합이 W 의 장부와 다르면 그것도 틀림이다
+void DummyManager::CheckFriendView(int64_t nowMs)
+{
+    static constexpr int64_t FRIEND_SETTLE_MS = 8000;   // 멈춘 뒤 이만큼 — 마지막 다시 접속(재접속 1초 + 입장 · 월드 답)이 끝나고도 남는 값
+    if (_friendChecked || _friendRing.empty())
+        return;
+    for (const DummyClient* w : _friendRing)
+    {
+        const int64_t until = w->FriendUntilMs();
+        if (until == 0 || until == INT64_MAX || nowMs < until + FRIEND_SETTLE_MS)
+            return;
+    }
+    _friendChecked = true;
+
+    std::map<int64_t, const DummyClient*> byId;
+    for (const DummyClient* w : _friendRing)
+        byId[w->DevCharacterId()] = w;
+    int64_t rows = 0, wrong = 0, mutual = 0;
+    for (const DummyClient* w : _friendRing)
+    {
+        if (!w->IsReady() || !w->FriendKnown())
+        {
+            ++wrong;   // 들어와 있지 않거나 접속 여부를 아직 모른다 — 볼 줄이 없다
+            continue;
+        }
+        const auto& view = w->FriendView();
+        const auto& ledger = w->FriendLedger();
+        bool sameSet = view.size() == ledger.size();
+        for (const int64_t id : ledger)
+            sameSet = sameSet && view.count(id) != 0;
+        if (!sameSet)
+            ++wrong;
+        for (const auto& [id, online] : view)
+        {
+            ++rows;
+            const auto it = byId.find(id);
+            const bool expect = it != byId.end() && it->second->IsReady() && it->second->FriendLedger().count(w->DevCharacterId()) != 0;
+            if (expect)
+                ++mutual;
+            if (online != expect)
+                ++wrong;
+        }
+    }
+    _stats.friendViewRows.store(rows, std::memory_order_relaxed);
+    _stats.friendViewWrong.store(wrong, std::memory_order_relaxed);
+    _stats.friendViewMutualOnline.store(mutual, std::memory_order_relaxed);
+    _stats.friendViewChecked.store(1, std::memory_order_relaxed);
 }
 
 DummyManager::~DummyManager()
@@ -351,6 +419,18 @@ void DummyManager::NetworkLoop()
             c.CheckHeartbeat(local, _config.heartbeatIntervalSec, nowMs);
             c.FlushSend(local, reconnectDelay);
         }
+        // 친구꾼이 움직여도 되는 시각 — 이 매니저의 더미가 한 번 다 들어온 뒤 FRIEND_START_GRACE_MS. 시험이 「게임 안 = 더미 수」 · 「월드 명부 = 더미 수」 전제를
+        //   읽는 동안(존 게이지 약 0.5초 · 월드 게이지 1초 주기 — 계산값) 친구꾼이 스스로 끊어 비는 자리가 없게. 친구꾼이 없으면 안 센다
+        if (!_friendRing.empty() && _friendGoAtMs == 0)
+        {
+            static constexpr int64_t FRIEND_START_GRACE_MS = 6000;
+            bool allReady = true;
+            for (int i = 0; i < total && allReady; ++i)
+                allReady = _clients[i]->IsReady();
+            if (allReady)
+                _friendGoAtMs = nowMs + FRIEND_START_GRACE_MS;
+        }
+        CheckFriendView(nowMs);   // 친구꾼이 없으면 바로 돌아온다
 
         // ── 4. 루프 work 시간 기록 (Sleep 제외) → 글로벌 flush ──
         // nowMs = 이 바퀴 시작 시각(상단). Sleep 전까지가 실제 처리 비용 = 더미 포화 진단.

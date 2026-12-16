@@ -71,6 +71,18 @@ public:
 };
 #endif
 
+#if USE_FRIEND
+// 친구의 DB 회신을 넘기는 통로 — 받는 쪽(CFriendHandler)이 사람을 다시 찾아 추가 · 삭제를 끝낸다(12-16 친구 목록 설계 4-2절).
+//   저장소는 친구 규칙을 모른다 — 회신을 꺼낸 차례대로 넘기기만 한다(우편 회신 통로와 같은 꼴).
+class IFriendStoreEvents
+{
+public:
+    virtual ~IFriendStoreEvents() = default;
+    // 친구 잡 회신 1건 — reply 는 이 부름 동안만 살아 있다(회신 큐 원소)
+    virtual void OnFriendDbReply(const DBFriendReply& reply) = 0;
+};
+#endif
+
 class CCharacterStore
 {
 public:
@@ -84,6 +96,9 @@ public:
 #if USE_MAIL
                     , IMailStoreEvents& mailEvents
 #endif
+#if USE_FRIEND
+                    , IFriendStoreEvents& friendEvents
+#endif
                     )
         : _sessionHub(sessionHub), _gameMonitor(gameMonitor), _gameDataFiles(gameDataFiles)
 #if USE_COMBAT
@@ -92,6 +107,9 @@ public:
         , _frameCount(frameCount), _loadEvents(loadEvents)
 #if USE_MAIL
         , _mailEvents(mailEvents)
+#endif
+#if USE_FRIEND
+        , _friendEvents(friendEvents)
 #endif
     {}
 
@@ -155,11 +173,15 @@ public:
     void SetSaveConfirmed(std::function<void(CPlayer*, uint32_t)> saveConfirmed) { _saveConfirmed = std::move(saveConfirmed); }
 
     // DB 왕복 — 캐릭터 불러오기 (요청은 워커 큐로, 결과는 회신 큐로 돌아와 다음 틱에 꺼낸다)
-    //   readRoster · readQuests = 소유 표 · 퀘스트 진행도 읽나(DBLoadJob 주석 — 둘 다 부하 더미의 DB 왕복을 그대로 두려고 가른다)
-    bool RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests);   // 조회 1건 투입 + 계수. false = 거절됨(결과가 안 온다)
+    //   readRoster · readQuests · readFriends = 소유 표 · 퀘스트 진행 · 친구 목록도 읽나(DBLoadJob 주석 — 셋 다 부하 더미의 DB 왕복을 그대로 두려고 가른다)
+    bool RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests, bool readFriends);   // 조회 1건 투입 + 계수. false = 거절됨(결과가 안 온다)
 #if USE_MAIL
     // DB 왕복 — 우편 잡(읽기·표시). 회신은 다음 틱 이후 _mailEvents 로. false = 워커 없음·거절(회신이 안 온다 — 부르는 쪽이 그 자리에서 닫는다)
     bool RequestMailJob(const DBMailJob& job);
+#endif
+#if USE_FRIEND
+    // DB 왕복 — 친구 잡(추가 · 삭제). 회신은 다음 틱 이후 _friendEvents 로. false = 워커 없음·거절(회신이 안 온다 — 부르는 쪽이 BUSY 로 닫는다)
+    bool RequestFriendJob(const DBFriendJob& job);
 #endif
     void ProcessDbResults();                                           // 틱마다: 회신 큐를 통째로 꺼내 종류별로 넘긴다(불러오기 → _loadEvents · 우편 → _mailEvents)
 
@@ -240,6 +262,9 @@ private:
 #if USE_MAIL
     IMailStoreEvents&     _mailEvents;      // 우편 잡 회신 · 우편 문장 확정을 받는 쪽(CMailHandler)
 #endif
+#if USE_FRIEND
+    IFriendStoreEvents&   _friendEvents;    // 친구 잡 회신을 받는 쪽(CFriendHandler)
+#endif
 
     // DB 저장 파이프라인 — 워커(실행기)와 주기 계수
     std::unique_ptr<CDBWorker> _dbWorker;
@@ -253,6 +278,7 @@ private:
     std::vector<DBResult> _dbResults;
     std::vector<DBSaveReply> _dbSaveReplies;   // 저장 회신 — 위와 같은 맞바꿈 버퍼(한 락에 같이 꺼낸다)
     std::vector<DBMailReply> _dbMailReplies;   // 우편 잡 회신 — 같은 맞바꿈 버퍼(우편을 끈 빌드는 늘 비어 있다)
+    std::vector<DBFriendReply> _dbFriendReplies;   // 친구 잡 회신 — 같은 맞바꿈 버퍼(친구를 끈 빌드는 늘 비어 있다)
 
     // 저장 묶음 — 접근은 게임 스레드 단독(종료 때는 게임 스레드 join 뒤 메인 스레드 단독)
     std::vector<SessionId>                       _retrySessions;     // 되살린 묶음의 주인 — 다음 재시도 때 다시 판정한다

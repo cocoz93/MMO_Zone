@@ -24,6 +24,7 @@
 #include <Link/LinkRequests.h>
 #include <Protocol/ServerLinkProtocol.h>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "GameMonitor.h"
@@ -57,6 +58,9 @@ public:
 
     void Configure(int zoneServerId, int channelBlock);
     void SetTimeoutSec(int timeoutSec) { _timeoutMs = int64_t{ timeoutSec } * 1000; }
+    // 내보내기 직전 알림 — 인자 = 그 사람 · 입장 번호 유효 초(손넘김 답의 ttlSec). 친구가 월드에 「옮겨 가는 중」을 알린다(퇴장 알림보다 먼저 · 같은 연결).
+    //   메인 스레드, Start 전. 안 넣으면 아무것도 안 부른다
+    void SetHandoffNotice(std::function<void(CPlayer*, int)> notice) { _onHandoff = std::move(notice); }
     bool RegisterRoutes(CPacketRoutes& routes);
 
     void Tick(int64_t nowMs);
@@ -102,6 +106,7 @@ private:
 
     std::vector<Saving>  _saving;    // 확정 저장을 기다리는 사람 — 끊긴 사람은 시한에 빠진다
     std::vector<Closing> _closing;   // 내보낸 뒤 닫을 세션
+    std::function<void(CPlayer*, int)> _onHandoff;   // 내보내기 직전 알림(SetHandoffNotice)
 };
 
 #endif // USE_DB_WORKER

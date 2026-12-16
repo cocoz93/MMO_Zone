@@ -426,6 +426,60 @@ private:
             ss << "\n";
         }
 
+        // ── 친구 목록(12-16) — 존 mmo_friend_* · 월드 mmo_world_friend_* 와 대조하는 더미 쪽 장부(친구꾼만 센다 · 목록 받음은 모든 더미) ──
+        {
+            static constexpr const char* OPS[MMOStats::FRIEND_OPS] = { "add", "remove" };   // 존 op 라벨과 같은 이름
+            static constexpr const char* RESULTS[MMOStats::FRIEND_RESULTS] = { "ok", "not_found", "self", "already", "full", "not_friend", "bad_name", "busy", "db_error", "no_character" };   // 0 ok · 1~9 FriendFail · 존과 같은 이름
+            static constexpr const char* CHANGES[MMOStats::FRIEND_CHANGES] = { "added", "removed", "online", "offline", "refresh" };
+            ss << "# HELP mmo_dummy_friend_workers Dummies acting as friend workers\n";
+            ss << "# TYPE mmo_dummy_friend_workers gauge\n";
+            ss << "mmo_dummy_friend_workers " << _stats.friendWorkers.load(std::memory_order_relaxed) << "\n\n";
+            ss << "# HELP mmo_dummy_friend_sent_total Friend requests sent, by op\n";
+            ss << "# TYPE mmo_dummy_friend_sent_total counter\n";
+            for (int op = 0; op < MMOStats::FRIEND_OPS; ++op)
+                ss << "mmo_dummy_friend_sent_total{op=\"" << OPS[op] << "\"} " << _stats.friendSent[op].load(std::memory_order_relaxed) << "\n";
+            ss << "\n# HELP mmo_dummy_friend_result_total Friend answers received, by op and result\n";
+            ss << "# TYPE mmo_dummy_friend_result_total counter\n";
+            for (int op = 0; op < MMOStats::FRIEND_OPS; ++op)
+                for (int r = 0; r < MMOStats::FRIEND_RESULTS; ++r)
+                    ss << "mmo_dummy_friend_result_total{op=\"" << OPS[op] << "\",result=\"" << RESULTS[r] << "\"} " << _stats.friendResult[op][r].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_friend_no_answer_total", "Friend requests with no answer in 5 s or cut by a disconnect, and KNOWN lists late over 3 s", _stats.friendNoAnswer);
+            WriteCounter(ss, "mmo_dummy_friend_odd_total", "ADDED, REMOVED or FAIL with no request waiting, or for another name or id", _stats.friendOdd);
+            WriteCounter(ss, "mmo_dummy_friend_unexpected_total", "Friend answers other than expected", _stats.friendUnexpected);
+            WriteCounter(ss, "mmo_dummy_friend_list_recv_total", "Friend lists received (every named dummy gets one on entering)", _stats.friendListRecv);
+            ss << "# HELP mmo_dummy_friend_update_recv_total Friend row updates received, by change\n";
+            ss << "# TYPE mmo_dummy_friend_update_recv_total counter\n";
+            for (int c = 0; c < MMOStats::FRIEND_CHANGES; ++c)
+                ss << "mmo_dummy_friend_update_recv_total{change=\"" << CHANGES[c] << "\"} " << _stats.friendUpdateRecv[c].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_friend_relogin_total", "Friend workers that disconnected on purpose and came back", _stats.friendRelogin);
+            WriteCounter(ss, "mmo_dummy_friend_relogin_checked_total", "First lists after coming back compared with the dummy's own ledger", _stats.friendReloginChecked);
+            WriteCounter(ss, "mmo_dummy_friend_relogin_mismatch_total", "Those first lists whose ids or names differed from the ledger", _stats.friendReloginMismatch);
+            WriteCounter(ss, "mmo_dummy_friend_leak_total", "Updates or online flags about the stranger who never adds this dummy", _stats.friendLeak);
+            WriteCounter(ss, "mmo_dummy_friend_misdelivered_total", "Online flags for someone not in the dummy's ledger", _stats.friendMisdelivered);
+            WriteCounter(ss, "mmo_dummy_friend_online_seen_total", "Rows seen online (passed volume)", _stats.friendOnlineSeen);
+            ss << "# HELP mmo_dummy_friend_view_checked End state compared once, 8 s after friend requests stopped (0 or 1)\n";
+            ss << "# TYPE mmo_dummy_friend_view_checked gauge\n";
+            ss << "mmo_dummy_friend_view_checked " << _stats.friendViewChecked.load(std::memory_order_relaxed) << "\n\n";
+            ss << "# HELP mmo_dummy_friend_view_rows Rows the friend workers showed at the end check\n";
+            ss << "# TYPE mmo_dummy_friend_view_rows gauge\n";
+            ss << "mmo_dummy_friend_view_rows " << _stats.friendViewRows.load(std::memory_order_relaxed) << "\n\n";
+            ss << "# HELP mmo_dummy_friend_view_wrong Rows or row sets that differed from the expectation at the end check\n";
+            ss << "# TYPE mmo_dummy_friend_view_wrong gauge\n";
+            ss << "mmo_dummy_friend_view_wrong " << _stats.friendViewWrong.load(std::memory_order_relaxed) << "\n\n";
+            ss << "# HELP mmo_dummy_friend_view_mutual_online Rows expected online at the end check (both added each other, friend online)\n";
+            ss << "# TYPE mmo_dummy_friend_view_mutual_online gauge\n";
+            ss << "mmo_dummy_friend_view_mutual_online " << _stats.friendViewMutualOnline.load(std::memory_order_relaxed) << "\n\n";
+            std::lock_guard<std::mutex> lock(_stats.viewLock);
+            ss << "# HELP mmo_dummy_friend_row One friend in a friend worker's own ledger\n";
+            ss << "# TYPE mmo_dummy_friend_row gauge\n";
+            for (const auto& f : _stats.friendRows)
+                for (const int64_t id : f.second)
+                    ss << "mmo_dummy_friend_row{character=\"" << f.first << "\",friend=\"" << id << "\"} 1\n";
+            ss << "\n";
+        }
+
         // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼 · 사냥꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(넷을 안 켜면 사람 수 0 · 줄 없음) ──
         {
             std::lock_guard<std::mutex> lock(_stats.viewLock);

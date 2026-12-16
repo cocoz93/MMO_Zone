@@ -153,12 +153,18 @@ bool CGameServer::Start()
 #if USE_PARTY
                 _partyHandler.OnWorldUp();
 #endif
+#if USE_FRIEND
+                _friendHandler.OnWorldUp();     // 등록 · 명단 뒤 — 목록이 있는 사람을 RESYNC 대기열에(틱마다 나눠 보낸다)
+#endif
             },
             [this]()
             {
                 _channelListFlow.OnWorldDown();
 #if USE_PARTY
                 _partyHandler.OnWorldDown();
+#endif
+#if USE_FRIEND
+                _friendHandler.OnWorldDown();   // 접속 여부를 「모름」으로 — 목록 한 장(UNKNOWN)
 #endif
 #if USE_MAIL
                 _accountMailClient.OnWorldDown();
@@ -172,6 +178,10 @@ bool CGameServer::Start()
             [this]() { _channelMoveFlow.OnCharacterDown(); },
             [this](const LINK_HANDOFF_ACK& ack) { _channelMoveFlow.OnHandoffAck(ack, CEnterGate::NowMs()); });
         _characterStore.SetHandoffSaved([this](CPlayer* player, bool ok) { _channelMoveFlow.OnSaved(player, ok); });
+#if USE_FRIEND
+        // 채널 이동으로 내보내기 직전 — 월드에 「옮겨 가는 중」(그동안 나감 알림을 미룬다 · 친구 목록 설계 2-5)
+        _channelMoveFlow.SetHandoffNotice([this](CPlayer* player, int ttlSec) { _friendHandler.OnHandoff(player, ttlSec); });
+#endif
 #if USE_INVENTORY && USE_DROP
         // 버리기 잠금 — 저장 확정(OK 회신)마다 그 번호가 덮는 땅 아이템을 남도 줍게(CItemHandler::RecvDiscard 가 걸었다)
         _characterStore.SetSaveConfirmed([this](CPlayer* player, uint32_t bundleNo) { _itemHandler.OnSaveConfirmed(player, bundleNo); });
@@ -316,6 +326,11 @@ void CGameServer::GameLoopThread()
         // 3-2c) 파티 — 요청 시간 지남 · 파티원 상태 비교(약 0.5초마다). 파티·요청이 없으면 바로 끝난다(부하 시험엔 파티가 없다).
         //   존마다 돌지 않는다 — 파티는 존을 넘는다(사본이 게임 서버에 하나, PartyCopy.h).
         _partyHandler.Tick();
+#endif
+
+#if USE_FRIEND
+        // 3-2c2) 친구 — 월드와 다시 붙은 뒤 RESYNC 를 틱마다 몇 명씩(대기열이 비면 바로 끝난다 · 부하 시험엔 목록이 없다)
+        _friendHandler.Tick();
 #endif
 
 #if USE_TRADE
@@ -548,6 +563,11 @@ void CGameServer::OnLeavingGame(CPlayer* player)
     // 버리기 잠금 — 확정을 못 본 채 나가면 그 덩이는 안 푼다(남은 끝까지 못 줍고 수명이 다하면 사라진다). 세기만 한다
     _itemHandler.OnLeavingGame(player);
 #endif
+
+#if USE_FRIEND
+    // 친구 — 월드 패킷의 받는 사람 표에서 뺀다(손넘김도 이 길을 지난다). 친구에게 가는 나감 알림은 위 퇴장 알림(3008)이 월드에서 일으킨다
+    _friendHandler.OnLeaving(player);
+#endif
     (void)player;   // 전투·파티를 다 끈 빌드엔 할 일이 없다
 }
 
@@ -651,6 +671,11 @@ bool CGameServer::RegisterRoutes()
     // 귓속말 — 클라 패킷 하나 + 월드 서버 패킷 둘(CWhisperHandler · 토글 없음 — 월드 연결이 없으면 NO_WORLD 로 답한다)
     ok &= _whisperHandler.RegisterRoutes(_routes);
     ok &= _whisperHandler.RegisterWorldRoutes();
+#if USE_FRIEND
+    // 친구 목록 — 클라 패킷 둘 + 월드 서버 패킷 둘(CFriendHandler). 끄면 크기 줄도 없어 요청이 등록 안 된 번호로 버려진다
+    ok &= _friendHandler.RegisterRoutes(_routes);
+    ok &= _friendHandler.RegisterWorldRoutes();
+#endif
     // 존 이동 · 포털 · 입장 요청(USE_LOGIN — 끄면 크기만) — CEntryHandler 가 자기 줄을 등록한다(CEntryHandler::RegisterRoutes · 게임 서버 나누기 12 단계)
     ok &= _entryHandler.RegisterRoutes(_routes);
     // 채널 목록 — CChannelListFlow 가 자기 줄을 등록한다

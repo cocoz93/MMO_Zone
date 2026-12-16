@@ -52,6 +52,9 @@ struct MMOStressConfig
     int         blinkLandGapX100        = 0;   // 대상 중심에서 내려설 자리까지(대상 몸 반지름 + power) × 100 — INI 는 정수만 읽는다
     int         enhanceEveryN           = 0;   // 더미 번호 % N == N × 3 / 4 가 강화꾼(대장장이 앞에서 장비를 강화 · 가끔 정리 · 끼우기 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16)
     int         enhanceProbability      = 0;   // 강화꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
+    int         friendEveryN            = 0;   // 더미 번호 % N == N − 4 가 친구꾼(고리 이웃 둘 · 남 하나를 이름으로 추가 · 삭제 · 일부러 틀림 · 다시 접속 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16).
+                                               //   5 미만이면 친구꾼이 없다(N − 4 가 창고꾼 자리 0 과 겹친다)
+    int         friendProbability       = 0;   // 친구꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -68,6 +71,7 @@ struct MMOStressConfig
     int         portalForSec        = 0;   // 입장 뒤 이 초 동안만 새로 걷기 · 누르기를 한다(0 = 끝없이) — 걷던 것은 포털까지 가서 누르고 도착 자리에 선다
     int         blinkForSec         = 0;   // 입장 뒤 이 초 동안만 배후 이동을 쓴다(0 = 끝없이) — 끝나기 전에 멈춰 대조를 읽을 때 길 위에 하나도 없게
     int         enhanceForSec       = 0;   // 입장 뒤 이 초 동안만 새 요청을 보낸다(0 = 끝없이) — 그 뒤엔 기다리던 답만 받는다(대조를 읽을 때 길 위에 하나도 없게)
+    int         friendForSec        = 0;   // 입장 뒤 이 초 동안만 친구 요청 · 다시 접속(0 = 끝없이) — 귓속말과 같은 까닭 · 멈춘 뒤 8초에 매니저가 끝 상태를 한 번 견준다
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -153,6 +157,8 @@ struct MMOStressConfig
         blinkLandGapX100        = GetPrivateProfileIntW(L"Scenario", L"BlinkLandGapX100", blinkLandGapX100, path);
         enhanceEveryN           = GetPrivateProfileIntW(L"Scenario", L"EnhanceEveryN", enhanceEveryN, path);
         enhanceProbability      = GetPrivateProfileIntW(L"Scenario", L"EnhanceProbability", enhanceProbability, path);
+        friendEveryN            = GetPrivateProfileIntW(L"Scenario", L"FriendEveryN", friendEveryN, path);
+        friendProbability       = GetPrivateProfileIntW(L"Scenario", L"FriendProbability", friendProbability, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -172,6 +178,7 @@ struct MMOStressConfig
         portalForSec        = GetPrivateProfileIntW(L"Test", L"PortalForSec", portalForSec, path);
         blinkForSec         = GetPrivateProfileIntW(L"Test", L"BlinkForSec", blinkForSec, path);
         enhanceForSec       = GetPrivateProfileIntW(L"Test", L"EnhanceForSec", enhanceForSec, path);
+        friendForSec        = GetPrivateProfileIntW(L"Test", L"FriendForSec", friendForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -238,6 +245,8 @@ private:
         wprintf(L"  BlinkSkill        : %d (cooldown %d ms · range %d · land gap x100 %d)\n", blinkSkillId, blinkCooldownMs, blinkRange, blinkLandGapX100);
         wprintf(L"  EnhanceEveryN     : %d\n", enhanceEveryN);
         wprintf(L"  EnhanceProbab     : %d\n", enhanceProbability);
+        wprintf(L"  FriendEveryN      : %d\n", friendEveryN);
+        wprintf(L"  FriendProbab      : %d\n", friendProbability);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -252,5 +261,6 @@ private:
         wprintf(L"  PortalForSec      : %d\n", portalForSec);
         wprintf(L"  BlinkForSec       : %d\n", blinkForSec);
         wprintf(L"  EnhanceForSec     : %d\n", enhanceForSec);
+        wprintf(L"  FriendForSec      : %d\n", friendForSec);
     }
 };

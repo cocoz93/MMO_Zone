@@ -26,6 +26,7 @@
 #include "ChannelTable.h"
 #include "MailSignalRelay.h"
 #include "WhisperRelay.h"
+#include "FriendRelay.h"
 #include "PartyFlow.h"
 #include "WorldMetrics.h"
 #include "WorldPresence.h"
@@ -73,6 +74,7 @@ private:
     CAccountMailRelay _mailRelay;   // _peers · _account · _presence 뒤에 둔다 — 그 참조를 받는다
     CMailSignalRelay  _mailSignal;  // _peers · _presence 뒤에 둔다 — 그 참조를 받는다
     CWhisperRelay     _whisper;     // 귓속말 이름 찾기 — _peers · _presence 뒤에 둔다
+    CFriendRelay      _friend;      // 친구 목록의 접속 여부 · 알림(12-16 친구 목록 설계) — _peers · _presence 뒤에 둔다
 
     CPacketTable _accountTable;
     CPacketTable _zoneTable;

@@ -17,7 +17,7 @@
 //  컨텐츠: _entryHandler(입장·존 이동) · _moveHandler(이동) · _combatHandler(전투 — USE_COMBAT) · _monsterHandler(몬스터 — USE_MONSTER) ·
 //          _rewardHandler(처치 보상 — USE_COMBAT && USE_MONSTER) · _itemHandler(가방·땅 — USE_INVENTORY) · _partyHandler(파티·방 — USE_PARTY) · _chatHandler(채팅·운영) ·
 //          _commandHandler(채팅 명령 — 토글 없음 · 명령 줄만 토글) · _npcHandler(NPC — 토글 없음) · _shopHandler(상점 — USE_SHOP) · _storageHandler(창고 — USE_STORAGE) · _tradeHandler(거래 — USE_TRADE) ·
-//          _mailHandler(우편 — USE_MAIL) · _whisperHandler(귓속말 — 토글 없음 · 이름 찾기는 월드 서버)
+//          _mailHandler(우편 — USE_MAIL) · _whisperHandler(귓속말 — 토글 없음 · 이름 찾기는 월드 서버) · _friendHandler(친구 목록 — USE_FRIEND · 접속 여부는 월드 서버)
 //
 // [모르는 것]
 //  패킷 조립(PacketBuild.h · 각 모듈)과 컨텐츠 규칙. 받은 패킷의 처리기는 여기 하나도 없다.
@@ -90,6 +90,7 @@
 #include "CommandHandler.h"   // 채팅 명령(명령 표 · 운영자 권한 · /item · /gm · /die — 명령 줄만 토글) — 10-26 CChatHandler 에서 떼어 냄
 #include "ChatHandler.h"      // 채팅·운영(채팅 · '/' 채팅 넘기기) — 게임 서버 나누기 13 단계(C8)
 #include "WhisperHandler.h"   // 귓속말 — 이름 찾기는 월드 서버(CWhisperRelay)
+#include "FriendHandler.h"    // 친구 목록(USE_FRIEND) — 접속 여부 · 알림은 월드 서버(CFriendRelay · FriendWatch.h)
 
 class CSerialBuffer;
 
@@ -159,6 +160,9 @@ public:
         CLinkConnector::WriteMetrics(ss, { _zoneLink.Connector(), _worldLink.Connector() });
         _linkRequests.WriteMetrics(ss);
         _whisperHandler.WriteMetrics(ss);
+#if USE_FRIEND
+        _friendHandler.WriteMetrics(ss);
+#endif
     }
 
     // 플레이어 이동 속도(칸/초) — 0 이면 지금까지의 동작(25~50 무작위). ServerConfig [Game] 참조.
@@ -297,6 +301,9 @@ private:
                                      _frameCount, _entryHandler
 #if USE_MAIL
                                      , _mailHandler
+#endif
+#if USE_FRIEND
+                                     , _friendHandler   // 친구 회신(IFriendStoreEvents) — 한참 뒤에 선언된다(참조만 넘긴다 · 우편과 같은 꼴)
 #endif
                                      };
 #endif
@@ -503,6 +510,13 @@ private:
     CMailHandler _mailHandler{ _sessionHub, _selfNotifier, _itemHandler, _characterStore, _mailSystem, _accountMailClient, _worldLink, _gameMonitor };
 #endif
 
+#if USE_FRIEND
+    // 친구 목록 — 요청 둘 · 저장소의 친구 회신(IFriendStoreEvents) · 월드 패킷 둘 · 입장 목록(FriendHandler.h · 12-16 친구 목록 설계).
+    //   ★ _sessionHub · _worldLink · _characterStore 보다 뒤에 선언 — 그 참조를 받는다. 저장소는 거꾸로 이것의 참조를 받는다(묶기만 한다).
+    //   _entryHandler 가 이것의 참조를 받으므로(입장 때 목록) 그보다 앞이다.
+    CFriendHandler _friendHandler{ _sessionHub, _worldLink, _characterStore };
+#endif
+
     CEntryHandler _entryHandler{ _sessionHub, _placement,
 #if USE_DB_WORKER
                                  _characterStore,
@@ -512,6 +526,9 @@ private:
 #endif
 #if USE_PARTY
                                  _partyHandler,
+#endif
+#if USE_FRIEND
+                                 _friendHandler,
 #endif
 #if USE_COMBAT
                                  _statSystem,

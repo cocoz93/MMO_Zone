@@ -40,6 +40,27 @@
     font:12px Galmuri11,system-ui,"Malgun Gothic",sans-serif;line-height:19px}
   .mailin:focus{border-color:#f0c55a}
   .mailin[hidden]{display:none}
+  /* 친구 창(O 키) — 글자 칸이 있어 DOM 창을 캔버스 위에 겹친다. 왼쪽 가운데(파티 창은 왼쪽 위 · 가방은 오른쪽 · 우편은 가운데라 덜 겹친다) */
+  .friend-win{position:absolute;left:14px;top:calc(50% - 150px);z-index:7;box-sizing:border-box;width:268px;max-height:min(420px,calc(100dvh - 80px));
+    display:flex;flex-direction:column;padding:12px;color:#f1e6ce;background:rgba(33,30,25,.96);border:2px solid #8e7547;font:12px Galmuri11,system-ui,"Malgun Gothic",sans-serif}
+  .friend-win[hidden]{display:none}
+  .friend-win header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .friend-win h2{margin:0;color:#ffe6ab;font-size:14px;font-weight:700}
+  .friend-win h2 span{color:#d9cfb9;font-weight:400;margin-left:6px}
+  .friend-win p{margin:6px 0 0;color:#cfc3a8;line-height:16px}
+  .friend-win .unknown{color:#f0c55a}
+  .friend-win form{display:flex;gap:6px;margin:8px 0 6px}
+  .friend-win input{flex:1;min-width:0;box-sizing:border-box;padding:4px 8px;outline:none;background:rgba(30,31,38,.95);border:1px solid rgba(201,163,94,.55);color:#eceae2;font:inherit}
+  .friend-win input:focus{border-color:#f0c55a}
+  .friend-win button{border:1px solid #806c47;background:#302a21;color:inherit;font:inherit;padding:3px 8px;cursor:pointer}
+  .friend-win button:hover{border-color:#f4ce78;color:#ffe98a}
+  .friend-win ul{list-style:none;margin:0;padding:0;overflow-y:auto;min-height:0}
+  .friend-win li{display:flex;align-items:center;gap:8px;padding:5px 2px;border-top:1px solid rgba(142,117,71,.35)}
+  .friend-win li .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f6ead0}
+  .friend-win li .state{color:#a99f8a;font-size:11px}
+  .friend-win li[data-online="1"] .state{color:#8fe6a2}
+  .friend-win .dot{width:8px;height:8px;border-radius:50%;background:#6c6a64;flex:none}
+  .friend-win li[data-online="1"] .dot{background:#4fd16b;box-shadow:0 0 4px #4fd16b}
   /* 캔버스 글꼴 — Galmuri(픽셀, SIL OFL 1.1 · fonts/galmuri/LICENSE.txt). 고르는 규칙은 아래 uiFont() */
   @font-face{font-family:Galmuri7;src:url('fonts/galmuri/Galmuri7.woff2') format('woff2')}
   @font-face{font-family:Galmuri9;src:url('fonts/galmuri/Galmuri9.woff2') format('woff2')}
@@ -59,7 +80,16 @@
 <input id="mailTo" class="mailin" maxlength="6" autocomplete="off" spellcheck="false" placeholder="캐릭터 이름" hidden>
 <input id="mailTitle" class="mailin" maxlength="20" autocomplete="off" spellcheck="false" placeholder="1자 이상" hidden>
 <textarea id="mailBody" class="mailin" maxlength="200" spellcheck="false" placeholder="비워도 됩니다 · Enter 는 줄바꿈" hidden></textarea>
-<input id="mailMoney" class="mailin" maxlength="9" inputmode="numeric" autocomplete="off" placeholder="0" hidden></div>
+<input id="mailMoney" class="mailin" maxlength="9" inputmode="numeric" autocomplete="off" placeholder="0" hidden>
+<!-- 친구 창(O 키) — 이름 칸 maxlength 가 서버 이름 칸(Protocol.h CHAR_NAME_MAX_LEN 6)과 같은 단위(UTF-16 칸). 줄은 friendRender() 가 그린다 -->
+<div id="friendWin" class="friend-win" role="dialog" aria-labelledby="friendTitle" hidden>
+  <header><h2 id="friendTitle">친구<span id="friendCount">0/50</span></h2><button id="friendClose" type="button" aria-label="친구 창 닫기">닫기</button></header>
+  <p>서로 추가해야 접속 여부가 보입니다</p>
+  <p id="friendUnknown" class="unknown" hidden>접속 여부를 아직 모릅니다</p>
+  <form id="friendForm" autocomplete="off"><input id="friendName" maxlength="6" spellcheck="false" placeholder="캐릭터 이름"><button id="friendAddBtn" type="submit">추가</button></form>
+  <ul id="friendRows" aria-label="친구 목록"></ul>
+  <p id="friendEmpty">아직 친구가 없습니다</p>
+</div></div>
 <dialog id="skillBook" class="skill-book" aria-labelledby="skillBookTitle">
   <header><h2 id="skillBookTitle">스킬 배치</h2><form method="dialog"><button aria-label="스킬 배치 닫기">닫기</button></form></header>
   <p>숫자키마다 사용할 스킬을 고르세요.</p>
@@ -133,8 +163,9 @@ const connEl = document.getElementById('conn');
 const chatbox = document.getElementById('chatbox');
 const mailToEl=document.getElementById('mailTo'), mailTitleEl=document.getElementById('mailTitle'), mailBodyEl=document.getElementById('mailBody'), mailMoneyEl=document.getElementById('mailMoney');
 const MAIL_INPUTS=[mailToEl, mailTitleEl, mailBodyEl, mailMoneyEl];
-// 글을 쓰는 중인가 — 채팅 칸과 우편 보내기 칸. 참이면 게임 키(이동 · 공격 · 창 키)를 안 받는다
-function typing(){ const a=document.activeElement; return a===chatbox || MAIL_INPUTS.includes(a); }
+const friendWinEl=document.getElementById('friendWin'), friendNameEl=document.getElementById('friendName'), friendRowsEl=document.getElementById('friendRows');
+// 글을 쓰는 중인가 — 채팅 칸 · 우편 보내기 칸 · 친구 이름 칸. 참이면 게임 키(이동 · 공격 · 창 키)를 안 받는다
+function typing(){ const a=document.activeElement; return a===chatbox || MAIL_INPUTS.includes(a) || a===friendNameEl; }
 const SANS = 'system-ui,"Malgun Gothic",sans-serif';   // Galmuri 를 못 받았을 때 떨어질 글꼴
 const MONO = 'ui-monospace,Consolas,monospace';
 // 캔버스 글꼴 한 곳 — 픽셀 글꼴은 정해진 크기에서만 또렷해서(그 밖은 번진다) 코드가 원하는 크기를 가장 가까운 벌로 붙인다.
@@ -860,6 +891,12 @@ const WHISPER_FAIL_TEXT = {
   NO_TARGET:'{name} 님은 접속 중이 아닙니다', SELF:'자신에게는 귓속말을 보낼 수 없습니다',
   EMPTY:'귓속말은 「/w 이름 할말」로 보냅니다', NO_WORLD:'지금은 귓속말을 보낼 수 없습니다 (월드 서버 연결 없음)',
 };
+// 친구 추가 · 삭제 거절(P.FRIEND_FAIL 이름) → [System] 문구. {name} = 요청에 적은 이름(서버가 그대로 돌려준다)
+const FRIEND_FAIL_TEXT = {
+  NOT_FOUND:'{name} — 그런 캐릭터가 없습니다', SELF:'자신은 친구로 추가할 수 없습니다', ALREADY:'{name} 님은 이미 친구입니다',
+  FULL:'친구는 50명까지입니다', NOT_FRIEND:'{name} 님은 친구 목록에 없습니다', BAD_NAME:'이름은 2~6글자 한글 · 영문 · 숫자입니다',
+  BUSY:'앞 요청을 처리하는 중입니다', DB_ERROR:'지금은 친구 목록을 바꿀 수 없습니다', NO_CHARACTER:'이 입장으로는 친구 목록을 쓸 수 없습니다',
+};
 // 진행 한 장(최종값) — 바뀐 몫을 알림 줄로: 받기(내가 보낸 받기만) · 처치 세기 · 다 채움 · 완료 · 포기. 처음 보는 번호(입장 목록)는 알림 없이 담기만
 function onQuestState(p){
   const q=questOf(p.questId), old=questSt(p.questId), name=q ? q.name : '퀘스트 #'+p.questId;
@@ -1040,6 +1077,66 @@ function partyNoticeText(code, who){
 // 서버 알림 한 줄 — 채팅 칸에 [System] 으로. 채팅 명령의 답(/item 거절 등)이 여기로 온다.
 //   마지막 한 줄은 속성으로도 내놓는다(헤드리스 검증용 — data-bag 과 같은 자리).
 function sysMsg(t){ chatLog.push({sys:true, msg:t}); if(chatLog.length>8) chatLog.shift(); document.documentElement.setAttribute('data-sys', t); }
+// 친구 목록 (USE_FRIEND) — 서버가 보낸 목록 · 줄 바뀜을 담기만 한다(누가 접속했는지 · 보여도 되는지는 서버 · 월드가 정한다).
+//   status = 'UNKNOWN'(월드 확인 전 · 월드 연결 없음 — 접속은 전부 「접속 안 함」으로 온다) · 'KNOWN'. rows = 캐릭터 번호(문자열) → {id, name, online}
+//   이름은 서버가 준 정식 표기 그대로 든다 — 삭제는 이 이름을 그대로 보낸다(서버가 글자 그대로 비교)
+const friends = { open:false, status:'UNKNOWN', rows:new Map(), got:false };
+function friendSorted(){   // 접속 중 먼저, 다음 이름순
+  return [...friends.rows.values()].sort((a,b)=> (b.online-a.online) || a.name.localeCompare(b.name,'ko'));
+}
+function friendRender(){
+  const rows=friendSorted();
+  document.getElementById('friendCount').textContent=rows.length+'/'+P.FRIEND_MAX;
+  document.getElementById('friendUnknown').hidden = friends.status!=='UNKNOWN' || !rows.length;
+  document.getElementById('friendEmpty').hidden = rows.length>0;
+  friendRowsEl.replaceChildren(...rows.map(r=>{
+    const li=document.createElement('li'); li.dataset.friendId=r.id; li.dataset.online=r.online?'1':'0';
+    const dot=document.createElement('span'); dot.className='dot';
+    const nm=document.createElement('span'); nm.className='name'; nm.textContent=r.name;
+    const st=document.createElement('span'); st.className='state'; st.textContent=r.online?'접속 중':'접속 안 함';
+    const rm=document.createElement('button'); rm.type='button'; rm.textContent='삭제'; rm.dataset.remove=r.name; rm.setAttribute('aria-label', r.name+' 삭제');
+    li.append(dot, nm, st, rm); return li; }));
+  // 헤드리스 검증용 — 창이 그린 그대로(정렬 · 접속 글자). data-bag 과 같은 자리
+  document.documentElement.setAttribute('data-friends', JSON.stringify({ open:friends.open, status:friends.status,
+    rows:rows.map(r=>({ id:r.id, name:r.name, online:r.online })) }));
+}
+function friendOpen(on){
+  friends.open=on; friendWinEl.hidden=!on;
+  if(!on && document.activeElement===friendNameEl) friendNameEl.blur();
+  friendRender();
+}
+function friendSendAdd(name){
+  name=String(name||'').trim();
+  if(!ws || ws.readyState!==1) return;
+  // 6글자를 넘으면 안 보낸다 — 이름 칸이 앞 6글자만 실어, 보내면 그 6글자 이름의 다른 사람을 더한다(귓속말과 같은 까닭)
+  if(name.length>6){ sysMsg(FRIEND_FAIL_TEXT.BAD_NAME); return; }
+  ws.send(P.enc.friendAdd(name));
+}
+function friendSendRemove(name){
+  name=String(name||'').trim();
+  if(!ws || ws.readyState!==1) return;
+  // 목록에서 대소문자를 무시하고 찾아 목록에 적힌 이름 그대로 보낸다 — 목록에 없으면 안 보낸다
+  const low=name.toLowerCase(), row=[...friends.rows.values()].find(r=>r.name.toLowerCase()===low);
+  if(!row){ sysMsg(FRIEND_FAIL_TEXT.NOT_FRIEND.replace('{name}', name)); return; }
+  ws.send(P.enc.friendRemove(row.name));
+}
+function onFriendPacket(p){
+  if(p.type===P.MSG.S2C_FRIEND_LIST){
+    friends.status=p.statusName; friends.got=true; friends.rows=new Map(p.rows.map(r=>[r.characterId, { id:r.characterId, name:r.name, online:r.online }]));
+  }else if(p.type===P.MSG.S2C_FRIEND_UPDATE){
+    const r=p.row, row={ id:r.characterId, name:r.name, online:r.online };
+    switch(p.changeName){
+      case 'ADDED':   friends.rows.set(row.id, row); sysMsg(row.name+' 님을 친구로 추가했습니다'); break;
+      case 'REMOVED': friends.rows.delete(row.id); break;   // 알림 줄 없이 창만
+      case 'ONLINE':  if(friends.rows.has(row.id)){ friends.rows.get(row.id).online=true; sysMsg(row.name+' 님이 접속했습니다'); } break;
+      case 'OFFLINE': if(friends.rows.has(row.id)){ friends.rows.get(row.id).online=false; sysMsg(row.name+' 님이 접속을 끊었습니다'); } break;
+      default:        if(friends.rows.has(row.id)) friends.rows.get(row.id).online=row.online; break;   // REFRESH — 알림 줄 없이 줄만
+    }
+  }else if(p.type===P.MSG.S2C_FRIEND_FAIL){
+    sysMsg((FRIEND_FAIL_TEXT[p.reasonName] || '친구 요청을 처리하지 못했습니다 ('+p.reasonName+')').replace('{name}', p.who));
+  }
+  friendRender();
+}
 // 땅의 아이템 (USE_DROP) — 땅 번호 -> {itemId, count, x, y, dropT}. 서버가 보낸 것만 담는다(주울 수 있나는 서버가 정한다).
 //   CREATE 는 덮어쓰기 — 같은 번호가 두 번 올 수 있다(같은 틱에 섹터를 넘은 경우). 모르는 번호의 DELETE 는 버린다.
 //   주인은 안 온다 — 남의 것은 주워 보면 NOT_OWNER 로 안다(Protocol.h).
@@ -1343,6 +1440,8 @@ function onPacket(p){
     // ---- 귓속말 — 받음은 보낸 사람 이름 · 보냄 확인은 받는 사람 이름이 실려 온다. 말풍선은 안 띄운다(둘만의 말) ----
     case P.MSG.S2C_WHISPER: chatLog.push({wh:p.dirName, name:p.who, msg:p.message}); if(chatLog.length>8)chatLog.shift(); break;
     case P.MSG.S2C_WHISPER_FAIL: sysMsg((WHISPER_FAIL_TEXT[p.reasonName] || '귓속말을 보내지 못했습니다 ('+p.reasonName+')').replace('{name}', p.toName)); break;
+    // ---- 친구 목록 — 목록 · 줄 바뀜 · 거절. 들어옴 · 나감은 [System] 줄도 남긴다 ----
+    case P.MSG.S2C_FRIEND_LIST: case P.MSG.S2C_FRIEND_UPDATE: case P.MSG.S2C_FRIEND_FAIL: onFriendPacket(p); break;
 
     // ---- 전투 (USE_COMBAT) ----
     // 서버가 판정한 결과만 그린다 — 클라는 HP를 스스로 깎지 않는다(권위는 서버).
@@ -2215,6 +2314,9 @@ if(!SNAP && !WARRIOR_STUDY){
     if(e.code==='KeyM' && !e.repeat){ if(mail.open) closeMail(); else openMail(); e.preventDefault(); return; }
     // Q = 퀘스트 창 열고 닫기 (I·C 와 같은 까닭으로 e.code) — 진행 중 목록 · 포기. 거래 중이면 안 열고 안내(openQuestWin)
     if(e.code==='KeyQ' && !e.repeat){ if(quest.open) closeQuestWin(); else openQuestWin(); e.preventDefault(); return; }
+    // O = 친구 창 열고 닫기 (I·C 와 같은 까닭으로 e.code) — 이름으로 추가 · 줄마다 삭제
+    if(e.code==='KeyO' && !e.repeat){ friendOpen(!friends.open); e.preventDefault(); return; }
+    if(k==='escape' && friends.open){ friendOpen(false); return; }   // 친구 창은 DOM 창이라 따로 닫는다(아래 캔버스 창 닫기보다 먼저 — 한 번에 하나씩)
     // Y·N = 받은 파티 요청에 수락·거절 — 요청 창이 떠 있을 때만(아니면 그냥 지나간다)
     if(party.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) partyAnswer(e.code==='KeyY'); e.preventDefault(); return; }
     // 받은 거래 신청도 Y·N — 파티 요청 창이 함께 떠 있으면 위 파티가 먼저(창 둘이 한 번에 답해지지 않게)
@@ -2237,6 +2339,12 @@ if(!SNAP && !WARRIOR_STUDY){
   MAIL_INPUTS.forEach(el=>{ el.addEventListener('focus',stopForTyping);
     el.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Escape'){ el.blur(); e.preventDefault(); } }); });
   mailMoneyEl.addEventListener('input',()=>{ const v=mailMoneyEl.value.replace(/[^0-9]/g,''); if(v!==mailMoneyEl.value) mailMoneyEl.value=v; });
+  // 친구 창 — 이름 칸은 우편 칸과 같이 게임 키로 새지 않게(Esc 는 초점만 뺀다) · 「추가」(Enter 도 같다) · 줄의 「삭제」 · 「닫기」
+  friendNameEl.addEventListener('focus',stopForTyping);
+  friendNameEl.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Escape'){ friendNameEl.blur(); e.preventDefault(); } });
+  document.getElementById('friendForm').addEventListener('submit',e=>{ e.preventDefault(); const n=friendNameEl.value.trim(); if(!n) return; friendSendAdd(n); friendNameEl.value=''; });
+  document.getElementById('friendClose').addEventListener('click',()=>friendOpen(false));
+  friendRowsEl.addEventListener('click',e=>{ const b=e.target.closest('button[data-remove]'); if(b) friendSendRemove(b.dataset.remove); });
   // 가방 창 마우스 — 창 안에서만 쓴다. 창 밖(게임 화면) 클릭은 가방이 안 다룬다 — 캐릭터를 누르면 아래 파티 메뉴가 뜬다(10-17 전엔 월드 클릭 동작이 없었다).
   //   좌표는 CSS px 그대로다(캔버스가 DPR 로 변환을 걸어 그리기도 CSS px 로 한다).
   cv.addEventListener('mousemove',e=>{ chan.hover=channelHit(ex(e),ey(e)); });
@@ -2339,6 +2447,9 @@ function sendChat(text){
   // 이름이 6글자(Protocol.h CHAR_NAME_MAX_LEN)를 넘으면 안 보낸다 — 이름 칸이 앞 6글자만 실어, 보내면 그 6글자 이름의 다른 사람에게 간다
   if(wh && wh[1].length>6){ sysMsg('이름은 6글자까지입니다 — 「'+wh[1]+'」 님에게 보내지 않았습니다'); return; }
   if(wh){ ws.send(P.enc.whisper(wh[1], (wh[2]||'').trim())); return; }
+  // 친구 「/친구 이름」 = 추가 · 「/친구삭제 이름」 = 삭제(목록에서 대소문자를 무시하고 찾아 목록의 이름 그대로) — 귓속말처럼 웹이 먼저 잡는다
+  const fr=/^\/친구(삭제)?\s+(\S+)\s*$/.exec(text);
+  if(fr){ if(fr[1]) friendSendRemove(fr[2]); else friendSendAdd(fr[2]); return; }
   ws.send(P.enc.chat(text));
   // '/' 로 시작하면 명령이다 — 서버가 방송하지 않으므로 말풍선도 안 띄운다. 채팅 칸에만 흐리게 남긴다(답이 그 아래 붙는다)
   if(text[0]==='/'){ chatLog.push({cmd:true, msg:text}); if(chatLog.length>8)chatLog.shift(); return; }

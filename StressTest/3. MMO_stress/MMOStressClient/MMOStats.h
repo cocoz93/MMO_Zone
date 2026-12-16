@@ -5,6 +5,7 @@
 #include <climits>
 #include <map>
 #include <mutex>
+#include <set>
 
 // 가방 · 창고 칸 하나 — 더미가 패킷으로 따라온 값(빈 칸은 장부에 없다)
 struct DummyItemCell
@@ -191,6 +192,29 @@ struct MMOStats
     std::atomic<int64_t> enhanceSortSlots     {0};   // 그 정리의 답으로 받은 칸 패킷(존 mmo_inv_sort_slots_changed_total 에 같이 들어간다)
     std::atomic<int64_t> enhanceEquip         {0};   // 끼우기 — 칸 패킷 둘을 받은 것
 
+    // ── 친구 목록 (누적 · 12-16) — 더미 QA 가 존 mmo_friend_* · 월드 mmo_world_friend_* 와 대조한다: 보냄 = Σ 결과(op 마다) ──
+    static constexpr int FRIEND_OPS     = 2;    // 0 add · 1 remove — 존 지표 op 라벨 순서
+    static constexpr int FRIEND_RESULTS = 10;   // 0 ok · 1~9 = 와이어 FriendFail 값(존 결과 라벨과 같은 자리)
+    static constexpr int FRIEND_CHANGES = 5;    // 와이어 FriendChange 0~4(added · removed · online · offline · refresh)
+    std::atomic<int64_t> friendWorkers        {0};   // 친구꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> friendSent[FRIEND_OPS] = {};
+    std::atomic<int64_t> friendResult[FRIEND_OPS][FRIEND_RESULTS] = {};
+    std::atomic<int64_t> friendNoAnswer       {0};   // 5초 안에 답이 없었거나 답 전에 끊긴 요청 · KNOWN 목록을 3초 넘게 못 받음
+    std::atomic<int64_t> friendOdd            {0};   // 내 요청이 없는데 온 ADDED · REMOVED · FAIL · 이름 · 번호가 다른 답
+    std::atomic<int64_t> friendUnexpected     {0};   // 기대와 다른 답(성공 기대에 거절 · 거절 기대에 다른 사유나 성공)
+    std::atomic<int64_t> friendListRecv       {0};   // 받은 목록 — 친구꾼이 아닌 더미도 센다(이름 있는 입장마다 한 장)
+    std::atomic<int64_t> friendUpdateRecv[FRIEND_CHANGES] = {};
+    std::atomic<int64_t> friendRelogin        {0};   // 친구꾼이 스스로 끊고 다시 접속한 수
+    std::atomic<int64_t> friendReloginChecked {0};   // 다시 들어와 받은 첫 목록을 장부와 견준 수
+    std::atomic<int64_t> friendReloginMismatch{0};   // 그때 번호 · 이름이 장부와 달랐다
+    std::atomic<int64_t> friendLeak           {0};   // 「남」(나를 절대 안 추가하는 사람)에 관한 알림 · 접속 1 이 왔다
+    std::atomic<int64_t> friendMisdelivered   {0};   // 내 장부에 없는 사람의 접속 1 이 왔다
+    std::atomic<int64_t> friendOnlineSeen     {0};   // 접속 1 을 본 줄 수(지나간 양 — 0 끼리 맞는 헛통과를 막는다)
+    std::atomic<int64_t> friendViewChecked    {0};   // 끝 상태 대조를 했나(게이지 0 · 1) — 매니저가 친구 요청을 멈춘 뒤 8초에 한 번
+    std::atomic<int64_t> friendViewRows       {0};   // 그때 본 줄 수
+    std::atomic<int64_t> friendViewWrong      {0};   // 접속 여부 · 줄 집합이 기대와 다른 수
+    std::atomic<int64_t> friendViewMutualOnline{0};  // 기대가 「접속 중」인 줄(서로 추가 · 상대 접속) 수
+
     // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
     //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
@@ -199,6 +223,7 @@ struct MMOStats
     std::map<int32_t, uint8_t>       huntPiles;      // 사냥꾼이 본 땅 더미 groundId → HUNT_PILE_* bit — 같은 자물쇠. 더미 QA 가 「주운 것 + 남긴 것 = 존이 떨군 것」을 본다
     std::map<int64_t, BlinkCharView> blinkChars;     // 배후꾼 캐릭터 번호 → 성공 수 · 마지막으로 안 자기 자리 · 마력(다시 붙어도 이어진다) — 같은 자물쇠. 더미 QA 가 DB 마력 · 자리와 견준다
     std::map<int64_t, EnhanceCharView> enhanceChars; // 강화꾼 캐릭터 번호 → 돈 · 쓴 돈 · 아는 칸(views 에 안 넣는다 — 넣으면 칸 장부 C1 이 강화꾼 줄까지 본다) — 같은 자물쇠
+    std::map<int64_t, std::set<int64_t>> friendRows; // 친구꾼 캐릭터 번호 → 그가 아는 자기 친구들(장부) — 같은 자물쇠. 더미 QA 가 DB character_friend 줄과 견준다(F9)
 
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
@@ -361,6 +386,19 @@ struct StatsLocal
     int64_t enhanceSortSent      = 0;
     int64_t enhanceSortSlots     = 0;
     int64_t enhanceEquip         = 0;
+    int64_t friendSent[MMOStats::FRIEND_OPS] = {};
+    int64_t friendResult[MMOStats::FRIEND_OPS][MMOStats::FRIEND_RESULTS] = {};
+    int64_t friendNoAnswer       = 0;
+    int64_t friendOdd            = 0;
+    int64_t friendUnexpected     = 0;
+    int64_t friendListRecv       = 0;
+    int64_t friendUpdateRecv[MMOStats::FRIEND_CHANGES] = {};
+    int64_t friendRelogin        = 0;
+    int64_t friendReloginChecked = 0;
+    int64_t friendReloginMismatch = 0;
+    int64_t friendLeak           = 0;
+    int64_t friendMisdelivered   = 0;
+    int64_t friendOnlineSeen     = 0;
 
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
@@ -368,6 +406,7 @@ struct StatsLocal
     std::map<int32_t, uint8_t>       huntPiles;    // 사냥꾼 — 이번 바퀴에 본 · 바뀐 땅 더미 bit(합칠 때 bit 합)
     std::map<int64_t, BlinkCharView> blinkChars;   // 배후꾼 — 이번 바퀴에 바뀐 사람의 장부(누적값을 그대로)
     std::map<int64_t, EnhanceCharView> enhanceChars;   // 강화꾼 — 이번 바퀴에 바뀐 사람의 장부(누적값 · 지금 칸을 그대로)
+    std::map<int64_t, std::set<int64_t>> friendRows;   // 친구꾼 — 이번 바퀴에 바뀐 사람의 친구 장부(지금 것을 그대로)
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -557,7 +596,25 @@ struct StatsLocal
         if (enhanceSortSent != 0)     g.enhanceSortSent.fetch_add(enhanceSortSent, std::memory_order_relaxed);
         if (enhanceSortSlots != 0)    g.enhanceSortSlots.fetch_add(enhanceSortSlots, std::memory_order_relaxed);
         if (enhanceEquip != 0)        g.enhanceEquip.fetch_add(enhanceEquip, std::memory_order_relaxed);
-        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty() || !blinkChars.empty() || !enhanceChars.empty())
+        for (int op = 0; op < MMOStats::FRIEND_OPS; ++op)
+        {
+            if (friendSent[op] != 0) g.friendSent[op].fetch_add(friendSent[op], std::memory_order_relaxed);
+            for (int r = 0; r < MMOStats::FRIEND_RESULTS; ++r)
+                if (friendResult[op][r] != 0) g.friendResult[op][r].fetch_add(friendResult[op][r], std::memory_order_relaxed);
+        }
+        if (friendNoAnswer != 0)       g.friendNoAnswer.fetch_add(friendNoAnswer, std::memory_order_relaxed);
+        if (friendOdd != 0)            g.friendOdd.fetch_add(friendOdd, std::memory_order_relaxed);
+        if (friendUnexpected != 0)     g.friendUnexpected.fetch_add(friendUnexpected, std::memory_order_relaxed);
+        if (friendListRecv != 0)       g.friendListRecv.fetch_add(friendListRecv, std::memory_order_relaxed);
+        for (int c = 0; c < MMOStats::FRIEND_CHANGES; ++c)
+            if (friendUpdateRecv[c] != 0) g.friendUpdateRecv[c].fetch_add(friendUpdateRecv[c], std::memory_order_relaxed);
+        if (friendRelogin != 0)        g.friendRelogin.fetch_add(friendRelogin, std::memory_order_relaxed);
+        if (friendReloginChecked != 0) g.friendReloginChecked.fetch_add(friendReloginChecked, std::memory_order_relaxed);
+        if (friendReloginMismatch != 0) g.friendReloginMismatch.fetch_add(friendReloginMismatch, std::memory_order_relaxed);
+        if (friendLeak != 0)           g.friendLeak.fetch_add(friendLeak, std::memory_order_relaxed);
+        if (friendMisdelivered != 0)   g.friendMisdelivered.fetch_add(friendMisdelivered, std::memory_order_relaxed);
+        if (friendOnlineSeen != 0)     g.friendOnlineSeen.fetch_add(friendOnlineSeen, std::memory_order_relaxed);
+        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty() || !blinkChars.empty() || !enhanceChars.empty() || !friendRows.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
             for (auto& v : views)
@@ -570,6 +627,8 @@ struct StatsLocal
                 g.blinkChars[b.first] = b.second;
             for (auto& e : enhanceChars)
                 g.enhanceChars[e.first] = std::move(e.second);
+            for (auto& f : friendRows)
+                g.friendRows[f.first] = std::move(f.second);
         }
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
@@ -727,11 +786,25 @@ struct StatsLocal
         enhanceSortSent = 0;
         enhanceSortSlots = 0;
         enhanceEquip = 0;
+        std::memset(friendSent, 0, sizeof(friendSent));
+        std::memset(friendResult, 0, sizeof(friendResult));
+        friendNoAnswer = 0;
+        friendOdd = 0;
+        friendUnexpected = 0;
+        friendListRecv = 0;
+        std::memset(friendUpdateRecv, 0, sizeof(friendUpdateRecv));
+        friendRelogin = 0;
+        friendReloginChecked = 0;
+        friendReloginMismatch = 0;
+        friendLeak = 0;
+        friendMisdelivered = 0;
+        friendOnlineSeen = 0;
         views.clear();
         huntPicked.clear();
         huntPiles.clear();
         blinkChars.clear();
         enhanceChars.clear();
+        friendRows.clear();
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;

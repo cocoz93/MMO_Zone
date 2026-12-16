@@ -49,6 +49,9 @@ class CStatSystem;
 #if USE_MAIL
 class CMailHandler;
 #endif
+#if USE_FRIEND
+class CFriendHandler;
+#endif
 
 // 불러오기 결과 알림은 공개 상속 — 게임 서버가 캐릭터 저장소(_characterStore)에 이것을 알림 받는 쪽으로 꽂는다
 //   (CSightBroadcaster 의 IZoneEvents 와 같은 꼴). 알림 함수 자체는 비공개 — 저장소가 인터페이스로만 부른다.
@@ -72,6 +75,9 @@ public:
 #if USE_PARTY
                   CPartyHandler& partyHandler,
 #endif
+#if USE_FRIEND
+                  CFriendHandler& friendHandler,
+#endif
 #if USE_COMBAT
                   CStatSystem& statSystem,
 #endif
@@ -86,6 +92,9 @@ public:
 #endif
 #if USE_PARTY
         , _partyHandler(partyHandler)
+#endif
+#if USE_FRIEND
+        , _friendHandler(friendHandler)
 #endif
 #if USE_COMBAT
         , _statSystem(statSystem)
@@ -281,6 +290,9 @@ private:
 #endif
 #if USE_PARTY
     CPartyHandler&        _partyHandler;     // 방 맵 포털 → 방 입장
+#endif
+#if USE_FRIEND
+    CFriendHandler&       _friendHandler;    // 입장 때 친구 목록 · 월드에 추가한 사람들 알리기(월드 입장 알림 바로 뒤)
 #endif
 #if USE_COMBAT
     CStatSystem&          _statSystem;       // 레벨 정산 · 스탯 세우기 · 체력·마력 넣기

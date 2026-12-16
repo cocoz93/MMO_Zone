@@ -187,6 +187,24 @@ WIRE(EnhanceResult, IN_TRADE, 10);
 WIRE(EnhanceResult, MAX_LEVEL, 11);
 WIRE(EnhanceResult, NOT_ENOUGH_MONEY, 12);
 
+// FriendFail · FriendChange · FriendListStatus — proto.js FRIEND_FAIL · FRIEND_CHANGE · FRIEND_STATUS (12-16 친구 목록)
+WIRE(FriendFail, NOT_FOUND, 1);
+WIRE(FriendFail, SELF, 2);
+WIRE(FriendFail, ALREADY, 3);
+WIRE(FriendFail, FULL, 4);
+WIRE(FriendFail, NOT_FRIEND, 5);
+WIRE(FriendFail, BAD_NAME, 6);
+WIRE(FriendFail, BUSY, 7);
+WIRE(FriendFail, DB_ERROR, 8);
+WIRE(FriendFail, NO_CHARACTER, 9);
+WIRE(FriendChange, ADDED, 0);
+WIRE(FriendChange, REMOVED, 1);
+WIRE(FriendChange, ONLINE, 2);
+WIRE(FriendChange, OFFLINE, 3);
+WIRE(FriendChange, REFRESH, 4);
+WIRE(FriendListStatus, UNKNOWN, 0);
+WIRE(FriendListStatus, KNOWN, 1);
+
 // AccountLoginResult — AccountProtocol.h
 WIRE(AccountLoginResult, OK, 0);
 WIRE(AccountLoginResult, BAD_FORM, 1);

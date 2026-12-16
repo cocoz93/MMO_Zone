@@ -96,6 +96,8 @@ namespace BotTest
         FIXED(S2C_ITEM_DISCARD_FAIL)
         FIXED(S2C_STORAGE_FAIL)
         FIXED(S2C_ITEM_ENHANCE_RESULT)   // 12-16 장비 강화 — 요청 하나에 결과 한 장(8B)
+        FIXED(S2C_FRIEND_UPDATE)         // 12-16 친구 목록 — 줄 하나의 바뀜(26B)
+        FIXED(S2C_FRIEND_FAIL)           // 12-16 친구 목록 — 거절(17B)
 #undef FIXED
 #define COUNTED(T, TCount) case MsgType::T: return judge(CountedSizeOk<TCount>(bytes, offsetof(MSG_##T, count), offsetof(MSG_##T, entries), \
             sizeof(MSG_##T::entries[0]), sizeof(MSG_##T::entries) / sizeof(MSG_##T::entries[0])), "줄 수와 길이가 안 맞음");
@@ -106,6 +108,7 @@ namespace BotTest
         COUNTED(S2C_PARTY_INFO, uint8_t)
         COUNTED(S2C_CHANNEL_LIST, uint16_t)
         COUNTED(S2C_STORAGE_LIST, uint16_t)
+        COUNTED(S2C_FRIEND_LIST, uint8_t)   // 12-16 친구 목록 — 이름 있는 캐릭터는 입장 때 한 장(머리 6B + 줄 21B × count)
 #undef COUNTED
         case MsgType::S2C_MAIL_LIST:
             return judge(CountedSizeOk<uint8_t>(bytes, offsetof(MSG_S2C_MAIL_LIST, count), offsetof(MSG_S2C_MAIL_LIST, lines), sizeof(MailLine), MAIL_LIST_PAGE), "줄 수와 길이가 안 맞음");

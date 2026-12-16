@@ -312,6 +312,17 @@
 #define USE_PARTY 1
 #endif
 
+// 친구 목록 — 한쪽 목록 · 접속 여부는 상대도 나를 추가했을 때만(규칙은 월드 서버 WorldServer/FriendWatch.h). 목록은 DB(character_friend) — 12-16 친구 목록 설계
+//   1: C2S_FRIEND_* 를 받고 입장 때 목록을 보낸다 [기본 = DB 워커를 따름]
+//   0: 경로가 컴파일에서 빠짐 — 요청은 등록 안 된 번호로 버려진다(_packetErrors). 와이어 정의(Protocol.h)는 남는다
+//   기본값이 DB 워커를 따르는 까닭: 목록의 정본이 DB 다. 리눅스(-DUSE_DB_WORKER=0)는 같이 꺼져 아래 #error 를 안 만난다(USE_LOGIN 과 같은 꼴)
+#ifndef USE_FRIEND
+#define USE_FRIEND USE_DB_WORKER
+#endif
+#if USE_FRIEND && !USE_DB_WORKER
+	#error "USE_FRIEND requires USE_DB_WORKER=1 (목록이 DB 에 있다)"
+#endif
+
 // 틱 주기 — 서버 시간의 단위. 시간을 「틱 수」로 재는 설계(09-23)라 모든 시간 상수의 분모다.
 //   여기 한 곳에만 둔다 — 전투·몬스터 AI·땅 아이템처럼 게임 서버 헤더를 못 보는 층도 이 파일은 가장 먼저 읽는다.
 //   초 단위 상수는 숫자를 베끼지 말고 `초 × FRAME_PER_SEC` 로 유도할 것(25 가 흩어져 있으면 주기를 바꿀 때 한쪽만 바뀐다).

@@ -211,6 +211,8 @@ set(GAME_SOURCES
     ${SRV_DIR}/JobHandler.cpp
     ${SRV_DIR}/ChatHandler.cpp
     ${SRV_DIR}/WhisperHandler.cpp
+    ${SRV_DIR}/FriendBook.cpp
+    ${SRV_DIR}/FriendHandler.cpp
     ${SRV_DIR}/CommandHandler.cpp
     ${SRV_DIR}/MapManager.cpp
     ${SRV_DIR}/SectorManager.cpp
@@ -451,6 +453,7 @@ set(WORLD_LOGIC_SOURCES
     ${WORLD_DIR}/ChannelTable.cpp
     ${WORLD_DIR}/PartySystem.cpp
     ${WORLD_DIR}/WorldMetrics.cpp
+    ${WORLD_DIR}/FriendWatch.cpp
 )
 
 set(WORLD_SOURCES
@@ -462,6 +465,7 @@ set(WORLD_SOURCES
     ${WORLD_DIR}/AccountMailRelay.cpp
     ${WORLD_DIR}/MailSignalRelay.cpp
     ${WORLD_DIR}/WhisperRelay.cpp
+    ${WORLD_DIR}/FriendRelay.cpp
 )
 
 if(WIN32)
@@ -531,6 +535,11 @@ target_link_libraries(mail_wire_test PRIVATE ServerCommonLib)
 add_executable(world_party_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/WorldPartyTest.cpp ${WORLD_DIR}/PartySystem.cpp ${WORLD_DIR}/WorldPresence.cpp ${WORLD_DIR}/WorldMetrics.cpp)
 target_include_directories(world_party_test PRIVATE ${WORLD_DIR})
 target_link_libraries(world_party_test PRIVATE ServerCommonLib)
+
+# 월드 서버의 친구 규칙 — 동의 규칙 여덟 칸 · 채널 이동 넷 · 다시 붙음 · 늦은 WATCH(12-16 친구 목록 설계 11절). 서버를 안 띄운다 · ctest 밖(구현 단계가 직접 돌린다)
+add_executable(world_friend_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/WorldFriendTest.cpp ${WORLD_DIR}/FriendWatch.cpp ${WORLD_DIR}/WorldPresence.cpp)
+target_include_directories(world_friend_test PRIVATE ${WORLD_DIR})
+target_link_libraries(world_friend_test PRIVATE ServerCommonLib)
 
 # 보이는 채널 번호 · 월드 서버의 채널 표 — 서버를 안 띄운다
 add_executable(channel_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ChannelNumberTest.cpp ${WORLD_DIR}/ChannelTable.cpp)
@@ -619,6 +628,13 @@ if(WIN32)
     #   크롬 판 스크립트(WebClient/tools/check-item-enhance-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
     add_bot_test(bot_web_item_enhance WebItemEnhanceTest.cpp "")
     target_compile_definitions(bot_web_item_enhance PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 친구 목록 — 이름으로 추가 · 삭제 · 접속 여부(상대도 나를 추가했을 때만) · 들어옴 · 나감 알림 · 다른 존 서버 친구는 월드가 찾음 · 목록은 DB 에 남음 (12-16 친구 목록 설계 10절).
+    #   아이템 · 돈이 안 오가 주변 회귀로 둔다. 서버 다섯 + 월드 다시 띄우기 · 존 2 죽이기 포함
+    add_bot_test(bot_friend FriendTest.cpp "")
+    # 친구 목록 웹 화면 · 진짜 서버 판 — 진짜 키 O · 진짜 마우스로 「추가」 · 「삭제」를 누르고, 나간 요청 · 서버 지표 · DB · 화면 · 나감 알림 줄을 본다(12-16 친구 목록 설계 12절)
+    #   크롬 판 스크립트(WebClient/tools/check-friend-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
+    add_bot_test(bot_web_friend WebFriendTest.cpp "")
+    target_compile_definitions(bot_web_friend PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
 endif()

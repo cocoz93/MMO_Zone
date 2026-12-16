@@ -289,7 +289,17 @@ enum class MsgType : uint16_t
     // 장비 강화 (USE_ENHANCE) — 대장장이 앞에서 돈을 내고 장비 한 칸을 +1(확률)
     //--------------------------------------------------
     C2S_ITEM_ENHANCE = 1150,     // 클라이언트 → 서버: 이 NPC 앞에서 이 칸의 장비를 +1 강화한다
-    S2C_ITEM_ENHANCE_RESULT      // 1151 — 서버 → 클라이언트: 강화 요청 하나에 반드시 한 장(성공 · 실패 · 거절)
+    S2C_ITEM_ENHANCE_RESULT,     // 1151 — 서버 → 클라이언트: 강화 요청 하나에 반드시 한 장(성공 · 실패 · 거절)
+
+    //--------------------------------------------------
+    // 친구 목록 (USE_FRIEND) — 이름으로 추가 · 삭제 · 접속 여부 · 들어옴 · 나감 알림. 접속 여부는 상대도 나를 추가했을 때만 보인다
+    //   1152~1159 는 비워 둔다(다른 작업이 강화 뒤에 잇는 자리) — 번호를 못박는다(12-16 친구 목록 설계 · 1150 무리는 장비 강화가 먼저 썼다)
+    //--------------------------------------------------
+    C2S_FRIEND_ADD = 1160,       // 클라이언트 → 서버: 이 이름을 내 친구 목록에 더한다 (답은 S2C_FRIEND_UPDATE(ADDED) 또는 S2C_FRIEND_FAIL)
+    C2S_FRIEND_REMOVE,           // 1161 — 클라이언트 → 서버: 내 목록의 이 이름(목록에 적힌 그대로)을 뺀다 (답은 S2C_FRIEND_UPDATE(REMOVED) 또는 S2C_FRIEND_FAIL)
+    S2C_FRIEND_LIST,             // 1162 — 서버 → 클라이언트: 내 친구 목록 전체 + 접속 여부를 아는지(입장 · 월드 답 · 월드 끊김)
+    S2C_FRIEND_UPDATE,           // 1163 — 서버 → 클라이언트: 목록 한 줄의 바뀜(내 요청의 답 · 들어옴 · 나감 알림 · 알림 없는 갱신)
+    S2C_FRIEND_FAIL              // 1164 — 서버 → 클라이언트: 추가 · 삭제 거절 + 사유 (아무것도 안 바뀌었다)
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -2636,5 +2646,120 @@ static_assert(offsetof(MSG_C2S_ITEM_ENHANCE, itemId) == 10 && offsetof(MSG_C2S_I
 static_assert(sizeof(MSG_S2C_ITEM_ENHANCE_RESULT) == 8, "S2C_ITEM_ENHANCE_RESULT 는 머리 4B + 칸 2B + 결과 1B + 단계 1B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_ITEM_ENHANCE)        == 1150, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_ITEM_ENHANCE_RESULT) == 1151, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 친구 목록 (USE_FRIEND) — 12-16 친구 목록 설계
+//==================================================
+//   한쪽 목록 — 추가에는 상대 동의가 없다(내 목록은 나 혼자 정한다). 대신 접속 여부와 들어옴 · 나감 알림은 상대도 나를 추가했을 때만 보인다
+//   (상대가 나를 추가한 것을 곧 동의로 본다 — 규칙은 월드 서버 WorldServer/FriendWatch.h). 상대가 나를 안 추가했으면 그 줄은 늘 「접속 안 함」이다.
+//   「상대가 나를 추가했나」는 화면에 안 싣는다 — 그 값을 주면 상대가 접속한 동안에만 값이 바로잡혀 그 자체로 접속이 샌다(설계 0절).
+//   목록은 DB(character_friend)에 남는다. 다른 존 서버(채널)의 친구도 월드 서버가 찾는다 — 같은 존 서버 친구도 월드를 거친다.
+//   한 요청의 답: 추가 = UPDATE(ADDED) 또는 FAIL · 삭제 = UPDATE(REMOVED) 또는 FAIL. 요청은 한 번에 하나(앞 요청의 DB 답 전에 온 요청은 BUSY).
+//   입장 때 목록 한 장(줄이 있으면 UNKNOWN · 월드 답이 오면 KNOWN 한 장 더). 월드가 끊기면 UNKNOWN 한 장 · 다시 붙으면 KNOWN 한 장(알림 없이).
+
+constexpr int FRIEND_LIST_MAX = 50;   // 한 사람의 친구 상한 — 목록 한 장 6 + 50 × 21 = 1,056B ≤ 코어 상한 1,458B. 줄에 4B 칸(레벨 등)을 더해도 6 + 50 × 25 = 1,256B 라 맞도록 50(설계 0절)
+
+// 목록 한 줄 — 21B
+struct FriendEntry
+{
+    int64_t  characterId;
+    ChatChar name[CHAR_NAME_MAX_LEN];   // DB 의 정식 표기(삭제 요청은 이 글자 그대로 보낸다)
+    uint8_t  online;                    // 1 = 접속 중이고 상대도 나를 추가함 · 0 = 그 밖(접속 안 함 · 상대가 나를 안 추가함 · 모름)
+};
+
+// 목록의 접속 여부를 아는지 — UNKNOWN 이면 online 은 전부 0 이다(월드 확인 전 · 월드 연결 없음)
+enum class FriendListStatus : uint8_t
+{
+    UNKNOWN = 0,
+    KNOWN   = 1,
+};
+
+// 한 줄의 바뀜 — ADDED · REMOVED = 내 요청의 성공 답 · ONLINE · OFFLINE = 들어옴 · 나감 알림(화면에 알림 줄) · REFRESH = 알림 없이 줄만 갱신
+//   (값이 서버 간 패킷 LinkFriendChange 와 같다 — FriendHandler.cpp 가 static_assert 로 맞춘다)
+enum class FriendChange : uint8_t
+{
+    ADDED   = 0,
+    REMOVED = 1,
+    ONLINE  = 2,
+    OFFLINE = 3,
+    REFRESH = 4,
+};
+
+// 거절 사유 — 0 은 안 쓴다(귓속말과 같은 꼴). 추가는 아래 차례로 본다(먼저 걸린 하나 · FriendHandler.cpp)
+enum class FriendFail : uint8_t
+{
+    NOT_FOUND    = 1,   // 그 이름의 캐릭터가 없다(지운 캐릭터 포함)
+    SELF         = 2,   // 내 이름(대소문자만 다른 것 포함)
+    ALREADY      = 3,   // 이미 목록에 있다
+    FULL         = 4,   // 목록이 FRIEND_LIST_MAX 명
+    NOT_FRIEND   = 5,   // 삭제 — 목록에 그 이름이 없다(글자 그대로 비교)
+    BAD_NAME     = 6,   // 이름 규칙(2~6글자 한글 · 영문 · 숫자) 밖 · 빈 이름
+    BUSY         = 7,   // 앞 요청을 처리하는 중 · DB 큐가 가득
+    DB_ERROR     = 8,   // DB 를 못 읽었다 · 못 썼다
+    NO_CHARACTER = 9,   // 이름 없는 입장(자동 번호 개발용 입장 · 소유 행 없음) — 목록을 쓸 수 없다
+};
+
+// C2S: 이 이름을 친구로 — 이름 칸은 첫 0 뒤를 서버가 0 으로 다시 채운다
+struct MSG_C2S_FRIEND_ADD
+{
+    static constexpr MsgType TYPE = MsgType::C2S_FRIEND_ADD;
+    MsgHeader header;
+    ChatChar  name[CHAR_NAME_MAX_LEN];
+
+    MSG_C2S_FRIEND_ADD() : header{ sizeof(*this), TYPE }, name{} {}
+};
+
+// C2S: 내 목록의 이 이름을 뺀다 — 목록에 적힌 이름 그대로(서버는 글자 그대로 비교한다 · 웹이 목록에서 대소문자를 무시하고 골라 그 이름을 보낸다)
+struct MSG_C2S_FRIEND_REMOVE
+{
+    static constexpr MsgType TYPE = MsgType::C2S_FRIEND_REMOVE;
+    MsgHeader header;
+    ChatChar  name[CHAR_NAME_MAX_LEN];
+
+    MSG_C2S_FRIEND_REMOVE() : header{ sizeof(*this), TYPE }, name{} {}
+};
+
+// S2C: 목록 전체 — 가변(머리 6B + 줄 21B × count). status 가 count 앞이다(봇 시험 WireSize.h 의 COUNTED 꼴)
+struct MSG_S2C_FRIEND_LIST
+{
+    static constexpr MsgType TYPE = MsgType::S2C_FRIEND_LIST;
+    MsgHeader   header;
+    uint8_t     status;                  // FriendListStatus
+    uint8_t     count;
+    FriendEntry entries[FRIEND_LIST_MAX];     // 앞 count 줄만 보낸다
+};
+
+// S2C: 한 줄의 바뀜
+struct MSG_S2C_FRIEND_UPDATE
+{
+    static constexpr MsgType TYPE = MsgType::S2C_FRIEND_UPDATE;
+    MsgHeader   header;
+    uint8_t     change;   // FriendChange
+    FriendEntry entry;    // REMOVED 면 뺀 줄 그대로(online 0)
+
+    MSG_S2C_FRIEND_UPDATE() : header{ sizeof(*this), TYPE }, change(0), entry{} {}
+};
+
+// S2C: 거절 — 요청에 적힌 이름 그대로 돌려준다(웹이 「누구를 못 더했다」를 적는다)
+struct MSG_S2C_FRIEND_FAIL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_FRIEND_FAIL;
+    MsgHeader header;
+    uint8_t   reason;                    // FriendFail
+    ChatChar  name[CHAR_NAME_MAX_LEN];
+
+    MSG_S2C_FRIEND_FAIL() : header{ sizeof(*this), TYPE }, reason(0), name{} {}
+};
+
+static_assert(sizeof(FriendEntry) == 21, "친구 줄은 번호 8B + 이름 12B + 접속 1B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_FRIEND_ADD) == 16, "C2S_FRIEND_ADD 는 머리 4B + 이름 12B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_FRIEND_REMOVE) == 16, "C2S_FRIEND_REMOVE 는 머리 4B + 이름 12B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_FRIEND_LIST) == 1056, "S2C_FRIEND_LIST 는 머리 4B + 상태 1B + 줄 수 1B + 줄 21B × 50 (proto.js 와 맞출 것)");
+static_assert(offsetof(MSG_S2C_FRIEND_LIST, entries) == 6, "S2C_FRIEND_LIST 줄은 6B 뒤부터 (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_FRIEND_LIST) <= 1458, "목록 한 장이 코어 패킷 상한(IOCPServer.h)을 넘는다");
+static_assert(sizeof(MSG_S2C_FRIEND_UPDATE) == 26, "S2C_FRIEND_UPDATE 는 머리 4B + 바뀜 1B + 줄 21B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_FRIEND_FAIL) == 17, "S2C_FRIEND_FAIL 은 머리 4B + 사유 1B + 이름 12B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_FRIEND_ADD)  == 1160, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_FRIEND_FAIL) == 1164, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)

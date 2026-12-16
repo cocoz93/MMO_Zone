@@ -217,6 +217,32 @@ bool CWorldLink::SendPartyRestore(const LinkPartyRestoreRow* rows, int count)
     return _connector->SendBytes(&packet, size);
 }
 
+bool CWorldLink::SendFriendWatch(const LINK_FRIEND_WATCH& head, const int64_t* ids, int count)
+{
+    if (!IsUp() || count < 0 || count > LINK_FRIEND_MAX)
+        return false;
+
+    // pack 필수 — 위 상태 패킷과 같은 까닭
+#pragma pack(push, 1)
+    struct WatchPacket
+    {
+        LINK_FRIEND_WATCH head;
+        int64_t           ids[LINK_FRIEND_MAX];
+    };
+#pragma pack(pop)
+    static_assert(sizeof(WatchPacket) == sizeof(LINK_FRIEND_WATCH) + sizeof(int64_t) * LINK_FRIEND_MAX, "친구 패킷에 빈 칸이 끼었다");
+
+    WatchPacket packet{};
+    packet.head = head;
+    packet.head.count = static_cast<uint8_t>(count);
+    if (count > 0)
+        std::memcpy(packet.ids, ids, sizeof(int64_t) * static_cast<size_t>(count));
+    const int size = static_cast<int>(sizeof(packet.head) + sizeof(int64_t) * static_cast<size_t>(count));
+    packet.head.header.size = static_cast<uint16_t>(size);
+    packet.head.header.type = static_cast<MsgType>(LINK_FRIEND_WATCH::TYPE);
+    return _connector->SendBytes(&packet, size);
+}
+
 void CWorldLink::CountPacketError()
 {
     _monitor._packetErrors.Inc();

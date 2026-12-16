@@ -488,12 +488,13 @@ void CCharacterStore::Shutdown()
 
         // 마지막 꺼내기 — 드레인이 끝나 회신이 다 들어와 있다. 확정된 떠난 기록을 지우고, 남은 것은 잃음.
         //   불러오기 결과는 버린다(게임 스레드가 이미 끝나 들여보낼 데가 없다 — 전에도 버려졌다).
-        _dbWorker->SwapOutResults(_dbResults, _dbSaveReplies, _dbMailReplies);
+        _dbWorker->SwapOutResults(_dbResults, _dbSaveReplies, _dbMailReplies, _dbFriendReplies);
         for (const DBSaveReply& reply : _dbSaveReplies)
             OnSaveReply(reply);
         _dbSaveReplies.clear();
         _dbResults.clear();
         _dbMailReplies.clear();   // 우편 잡 회신도 버린다 — 읽기·표시라 잃는 값이 없다(받을 사람이 이미 없다)
+        _dbFriendReplies.clear(); // 친구 잡 회신도 버린다 — DB 는 이미 썼다(받을 사람이 없을 뿐 · 다음 입장이 DB 에서 읽는다)
         for (const auto& kv : _leaveRecords)
         {
             SLOG_ERROR("[DB] save LOST at shutdown (character={}, rows={}, quests={}) — DB 가 마지막 묶음을 확정하지 않았다",
@@ -1320,7 +1321,7 @@ static int64_t SteadyNowNs()
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool CCharacterStore::RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests)
+bool CCharacterStore::RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests, bool readFriends)
 {
     DBLoadJob job;
     job.characterId = characterId;
@@ -1328,6 +1329,7 @@ bool CCharacterStore::RequestCharacterLoad(SessionId sessionId, CharacterId char
     job.requestNs = SteadyNowNs();
     job.readRoster = readRoster;     // 소유 표도 읽나(DBLoadJob 주석)
     job.readQuests = readQuests;     // 퀘스트 진행도 읽나(같은 주석)
+    job.readFriends = USE_FRIEND && readFriends;   // 친구 목록도 읽나(같은 주석 — 친구를 끈 빌드는 문장이 없다)
 
     // 그 캐릭터의 떠난 기록이 실패 중이면 먼저 다시 싣는다 — 같은 슬롯 큐라 이 불러오기가 그 뒤에 줄 서서, 성공하면 새 값을 읽는다.
     //   비행 중이면 그대로 둔다(이미 앞에 있다). 확정 전에 온 불러오기 결과는 ProcessDbResults 가 실패로 돌린다.
@@ -1352,8 +1354,8 @@ void CCharacterStore::ProcessDbResults()
     if (!_dbWorker)
         return;
 
-    // 셋 다 직전 틱에 모두 소비되어 비어 있다 — 빈 벡터를 워커 쪽과 맞바꾼다(락 1회 · 저장 회신과 불러오기 결과 · 우편 회신을 같이).
-    _dbWorker->SwapOutResults(_dbResults, _dbSaveReplies, _dbMailReplies);
+    // 넷 다 직전 틱에 모두 소비되어 비어 있다 — 빈 벡터를 워커 쪽과 맞바꾼다(락 1회 · 저장 회신과 불러오기 결과 · 우편 회신 · 친구 회신을 같이).
+    _dbWorker->SwapOutResults(_dbResults, _dbSaveReplies, _dbMailReplies, _dbFriendReplies);
 
     // ★ 저장 회신 먼저 — 같은 캐릭터의 묶음 회신은 뒤 불러오기 결과보다 먼저 들어온다(같은 큐 차례 · 묶음마다 곧바로 회신).
     //   회신을 다 처리한 뒤 불러오기 결과를 보면, 그 캐릭터의 떠난 기록이 확정됐는지 이미 안다(아래 불러오기 차례).
@@ -1367,7 +1369,7 @@ void CCharacterStore::ProcessDbResults()
     // 불러오기 결과 — 비었으면 건너뛴다(우편 회신은 아래에서 따로 본다 — 예전처럼 여기서 돌아가면 우편 회신이 안 꺼내진다)
     const int64_t nowNs = _dbResults.empty() ? 0 : SteadyNowNs();
 
-    static_assert(DB_JOB_KIND_COUNT == 3, "DBJobKind 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
+    static_assert(DB_JOB_KIND_COUNT == 4, "DBJobKind 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
     for (const DBResult& result : _dbResults)
     {
         switch (result.kind)
@@ -1389,6 +1391,7 @@ void CCharacterStore::ProcessDbResults()
 
         case DBJobKind::SAVE_BUNDLE:     // 저장 묶음의 회신은 저장 회신 목록으로 온다 — 불러오기 결과 목록에 오면 결함
         case DBJobKind::MAIL:            // 우편 잡의 회신은 우편 회신 목록으로 온다 — 같은 까닭
+        case DBJobKind::FRIEND:          // 친구 잡의 회신은 친구 회신 목록으로 온다 — 같은 까닭
         case DBJobKind::COUNT:
             SLOG_ERROR("[DB] unexpected result kind {}", static_cast<int>(result.kind));
             break;
@@ -1405,6 +1408,16 @@ void CCharacterStore::ProcessDbResults()
         SLOG_ERROR("[DB] mail replies in a build without USE_MAIL ({})", _dbMailReplies.size());
 #endif
     _dbMailReplies.clear();
+
+    // 친구 회신 — 우편 뒤. 같은 사람의 불러오기 결과(입장 목록)를 위에서 먼저 처리했다
+#if USE_FRIEND
+    for (const DBFriendReply& reply : _dbFriendReplies)
+        _friendEvents.OnFriendDbReply(reply);
+#else
+    if (!_dbFriendReplies.empty())
+        SLOG_ERROR("[DB] friend replies in a build without USE_FRIEND ({})", _dbFriendReplies.size());
+#endif
+    _dbFriendReplies.clear();
 }
 
 #if USE_MAIL
@@ -1413,6 +1426,15 @@ bool CCharacterStore::RequestMailJob(const DBMailJob& job)
     if (!_dbWorker)
         return false;   // 워커가 없다(띄우기 전·실패·멈춘 뒤) — 부르는 쪽이 그 자리에서 BUSY 로 닫는다(큐 가득과 같은 답 · mail-plan.md 7절 「빠져나오는 길」)
     return _dbWorker->EnqueueMail(job);
+}
+#endif
+
+#if USE_FRIEND
+bool CCharacterStore::RequestFriendJob(const DBFriendJob& job)
+{
+    if (!_dbWorker)
+        return false;   // 워커가 없다 — 부르는 쪽이 그 자리에서 BUSY 로 닫는다(우편과 같은 답)
+    return _dbWorker->EnqueueFriend(job);
 }
 #endif
 

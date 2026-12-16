@@ -31,6 +31,7 @@ class CPlayer;
 class CSerialBuffer;
 class CSessionHub;
 struct LINK_CHANNEL_LIST_ACK;
+struct LINK_FRIEND_WATCH;
 struct LINK_PARTY_OP;
 struct LinkPartyRestoreRow;
 struct LinkPartyStateRow;
@@ -82,6 +83,8 @@ public:
     bool SendPartyOp(const LINK_PARTY_OP& packet);                               // 끊겨 있으면 false
     bool SendPartyState(const LinkPartyStateRow* rows, int count);               // 끊겨 있으면 false
     bool SendPartyRestore(const LinkPartyRestoreRow* rows, int count);           // 끊겨 있으면 false
+    // 친구 — 이 사람이 추가한 사람들 · 바뀜 · 옮겨 감(가변 · 머리의 count 는 여기서 채운다). 끊겨 있거나 count 가 상한을 넘으면 false
+    bool SendFriendWatch(const LINK_FRIEND_WATCH& head, const int64_t* ids, int count);
 
     // 몸을 만든 쪽이 그대로 보내는 패킷 — 계정 우편 요청(CAccountMailClient). 끊겨 있으면 false
     template <typename TPacket>

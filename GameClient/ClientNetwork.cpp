@@ -472,6 +472,13 @@ void CClientNetwork::DispatchPacket(const char* data, uint16_t size)
     case MsgType::S2C_QUEST_FAIL:
         break;
 
+    // 친구 목록(서버 USE_FRIEND) — 콘솔 클라는 친구 창이 없다. ClientConfig 의 DevCharId 를 이름 있는(소유 행이 있는) 번호로 두면 입장 때 목록이 한 장(줄이 있으면 두 장) 오고,
+    //   친구가 들어오고 나가면 바뀜 줄이 온다 — 모르는 타입 로그만 막는다(전례). 추가 · 삭제를 안 보내 FAIL 은 올 일이 없다.
+    case MsgType::S2C_FRIEND_LIST:
+    case MsgType::S2C_FRIEND_UPDATE:
+    case MsgType::S2C_FRIEND_FAIL:
+        break;
+
     default:
         LOG_ERROR_STREAM("Unknown message type: " << static_cast<int>(header->type));
         break;

@@ -75,7 +75,9 @@
     // 가방 정리 (USE_INVENTORY) — 요청 하나에 세 탭. 답은 바뀐 칸의 S2C_INVENTORY_SLOT 뿐. 1135~1139 는 비워 둔다(Protocol.h 와 같은 번호)
     C2S_INVENTORY_SORT:1140,
     // 장비 강화 (USE_ENHANCE) — 대장장이 앞에서 장비 한 칸을 +1. 답은 요청마다 결과 한 장(성공이면 그 앞에 칸 · 돈 패킷). 1141~1149 는 비워 둔다(Protocol.h 와 같은 번호)
-    C2S_ITEM_ENHANCE:1150, S2C_ITEM_ENHANCE_RESULT:1151
+    C2S_ITEM_ENHANCE:1150, S2C_ITEM_ENHANCE_RESULT:1151,
+    // 친구 목록 (USE_FRIEND) — 이름으로 추가 · 삭제. 접속 여부는 상대도 나를 추가했을 때만 보인다. 1152~1159 는 비워 둔다(Protocol.h 와 같은 번호)
+    C2S_FRIEND_ADD:1160, C2S_FRIEND_REMOVE:1161, S2C_FRIEND_LIST:1162, S2C_FRIEND_UPDATE:1163, S2C_FRIEND_FAIL:1164
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -120,6 +122,12 @@
   // 장비 강화 — Protocol.h EnhanceResult 순서 그대로(값이 와이어에 실린다). 0 성공 · 1 실패(돈만 잃음) · 2 이상은 거절(서버 판정 순서). 한글 문구는 live.html 이 이름으로 고른다
   const ENHANCE_RESULT = ['SUCCESS','FAILED','DEAD','NO_NPC','NOT_IN_REACH','NOT_SMITH','BAD_SLOT','ITEM_CHANGED','LEVEL_CHANGED','NOT_EQUIP','IN_TRADE','MAX_LEVEL','NOT_ENOUGH_MONEY'];
   const ENHANCE_LEVEL_CAP = 20;     // Protocol.h ENHANCE_LEVEL_CAP — 단계 상한(와이어 u8 · 강화 표 줄 수 상한)
+  // 친구 목록 — Protocol.h FriendChange · FriendFail · FriendListStatus 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
+  const FRIEND_MAX = 50;            // Protocol.h FRIEND_LIST_MAX — 한 사람의 친구 상한(목록 줄 수 상한)
+  const FRIEND_ROW_BYTES = 21;      // Protocol.h FriendEntry = characterId i64 · name u16×6 · online u8
+  const FRIEND_CHANGE = ['ADDED','REMOVED','ONLINE','OFFLINE','REFRESH'];
+  const FRIEND_FAIL = ['','NOT_FOUND','SELF','ALREADY','FULL','NOT_FRIEND','BAD_NAME','BUSY','DB_ERROR','NO_CHARACTER'];   // 값이 곧 자리(0 은 안 쓴다)
+  const FRIEND_STATUS = ['UNKNOWN','KNOWN'];
   const STORAGE_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_STORAGE','BAD_SLOT','IN_TRADE','BAD_COUNT','STORAGE_FULL','BAG_FULL','ITEM_CHANGED'];   // Protocol.h StorageFail 순서 그대로
   const STORAGE_SLOT_FIRST = 500, STORAGE_SLOTS = 20;   // Protocol.h — 창고 칸 번호 500~519(가방 탭과 착용 칸 900 사이). 칸 패킷이 이 구간이면 창고 칸이다
   const MAIL_BODY_MAX = 200;        // Protocol.h MAIL_BODY_MAX — 본문 칸(줄바꿈도 1칸)
@@ -171,6 +179,10 @@
     let s = '';
     for (let i = 0; i < n; i++) { const c = dv.getUint16(o+i*2,true); if (!c) break; s += String.fromCharCode(c); }
     return s;
+  }
+  // 친구 줄 — Protocol.h FriendEntry 21B. characterId 는 문자열로 든다(파티 characterId 와 같은 까닭 — 53비트를 넘는다)
+  function readFriendRow(dv, o) {
+    return { characterId: dv.getBigInt64(o,true).toString(), name: readName(dv, o+8), online: dv.getUint8(o+20) !== 0 };
   }
   // 글자 칸 쓰기 — n 칸까지(넘치면 자른다 · 남은 칸은 ArrayBuffer 의 0 그대로). 대리쌍을 반으로 자르면 서버가 BAD_TEXT 로 거절한다
   function writeCells(d, o, str, n) {
@@ -505,6 +517,22 @@
       //   ITEM_ENHANCE_RESULT 8B = slot u16(요청의 칸 그대로) · result u8 (ENHANCE_RESULT) · level u8(처리 뒤 그 칸의 단계 · 가방 · 착용 칸이 아니거나 빈 칸이면 0)
       case MSG.S2C_ITEM_ENHANCE_RESULT:
         p.slot=dv.getUint16(o,true); p.result=dv.getUint8(o+2); p.level=dv.getUint8(o+3); p.resultName=ENHANCE_RESULT[p.result] || ('?'+p.result); break;
+      // ---- 친구 목록 (USE_FRIEND) ----
+      //   줄 21B = characterId i64(문자열로 — 53비트를 넘는다) · name u16×6 · online u8(1 = 접속 중이고 상대도 나를 추가함)
+      //   FRIEND_LIST 가변 = status u8 (FRIEND_STATUS) · count u8 · 줄 × count — count 는 header.size 와 FRIEND_MAX 로 한 번 더 막는다
+      case MSG.S2C_FRIEND_LIST: {
+        p.status=dv.getUint8(o); p.statusName=FRIEND_STATUS[p.status] || ('?'+p.status);
+        let count=dv.getUint8(o+1);
+        const avail=Math.min(FRIEND_MAX, Math.floor((size-6)/FRIEND_ROW_BYTES)); if (count > avail) count = avail;
+        p.rows=[]; for(let i=0;i<count;i++) p.rows.push(readFriendRow(dv, o+2+i*FRIEND_ROW_BYTES));
+        break;
+      }
+      //   FRIEND_UPDATE 26B = change u8 (FRIEND_CHANGE) · 줄 21B
+      case MSG.S2C_FRIEND_UPDATE:
+        p.change=dv.getUint8(o); p.changeName=FRIEND_CHANGE[p.change] || ('?'+p.change); p.row=readFriendRow(dv, o+1); break;
+      //   FRIEND_FAIL 17B = reason u8 (FRIEND_FAIL) · name u16×6(요청에 적힌 이름 그대로)
+      case MSG.S2C_FRIEND_FAIL:
+        p.reason=dv.getUint8(o); p.reasonName=FRIEND_FAIL[p.reason] || ('?'+p.reason); p.who=readName(dv, o+1); break;
       default: break; // ADMIN_* etc. — not needed for the view
     }
     return p;
@@ -628,6 +656,10 @@
     moveStop(dir,x,y){ const {b,d}=hdr(13,MSG.C2S_MOVE_STOP); d.setUint8(4,dir); d.setFloat32(5,x,true); d.setFloat32(9,y,true); return b; },
     // C2S_WHISPER 216B = header(4) · toName u16×6 · message u16×100 — 넘치면 자른다
     whisper(toName, text){ const {b,d}=hdr(216,MSG.C2S_WHISPER); writeCells(d, 4, toName, NAME_CELLS); writeCells(d, 16, text, WHISPER_MAX_LEN); return b; },
+    // ---- 친구 목록 (USE_FRIEND) ----
+    // C2S_FRIEND_ADD · REMOVE 16B = header(4) · name u16×6 — 넘치면 자른다. 삭제는 목록에 적힌 이름 그대로 보낸다(서버가 글자 그대로 비교)
+    friendAdd(name){ const {b,d}=hdr(16,MSG.C2S_FRIEND_ADD); writeCells(d, 4, name, NAME_CELLS); return b; },
+    friendRemove(name){ const {b,d}=hdr(16,MSG.C2S_FRIEND_REMOVE); writeCells(d, 4, name, NAME_CELLS); return b; },
     // C2S_CHAT: header + wchar_t[] UTF-16LE, 널 종단 포함, (len+1)*2 바이트만 전송 (서버가 header.size로 역산)
     chat(str){
       const s = (str||'').slice(0,511);            // 버퍼 512(널포함) 안으로
@@ -646,6 +678,7 @@
                 QUEST_STATE, QUEST_FAIL, QUEST_MAX_ACTIVE, QUEST_GOAL_SLOTS,
                 WHISPER_MAX_LEN, WHISPER_DIR, WHISPER_FAIL,
                 DISCARD_FAIL, ENHANCE_RESULT, ENHANCE_LEVEL_CAP,
+                FRIEND_MAX, FRIEND_CHANGE, FRIEND_FAIL, FRIEND_STATUS,
                 STORAGE_FAIL, STORAGE_SLOT_FIRST, STORAGE_SLOTS,
                 decodePacket, Reassembler, enc };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

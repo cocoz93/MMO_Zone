@@ -97,6 +97,25 @@ public:
     // 매니저가 만들 때 한 번 — 강화꾼(더미 QA · 12-16). 대장장이 앞에서 장비를 강화하고 가끔 정리 · 끼우기 · 일부러 틀린다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다(귓속말 굴림은 그대로)
     //   table = 매니저가 가진 강화 표(매니저보다 먼저 사라지지 않는다). nullptr = 강화꾼 아님
     void SetEnhanceWorker(const EnhanceTableView* table) { _enhanceTable = table; }
+    // 매니저가 만들 때 한 번 — 친구꾼(더미 QA · 12-16). 이름으로 친구를 추가 · 삭제하고 가끔 일부러 틀리고 다시 접속한다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다.
+    //   귓속말도 안 보내고 받는 대상에서도 빠진다 — 스스로 끊는 사이 길 위의 귓속말이 사라져 귓속말 대조가 흔들린다(설계 13-2 「귓속말 굴림은 그대로」에서 바꿈)
+    //   mateA · mateB = 고리 이웃 둘(서로 추가할 수 있다) · stranger = 남(나를 절대 안 추가한다). 셋 다 같은 매니저(스레드 하나)의 더미라 번호를 그냥 읽는다
+    //   goAtMs = 매니저가 적는 「움직여도 되는 시각」(0 = 아직) — 더미가 다 들어오고 시험이 전제(게임 안 · 월드 명부 = 더미 수)를 읽은 뒤에야 다시 접속하게
+    void SetFriendWorker(const DummyClient* mateA, const DummyClient* mateB, const DummyClient* stranger, const int64_t* goAtMs)
+    {
+        _friendWorker = true;
+        _frPeer[0] = mateA;
+        _frPeer[1] = mateB;
+        _frPeer[2] = stranger;
+        _frGoAtMs = goAtMs;
+    }
+    // 끝 상태 대조(매니저 · 같은 스레드)가 읽는다
+    bool IsFriendWorker() const { return _friendWorker; }
+    int64_t DevCharacterId() const { return _devCharacterId; }
+    const std::set<int64_t>& FriendLedger() const { return _frLedger; }
+    const std::map<int64_t, bool>& FriendView() const { return _frView; }
+    bool FriendKnown() const { return _frKnown; }
+    int64_t FriendUntilMs() const { return _frUntilMs; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -255,6 +274,18 @@ private:
     static DummyItemView EnhanceSortedBag(const DummyItemView& cells);   // 정리하면 이렇게 돼야 한다(서버와 따로 계산 · 장비는 단계를 갖고 옮겨진다)
     void ClearEnhanceSession();
 
+    // 친구 목록 — 친구꾼만(12-16). 한 번에 요청 하나 · 답(ADDED · REMOVED · FAIL)을 받은 뒤 다음
+    enum class FriendWrong : uint8_t { SELF = 0, NOT_FOUND = 1, ALREADY = 2, NOT_FRIEND = 3, COUNT = 4 };   // 일부러 틀림 넷 — 차례로 돌린다
+    void HandleFriendList(StatsLocal& stats, const char* packet);
+    void HandleFriendUpdate(StatsLocal& stats, const char* packet);
+    void HandleFriendFail(StatsLocal& stats, const char* packet);
+    void FriendTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    bool SendFriend(StatsLocal& stats, int op, const DummyClient* target, const char16_t (&name)[CHAR_NAME_MAX_LEN], int expect, int64_t nowMs);   // op 0 add · 1 remove · expect -1 = 성공 기대 · 그 밖 = 그 FriendFail
+    static void FriendNameOf(int index, char16_t (&out)[CHAR_NAME_MAX_LEN], const char* prefix = "QA");   // 더미 이름 QA%04d(시험이 심은 소유 행) · 없는 이름은 QF
+    const DummyClient* FriendPeerById(int64_t id) const;   // 이웃 · 남 중 그 번호(없으면 nullptr)
+    void PublishFriend(StatsLocal& stats);                  // 친구 장부를 지표로(시험이 DB 와 견준다)
+    void ClearFriendSession();
+
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
     void SendMoveStart(StatsLocal& stats);
@@ -263,7 +294,7 @@ private:
     void SendEnterGame(StatsLocal& stats);
     void SendChat(StatsLocal& stats, int64_t nowMs);
     void SendZoneChange(StatsLocal& stats, int targetMapId);
-    void SendWhisper(StatsLocal& stats, int clientCount);
+    void SendWhisper(StatsLocal& stats, const MMOStressConfig& config);
 
     // 패킷 크기 테이블
     static uint16_t GetPacketSize(MsgType type);
@@ -490,6 +521,27 @@ private:
         int64_t   equipDoneMs = 0;             // 끼우기 — 칸 패킷 둘을 다 받은 시각
         int64_t   sentMs      = 0;
     } _enPending;
+
+    // 친구 목록 — 더미 QA 용(12-16). 앞 다섯은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearFriendSession)
+    bool               _friendWorker   = false;
+    const DummyClient* _frPeer[3]      = {};       // [0] · [1] = 고리 이웃(서로 추가할 수 있다) · [2] = 남(나를 절대 안 추가한다)
+    const int64_t*     _frGoAtMs       = nullptr;  // 매니저의 「움직여도 되는 시각」(0 = 아직)
+    std::set<int64_t>  _frLedger;                  // 내 친구 — ADDED · REMOVED 를 받을 때만 고친다(DB 가 정본 · 다시 붙어도 이어진다)
+    int64_t            _frUntilMs      = 0;        // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 새 요청 · 다시 접속을 안 한다
+    int                _frWrongTurn    = 0;        // 일부러 틀림 넷의 차례
+    bool               _frReloginCheck = false;    // 스스로 끊었다 — 다시 들어와 받은 첫 목록을 장부와 견준다
+    bool               _frKnown        = false;    // 이번 접속에서 KNOWN 목록을 받았다 — 그 전엔 요청도 다시 접속도 안 한다
+    bool               _frGotList      = false;    // 이번 접속의 첫 목록을 받았다
+    int64_t            _frWaitSinceMs  = 0;        // KNOWN 목록을 기다리기 시작한 시각(0 = 아직)
+    std::map<int64_t, bool> _frView;               // 서버가 보여 준 줄(번호 → 접속) — 목록이 갈아 끼우고 바뀜이 고친다
+    struct FriendPending
+    {
+        int       op       = -1;                   // -1 = 기다리는 답 없음 · 0 add · 1 remove
+        int       expect   = -1;                   // -1 = 성공(ADDED · REMOVED) 기대 · 1~9 = 그 FriendFail 기대
+        int64_t   target   = 0;                    // 성공 기대 — 와야 할 줄 번호
+        char16_t  name[CHAR_NAME_MAX_LEN] = {};    // 보낸 이름(거절은 이 이름을 그대로 돌려준다)
+        int64_t   sentMs   = 0;
+    } _frPending;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

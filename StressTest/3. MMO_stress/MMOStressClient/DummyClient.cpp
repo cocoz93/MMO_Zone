@@ -119,6 +119,7 @@ void DummyClient::ResetState()
     ClearPortalSession();
     ClearBlinkSession();
     ClearEnhanceSession();
+    ClearFriendSession();
 }
 
 void DummyClient::ClearDiscardSession()
@@ -158,6 +159,8 @@ void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
         stats.blinkNoAnswer += 1;
     if (_enPending.op != EnhOp::NONE)
         stats.enhanceNoAnswer += 1;
+    if (_frPending.op >= 0)
+        stats.friendNoAnswer += 1;   // 친구꾼은 답을 기다리는 동안엔 스스로 안 끊는다 — 여기 오면 서버가 끊었다
     if (_ptOnMap >= 0)
     {
         stats.portalOnMapDelta[_ptOnMap] -= 1;   // 게이지에서 뺀다 — 다시 들어오면 첫 존 정보가 다시 올린다
@@ -429,6 +432,12 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
     case MsgType::S2C_STORAGE_FAIL:       return sizeof(MSG_S2C_STORAGE_FAIL);
     // USE_ENHANCE: 강화 결과 — 강화꾼이 보낼 때만 온다(EnhanceEveryN > 0 · 12-16). 고정 크기 8B. 칸 패킷(15B)은 위 S2C_INVENTORY_SLOT 그대로
     case MsgType::S2C_ITEM_ENHANCE_RESULT: return sizeof(MSG_S2C_ITEM_ENHANCE_RESULT);
+    // USE_FRIEND: 친구 목록(12-16) — ★ 이름 있는 개발용 입장(번호를 들고 왔고 소유 행이 있다 — 더미 QA 가 이름 행을 심는다)은 입장 때 목록을 반드시 한 장 받는다.
+    //   빠뜨리면 더미 QA 의 더미 전원이 접속하자마자 떨어진다(S2C_MY_JOB 과 같은 함정). 자동 번호 더미(부하 측정)는 이름이 없어 안 받지만 등록은 같이 둔다.
+    //   목록은 가변 길이(최소 = 머리 6B · 0줄) · 바뀜 · 거절은 고정 크기
+    case MsgType::S2C_FRIEND_LIST:        return static_cast<uint16_t>(offsetof(MSG_S2C_FRIEND_LIST, entries));
+    case MsgType::S2C_FRIEND_UPDATE:      return sizeof(MSG_S2C_FRIEND_UPDATE);
+    case MsgType::S2C_FRIEND_FAIL:        return sizeof(MSG_S2C_FRIEND_FAIL);
     default: return 0;
     }
 }
@@ -705,6 +714,20 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             break;
         case MsgType::S2C_STORAGE_LIST:        HandleStorageList(stats, packet); break;
         case MsgType::S2C_STORAGE_FAIL:        HandleStorageFail(stats, packet); break;
+        // 친구 목록 — 목록은 모든 더미가 센다(이름 있는 입장마다 한 장 · 더미 QA F8 이 존 Σlist_sent 와 견준다). 바뀜 · 거절은 친구꾼만 읽는다
+        case MsgType::S2C_FRIEND_LIST:
+            stats.friendListRecv += 1;
+            if (_friendWorker)
+                HandleFriendList(stats, packet);
+            break;
+        case MsgType::S2C_FRIEND_UPDATE:
+            if (_friendWorker)
+                HandleFriendUpdate(stats, packet);
+            break;
+        case MsgType::S2C_FRIEND_FAIL:
+            if (_friendWorker)
+                HandleFriendFail(stats, packet);
+            break;
         case MsgType::S2C_WHISPER_FAIL:
         {
             auto* fail = reinterpret_cast<const MSG_S2C_WHISPER_FAIL*>(packet);
@@ -2798,10 +2821,14 @@ void DummyClient::SendChat(StatsLocal& stats, int64_t nowMs)
 
 // 귓속말 — 받는 번호 j 를 [0, N + N/10) 에서 고른다: 열에 하나쯤은 없는 이름(이름 행 없음), 가끔은 나.
 //   이름 = QA + 번호 네 자리(시험이 character_roster 에 심은 것) · 말 = 「i>j#순번」(받는 쪽이 잘못 배달과 겹침을 센다)
-void DummyClient::SendWhisper(StatsLocal& stats, int clientCount)
+void DummyClient::SendWhisper(StatsLocal& stats, const MMOStressConfig& config)
 {
+    const int clientCount = config.clientCount;
     std::uniform_int_distribution<int> pick(0, clientCount + clientCount / 10 - 1);
-    const int to = pick(_rng);
+    int to = pick(_rng);
+    // 친구꾼(번호 % N == N − 4)에게는 안 보낸다 — 스스로 끊고 다시 들어와 그 사이 받을 귓속말이 길 위에서 사라진다(12-16). 옆 번호로(그 번호가 없으면 「없음」 실패가 된다)
+    if (config.friendEveryN >= 5 && to < clientCount && to % config.friendEveryN == config.friendEveryN - 4)
+        ++to;
 
     MSG_C2S_WHISPER msg{};
     char name[16];
@@ -3585,14 +3612,15 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_moving)
         UpdateLocalPosition(deltaTime, _mapWidth, _mapHeight);
 
-    // 귓속말 — 이동·채팅 굴림과 따로 굴린다(켜도 그 몫이 안 바뀌게). 0 이면 굴리지도 않아 난수 순서가 예전 그대로
-    if (config.whisperProbability > 0)
+    // 귓속말 — 이동·채팅 굴림과 따로 굴린다(켜도 그 몫이 안 바뀌게). 0 이면 굴리지도 않아 난수 순서가 예전 그대로.
+    //   친구꾼은 안 보낸다 — 스스로 끊고 다시 들어와 그 사이 보냄 확인이 길 위에서 사라진다(귓속말 대조 W2 · W4 가 그 몫으로 흔들린다 · 12-16)
+    if (config.whisperProbability > 0 && !_friendWorker)
     {
         if (_whisperUntilMs == 0)
             _whisperUntilMs = config.whisperForSec > 0 ? nowMs + static_cast<int64_t>(config.whisperForSec) * 1000 : INT64_MAX;
         std::uniform_int_distribution<int> whisperRoll(1, 100);
         if (nowMs < _whisperUntilMs && whisperRoll(_rng) <= config.whisperProbability)
-            SendWhisper(stats, config.clientCount);
+            SendWhisper(stats, config);
     }
 
     // 창고꾼 — 주모 곁에 머물러야 해서 이동 · 채팅 · 맵 옮기기 굴림을 안 한다. 창고꾼이 없으면(StorageEveryN 0) 아래가 예전 그대로
@@ -3635,6 +3663,12 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_enhanceTable != nullptr)
     {
         EnhanceTick(stats, config, nowMs);
+        return;
+    }
+    // 친구꾼 — 걷거나 맵을 옮길 일이 없다(친구는 어디서나 된다). 무작위 굴림을 안 해 요청 차례가 흐트러지지 않게 같다
+    if (_friendWorker)
+    {
+        FriendTick(stats, config, nowMs);
         return;
     }
 
@@ -3718,4 +3752,317 @@ void DummyClient::FlushSend(StatsLocal& stats, int reconnectDelayMs)
         stats.sendBytes += sent;
         _sendBuf.Consume(static_cast<size_t>(sent));
     }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 친구 목록 — 친구꾼(더미 QA · 12-16 친구 목록 설계 13절). 한 번에 요청 하나 · 답을 받은 뒤 다음.
+//   고리 — 친구꾼 차례 k 의 후보는 이웃 k−1 · k+1(서로 추가할 수 있다)과 남 k+2(그의 후보는 k+1 · k+3 · k+4 라 k 를 절대 추가하지 않는다 · 친구꾼 5명 이상).
+//   장부(_frLedger)는 ADDED · REMOVED 를 받을 때만 고친다 — 다시 붙어도 이어지고, 다시 들어와 받은 첫 목록과 견준다(DB 가 정본).
+//   서버가 지킬 것: 접속 1 은 서로 추가한 사람에게만(남 · 장부 밖은 0) · 답은 요청마다 한 장 · 기대한 사유
+// ─────────────────────────────────────────────────────────────────
+namespace
+{
+    constexpr int64_t FRIEND_ANSWER_MS    = 5000;   // 답을 이만큼 못 받으면 「답 없음」(마을 한 곳 DB 왕복은 수 ms — 다른 일꾼과 같은 값)
+    constexpr int64_t FRIEND_LIST_WAIT_MS = 3000;   // 입장 뒤 KNOWN 목록을 이만큼 못 받으면 「답 없음」(월드 왕복 · 줄 없으면 입장 목록이 곧 KNOWN)
+    constexpr int     FRIEND_ADD_PCT      = 40;     // 굴림이 걸렸을 때 고르는 몫 — 추가 40 · 삭제 30 · 일부러 틀림 20 · 다시 접속 10(설계 13-3)
+    constexpr int     FRIEND_REMOVE_PCT   = 30;
+    constexpr int     FRIEND_WRONG_PCT    = 20;
+    static_assert(sizeof(FriendEntry) == 21, "친구 줄 21B — 아래 바이트 자리가 이 꼴을 따른다");
+}
+
+void DummyClient::FriendNameOf(int index, char16_t (&out)[CHAR_NAME_MAX_LEN], const char* prefix)
+{
+    char text[16];
+    std::snprintf(text, sizeof(text), "%s%04d", prefix, index);
+    for (int i = 0; i < CHAR_NAME_MAX_LEN; ++i)
+        out[i] = static_cast<char16_t>(static_cast<unsigned char>(text[i]));   // 6글자 꽉 참 — 끝 0 이 없다(와이어 이름 칸과 같은 꼴)
+}
+
+const DummyClient* DummyClient::FriendPeerById(int64_t id) const
+{
+    for (const DummyClient* p : _frPeer)
+        if (p != nullptr && p->_devCharacterId == id)
+            return p;
+    return nullptr;
+}
+
+void DummyClient::PublishFriend(StatsLocal& stats)
+{
+    stats.friendRows[_devCharacterId] = _frLedger;
+}
+
+void DummyClient::ClearFriendSession()
+{
+    _frKnown       = false;
+    _frGotList     = false;
+    _frWaitSinceMs = 0;
+    _frView.clear();
+    _frPending     = FriendPending{};
+}
+
+bool DummyClient::SendFriend(StatsLocal& stats, int op, const DummyClient* target, const char16_t (&name)[CHAR_NAME_MAX_LEN], int expect, int64_t nowMs)
+{
+    bool queued = false;
+    if (op == 0)
+    {
+        MSG_C2S_FRIEND_ADD msg;
+        std::memcpy(msg.name, name, sizeof(msg.name));
+        queued = Queue(stats, &msg, sizeof(msg));
+    }
+    else
+    {
+        MSG_C2S_FRIEND_REMOVE msg;
+        std::memcpy(msg.name, name, sizeof(msg.name));
+        queued = Queue(stats, &msg, sizeof(msg));
+    }
+    if (!queued)
+        return false;
+    stats.friendSent[op] += 1;
+    _frPending        = FriendPending{};
+    _frPending.op     = op;
+    _frPending.expect = expect;
+    _frPending.target = target != nullptr ? target->_devCharacterId : 0;
+    std::memcpy(_frPending.name, name, sizeof(_frPending.name));
+    _frPending.sentMs = nowMs;
+    return true;
+}
+
+void DummyClient::FriendTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_frUntilMs == 0)
+    {
+        _frUntilMs = config.friendForSec > 0 ? nowMs + static_cast<int64_t>(config.friendForSec) * 1000 : INT64_MAX;
+        PublishFriend(stats);   // 빈 장부도 한 번 낸다
+    }
+    if (_frPending.op >= 0)
+    {
+        if (nowMs - _frPending.sentMs >= FRIEND_ANSWER_MS)
+        {
+            stats.friendNoAnswer += 1;
+            _frPending = FriendPending{};
+        }
+        return;
+    }
+    // 입장 목록의 접속 여부를 받기 전엔 요청도 다시 접속도 안 한다 — 판정(누가 보이나)이 월드 답 뒤에야 맞다
+    if (!_frKnown)
+    {
+        if (_frWaitSinceMs == 0)
+            _frWaitSinceMs = nowMs;
+        else if (nowMs - _frWaitSinceMs >= FRIEND_LIST_WAIT_MS)
+        {
+            stats.friendNoAnswer += 1;
+            _frWaitSinceMs = nowMs;
+        }
+        return;
+    }
+    if (nowMs >= _frUntilMs || _frPeer[0] == nullptr)
+        return;
+    // 더미가 다 들어오고 잠시 뒤까지는 요청도 다시 접속도 안 한다 — 시험이 「게임 안 · 월드 명부 = 더미 수」 전제를 읽는 동안 비는 자리가 없게
+    if (_frGoAtMs == nullptr || *_frGoAtMs == 0 || nowMs < *_frGoAtMs)
+        return;
+    std::uniform_int_distribution<int> roll(1, 100);
+    if (roll(_rng) > config.friendProbability)
+        return;
+
+    // 후보 셋 중 장부에 없는 것 · 장부에 있는 것
+    std::vector<const DummyClient*> notMine, mine;
+    for (const DummyClient* p : _frPeer)
+        if (p != nullptr)
+            (_frLedger.count(p->_devCharacterId) ? mine : notMine).push_back(p);
+    const auto pick = [&](const std::vector<const DummyClient*>& from) {
+        std::uniform_int_distribution<size_t> at(0, from.size() - 1);
+        return from[at(_rng)];
+    };
+    char16_t name[CHAR_NAME_MAX_LEN] = {};
+    const int act = roll(_rng);
+    if (act <= FRIEND_ADD_PCT)
+    {
+        // 추가 — 장부에 없는 후보 하나(성공 기대). 셋 다 있으면 하나를 다시 추가(ALREADY 기대)
+        if (!notMine.empty())
+        {
+            const DummyClient* p = pick(notMine);
+            FriendNameOf(p->_index, name);
+            SendFriend(stats, 0, p, name, -1, nowMs);
+        }
+        else if (!mine.empty())
+        {
+            const DummyClient* p = pick(mine);
+            FriendNameOf(p->_index, name);
+            SendFriend(stats, 0, p, name, static_cast<int>(FriendFail::ALREADY), nowMs);
+        }
+        return;
+    }
+    if (act <= FRIEND_ADD_PCT + FRIEND_REMOVE_PCT)
+    {
+        // 삭제 — 장부의 한 사람(성공 기대). 비었으면 넘어간다
+        if (!mine.empty())
+        {
+            const DummyClient* p = pick(mine);
+            FriendNameOf(p->_index, name);
+            SendFriend(stats, 1, p, name, -1, nowMs);
+        }
+        return;
+    }
+    if (act <= FRIEND_ADD_PCT + FRIEND_REMOVE_PCT + FRIEND_WRONG_PCT)
+    {
+        // 일부러 틀림 넷을 차례로 — 지금 못 하는 것(장부가 비어 ALREADY 를 못 냄 등)은 다음 것으로
+        for (int tries = 0; tries < static_cast<int>(FriendWrong::COUNT); ++tries)
+        {
+            const FriendWrong kind = static_cast<FriendWrong>(_frWrongTurn++ % static_cast<int>(FriendWrong::COUNT));
+            switch (kind)
+            {
+            case FriendWrong::SELF:
+                FriendNameOf(_index, name);
+                SendFriend(stats, 0, nullptr, name, static_cast<int>(FriendFail::SELF), nowMs);
+                return;
+            case FriendWrong::NOT_FOUND:
+                FriendNameOf(_index, name, "QF");   // 시험이 심은 적 없는 이름(이름 행은 QA0000~ 뿐)
+                SendFriend(stats, 0, nullptr, name, static_cast<int>(FriendFail::NOT_FOUND), nowMs);
+                return;
+            case FriendWrong::ALREADY:
+                if (mine.empty())
+                    break;
+                {
+                    const DummyClient* p = pick(mine);
+                    FriendNameOf(p->_index, name);
+                    SendFriend(stats, 0, p, name, static_cast<int>(FriendFail::ALREADY), nowMs);
+                }
+                return;
+            case FriendWrong::NOT_FRIEND:
+                if (notMine.empty())
+                    break;
+                {
+                    const DummyClient* p = pick(notMine);
+                    FriendNameOf(p->_index, name);
+                    SendFriend(stats, 1, p, name, static_cast<int>(FriendFail::NOT_FRIEND), nowMs);
+                }
+                return;
+            case FriendWrong::COUNT:
+                break;
+            }
+        }
+        return;
+    }
+    // 다시 접속 — 스스로 끊고(서버가 끊은 수에 안 든다) 매니저가 다시 붙인다. 다시 들어와 받은 첫 목록을 장부와 견준다
+    stats.friendRelogin += 1;
+    _frReloginCheck = true;
+    Disconnect(stats, config.reconnectIntervalMs);
+}
+
+void DummyClient::HandleFriendList(StatsLocal& stats, const char* packet)
+{
+    const auto* hdr = reinterpret_cast<const MsgHeader*>(packet);
+    const uint8_t status = static_cast<uint8_t>(packet[offsetof(MSG_S2C_FRIEND_LIST, status)]);
+    const int count = static_cast<uint8_t>(packet[offsetof(MSG_S2C_FRIEND_LIST, count)]);
+    const size_t head = offsetof(MSG_S2C_FRIEND_LIST, entries);
+    if (count > FRIEND_LIST_MAX || hdr->size != head + static_cast<size_t>(count) * sizeof(FriendEntry))
+    {
+        stats.friendUnexpected += 1;   // 줄 수와 길이가 안 맞음
+        return;
+    }
+    const int64_t stranger = _frPeer[2] != nullptr ? _frPeer[2]->_devCharacterId : 0;
+    std::map<int64_t, bool> rows;
+    bool namesOk = true;
+    for (int i = 0; i < count; ++i)
+    {
+        FriendEntry e;
+        std::memcpy(&e, packet + head + static_cast<size_t>(i) * sizeof(FriendEntry), sizeof(e));
+        const bool online = e.online != 0;
+        rows[e.characterId] = online;
+        if (online)
+        {
+            stats.friendOnlineSeen += 1;
+            if (!_frLedger.count(e.characterId))
+                stats.friendMisdelivered += 1;
+            if (e.characterId == stranger)
+                stats.friendLeak += 1;
+        }
+        const DummyClient* peer = FriendPeerById(e.characterId);
+        char16_t want[CHAR_NAME_MAX_LEN] = {};
+        if (peer != nullptr)
+            FriendNameOf(peer->_index, want);
+        namesOk = namesOk && peer != nullptr && std::memcmp(want, e.name, sizeof(want)) == 0;
+    }
+    // 다시 들어와 받은 첫 목록 = 장부(번호 + 이름) — 목록이 DB 에 남아 다시 들어와도 그대로인가
+    if (_frReloginCheck && !_frGotList)
+    {
+        bool same = namesOk && rows.size() == _frLedger.size();
+        for (const int64_t id : _frLedger)
+            same = same && rows.count(id) != 0;
+        stats.friendReloginChecked += 1;
+        if (!same)
+            stats.friendReloginMismatch += 1;
+        _frReloginCheck = false;
+    }
+    _frGotList = true;
+    _frView = std::move(rows);
+    // 줄이 0 이면 월드에 물을 것이 없다 — 월드 연결 전에 들어와 UNKNOWN 으로 받았어도 다시 붙을 때 RESYNC 대상이 아니라(줄 있는 사람만) KNOWN 이 다시 안 온다
+    if (status == static_cast<uint8_t>(FriendListStatus::KNOWN) || count == 0)
+        _frKnown = true;
+}
+
+void DummyClient::HandleFriendUpdate(StatsLocal& stats, const char* packet)
+{
+    const uint8_t change = static_cast<uint8_t>(packet[offsetof(MSG_S2C_FRIEND_UPDATE, change)]);
+    FriendEntry e;
+    std::memcpy(&e, packet + offsetof(MSG_S2C_FRIEND_UPDATE, entry), sizeof(e));
+    if (change < MMOStats::FRIEND_CHANGES)
+        stats.friendUpdateRecv[change] += 1;
+    const bool online = e.online != 0;
+    if (online)
+        stats.friendOnlineSeen += 1;
+    const int64_t stranger = _frPeer[2] != nullptr ? _frPeer[2]->_devCharacterId : 0;
+
+    if (change == static_cast<uint8_t>(FriendChange::ADDED) || change == static_cast<uint8_t>(FriendChange::REMOVED))
+    {
+        const int op = change == static_cast<uint8_t>(FriendChange::ADDED) ? 0 : 1;
+        if (_frPending.op != op || _frPending.target != e.characterId || std::memcmp(_frPending.name, e.name, sizeof(e.name)) != 0)
+        {
+            stats.friendOdd += 1;   // 내 요청이 없는데 왔다 · 다른 사람 · 다른 이름
+            return;
+        }
+        if (_frPending.expect != -1)
+            stats.friendUnexpected += 1;   // 거절을 기대했는데 성공
+        stats.friendResult[op][0] += 1;
+        if (op == 0)
+        {
+            _frLedger.insert(e.characterId);
+            _frView[e.characterId] = online;
+        }
+        else
+        {
+            _frLedger.erase(e.characterId);
+            _frView.erase(e.characterId);
+        }
+        if (online && e.characterId == stranger)
+            stats.friendLeak += 1;
+        _frPending = FriendPending{};
+        PublishFriend(stats);
+        return;
+    }
+
+    // 들어옴 · 나감 · 알림 없는 갱신 — 남에 관한 것은 하나도 오면 안 된다 · 접속 1 은 장부에 있는 사람만
+    if (stranger != 0 && e.characterId == stranger)
+        stats.friendLeak += 1;
+    if (online && !_frLedger.count(e.characterId))
+        stats.friendMisdelivered += 1;
+    const auto it = _frView.find(e.characterId);
+    if (it != _frView.end())
+        it->second = online;
+}
+
+void DummyClient::HandleFriendFail(StatsLocal& stats, const char* packet)
+{
+    const auto* fail = reinterpret_cast<const MSG_S2C_FRIEND_FAIL*>(packet);
+    if (_frPending.op < 0 || std::memcmp(_frPending.name, fail->name, sizeof(fail->name)) != 0)
+    {
+        stats.friendOdd += 1;
+        return;
+    }
+    const int op = _frPending.op;
+    if (fail->reason < MMOStats::FRIEND_RESULTS)
+        stats.friendResult[op][fail->reason] += 1;
+    if (_frPending.expect != static_cast<int>(fail->reason))
+        stats.friendUnexpected += 1;
+    _frPending = FriendPending{};
 }

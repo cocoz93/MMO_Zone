@@ -4,6 +4,7 @@
 #include "PlayerPlacement.h"
 #include "PartyHandler.h"     // USE_PARTY — 방 맵 포털
 #include "MailHandler.h"      // USE_MAIL — 입장 때 우편 수
+#include "FriendHandler.h"    // USE_FRIEND — 입장 때 친구 목록
 #include "StatSystem.h"       // USE_COMBAT — 레벨 정산 · 스탯 세우기
 #include "Combat.h"           // USE_COMBAT — 부활 자리 규칙(RespawnsToTown — 죽은 채 저장된 행)
 #include "MapManager.h"
@@ -492,6 +493,11 @@ CPlayer* CEntryHandler::SpawnPlayer(SessionId sessionId, ActorId actorId, Charac
     _partyHandler.AddPlayer(player);   // 입장 알림 앞 — 월드 서버의 명단이 왔을 때 이 사람을 찾을 수 있어야 한다
 #endif
     _worldLink.NotifyEnter(*player);
+#if USE_FRIEND
+    // 친구 목록 — 불러온 줄을 넣고 목록 한 장 · 월드에 추가한 사람들(LOGIN). ★ 월드 입장 알림(3007) 바로 뒤 — 같은 연결이라 월드가 3007 을 먼저 받아야
+    //   WATCH 를 받아 준다(FriendWatch.h). 불러온 결과는 찾음 · 없음 분기 둘 다 place.roster 가 가리킨다(이름 없는 입장은 목록을 안 쓴다)
+    _friendHandler.OnEntered(player, place.roster);
+#endif
 #if USE_MAIL
     _mailHandler.OnEntered(player);   // 입장 때 우편 수 — 탭마다 한 장(개발용 입장은 안 보낸다)
 #endif
@@ -530,7 +536,7 @@ void CEntryHandler::OnConnected(SessionId sessionId)
         //   그 사이에 온 패킷은 OnReceived 가 조용히 버린다(FindPlayer == nullptr).
         const CharacterId characterId = MakeDevCharacterId(actorId);
         //   소유 표 · 퀘스트 진행은 안 읽는다 — 접속마다 새로 뽑은 번호라 행이 있을 수 없다(아래 정식 입장 ⑷ 의 자동 번호와 같은 까닭)
-        if (!_characterStore.RequestCharacterLoad(sessionId, characterId, false, false))
+        if (!_characterStore.RequestCharacterLoad(sessionId, characterId, false, false, false))
         {
             // 거절 = 결과가 안 온다. 매달아 두면 영영 안 들어오므로 끊는다(rejected 는 위에서 셌다).
             _sessionHub.RequestDisconnect(sessionId);
@@ -722,7 +728,9 @@ void CEntryHandler::RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg)
     //    퀘스트 진행은 번호를 들고 온 입장만 읽는다(지정 번호 · 정식 · 채널 이동) — 자동 번호는 이번에 처음 뽑은 번호라 행이 있을 수 없고,
     //    부하 더미가 전부 그 길이라 더미의 DB 왕복이 그대로다(퀘스트 플랜 6절 — 지정 번호 입장만 SELECT 하나가 는다)
     const bool readQuests = (who.characterId != NO_CHARACTER);
-    if (!_characterStore.RequestCharacterLoad(sessionId, characterId, readRoster, readQuests))
+    //    친구 목록도 같은 선 — 자동 번호 입장(부하 더미)은 줄이 있을 수 없고 DB 왕복이 그대로여야 한다(12-16 친구 목록 설계 0절 「이름 없는 입장」)
+    const bool readFriends = readQuests;
+    if (!_characterStore.RequestCharacterLoad(sessionId, characterId, readRoster, readQuests, readFriends))
     {
         PendingEnter gone;
         TakePendingEnter(sessionId, gone);

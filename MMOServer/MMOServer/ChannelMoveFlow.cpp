@@ -181,6 +181,9 @@ void CChannelMoveFlow::OnAskDone(SessionId sessionId, CharacterId characterId, C
         SendMove(player, *ack);
         _gameMonitor._channelMove._result[static_cast<int>(ChannelMoveResult::OK)].Inc();
         SLOG_INFO("[CHANNEL] handoff character={} zone={} channel={}", characterId, dest.zoneServerId, dest.channelIndex);
+        // 내보내기 직전 — 친구가 월드에 「옮겨 가는 중」을 알린다. 아래 떠나보내기의 퇴장 알림(3008)보다 같은 연결로 먼저 간다(친구 목록 설계 2-5)
+        if (_onHandoff)
+            _onHandoff(player, ack->ttlSec);
         _placement.HandOffGame(player);   // ★ 여기서 player 가 해제된다
         _closing.push_back(Closing{ sessionId, CEnterGate::NowMs() + CLOSE_DELAY_MS });
         return;
