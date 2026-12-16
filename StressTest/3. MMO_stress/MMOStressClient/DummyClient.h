@@ -116,6 +116,12 @@ public:
     const std::map<int64_t, bool>& FriendView() const { return _frView; }
     bool FriendKnown() const { return _frKnown; }
     int64_t FriendUntilMs() const { return _frUntilMs; }
+    // 매니저가 만들 때 한 번 — 결투꾼(더미 QA · 12-16). 시험이 심은 자리에 서서 짝과 결투만 한다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다.
+    //   귓속말도 안 보내고 받는 대상에서도 빠진다 — 도전자가 일부러 끊는 사이 길 위의 귓속말이 사라져 귓속말 대조가 흔들린다(설계 12-1 「귓속말 굴림은 그대로」에서 바꿈 · 친구꾼과 같은 까닭)
+    //   partner = 짝(같은 매니저 · 스레드 하나라 번호를 그냥 읽는다) · asks = 내가 도전자(신청 · 일부러 틀림 · 일부러 끊기) · goAtMs = 매니저의 「움직여도 되는 시각」(0 = 아직)
+    void SetDuelWorker(bool on) { _duelWorker = on; }
+    void SetDuelPartner(const DummyClient* partner, bool asks, const int64_t* goAtMs) { _duelPartner = partner; _duelAsks = asks; _duelGoAtMs = goAtMs; }
+    bool IsDuelWorker() const { return _duelWorker; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -285,6 +291,22 @@ private:
     const DummyClient* FriendPeerById(int64_t id) const;   // 이웃 · 남 중 그 번호(없으면 nullptr)
     void PublishFriend(StatsLocal& stats);                  // 친구 장부를 지표로(시험이 DB 와 견준다)
     void ClearFriendSession();
+
+    // 결투 — 결투꾼만(12-16). 도전자가 신청하고 응수자가 받거나 거절한다 · 열리면 둘 다 FIRST_HIT 뒤 ATTACK_GAP 마다 상대를 친다(한 번에 하나 · 메아리를 본 뒤 다음)
+    enum class DuelState : uint8_t { IDLE = 0, ASKED = 1, ASKED_WRONG = 2, DUELING = 3 };   // ASKED = 도전자는 답 · 응수자는 START 기다림
+    void HandleDuelAsk(StatsLocal& stats, const char* packet);
+    void HandleDuelAskEnd(StatsLocal& stats, const char* packet);
+    void HandleDuelStart(StatsLocal& stats, const char* packet);
+    void HandleDuelEnd(StatsLocal& stats, const char* packet);
+    void HandleDuelFail(StatsLocal& stats, const char* packet);
+    void HandleDuelSwing(StatsLocal& stats, const char* packet);     // S2C_ATTACK — 내 휘두름 메아리
+    void HandleDuelDamage(StatsLocal& stats, const char* packet);    // S2C_DAMAGE — 결투 상대와 나 사이의 한 대만 센다
+    void HandleDuelDeath(StatsLocal& stats, const char* packet);     // S2C_DEATH — 내가 쓰러지면 센다(0 이어야)
+    void HandleDuelRespawn(StatsLocal& stats, const char* packet);   // S2C_RESPAWN — 내가 되살아나면 센다(0 이어야)
+    bool SendDuelRequest(StatsLocal& stats, int32_t targetId);
+    bool SendDuelAnswer(StatsLocal& stats, uint32_t requestId, bool accept);
+    void DuelTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    void ClearDuelSession();
 
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
@@ -542,6 +564,23 @@ private:
         char16_t  name[CHAR_NAME_MAX_LEN] = {};    // 보낸 이름(거절은 이 이름을 그대로 돌려준다)
         int64_t   sentMs   = 0;
     } _frPending;
+
+    // 결투 — 더미 QA 용(12-16). 앞 다섯은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearDuelSession)
+    bool               _duelWorker        = false;
+    const DummyClient* _duelPartner       = nullptr;   // 짝(없으면 아무것도 안 한다 — 홀로 남은 마지막 결투꾼)
+    bool               _duelAsks          = false;     // 내가 도전자
+    const int64_t*     _duelGoAtMs        = nullptr;   // 매니저의 「움직여도 되는 시각」(0 = 아직)
+    int64_t            _duelUntilMs       = 0;         // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 새 신청 · 일부러 끊기를 안 한다(열린 결투는 바닥까지 마저 친다)
+    int                _duelWrongTurn     = 0;         // 일부러 틀림 둘(SELF · NO_TARGET)의 차례
+    DuelState          _duelState         = DuelState::IDLE;
+    int                _duelExpect        = -1;        // ASKED_WRONG — 와야 할 DuelFail
+    int64_t            _duelSentMs        = 0;         // ASKED · ASKED_WRONG 에 들어간 시각
+    int32_t            _duelOpponent      = 0;         // DUELING — START 가 알려 준 상대 액터 번호
+    int64_t            _duelStartMs       = 0;
+    int64_t            _duelLastAttackMs  = 0;         // 마지막으로 휘두름을 보낸 시각(0 = 아직)
+    bool               _duelAttackInFlight = false;    // 보낸 휘두름의 메아리(S2C_ATTACK)를 아직 못 봤다
+    bool               _duelLeaveThis     = false;     // 이 결투에서 일부러 끊는다(도전자만)
+    int64_t            _duelLeaveAtMs     = 0;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

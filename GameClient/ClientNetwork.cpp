@@ -434,6 +434,15 @@ void CClientNetwork::DispatchPacket(const char* data, uint16_t size)
     case MsgType::S2C_TRADE_FAIL:
         break;
 
+    // 1:1 결투(서버 USE_DUEL) — 콘솔 클라는 결투를 하지 않는다. 다만 웹 사람이 콘솔 캐릭터에게 신청하면 ASK 가, 시간이 지나면 ASK_END 가 온다 —
+    //   모르는 타입 로그만 막는다(거래와 같은 처리). 나머지 셋은 올 일이 없지만 전례대로 알고 넘긴다.
+    case MsgType::S2C_DUEL_ASK:
+    case MsgType::S2C_DUEL_ASK_END:
+    case MsgType::S2C_DUEL_START:
+    case MsgType::S2C_DUEL_END:
+    case MsgType::S2C_DUEL_FAIL:
+        break;
+
     // 겉모습(서버 USE_EQUIP) — 무기를 든 사람이 곁에 나타나거나 곁에서 끼우고 벗을 때 온다. 콘솔 클라는 무기를 그리지 않는다
     //   (글자 한 칸이 캐릭터다) — 모르는 타입 로그만 막는다.
     case MsgType::S2C_ACTOR_LOOK:

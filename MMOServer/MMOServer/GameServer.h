@@ -17,7 +17,8 @@
 //  컨텐츠: _entryHandler(입장·존 이동) · _moveHandler(이동) · _combatHandler(전투 — USE_COMBAT) · _monsterHandler(몬스터 — USE_MONSTER) ·
 //          _rewardHandler(처치 보상 — USE_COMBAT && USE_MONSTER) · _itemHandler(가방·땅 — USE_INVENTORY) · _partyHandler(파티·방 — USE_PARTY) · _chatHandler(채팅·운영) ·
 //          _commandHandler(채팅 명령 — 토글 없음 · 명령 줄만 토글) · _npcHandler(NPC — 토글 없음) · _shopHandler(상점 — USE_SHOP) · _storageHandler(창고 — USE_STORAGE) · _tradeHandler(거래 — USE_TRADE) ·
-//          _mailHandler(우편 — USE_MAIL) · _whisperHandler(귓속말 — 토글 없음 · 이름 찾기는 월드 서버) · _friendHandler(친구 목록 — USE_FRIEND · 접속 여부는 월드 서버)
+//          _mailHandler(우편 — USE_MAIL) · _whisperHandler(귓속말 — 토글 없음 · 이름 찾기는 월드 서버) · _friendHandler(친구 목록 — USE_FRIEND · 접속 여부는 월드 서버) ·
+//          _duelHandler(1:1 결투 — USE_DUEL · 바닥 멈춤은 공격 흐름 ApplyHit)
 //
 // [모르는 것]
 //  패킷 조립(PacketBuild.h · 각 모듈)과 컨텐츠 규칙. 받은 패킷의 처리기는 여기 하나도 없다.
@@ -80,6 +81,7 @@
 #include "QuestSystem.h"      // 퀘스트 규칙(USE_QUEST) — 멤버로 들고 CQuestHandler 에 넘긴다
 #include "QuestHandler.h"     // 퀘스트 진행 내보내기 · 처치 세기 받기(USE_QUEST) — 퀘스트 플랜 조각 4
 #include "TradeHandler.h"     // 거래(거래 요청 여섯 · 거래 알림 · 짝 저장 — USE_TRADE) — trade-plan.md
+#include "DuelHandler.h"      // 1:1 결투(결투 요청 둘 · 결투 알림 · 규칙 CDuelSystem — USE_DUEL) — 12-16 결투 설계
 #include "MoveHandler.h"      // 이동(이동 시작·멈춤 요청 · 좌표 수용 예산 — 토글 없음) — 게임 서버 나누기 11 단계(C2)
 #include "ChannelListFlow.h"  // 채널 목록 — 월드 서버에 채널 줄 알리기 · 목록 요청 답하기
 #include "ChannelMoveFlow.h"  // 다른 존 서버로 채널 바꾸기
@@ -376,6 +378,17 @@ private:
     CTradeSystem _tradeSystem{ _gameDataFiles, _gameMonitor, _tradeHandler };
 #endif
 
+#if USE_DUEL
+    // 결투 — 결투 요청 · 결투 알림(IDuelEvents)(DuelHandler.h).
+    //   ★ _sessionHub · _mapManager · _gameMonitor · _frameCount 보다 뒤에 선언 — 그 참조를 받는다.
+    //   _duelSystem 만 거꾸로 이 뒤다 — 그 알림 받는 쪽이 이 클래스라 이것이 먼저 세워져야 한다(거래와 같은 꼴).
+    CDuelHandler _duelHandler{ _sessionHub, _duelSystem, _mapManager, _gameMonitor, _frameCount };
+
+    // 결투 규칙 — 신청 표 · 결투 목록. 신청 · 결투의 주소를 틱 너머로 들므로 「존에서 빠짐」(OnLeavingZone)과 「떠남」(OnLeavingGame)이 지운다.
+    //   ★ _gameMonitor · _duelHandler 보다 뒤, 이것을 빌리는 _combatSystem 보다 앞에 선언해야 한다.
+    CDuelSystem _duelSystem{ _gameMonitor, _duelHandler };
+#endif
+
 #if USE_COMBAT
     // 공격 후보 버퍼는 두지 않는다 — 사거리가 걸치는 섹터의 주민 목록을 참조로 훑어 복사가 없다.
     //   (처음엔 GetAroundPlayers 의 전신이 벡터를 요구해 _attackTargetBuffer 를 뒀었다)
@@ -383,7 +396,12 @@ private:
     // 공격 흐름 — 알림은 CCombatHandler(_combatHandler · ICombatEvents)로 간다.
     //   ★ _gameMonitor 보다 뒤에 선언해야 한다 — 멤버는 선언 순서로 세워지므로, 앞에 두면 아직 안 묶인 참조를 넘긴다.
     //   알림 받는 _combatHandler 는 거꾸로 이 뒤다(그 클래스가 이 규칙의 참조를 받는다) — 참조를 묶기만 하고 생성 중엔 안 부른다.
+    //   결투 규칙(_duelSystem — USE_DUEL)은 이 앞이다 — 바닥에서 멈춘 직후 그것을 부른다.
+#if USE_DUEL
+    CCombatSystem _combatSystem{ _gameMonitor, _combatHandler, _duelSystem };
+#else
     CCombatSystem _combatSystem{ _gameMonitor, _combatHandler };
+#endif
 #endif
 
 #if USE_SKILL

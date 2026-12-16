@@ -323,6 +323,18 @@
 	#error "USE_FRIEND requires USE_DB_WORKER=1 (목록이 DB 에 있다)"
 #endif
 
+// 1:1 결투 — 신청 · 수락하면 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 결투가 끝난다(진 쪽은 죽음 처리를 안 탄다). 12-16 결투 설계
+//   규칙은 CDuelSystem, 받기 · 보내기는 CDuelHandler, 와이어는 Protocol.h 결투 절(1170~1176)
+//   1: C2S_DUEL_* 를 받고, 틱마다 신청 시간 지남 · 쓰러짐을 본다(신청 · 결투가 없으면 바로 끝난다) [기본 = 전투를 따름]
+//   0: 경로가 컴파일에서 빠짐 — 요청은 등록 안 된 번호로 버려진다(_packetErrors). 와이어 정의(Protocol.h)는 남는다
+//   기본값이 전투를 따르는 까닭: 결투의 몸은 공격 흐름의 막타 처리(CCombatSystem::ApplyHit)다. 전투를 끄면 같이 꺼져 아래 #error 를 안 만난다
+#ifndef USE_DUEL
+#define USE_DUEL USE_COMBAT
+#endif
+#if USE_DUEL && !USE_COMBAT
+	#error "USE_DUEL requires USE_COMBAT=1 (결투의 몸은 공격 흐름의 막타 처리다)"
+#endif
+
 // 틱 주기 — 서버 시간의 단위. 시간을 「틱 수」로 재는 설계(09-23)라 모든 시간 상수의 분모다.
 //   여기 한 곳에만 둔다 — 전투·몬스터 AI·땅 아이템처럼 게임 서버 헤더를 못 보는 층도 이 파일은 가장 먼저 읽는다.
 //   초 단위 상수는 숫자를 베끼지 말고 `초 × FRAME_PER_SEC` 로 유도할 것(25 가 흩어져 있으면 주기를 바꿀 때 한쪽만 바뀐다).

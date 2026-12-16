@@ -120,6 +120,7 @@ void DummyClient::ResetState()
     ClearBlinkSession();
     ClearEnhanceSession();
     ClearFriendSession();
+    ClearDuelSession();
 }
 
 void DummyClient::ClearDiscardSession()
@@ -161,6 +162,8 @@ void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
         stats.enhanceNoAnswer += 1;
     if (_frPending.op >= 0)
         stats.friendNoAnswer += 1;   // 친구꾼은 답을 기다리는 동안엔 스스로 안 끊는다 — 여기 오면 서버가 끊었다
+    if (_duelState == DuelState::ASKED || _duelState == DuelState::ASKED_WRONG || _duelAttackInFlight)
+        stats.duelNoAnswer += 1;     // 결투꾼은 답 · 메아리를 기다리는 동안엔 스스로 안 끊는다(일부러 끊기는 첫 타 전) — 여기 오면 서버가 끊었다
     if (_ptOnMap >= 0)
     {
         stats.portalOnMapDelta[_ptOnMap] -= 1;   // 게이지에서 뺀다 — 다시 들어오면 첫 존 정보가 다시 올린다
@@ -438,6 +441,12 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
     case MsgType::S2C_FRIEND_LIST:        return static_cast<uint16_t>(offsetof(MSG_S2C_FRIEND_LIST, entries));
     case MsgType::S2C_FRIEND_UPDATE:      return sizeof(MSG_S2C_FRIEND_UPDATE);
     case MsgType::S2C_FRIEND_FAIL:        return sizeof(MSG_S2C_FRIEND_FAIL);
+    // 결투 (USE_DUEL · 12-16)
+    case MsgType::S2C_DUEL_ASK:           return sizeof(MSG_S2C_DUEL_ASK);
+    case MsgType::S2C_DUEL_ASK_END:       return sizeof(MSG_S2C_DUEL_ASK_END);
+    case MsgType::S2C_DUEL_START:         return sizeof(MSG_S2C_DUEL_START);
+    case MsgType::S2C_DUEL_END:           return sizeof(MSG_S2C_DUEL_END);
+    case MsgType::S2C_DUEL_FAIL:          return sizeof(MSG_S2C_DUEL_FAIL);
     default: return 0;
     }
 }
@@ -581,13 +590,26 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleBlinkMp(stats, packet);
             break;
         // 사냥 — 피해 · 죽음 · 경험치는 사냥꾼만 읽는다(나머지 더미는 예전처럼 버린다)
+        //   결투 — 휘두름 · 피해 · 죽음 · 되살아남은 결투꾼도 읽는다(12-16). 결투꾼은 마을(맵 0)에 서 있어 사냥꾼 · 배후꾼과 겹치지 않는다
+        case MsgType::S2C_ATTACK:
+            if (_duelWorker)
+                HandleDuelSwing(stats, packet);
+            break;
         case MsgType::S2C_DAMAGE:
             if (_huntWorker)
                 HandleHuntDamage(stats, config, packet);
+            if (_duelWorker)
+                HandleDuelDamage(stats, packet);
+            break;
+        case MsgType::S2C_RESPAWN:
+            if (_duelWorker)
+                HandleDuelRespawn(stats, packet);
             break;
         case MsgType::S2C_DEATH:
             if (_huntWorker)
                 HandleHuntDeath(stats, packet);
+            if (_duelWorker)
+                HandleDuelDeath(stats, packet);
             if (_blinkWorker)
                 _blinkMobs.erase(reinterpret_cast<const MSG_S2C_DEATH*>(packet)->targetId);   // 쓰러진 몬스터는 대상이 아니다
             break;
@@ -728,6 +750,12 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             if (_friendWorker)
                 HandleFriendFail(stats, packet);
             break;
+        // 결투 — 결투꾼만 읽는다(나머지 더미에게는 올 일이 없다 — 신청 · 답을 안 보낸다)
+        case MsgType::S2C_DUEL_ASK:      if (_duelWorker) HandleDuelAsk(stats, packet); break;
+        case MsgType::S2C_DUEL_ASK_END:  if (_duelWorker) HandleDuelAskEnd(stats, packet); break;
+        case MsgType::S2C_DUEL_START:    if (_duelWorker) HandleDuelStart(stats, packet); break;
+        case MsgType::S2C_DUEL_END:      if (_duelWorker) HandleDuelEnd(stats, packet); break;
+        case MsgType::S2C_DUEL_FAIL:     if (_duelWorker) HandleDuelFail(stats, packet); break;
         case MsgType::S2C_WHISPER_FAIL:
         {
             auto* fail = reinterpret_cast<const MSG_S2C_WHISPER_FAIL*>(packet);
@@ -2829,6 +2857,9 @@ void DummyClient::SendWhisper(StatsLocal& stats, const MMOStressConfig& config)
     // 친구꾼(번호 % N == N − 4)에게는 안 보낸다 — 스스로 끊고 다시 들어와 그 사이 받을 귓속말이 길 위에서 사라진다(12-16). 옆 번호로(그 번호가 없으면 「없음」 실패가 된다)
     if (config.friendEveryN >= 5 && to < clientCount && to % config.friendEveryN == config.friendEveryN - 4)
         ++to;
+    // 결투꾼(번호 % N == 3)도 같은 까닭으로 옆 번호로(12-16). N = 10 이면 친구꾼 다음 번호는 끝자리 7 · 결투꾼 다음은 4 라 겹쳐 밀리지 않는다
+    if (config.duelEveryN > 3 && to < clientCount && to % config.duelEveryN == 3)
+        ++to;
 
     MSG_C2S_WHISPER msg{};
     char name[16];
@@ -3614,7 +3645,8 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
 
     // 귓속말 — 이동·채팅 굴림과 따로 굴린다(켜도 그 몫이 안 바뀌게). 0 이면 굴리지도 않아 난수 순서가 예전 그대로.
     //   친구꾼은 안 보낸다 — 스스로 끊고 다시 들어와 그 사이 보냄 확인이 길 위에서 사라진다(귓속말 대조 W2 · W4 가 그 몫으로 흔들린다 · 12-16)
-    if (config.whisperProbability > 0 && !_friendWorker)
+    //   결투꾼도 안 보낸다 — 도전자가 일부러 끊는다(같은 까닭 · 12-16)
+    if (config.whisperProbability > 0 && !_friendWorker && !_duelWorker)
     {
         if (_whisperUntilMs == 0)
             _whisperUntilMs = config.whisperForSec > 0 ? nowMs + static_cast<int64_t>(config.whisperForSec) * 1000 : INT64_MAX;
@@ -3669,6 +3701,12 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_friendWorker)
     {
         FriendTick(stats, config, nowMs);
+        return;
+    }
+    // 결투꾼 — 시험이 심은 자리(짝과 원거리 사거리 안)에 서 있어야 해서 같다
+    if (_duelWorker)
+    {
+        DuelTick(stats, config, nowMs);
         return;
     }
 
@@ -4065,4 +4103,292 @@ void DummyClient::HandleFriendFail(StatsLocal& stats, const char* packet)
     if (_frPending.expect != static_cast<int>(fail->reason))
         stats.friendUnexpected += 1;
     _frPending = FriendPending{};
+}
+
+// ─────────────────────────────────────────────────────────────────
+// 결투 — 결투꾼만(더미 QA · 12-16 · 결투 설계 12-1)
+//   도전자: 짝이 게임 안에 있으면 틱마다 DuelProbability% 로 굴려 신청한다. 그중 DUEL_WRONG_PCT 는 일부러 틀린 신청(나 · 0번 — SELF · NO_TARGET 을 번갈아).
+//           열리면 DUEL_LEAVE_PCT 로 「이번엔 끊기」를 정하고 START 뒤 DUEL_LEAVE_AFTER_MS 에 스스로 끊는다(첫 타 전이라 길 위의 타격이 없다).
+//   응수자: 짝의 신청이면 DUEL_DECLINE_PCT 로 거절 · 나머지는 수락한다. 짝이 아닌 신청은 「예상 밖」으로 세고 거절한다.
+//   둘 다: 열린 뒤 DUEL_FIRST_HIT_MS 를 기다렸다가 DUEL_ATTACK_GAP_MS 마다 상대를 고른 대상으로 친다(도적 사거리 5 · 시험이 3칸 떨어뜨려 심는다) — 메아리를 본 뒤 다음.
+//   장부(DB 와 견줄 칸)는 안 낸다 — 아이템 · 돈이 안 오간다(설계 첫 줄). 대조는 더미 수 = 존 지표(DummyQaTest DU2~DU6)와 DB 그대로(DU7)
+// ─────────────────────────────────────────────────────────────────
+namespace
+{
+    constexpr int     DUEL_WRONG_PCT      = 10;     // 굴림이 걸렸을 때 일부러 틀린 신청 몫(%) — SELF · NO_TARGET 을 번갈아
+    constexpr int     DUEL_DECLINE_PCT    = 20;     // 응수자가 거절하는 몫(%)
+    constexpr int     DUEL_LEAVE_PCT      = 5;      // 도전자가 열린 결투에서 일부러 끊는 몫(%)
+    constexpr int64_t DUEL_LEAVE_AFTER_MS = 300;    // 열린 뒤 이만큼 지나 끊는다 — 첫 타(DUEL_FIRST_HIT_MS) 전이라 길 위의 타격이 없다(DU4 의 더미 = 존이 그대로 선다)
+    constexpr int64_t DUEL_FIRST_HIT_MS   = 1000;   // 열린 뒤 첫 타까지 — 두 사람 다
+    //   설계(12-1)는 응수자가 기다림 없이 때리게 했지만, 그러면 도전자가 300ms 에 일부러 끊을 때 응수자의 타격이 길 위에 있어
+    //   존 · 때린 더미는 세고 끊긴 도전자는 못 받는다(DU4 넣음 = 받음이 흔들림). 그래서 응수자도 같은 1초를 기다린다
+    constexpr int64_t DUEL_ATTACK_GAP_MS  = 600;    // 타격 간격 — 서버 평타 쿨타임 0.48초보다 길게(쿨타임 거절은 메아리가 없다)
+    constexpr int64_t DUEL_ANSWER_WAIT_MS = 5000;   // 신청 답 · START 를 이만큼 못 받으면 「답 없음」(서버 신청 대기 10초보다 짧게 · 다른 일꾼과 같은 값)
+    constexpr int64_t DUEL_ECHO_WAIT_MS   = 3000;   // 휘두름 메아리(S2C_ATTACK)를 이만큼 못 받으면 「답 없음」
+}
+
+void DummyClient::ClearDuelSession()
+{
+    _duelState          = DuelState::IDLE;
+    _duelExpect         = -1;
+    _duelSentMs         = 0;
+    _duelOpponent       = 0;
+    _duelStartMs        = 0;
+    _duelLastAttackMs   = 0;
+    _duelAttackInFlight = false;
+    _duelLeaveThis      = false;
+    _duelLeaveAtMs      = 0;
+}
+
+bool DummyClient::SendDuelRequest(StatsLocal& stats, int32_t targetId)
+{
+    MSG_C2S_DUEL_REQUEST msg{};
+    msg.header.size = sizeof(msg);
+    msg.header.type = MSG_C2S_DUEL_REQUEST::TYPE;
+    msg.targetId    = targetId;
+    if (!Queue(stats, &msg, sizeof(msg)))
+        return false;
+    stats.duelSent[0] += 1;
+    return true;
+}
+
+bool DummyClient::SendDuelAnswer(StatsLocal& stats, uint32_t requestId, bool accept)
+{
+    MSG_C2S_DUEL_ANSWER msg{};
+    msg.header.size = sizeof(msg);
+    msg.header.type = MSG_C2S_DUEL_ANSWER::TYPE;
+    msg.requestId   = requestId;
+    msg.accept      = accept ? 1 : 0;
+    if (!Queue(stats, &msg, sizeof(msg)))
+        return false;
+    stats.duelSent[1] += 1;
+    if (!accept)
+        stats.duelDeclined += 1;
+    return true;
+}
+
+void DummyClient::DuelTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_duelUntilMs == 0)
+        _duelUntilMs = config.duelForSec > 0 ? nowMs + static_cast<int64_t>(config.duelForSec) * 1000 : INT64_MAX;
+    if (_duelPartner == nullptr)
+        return;   // 홀로 남은 마지막 결투꾼
+
+    switch (_duelState)
+    {
+    case DuelState::ASKED:
+    case DuelState::ASKED_WRONG:
+        if (nowMs - _duelSentMs >= DUEL_ANSWER_WAIT_MS)
+        {
+            stats.duelNoAnswer += 1;
+            _duelState  = DuelState::IDLE;
+            _duelExpect = -1;
+        }
+        return;
+    case DuelState::IDLE:
+    {
+        // 신청은 도전자만 · 창 안에서만 · 더미가 다 들어오고 잠시 뒤부터(시험이 전제를 읽는 동안 일부러 끊어 비는 자리가 없게) · 짝이 게임 안일 때만
+        if (!_duelAsks || nowMs >= _duelUntilMs)
+            return;
+        if (_duelGoAtMs == nullptr || *_duelGoAtMs == 0 || nowMs < *_duelGoAtMs)
+            return;
+        if (!_duelPartner->_ready || _duelPartner->_playerId == 0)
+            return;
+        std::uniform_int_distribution<int> roll(1, 100);
+        if (roll(_rng) > config.duelProbability)
+            return;
+        if (roll(_rng) <= DUEL_WRONG_PCT)
+        {
+            const bool self = (_duelWrongTurn++ % 2) == 0;
+            if (SendDuelRequest(stats, self ? _playerId : 0))
+            {
+                _duelState  = DuelState::ASKED_WRONG;
+                _duelExpect = static_cast<int>(self ? DuelFail::SELF : DuelFail::NO_TARGET);
+                _duelSentMs = nowMs;
+            }
+            return;
+        }
+        if (SendDuelRequest(stats, _duelPartner->_playerId))
+        {
+            _duelState  = DuelState::ASKED;
+            _duelSentMs = nowMs;
+        }
+        return;
+    }
+    case DuelState::DUELING:
+        break;
+    }
+
+    // 결투 중 — 일부러 끊기(도전자 · 첫 타 전) → 첫 타 기다림 → 메아리를 본 뒤 간격마다 한 대
+    if (_duelLeaveThis && nowMs >= _duelLeaveAtMs)
+    {
+        stats.duelLeft += 1;
+        Disconnect(stats, config.reconnectIntervalMs);
+        return;
+    }
+    if (_duelAttackInFlight)
+    {
+        if (nowMs - _duelLastAttackMs < DUEL_ECHO_WAIT_MS)
+            return;
+        stats.duelNoAnswer += 1;
+        _duelAttackInFlight = false;
+    }
+    if (nowMs - _duelStartMs < DUEL_FIRST_HIT_MS)
+        return;
+    if (_duelLastAttackMs != 0 && nowMs - _duelLastAttackMs < DUEL_ATTACK_GAP_MS)
+        return;
+    MSG_C2S_ATTACK msg{};
+    msg.header.size = sizeof(msg);
+    msg.header.type = MsgType::C2S_ATTACK;
+    msg.targetId    = _duelOpponent;
+    if (!Queue(stats, &msg, sizeof(msg)))
+        return;
+    stats.duelSent[2] += 1;
+    _duelLastAttackMs   = nowMs;
+    _duelAttackInFlight = true;
+}
+
+void DummyClient::HandleDuelAsk(StatsLocal& stats, const char* packet)
+{
+    const auto* ask = reinterpret_cast<const MSG_S2C_DUEL_ASK*>(packet);
+    stats.duelAsks += 1;
+    // 짝(도전자)의 신청 · 내가 응수자 · 쉬는 중이어야 한다 — 아니면 이 판에서 나올 일이 없다. 세고 거절한다(신청 표에 남겨 두지 않게)
+    const bool fromMate = _duelPartner != nullptr && !_duelAsks && _duelState == DuelState::IDLE && ask->from.actorId == _duelPartner->_playerId;
+    if (!fromMate)
+    {
+        stats.duelUnexpected += 1;
+        SendDuelAnswer(stats, ask->requestId, false);
+        return;
+    }
+    std::uniform_int_distribution<int> roll(1, 100);
+    if (roll(_rng) <= DUEL_DECLINE_PCT)
+    {
+        SendDuelAnswer(stats, ask->requestId, false);
+        return;
+    }
+    if (SendDuelAnswer(stats, ask->requestId, true))
+    {
+        _duelState  = DuelState::ASKED;   // 응수자 — START 를 기다린다
+        _duelSentMs = NowMs();
+    }
+}
+
+void DummyClient::HandleDuelAskEnd(StatsLocal& stats, const char* /*packet*/)
+{
+    // 신청이 무효가 됐다(EXPIRED · LEFT · DEAD) — 응수자가 곧바로 답하고 도전자는 신청 단계에서 안 끊어 이 판에서 나올 일이 없다
+    stats.duelUnexpected += 1;
+}
+
+void DummyClient::HandleDuelStart(StatsLocal& stats, const char* packet)
+{
+    const auto* st = reinterpret_cast<const MSG_S2C_DUEL_START*>(packet);
+    stats.duelStarted += 1;
+    if (_duelState != DuelState::ASKED)
+        stats.duelUnexpected += 1;   // 신청(도전자) · 수락(응수자) 없이 왔다
+    if (_duelPartner == nullptr || st->opponent.actorId != _duelPartner->_playerId)
+        stats.duelWrong += 1;
+    _duelState          = DuelState::DUELING;
+    _duelExpect         = -1;
+    _duelOpponent       = st->opponent.actorId;
+    _duelStartMs        = NowMs();
+    _duelLastAttackMs   = 0;
+    _duelAttackInFlight = false;
+    _duelLeaveThis      = false;
+    if (_duelAsks && _duelStartMs < _duelUntilMs)
+    {
+        std::uniform_int_distribution<int> roll(1, 100);
+        if (roll(_rng) <= DUEL_LEAVE_PCT)
+        {
+            _duelLeaveThis = true;
+            _duelLeaveAtMs = _duelStartMs + DUEL_LEAVE_AFTER_MS;
+        }
+    }
+}
+
+void DummyClient::HandleDuelEnd(StatsLocal& stats, const char* packet)
+{
+    const auto* end = reinterpret_cast<const MSG_S2C_DUEL_END*>(packet);
+    if (end->reason < MMOStats::DUEL_ENDS)
+        stats.duelEndSeen[end->reason] += 1;
+    switch (static_cast<DuelEnd>(end->reason))
+    {
+    case DuelEnd::DEFEATED:   // 결투 단계 — 진 사람은 나 아니면 상대
+        if (_duelState != DuelState::DUELING)
+            stats.duelUnexpected += 1;
+        else if (end->actorId != _playerId && end->actorId != _duelOpponent)
+            stats.duelWrong += 1;
+        break;
+    case DuelEnd::DECLINED:   // 도전자의 신청 단계 — 거절한 사람은 짝
+        if (!_duelAsks || _duelState != DuelState::ASKED)
+            stats.duelUnexpected += 1;
+        else if (_duelPartner == nullptr || end->actorId != _duelPartner->_playerId)
+            stats.duelWrong += 1;
+        break;
+    case DuelEnd::LEFT:       // 응수자의 결투 단계 — 떠난 사람은 상대(도전자만 일부러 끊는다)
+        if (_duelAsks || _duelState != DuelState::DUELING)
+            stats.duelUnexpected += 1;
+        else if (end->actorId != _duelOpponent)
+            stats.duelWrong += 1;
+        break;
+    default:                  // EXPIRED · DEAD — 이 판에서 나올 일이 없다(곧바로 답한다 · 바닥에서 멈춰 아무도 안 쓰러진다)
+        stats.duelUnexpected += 1;
+        break;
+    }
+    _duelState          = DuelState::IDLE;
+    _duelExpect         = -1;
+    _duelOpponent       = 0;
+    _duelAttackInFlight = false;   // 끝난 뒤 늦게 온 메아리는 안 본다
+    _duelLeaveThis      = false;
+}
+
+void DummyClient::HandleDuelFail(StatsLocal& stats, const char* packet)
+{
+    const auto* fail = reinterpret_cast<const MSG_S2C_DUEL_FAIL*>(packet);
+    if (fail->reason < MMOStats::DUEL_FAILS)
+        stats.duelFail[fail->reason] += 1;
+    // 일부러 틀린 신청의 기대 사유만 맞다 — 진짜 신청 · 답이 거절되면 이 판에서 나올 일이 없다
+    if (_duelState != DuelState::ASKED_WRONG || static_cast<int>(fail->reason) != _duelExpect)
+        stats.duelUnexpected += 1;
+    if (_duelState == DuelState::ASKED || _duelState == DuelState::ASKED_WRONG)
+    {
+        _duelState  = DuelState::IDLE;
+        _duelExpect = -1;
+    }
+}
+
+void DummyClient::HandleDuelSwing(StatsLocal& stats, const char* packet)
+{
+    const auto* sw = reinterpret_cast<const MSG_S2C_ATTACK*>(packet);
+    if (sw->attackerId != _playerId || !_duelAttackInFlight)
+        return;   // 남의 휘두름 · 결투 밖(끝난 뒤 늦게 온 메아리)
+    _duelAttackInFlight = false;
+    if (sw->targetId != _duelOpponent)
+        stats.duelWrong += 1;   // 고른 상대에게 안 날아갔다(못 찾음 · 사거리 밖) — 자리가 틀렸거나 상대 번호가 틀렸다
+}
+
+void DummyClient::HandleDuelDamage(StatsLocal& stats, const char* packet)
+{
+    // 결투 중 상대와 나 사이의 한 대만 센다 — 서버는 START 와 END 사이의 타격만 결투 타격으로 센다(같은 소켓 차례라 두 사람 다 그 사이에 받는다)
+    if (_duelState != DuelState::DUELING)
+        return;
+    const auto* d = reinterpret_cast<const MSG_S2C_DAMAGE*>(packet);
+    const bool dealt = d->attackerId == _playerId && d->targetId == _duelOpponent;
+    const bool taken = d->targetId == _playerId && d->attackerId == _duelOpponent;
+    if (!dealt && !taken)
+        return;
+    stats.duelHits[dealt ? 0 : 1] += 1;
+    if (d->remainHp <= 0)
+        stats.duelZeroHp += 1;
+}
+
+void DummyClient::HandleDuelDeath(StatsLocal& stats, const char* packet)
+{
+    if (reinterpret_cast<const MSG_S2C_DEATH*>(packet)->targetId == _playerId)
+        stats.duelSelfDeath += 1;
+}
+
+void DummyClient::HandleDuelRespawn(StatsLocal& stats, const char* packet)
+{
+    if (reinterpret_cast<const MSG_S2C_RESPAWN*>(packet)->targetId == _playerId)
+        stats.duelSelfRespawn += 1;
 }

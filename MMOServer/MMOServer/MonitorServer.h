@@ -416,6 +416,34 @@ private:
         }
 #endif
 
+#if USE_DUEL
+        // 1:1 결투. 등식(GameMonitor.h): requests = opened + Σ requests_ended + pending_requests · opened = Σ ended + active ·
+        //   floored = ended{defeated} · ask_sent = requests · start_sent = 2 × opened
+        {
+            const auto& du = _gameMonitor._duel;
+            ss << "# HELP mmo_duel_active Duels open right now\n# TYPE mmo_duel_active gauge\nmmo_duel_active " << du._active << "\n";
+            ss << "# HELP mmo_duel_pending_requests Duel requests waiting for an answer right now\n# TYPE mmo_duel_pending_requests gauge\nmmo_duel_pending_requests " << du._pending << "\n\n";
+            WriteCounter(ss, "mmo_duel_requests_total", "Duel requests put in the table", du._requests);
+            WriteCounter(ss, "mmo_duel_opened_total", "Duels opened (accepted requests)", du._opened);
+            ss << "# HELP mmo_duel_requests_ended_total Duel requests that ended without opening a duel, split by why\n# TYPE mmo_duel_requests_ended_total counter\n";
+            for (int i = 0; i < static_cast<int>(DuelEnd::COUNT); ++i)
+                ss << "mmo_duel_requests_ended_total{why=\"" << DuelEndName(static_cast<DuelEnd>(i)) << "\"} " << du._requestsEnded[i] << "\n";
+            ss << "\n# HELP mmo_duel_ended_total Duels that ended, split by why (defeated = stopped at 1 hp)\n# TYPE mmo_duel_ended_total counter\n";
+            for (int i = 0; i < static_cast<int>(DuelEnd::COUNT); ++i)
+                ss << "mmo_duel_ended_total{why=\"" << DuelEndName(static_cast<DuelEnd>(i)) << "\"} " << du._ended[i] << "\n";
+            ss << "\n# HELP mmo_duel_fail_total Duel requests refused, split by reason (one S2C_DUEL_FAIL each)\n# TYPE mmo_duel_fail_total counter\n";
+            for (int i = 0; i < static_cast<int>(DuelFail::COUNT); ++i)
+                ss << "mmo_duel_fail_total{reason=\"" << DuelFailName(static_cast<DuelFail>(i)) << "\"} " << du._fails[i] << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_duel_hits_total", "Hits between two duel opponents (including the one stopped at 1 hp)", du._hits);
+            WriteCounter(ss, "mmo_duel_floored_total", "Hits stopped at 1 hp (the hit that ends a duel)", du._floored);
+            WriteCounter(ss, "mmo_duel_ask_sent_total", "S2C_DUEL_ASK packets sent (should equal mmo_duel_requests_total)", du._askSent);
+            WriteCounter(ss, "mmo_duel_ask_end_sent_total", "S2C_DUEL_ASK_END packets sent", du._askEndSent);
+            WriteCounter(ss, "mmo_duel_start_sent_total", "S2C_DUEL_START packets sent (2 per opened duel)", du._startSent);
+            WriteCounter(ss, "mmo_duel_end_sent_total", "S2C_DUEL_END packets sent (including to players already gone)", du._endSent);
+        }
+#endif
+
 #if USE_MAIL
         // 우편. 대조(조용해진 뒤 · GameMonitor.h): sent + Σ taken 을 mmo_db_save_mail_stmts_total 과 맞춰 본다(떠난 기록에 두 번 실린 만큼 확정 쪽이 클 수 있다)
         {

@@ -94,6 +94,41 @@ inline const char* TradeEndName(TradeEnd r)
 }
 #endif
 
+#if USE_DUEL
+// 결투의 지표 라벨 둘 — 거절(DuelFail)·끝(DuelEnd)은 와이어 enum 그대로다(Protocol.h 결투 절 · 거래와 같은 규칙)
+inline const char* DuelFailName(DuelFail r)
+{
+    static_assert(static_cast<int>(DuelFail::COUNT) == 7, "DuelFail 을 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case DuelFail::NO_TARGET:   return "no_target";
+    case DuelFail::SELF:        return "self";
+    case DuelFail::DEAD:        return "dead";
+    case DuelFail::TARGET_DEAD: return "target_dead";
+    case DuelFail::SELF_BUSY:   return "self_busy";
+    case DuelFail::TARGET_BUSY: return "target_busy";
+    case DuelFail::NO_REQUEST:  return "no_request";
+    case DuelFail::COUNT:       break;
+    }
+    return "?";
+}
+
+inline const char* DuelEndName(DuelEnd r)
+{
+    static_assert(static_cast<int>(DuelEnd::COUNT) == 5, "DuelEnd 를 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case DuelEnd::DEFEATED: return "defeated";
+    case DuelEnd::DECLINED: return "declined";
+    case DuelEnd::EXPIRED:  return "expired";
+    case DuelEnd::LEFT:     return "left";
+    case DuelEnd::DEAD:     return "dead";
+    case DuelEnd::COUNT:    break;
+    }
+    return "?";
+}
+#endif
+
 #if USE_MAIL
 // 우편의 지표 라벨 둘 — 결과(MailResult)는 와이어 enum 그대로다(Protocol.h 우편 절 · 거래와 같은 규칙). 지표가 모든 값을 0 부터 내보낸다
 inline const char* MailResultName(MailResult r)
@@ -1349,6 +1384,31 @@ public:
         Counter _stateSent;                                               // S2C_TRADE_STATE 보낸 수
         Counter _endSent;                                                 // S2C_TRADE_END 보낸 수
     } _trade;
+#endif
+
+#if USE_DUEL
+    // ══════════════════════════════════════════════════════════════
+    // 1:1 결투 (USE_DUEL) — 세는 곳은 CDuelSystem 안(_hits 는 CCombatSystem::ApplyHit 의 결투 처리 · 보내기 몫 넷은 CDuelHandler 의 알림 함수 한 곳씩).
+    //   ★ 등식(조용해진 뒤): _requests = _opened + Σ _requestsEnded + _pending · _opened = Σ _ended + _active ·
+    //     _floored = _ended[DEFEATED] · _askSent = _requests · _startSent = 2 × _opened.
+    //     _endSent 로는 등식을 안 세운다 — 끊긴 사람에게 보낸 것도 세어 흔들린다
+    // ══════════════════════════════════════════════════════════════
+    struct alignas(64) DuelCounters
+    {
+        Counter _requests;                                                // 신청 표에 넣은 수
+        Counter _requestsEnded[static_cast<int>(DuelEnd::COUNT)];         // 결투가 안 열리고 끝난 신청, 까닭별(DECLINED · EXPIRED · LEFT · DEAD)
+        Counter _pending;                                                 // [게이지] 지금 신청 표 크기
+        Counter _opened;                                                  // 열린 결투(수락된 신청)
+        Counter _ended[static_cast<int>(DuelEnd::COUNT)];                 // 끝난 결투, 까닭별(DEFEATED · LEFT · DEAD)
+        Counter _active;                                                  // [게이지] 지금 열린 결투 수
+        Counter _fails[static_cast<int>(DuelFail::COUNT)];                // 요청 거절, 사유별(S2C_DUEL_FAIL 보낸 수와 같다)
+        Counter _hits;                                                    // 결투 상대에게 들어간 타격(바닥에서 멈춘 것 포함)
+        Counter _floored;                                                 // 바닥(체력 1)에서 멈춘 타격 — 결투를 끝낸 한 대
+        Counter _askSent;                                                 // S2C_DUEL_ASK 보낸 수 — _requests 와 같아야 한다
+        Counter _askEndSent;                                              // S2C_DUEL_ASK_END 보낸 수
+        Counter _startSent;                                               // S2C_DUEL_START 보낸 수 — 2 × _opened
+        Counter _endSent;                                                 // S2C_DUEL_END 보낸 수(끊긴 사람에게 보낸 것도 센다)
+    } _duel;
 #endif
 
 #if USE_MAIL

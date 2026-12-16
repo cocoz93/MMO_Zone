@@ -215,6 +215,26 @@ struct MMOStats
     std::atomic<int64_t> friendViewWrong      {0};   // 접속 여부 · 줄 집합이 기대와 다른 수
     std::atomic<int64_t> friendViewMutualOnline{0};  // 기대가 「접속 중」인 줄(서로 추가 · 상대 접속) 수
 
+    // ── 1:1 결투 (누적 · 12-16) — 더미 QA 가 존 mmo_duel_* 와 대조한다(DU2 · DU4): 보낸 신청 = 존 신청 + Σ 존 거절 · 보낸 답 = 존 열림 + 존 거절당한 신청 ──
+    static constexpr int DUEL_OPS   = 3;   // 0 request · 1 answer · 2 attack — 지표 op 라벨 순서
+    static constexpr int DUEL_FAILS = 7;   // 와이어 DuelFail 0~6(존 reason 라벨과 같은 자리)
+    static constexpr int DUEL_ENDS  = 5;   // 와이어 DuelEnd 0~4(존 why 라벨과 같은 자리)
+    std::atomic<int64_t> duelWorkers          {0};   // 결투꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> duelSent[DUEL_OPS]   = {};
+    std::atomic<int64_t> duelFail[DUEL_FAILS] = {};  // 받은 S2C_DUEL_FAIL, 사유별
+    std::atomic<int64_t> duelAsks             {0};   // 받은 S2C_DUEL_ASK
+    std::atomic<int64_t> duelDeclined         {0};   // 응수자가 거절한 신청
+    std::atomic<int64_t> duelStarted          {0};   // 받은 S2C_DUEL_START(두 사람 다 센다)
+    std::atomic<int64_t> duelEndSeen[DUEL_ENDS] = {};// 받은 S2C_DUEL_END, 까닭별(결투 단계면 두 사람 다 센다)
+    std::atomic<int64_t> duelLeft             {0};   // 도전자가 결투 중 일부러 끊은 수
+    std::atomic<int64_t> duelHits[2]          = {};  // [0] dealt — 내가 짝에게 넣은 DAMAGE · [1] taken — 짝이 나에게 넣은 DAMAGE
+    std::atomic<int64_t> duelZeroHp           {0};   // 짝에게 맞고 남은 체력 0 — 결투라면 있을 수 없다
+    std::atomic<int64_t> duelSelfDeath        {0};   // 내 S2C_DEATH — 결투꾼은 죽을 일이 없다
+    std::atomic<int64_t> duelSelfRespawn      {0};   // 내 S2C_RESPAWN
+    std::atomic<int64_t> duelNoAnswer         {0};   // 신청 답 5초 · 타격 메아리 3초를 넘김 · 답을 기다리다 끊김
+    std::atomic<int64_t> duelUnexpected       {0};   // 이 판에서 나올 일이 없는 패킷 · 기대와 다른 거절 사유
+    std::atomic<int64_t> duelWrong            {0};   // 상대 · 진 사람 · 휘두름이 날아간 대상 번호가 짝이 아님
+
     // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
     //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
@@ -399,6 +419,20 @@ struct StatsLocal
     int64_t friendLeak           = 0;
     int64_t friendMisdelivered   = 0;
     int64_t friendOnlineSeen     = 0;
+    int64_t duelSent[MMOStats::DUEL_OPS]      = {};
+    int64_t duelFail[MMOStats::DUEL_FAILS]    = {};
+    int64_t duelAsks             = 0;
+    int64_t duelDeclined         = 0;
+    int64_t duelStarted          = 0;
+    int64_t duelEndSeen[MMOStats::DUEL_ENDS]  = {};
+    int64_t duelLeft             = 0;
+    int64_t duelHits[2]          = {};
+    int64_t duelZeroHp           = 0;
+    int64_t duelSelfDeath        = 0;
+    int64_t duelSelfRespawn      = 0;
+    int64_t duelNoAnswer         = 0;
+    int64_t duelUnexpected       = 0;
+    int64_t duelWrong            = 0;
 
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
@@ -614,6 +648,24 @@ struct StatsLocal
         if (friendLeak != 0)           g.friendLeak.fetch_add(friendLeak, std::memory_order_relaxed);
         if (friendMisdelivered != 0)   g.friendMisdelivered.fetch_add(friendMisdelivered, std::memory_order_relaxed);
         if (friendOnlineSeen != 0)     g.friendOnlineSeen.fetch_add(friendOnlineSeen, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::DUEL_OPS; ++i)
+            if (duelSent[i] != 0) g.duelSent[i].fetch_add(duelSent[i], std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::DUEL_FAILS; ++i)
+            if (duelFail[i] != 0) g.duelFail[i].fetch_add(duelFail[i], std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::DUEL_ENDS; ++i)
+            if (duelEndSeen[i] != 0) g.duelEndSeen[i].fetch_add(duelEndSeen[i], std::memory_order_relaxed);
+        for (int i = 0; i < 2; ++i)
+            if (duelHits[i] != 0) g.duelHits[i].fetch_add(duelHits[i], std::memory_order_relaxed);
+        if (duelAsks != 0)        g.duelAsks.fetch_add(duelAsks, std::memory_order_relaxed);
+        if (duelDeclined != 0)    g.duelDeclined.fetch_add(duelDeclined, std::memory_order_relaxed);
+        if (duelStarted != 0)     g.duelStarted.fetch_add(duelStarted, std::memory_order_relaxed);
+        if (duelLeft != 0)        g.duelLeft.fetch_add(duelLeft, std::memory_order_relaxed);
+        if (duelZeroHp != 0)      g.duelZeroHp.fetch_add(duelZeroHp, std::memory_order_relaxed);
+        if (duelSelfDeath != 0)   g.duelSelfDeath.fetch_add(duelSelfDeath, std::memory_order_relaxed);
+        if (duelSelfRespawn != 0) g.duelSelfRespawn.fetch_add(duelSelfRespawn, std::memory_order_relaxed);
+        if (duelNoAnswer != 0)    g.duelNoAnswer.fetch_add(duelNoAnswer, std::memory_order_relaxed);
+        if (duelUnexpected != 0)  g.duelUnexpected.fetch_add(duelUnexpected, std::memory_order_relaxed);
+        if (duelWrong != 0)       g.duelWrong.fetch_add(duelWrong, std::memory_order_relaxed);
         if (!views.empty() || !huntPicked.empty() || !huntPiles.empty() || !blinkChars.empty() || !enhanceChars.empty() || !friendRows.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
@@ -799,6 +851,20 @@ struct StatsLocal
         friendLeak = 0;
         friendMisdelivered = 0;
         friendOnlineSeen = 0;
+        std::memset(duelSent, 0, sizeof(duelSent));
+        std::memset(duelFail, 0, sizeof(duelFail));
+        std::memset(duelEndSeen, 0, sizeof(duelEndSeen));
+        std::memset(duelHits, 0, sizeof(duelHits));
+        duelAsks = 0;
+        duelDeclined = 0;
+        duelStarted = 0;
+        duelLeft = 0;
+        duelZeroHp = 0;
+        duelSelfDeath = 0;
+        duelSelfRespawn = 0;
+        duelNoAnswer = 0;
+        duelUnexpected = 0;
+        duelWrong = 0;
         views.clear();
         huntPicked.clear();
         huntPiles.clear();

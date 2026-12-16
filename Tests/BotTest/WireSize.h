@@ -98,6 +98,11 @@ namespace BotTest
         FIXED(S2C_ITEM_ENHANCE_RESULT)   // 12-16 장비 강화 — 요청 하나에 결과 한 장(8B)
         FIXED(S2C_FRIEND_UPDATE)         // 12-16 친구 목록 — 줄 하나의 바뀜(26B)
         FIXED(S2C_FRIEND_FAIL)           // 12-16 친구 목록 — 거절(17B)
+        FIXED(S2C_DUEL_ASK)              // 12-16 1:1 결투 — 신청이 왔다(42B)
+        FIXED(S2C_DUEL_ASK_END)          // 12-16 1:1 결투 — 신청 무효(9B)
+        FIXED(S2C_DUEL_START)            // 12-16 1:1 결투 — 열림(34B)
+        FIXED(S2C_DUEL_END)              // 12-16 1:1 결투 — 끝남(9B)
+        FIXED(S2C_DUEL_FAIL)             // 12-16 1:1 결투 — 거절(5B)
 #undef FIXED
 #define COUNTED(T, TCount) case MsgType::T: return judge(CountedSizeOk<TCount>(bytes, offsetof(MSG_##T, count), offsetof(MSG_##T, entries), \
             sizeof(MSG_##T::entries[0]), sizeof(MSG_##T::entries) / sizeof(MSG_##T::entries[0])), "줄 수와 길이가 안 맞음");

@@ -338,6 +338,11 @@ void CGameServer::GameLoopThread()
         _tradeSystem.Tick(_frameCount);
 #endif
 
+#if USE_DUEL
+        // 3-2e) 결투 — 신청 시간 지남 · 쓰러짐(끼어든 사람 · 몬스터 · /die). 신청 · 결투가 없으면 바로 끝난다(부하 시험엔 결투가 없다).
+        _duelSystem.Tick(_frameCount);
+#endif
+
 #if USE_DROP
         // 3-3) 땅의 아이템 사라지기 — 섹터 변경 대기열을 비운 뒤라 "같은 틱 이동자" 보정이 필요 없다
         _itemHandler.TickGroundItems();
@@ -521,6 +526,11 @@ void CGameServer::OnLeavingZone(CCharacter* player)
     if (CPlayer* p = As<CPlayer>(player))
         _tradeSystem.OnLeavingZone(p);
 #endif
+#if USE_DUEL
+    // 결투도 존을 안 넘는다 — 맵 · 채널 이동 · 끊김 · 마을로 부활이 다 여기를 지나 낀 신청 · 결투를 끝낸다(LEFT). 몬스터는 결투에 없다
+    if (CPlayer* p = As<CPlayer>(player))
+        _duelSystem.OnLeavingZone(p);
+#endif
     (void)player;   // 전투·거래를 끈 빌드엔 할 일이 없다
 }
 
@@ -557,6 +567,11 @@ void CGameServer::OnLeavingGame(CPlayer* player)
 #if USE_TRADE
     // 신청·거래창도 같은 까닭으로 — 존에서 빠질 때 이미 지웠지만, 존을 못 찾은 분기는 그걸 건너뛴다(두 번 불러도 무해)
     _tradeSystem.Forget(player);
+#endif
+
+#if USE_DUEL
+    // 신청 · 결투도 같은 까닭으로 — 존에서 빠질 때 이미 지웠지만, 존을 못 찾은 분기는 그걸 건너뛴다(두 번 불러도 무해)
+    _duelSystem.Forget(player);
 #endif
 
 #if USE_INVENTORY && USE_DROP && USE_DB_WORKER
@@ -717,6 +732,10 @@ bool CGameServer::RegisterRoutes()
 #if USE_TRADE
     // 거래 요청 여섯 — CTradeHandler 가 자기 줄을 등록한다(CTradeHandler::RegisterRoutes · trade-plan.md). 끄면 크기 줄도 없어 요청이 조용히 버려진다
     ok &= _tradeHandler.RegisterRoutes(_routes);
+#endif
+#if USE_DUEL
+    // 결투 요청 둘 — CDuelHandler 가 자기 줄을 등록한다(CDuelHandler::RegisterRoutes). 끄면 크기 줄도 없어 요청이 등록 안 된 번호로 버려진다
+    ok &= _duelHandler.RegisterRoutes(_routes);
 #endif
 #if USE_MAIL
     // 우편 요청 여섯 — CMailHandler 가 자기 줄을 등록한다(CMailHandler::RegisterRoutes · mail-plan.md 3단계). 끄면 크기 줄도 없어 요청이 조용히 버려진다

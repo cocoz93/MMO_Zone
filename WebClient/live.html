@@ -657,6 +657,32 @@ function tradeEndText(why, actorId){
   }
   return '거래가 끝났습니다 ('+why+')';
 }
+// 1:1 결투 (USE_DUEL) — 서버가 보낸 것만 담는다. 되는지(바쁨 · 쓰러짐 · 화면 안)는 서버가 정한다(12-16 결투 설계).
+//   with = 결투 상대 액터 번호(0 = 없음) · ask = 받은 신청 {requestId, from, until}. 결투 중 두 사람 사이 막타는 체력 1 에서 멈추고 서버가 END(DEFEATED)를 보낸다
+const duel = { with:0, ask:null, hover:null, lastEnd:null, lastFail:null, lastMsg:'', sent:0 };
+// 헤드리스 검증용 — 결투 요약(data-trade 와 같은 자리)
+function duelChanged(){
+  document.documentElement.setAttribute('data-duel', JSON.stringify({ with:duel.with, ask: duel.ask ? { id:duel.ask.requestId, from:duel.ask.from.actorId } : null,
+    lastEnd:duel.lastEnd, lastFail:duel.lastFail, lastMsg:duel.lastMsg, sent:duel.sent }));
+}
+// 거절 사유(P.DUEL_FAIL 이름) → 채팅 칸 [System] 문구 — 결투 설계 8절 문구 그대로
+const DUEL_FAIL_TEXT = {
+  NO_TARGET:'그 사람이 보이지 않습니다', SELF:'자기 자신과는 결투할 수 없습니다', DEAD:'쓰러진 상태에서는 결투를 신청할 수 없습니다',
+  TARGET_DEAD:'상대가 쓰러져 있습니다', SELF_BUSY:'이미 결투 중이거나 답을 기다리는 신청이 있습니다', TARGET_BUSY:'상대가 다른 결투 중입니다',
+  NO_REQUEST:'답할 결투 신청이 없습니다',
+};
+// 끝난 사유(P.DUEL_END 이름) → 문구 — 결투 설계 8절 문구 그대로. actorId = 거절한 · 진 · 떠난 · 쓰러진 사람
+function duelEndText(why, actorId){
+  switch(why){
+    case 'DEFEATED': return (self && actorId===self.id) ? '결투에서 졌습니다' : '결투에서 이겼습니다';
+    case 'DECLINED': return '결투 신청을 거절했습니다: '+whoName(actorId);
+    case 'EXPIRED':  return '결투 신청의 시간이 지났습니다';
+    case 'LEFT':     return '상대가 자리를 떠 결투가 끝났습니다';
+    case 'DEAD':     return '쓰러져 결투가 끝났습니다';
+  }
+  return '결투가 끝났습니다 ('+why+')';
+}
+function duelMsg(s){ duel.lastMsg=s; sysMsg(s); }
 // 이 가방 칸이 내 거래창에 올라가 있나 — 가방 그림의 「거래」 표시(판정은 서버 — 가방이 잠갔다)
 function tradeOffered(slot){ return !!trade.win && trade.win.mine.items.some(i=>i.slot===slot); }
 // 우편 (USE_MAIL) — 서버가 보낸 것만 담는다. 되는지(이름 · 글자 · 칸 · 돈 · 50통 · 거래 중)는 서버가 정한다(mail-plan.md 5절 · 10절).
@@ -1706,6 +1732,20 @@ function onPacket(p){
     case P.MSG.S2C_TRADE_FAIL:
       trade.lastFail=p.reasonName; sysMsg(TRADE_FAIL_TEXT[p.reasonName] || ('거래하지 못했습니다 ('+p.reasonName+')')); tradeChanged(); break;
 
+    // ---- 1:1 결투 (USE_DUEL) — 판정은 서버. 바닥에서 멈춘 한 대의 DAMAGE 와 END 는 어느 쪽이 먼저 올지 모른다 — 차례에 기대지 않는다 ----
+    case P.MSG.S2C_DUEL_ASK:
+      duel.ask={ requestId:p.requestId, from:p.from, until:performance.now()+p.remainMs }; duelChanged(); break;
+    case P.MSG.S2C_DUEL_ASK_END:
+      if(duel.ask && duel.ask.requestId===p.requestId){ duel.ask=null;
+        duelMsg(p.reasonName==='EXPIRED' ? '받은 결투 신청의 시간이 지났습니다' : p.reasonName==='DEAD' ? '쓰러져 결투 신청이 취소됐습니다' : '상대가 자리를 떠 결투 신청이 취소됐습니다'); }
+      duelChanged(); break;
+    case P.MSG.S2C_DUEL_START:
+      duel.with=p.opponent.actorId; duel.ask=null; duelMsg('결투를 시작합니다: '+personName(p.opponent)); duelChanged(); break;
+    case P.MSG.S2C_DUEL_END:
+      duel.with=0; duel.lastEnd=p.reasonName; duelMsg(duelEndText(p.reasonName, p.actorId)); duelChanged(); break;
+    case P.MSG.S2C_DUEL_FAIL:
+      duel.lastFail=p.reasonName; duelMsg(DUEL_FAIL_TEXT[p.reasonName] || ('결투를 신청하지 못했습니다 ('+p.reasonName+')')); duelChanged(); break;
+
     // ---- 우편 (USE_MAIL) — 판정은 서버. 존 서버는 목록을 안 들고 요청마다 DB 에서 읽는다(웹이 받은 목록이 그때의 전부) ----
     //   목록은 여러 장(first 부터 more=0 까지) — 다 받으면 그 탭을 갈아 끼우고 새 우편 수를 목록에서 다시 센다
     case P.MSG.S2C_MAIL_LIST:
@@ -2069,6 +2109,12 @@ function tradeAnswer(accept){
   if(!trade.ask) return;
   if(tradeSend(P.enc.tradeAnswer(trade.ask.requestId, accept))){ trade.ask=null; tradeChanged(); }
 }
+// 결투 — 보내기만 한다(거래와 같은 까닭 — 판정을 두 곳에 두면 어긋난다)
+function duelSend(buf){ if(!ws || ws.readyState!==1 || !self) return false; ws.send(buf); duel.sent++; duelChanged(); return true; }
+function duelAnswer(accept){
+  if(!duel.ask) return;
+  if(duelSend(P.enc.duelAnswer(duel.ask.requestId, accept))){ duel.ask=null; duelChanged(); }
+}
 // 거래창이 열린 동안 가방 칸을 눌렀다 — 그 칸 전부, Shift 를 누른 채면 1개(같은 칸은 한 번만 올라가서 — 팔기와 반대)
 function tradeOffer(slot, one){
   const e=bag.slots.get(slot); if(!e || !trade.win) return;
@@ -2321,6 +2367,8 @@ if(!SNAP && !WARRIOR_STUDY){
     if(party.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) partyAnswer(e.code==='KeyY'); e.preventDefault(); return; }
     // 받은 거래 신청도 Y·N — 파티 요청 창이 함께 떠 있으면 위 파티가 먼저(창 둘이 한 번에 답해지지 않게)
     if(trade.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) tradeAnswer(e.code==='KeyY'); e.preventDefault(); return; }
+    // 받은 결투 신청도 Y·N — 파티 → 거래 → 결투 차례(창 여럿이 한 번에 답해지지 않게)
+    if(duel.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) duelAnswer(e.code==='KeyY'); e.preventDefault(); return; }
     if(k==='escape' && mail.open && mail.confirm){ mail.confirm=false; mailChanged(); return; }   // 보내기 확인창이 떠 있으면 그것만 닫는다(쓰던 글은 남는다)
     if(k==='escape' && (bag.open || stw.open || party.open || party.menu || shop.mode || mail.open || quest.open)){   // 창을 다 닫는다(받은 요청 창은 답해야 닫힌다 — N 이 거절)
       bag.open=false; bag.hover=null; stw.open=false; stw.hover=false; party.open=false; party.menu=null; party.hover=null; closeShop(); closeMail(); closeQuestWin(); bagChanged(); partyChanged(); return; }
@@ -2366,14 +2414,16 @@ if(!SNAP && !WARRIOR_STUDY){
     shop.hover = su && su.btn ? su : null;
     const tu=tradeUiHit(ex(e),ey(e));   // 거래 창 단추도
     trade.hover = tu && tu.btn ? tu : null;
+    const du=duelUiHit(ex(e),ey(e));    // 받은 결투 신청 창 단추도
+    duel.hover = du && du.btn ? du : null;
     const mu=mailUiHit(ex(e),ey(e));    // 우편 창 단추 · 줄 · 탭도
     mail.hover = mu && mu.btn ? mu : null;
     const qu=questUiHit(ex(e),ey(e));   // 퀘스트 창 단추도
     quest.hover = qu && qu.btn ? qu : null;
     foldHover = foldHit(ex(e),ey(e));   // 접기 단추도
     jobHover = jobPicking() ? jobHit(ex(e),ey(e)) : null;   // 직업 고르는 창 단추도
-    cv.style.cursor = (h || s || pu || su || tu || mu || qu || jobHover) ? 'default' : ''; });
-  cv.addEventListener('mouseleave',()=>{ skillTipId=null; bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
+    cv.style.cursor = (h || s || pu || su || tu || du || mu || qu || jobHover) ? 'default' : ''; });
+  cv.addEventListener('mouseleave',()=>{ skillTipId=null; bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; duel.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
   // 누르기 — 위에 그려진 것부터: 받은 파티 요청 창 > 상점 창 > 캐릭터 메뉴·파티 창 > 가방(팔기 모드면 그 칸을 판다)·상태창 > 게임 화면.
   //   게임 화면을 누르면 그 자리의 NPC(말 걸기) 또는 사람 캐릭터(나·몬스터 빼고 — 파티 메뉴)를 고른다 — 10-17 전엔 창 밖 클릭이 아무 일도 안 했다(위 가방 주석).
   cv.addEventListener('mousedown',e=>{ if(e.button!==0) return;
@@ -2386,6 +2436,8 @@ if(!SNAP && !WARRIOR_STUDY){
     if(chan.open){ chan.open=false; channelChanged(); }      // 목록 밖을 누르면 닫는다 — 누른 자리의 동작은 그대로
     const tu=tradeUiHit(x,y);
     if(tu){ tradeClick(tu); return; }                        // 받은 거래 신청 창 · 거래 창
+    const du=duelUiHit(x,y);
+    if(du){ duelClick(du); return; }                         // 받은 결투 신청 창
     const mu=mailUiHit(x,y);
     if(mu){ mailClick(mu); return; }                         // 우편 창 — 거래 창 뒤 · 상점 앞(10절)
     const qu=questUiHit(x,y);
@@ -2895,6 +2947,13 @@ function drawChar(o,isMe,t,fade=1){
   ctx.fillStyle = o.dead ? 'rgba(80,24,24,.85)' : isMe ? 'rgba(40,90,60,.92)' : isNpc ? 'rgba(70,52,14,.88)' : 'rgba(18,26,18,.72)';
   rr(px-nw/2,ny-14,nw,15,4); ctx.fill();
   ctx.fillStyle = o.dead ? '#f0b8b8' : isMe ? '#bff0c9' : isNpc ? '#ffe7a8' : '#eaf3e0'; ctx.fillText(tag,px,ny-2.5);
+  // 결투 표시 — 나와 결투 상대의 머리 위 가운데(체력 막대 · 내 화살표보다 위)에 작은 「결투」(두 사람에게만 · 구경꾼은 모른다 — 결투 설계 3-3 ⑦)
+  //   이름표 왼쪽에 붙였더니 3칸 떨어진 두 사람의 이름표 사이에 끼어 글자가 가려졌다(bot_web_duel 사진 2-start.png) — 가운데 위면 붙어 싸워도 안 겹친다.
+  //   높이 = 내 화살표(ny-39 ~ ny-24)보다 3px 위
+  if(duel.with && !mon && !isNpc && (isMe || o===others.get(duel.with))){
+    ctx.font=uiFont(10,700); const bw=ctx.measureText('결투').width+10, by=ny-56;
+    ctx.fillStyle='rgba(120,28,20,.9)'; rr(px-bw/2,by,bw,14,4); ctx.fill();
+    ctx.fillStyle='#ffd0c4'; ctx.fillText('결투',px,by+10.5); }
 
   drawHpBar(o,px,ny-22);                  // 이름표 위
   // 퀘스트 머리 표시(퀘스트 Q-7) — '!' 받을 수 있음 · '?' 완료 가능(questMark — 표시만). 체력 막대가 있으면 그 위로, 내 화살표처럼 살짝 뜬다
@@ -3574,6 +3633,7 @@ function drawHUD(){
   drawPartyAsk();
   drawJobPick();            // 직업 고르는 창 — 처음 입장 때만
   drawTradeAsk();           // 받은 거래 신청 — 파티 요청 창 아래 줄(둘이 같이 떠도 안 겹친다)
+  drawDuelAsk();            // 받은 결투 신청 — 파티 요청 · 거래 신청 창 아래 줄(같이 떠도 안 겹친다)
   syncMailInputs();         // 우편 입력 칸(DOM) — 그린 뒤에 자리 · 보임을 맞춘다(받은 요청 창 · 확인창이 떠 있으면 숨긴다)
 }
 
@@ -4055,7 +4115,7 @@ function monsterAt(x,y){
 // 창 위인가 — 게임 화면 클릭의 판단과 같은 순서(mousedown). 두 번 클릭이 창을 뚫고 몬스터를 치지 않게
 function overWindow(x,y){
   if(jobPicking() && inRect(x,y,jobLayout())) return true;
-  if(partyUiHit(x,y) || tradeUiHit(x,y) || mailUiHit(x,y) || questUiHit(x,y) || shopUiHit(x,y) || foldHit(x,y)) return true;
+  if(partyUiHit(x,y) || tradeUiHit(x,y) || duelUiHit(x,y) || mailUiHit(x,y) || questUiHit(x,y) || shopUiHit(x,y) || foldHit(x,y)) return true;
   if(bag.open && bagHit(x,y)) return true;
   if(stw.open && statusHit(x,y)) return true;
   return x<VX || x>VX+VW || y<VY || y>VY+VH;
@@ -4423,8 +4483,8 @@ function partyAskLayout(){
 }
 // 캐릭터 메뉴 — 누른 자리 오른쪽 아래. 화면 밖으로 안 나가게 당긴다
 function partyMenuLayout(){
-  const w=124, h=92, x=Math.min(party.menu.x+10, W-14-w), y=Math.min(party.menu.y+6, H-14-h);
-  return { x, y, w, h, req:{ x:x+10, y:y+28, w:w-20, h:24 }, trade:{ x:x+10, y:y+58, w:w-20, h:24 } };
+  const w=124, h=122, x=Math.min(party.menu.x+10, W-14-w), y=Math.min(party.menu.y+6, H-14-h);   // 단추 셋(파티 · 거래 · 결투) — 결투를 더해 92 → 122
+  return { x, y, w, h, req:{ x:x+10, y:y+28, w:w-20, h:24 }, trade:{ x:x+10, y:y+58, w:w-20, h:24 }, duel:{ x:x+10, y:y+88, w:w-20, h:24 } };
 }
 // 파티 목록(늘) · 관리 창(P) — 왼쪽, 이름표 아래 12px(옆 여백이 있으면 연결 표시가 이름표 아래로 오므로 그만큼 더 내린다). 관리 창은 줄마다 단추가 붙어 폭이 넓다
 //   ★ 줄 높이 20 · 목록 폭 190(10-29 줄임 — 24 · 220 이었다. 목록 폭은 상태창과 같은 ST_W). 접으면(fold) 제목 줄(FOLD_H)만.
@@ -4452,7 +4512,7 @@ const inRect=(x,y,r)=>!!r && x>=r.x && x<=r.x+r.w && y>=r.y && y<=r.y+r.h;
 // 마우스가 파티 UI 위면 {where, btn?, id?}, 아니면 null — 위에 그려진 것부터(요청 창 > 메뉴 > 목록·창)
 function partyUiHit(x,y){
   if(party.ask){ const L=partyAskLayout(); if(inRect(x,y,L)) return { where:'ask', btn: inRect(x,y,L.accept)?'accept' : inRect(x,y,L.decline)?'decline' : null }; }
-  if(party.menu){ const L=partyMenuLayout(); if(inRect(x,y,L)) return { where:'menu', btn: inRect(x,y,L.req)?'request' : inRect(x,y,L.trade)?'trade' : null }; }
+  if(party.menu){ const L=partyMenuLayout(); if(inRect(x,y,L)) return { where:'menu', btn: inRect(x,y,L.req)?'request' : inRect(x,y,L.trade)?'trade' : inRect(x,y,L.duel)?'duel' : null }; }
   const L=partyLayout();
   if(L && inRect(x,y,{x:L.px,y:L.py,w:L.pw,h:L.ph})){
     for(const r of L.rows){ if(inRect(x,y,r.leader)) return { where:'panel', btn:'leader', id:r.m.characterId }; if(inRect(x,y,r.kick)) return { where:'panel', btn:'kick', id:r.m.characterId }; }
@@ -4468,6 +4528,7 @@ function partyClick(h){
     case 'decline': partyAnswer(false); break;
     case 'request': partySend(P.enc.partyRequest(party.menu.id)); party.menu=null; partyChanged(); break;
     case 'trade':   tradeSend(P.enc.tradeRequest(party.menu.id)); sysMsg('거래 신청을 보냈습니다: '+whoName(party.menu.id)); party.menu=null; partyChanged(); break;
+    case 'duel':    duelSend(P.enc.duelRequest(party.menu.id)); duelMsg('결투 신청을 보냈습니다: '+whoName(party.menu.id)); party.menu=null; partyChanged(); break;
     case 'leader':  partySend(P.enc.partyLeader(h.id)); break;
     case 'kick':    partySend(P.enc.partyKick(h.id)); break;
     case 'leave':   partySend(P.enc.partyLeave()); break;
@@ -4592,6 +4653,7 @@ function drawPartyMenu(){
   if(!o.name){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('#'+party.menu.id, L.x+28, L.y+18); }
   smallBtn(L.req,'파티',isHover('menu','request'),false);
   smallBtn(L.trade,'거래',isHover('menu','trade'),false);
+  smallBtn(L.duel,'결투',isHover('menu','duel'),false);
 }
 function drawPartyAsk(){
   if(!party.ask) return;
@@ -4718,6 +4780,37 @@ function drawTradeAsk(){
   ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(personName(a.from)+'  Lv.'+a.from.level+'  ·  거래하시겠습니까?', L.w-28), L.x+14, L.y+46);
   smallBtn(L.accept, party.ask ? '수락' : '수락 (Y)', tradeHover('ask','accept'), false);
   smallBtn(L.decline, party.ask ? '거절' : '거절 (N)', tradeHover('ask','decline'), true);
+}
+
+// ---- 1:1 결투 (USE_DUEL) — 받은 신청 창. 거래 신청 창과 같은 꼴 · 그리기와 마우스 판정이 같은 자리 계산(duelAskLayout)을 쓴다 ----
+function duelAskLayout(){
+  const w=320, h=98, x=Math.round(VX+VW/2-w/2), y=VY+86+(party.ask ? 110 : 0)+(trade.ask ? 110 : 0);   // 파티 요청 · 거래 신청 창이 같이 떠 있으면 그 아래
+  return { x, y, w, h, accept:{ x:x+w-176, y:y+h-38, w:76, h:26 }, decline:{ x:x+w-92, y:y+h-38, w:76, h:26 } };
+}
+function duelUiHit(x,y){
+  if(!duel.ask) return null;
+  const L=duelAskLayout(); if(!inRect(x,y,L)) return null;
+  return { where:'ask', btn: inRect(x,y,L.accept)?'accept' : inRect(x,y,L.decline)?'decline' : null };
+}
+function duelClick(h){
+  switch(h.btn){
+    case 'accept':  duelAnswer(true); break;
+    case 'decline': duelAnswer(false); break;
+    default: break;   // 창 안 빈 곳 — 아래 게임 화면으로 새지 않게 여기서 끝
+  }
+}
+const duelHover=(where,btn)=>!!duel.hover && duel.hover.where===where && duel.hover.btn===btn;
+function drawDuelAsk(){
+  if(!duel.ask) return;
+  const a=duel.ask, L=duelAskLayout();
+  panel(L.x,L.y,L.w,L.h,{solid:true, accent:'blue'});
+  const left=Math.max(0, Math.ceil((a.until-performance.now())/1000));
+  h2Title('결투 신청', L.x+14, L.y+24, 14, '#ffd0c4');
+  ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11); ctx.fillText(left+'초', L.x+L.w-14, L.y+24);
+  ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(personName(a.from)+'  Lv.'+a.from.level+'  ·  결투하시겠습니까?', L.w-28), L.x+14, L.y+46);
+  const first = !party.ask && !trade.ask;   // Y·N 은 파티 → 거래 → 결투 차례 — 앞 창이 떠 있으면 단축키 표시를 뺀다
+  smallBtn(L.accept, first ? '수락 (Y)' : '수락', duelHover('ask','accept'), false);
+  smallBtn(L.decline, first ? '거절 (N)' : '거절', duelHover('ask','decline'), true);
 }
 
 // ---- 우편 (USE_MAIL) — 그리기 · 마우스 판정 · 입력 칸 자리가 같은 자리 계산(mailLayout)을 쓴다(거래 tradeLayout 과 같은 꼴) ----
@@ -5247,6 +5340,7 @@ function clearZoneWorld(){
   if(party.menu){ party.menu=null; partyChanged(); }   // 누른 사람이 옛 존에 남았다 — 파티 자체는 존을 넘으므로 안 비운다
   closeShop();                                          // 메뉴를 연 NPC 도 옛 존에 남았다
   if(trade.ask || trade.win){ trade.ask=null; trade.win=null; tradeChanged(); }   // 거래는 존을 안 넘는다 — 서버가 LEFT 로 끝냈다(END 가 먼저 와 있다)
+  if(duel.ask || duel.with){ duel.ask=null; duel.with=0; duelChanged(); }          // 결투도 존을 안 넘는다 — 서버가 LEFT 로 끝냈다(거래와 같은 까닭)
   closeMail();                                          // 우편 창도 — 새 맵에서 다시 연다
 }
 // 다른 존 서버로 채널을 바꾼다 — 옛 연결의 끊김 처리(캐릭터 창으로 돌아가기)를 막고, 받은 주소로 입장 번호를 들고 다시 붙는다.
@@ -5267,6 +5361,7 @@ function connect(){
   myJob=null; jobHover=null; jobChanged();   // 끊기면 새 접속의 MY_JOB 을 기다린다(그때까지 공용 기술만)
   party.info=null; party.ask=null; party.menu=null; partyChanged();   // 끊겨도 월드 서버의 파티에는 오프라인으로 남는다 — 화면은 비우고 새 접속의 명단을 다시 받는다
   trade.ask=null; trade.win=null; tradeChanged();                       // 거래도 끊기면 서버가 끝냈다
+  duel.ask=null; duel.with=0; duelChanged();                            // 결투도 끊기면 서버가 끝냈다
   mail.wait=null; mail.relist=false; mail.listFail=null; mail.lists={0:[],1:[]}; mail.pending=[]; mail.counts={0:{known:0,count:0},1:{known:0,count:0}}; mailChanged();   // 창은 clearZoneWorld 가 닫았다 — 우편 수는 새 접속의 입장 때 다시 오고 목록은 창을 다시 열 때 받는다(답을 기다리던 요청은 옛 연결과 함께 사라졌다)
   const re=new P.Reassembler(onPacket);
   ws=new WebSocket(WS_URL); ws.binaryType='arraybuffer';

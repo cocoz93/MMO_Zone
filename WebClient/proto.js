@@ -77,7 +77,9 @@
     // 장비 강화 (USE_ENHANCE) — 대장장이 앞에서 장비 한 칸을 +1. 답은 요청마다 결과 한 장(성공이면 그 앞에 칸 · 돈 패킷). 1141~1149 는 비워 둔다(Protocol.h 와 같은 번호)
     C2S_ITEM_ENHANCE:1150, S2C_ITEM_ENHANCE_RESULT:1151,
     // 친구 목록 (USE_FRIEND) — 이름으로 추가 · 삭제. 접속 여부는 상대도 나를 추가했을 때만 보인다. 1152~1159 는 비워 둔다(Protocol.h 와 같은 번호)
-    C2S_FRIEND_ADD:1160, C2S_FRIEND_REMOVE:1161, S2C_FRIEND_LIST:1162, S2C_FRIEND_UPDATE:1163, S2C_FRIEND_FAIL:1164
+    C2S_FRIEND_ADD:1160, C2S_FRIEND_REMOVE:1161, S2C_FRIEND_LIST:1162, S2C_FRIEND_UPDATE:1163, S2C_FRIEND_FAIL:1164,
+    // 1:1 결투 (USE_DUEL) — 신청 · 수락하면 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 결투가 끝난다. 1165~1169 는 비워 둔다(Protocol.h 와 같은 번호)
+    C2S_DUEL_REQUEST:1170, C2S_DUEL_ANSWER:1171, S2C_DUEL_ASK:1172, S2C_DUEL_ASK_END:1173, S2C_DUEL_START:1174, S2C_DUEL_END:1175, S2C_DUEL_FAIL:1176
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -128,6 +130,8 @@
   const FRIEND_CHANGE = ['ADDED','REMOVED','ONLINE','OFFLINE','REFRESH'];
   const FRIEND_FAIL = ['','NOT_FOUND','SELF','ALREADY','FULL','NOT_FRIEND','BAD_NAME','BUSY','DB_ERROR','NO_CHARACTER'];   // 값이 곧 자리(0 은 안 쓴다)
   const FRIEND_STATUS = ['UNKNOWN','KNOWN'];
+  const DUEL_FAIL = ['NO_TARGET','SELF','DEAD','TARGET_DEAD','SELF_BUSY','TARGET_BUSY','NO_REQUEST'];   // Protocol.h DuelFail 순서 그대로
+  const DUEL_END = ['DEFEATED','DECLINED','EXPIRED','LEFT','DEAD'];                                       // Protocol.h DuelEnd 순서 그대로
   const STORAGE_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_STORAGE','BAD_SLOT','IN_TRADE','BAD_COUNT','STORAGE_FULL','BAG_FULL','ITEM_CHANGED'];   // Protocol.h StorageFail 순서 그대로
   const STORAGE_SLOT_FIRST = 500, STORAGE_SLOTS = 20;   // Protocol.h — 창고 칸 번호 500~519(가방 탭과 착용 칸 900 사이). 칸 패킷이 이 구간이면 창고 칸이다
   const MAIL_BODY_MAX = 200;        // Protocol.h MAIL_BODY_MAX — 본문 칸(줄바꿈도 1칸)
@@ -533,6 +537,22 @@
       //   FRIEND_FAIL 17B = reason u8 (FRIEND_FAIL) · name u16×6(요청에 적힌 이름 그대로)
       case MSG.S2C_FRIEND_FAIL:
         p.reason=dv.getUint8(o); p.reasonName=FRIEND_FAIL[p.reason] || ('?'+p.reason); p.who=readName(dv, o+1); break;
+      // ---- 1:1 결투 (USE_DUEL) ----
+      //   DUEL_ASK 42B = requestId u32 · from PartyPerson(30) · remainMs u32 — 받는 사람에게만(TRADE_ASK 와 같은 읽기)
+      case MSG.S2C_DUEL_ASK:
+        p.requestId=dv.getUint32(o,true); p.from=readPartyPerson(dv, o+4); p.remainMs=dv.getUint32(o+34,true); break;
+      //   DUEL_ASK_END 9B = requestId u32 · reason u8 (DUEL_END — EXPIRED · LEFT · DEAD). 창을 닫는다
+      case MSG.S2C_DUEL_ASK_END:
+        p.requestId=dv.getUint32(o,true); p.reason=dv.getUint8(o+4); p.reasonName=DUEL_END[p.reason] || ('?'+p.reason); break;
+      //   DUEL_START 34B = opponent PartyPerson(30)
+      case MSG.S2C_DUEL_START:
+        p.opponent=readPartyPerson(dv, o); break;
+      //   DUEL_END 9B = reason u8 (DUEL_END) · actorId i32 (거절한 · 진 · 떠난 · 쓰러진 사람 · 시간 지남은 0)
+      case MSG.S2C_DUEL_END:
+        p.reason=dv.getUint8(o); p.reasonName=DUEL_END[p.reason] || ('?'+p.reason); p.actorId=dv.getInt32(o+1,true); break;
+      //   DUEL_FAIL 5B = reason u8 (DUEL_FAIL)
+      case MSG.S2C_DUEL_FAIL:
+        p.reason=dv.getUint8(o); p.reasonName=DUEL_FAIL[p.reason] || ('?'+p.reason); break;
       default: break; // ADMIN_* etc. — not needed for the view
     }
     return p;
@@ -660,6 +680,10 @@
     // C2S_FRIEND_ADD · REMOVE 16B = header(4) · name u16×6 — 넘치면 자른다. 삭제는 목록에 적힌 이름 그대로 보낸다(서버가 글자 그대로 비교)
     friendAdd(name){ const {b,d}=hdr(16,MSG.C2S_FRIEND_ADD); writeCells(d, 4, name, NAME_CELLS); return b; },
     friendRemove(name){ const {b,d}=hdr(16,MSG.C2S_FRIEND_REMOVE); writeCells(d, 4, name, NAME_CELLS); return b; },
+    // ---- 1:1 결투 (USE_DUEL) ----
+    // C2S_DUEL_REQUEST: header(4) + targetId i32 = 8B · ANSWER: + requestId u32 + accept u8 = 9B
+    duelRequest(targetId){ const {b,d}=hdr(8,MSG.C2S_DUEL_REQUEST); d.setInt32(4, targetId, true); return b; },
+    duelAnswer(requestId, accept){ const {b,d}=hdr(9,MSG.C2S_DUEL_ANSWER); d.setUint32(4, requestId>>>0, true); d.setUint8(8, accept?1:0); return b; },
     // C2S_CHAT: header + wchar_t[] UTF-16LE, 널 종단 포함, (len+1)*2 바이트만 전송 (서버가 header.size로 역산)
     chat(str){
       const s = (str||'').slice(0,511);            // 버퍼 512(널포함) 안으로
@@ -679,6 +703,7 @@
                 WHISPER_MAX_LEN, WHISPER_DIR, WHISPER_FAIL,
                 DISCARD_FAIL, ENHANCE_RESULT, ENHANCE_LEVEL_CAP,
                 FRIEND_MAX, FRIEND_CHANGE, FRIEND_FAIL, FRIEND_STATUS,
+                DUEL_FAIL, DUEL_END,
                 STORAGE_FAIL, STORAGE_SLOT_FIRST, STORAGE_SLOTS,
                 decodePacket, Reassembler, enc };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

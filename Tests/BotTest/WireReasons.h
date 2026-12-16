@@ -205,6 +205,20 @@ WIRE(FriendChange, REFRESH, 4);
 WIRE(FriendListStatus, UNKNOWN, 0);
 WIRE(FriendListStatus, KNOWN, 1);
 
+// DuelFail · DuelEnd — proto.js DUEL_FAIL · DUEL_END (12-16 1:1 결투 설계 4절 · 봇 시험 bot_duel 이 먼저 박았다)
+WIRE(DuelFail, NO_TARGET, 0);
+WIRE(DuelFail, SELF, 1);
+WIRE(DuelFail, DEAD, 2);
+WIRE(DuelFail, TARGET_DEAD, 3);
+WIRE(DuelFail, SELF_BUSY, 4);
+WIRE(DuelFail, TARGET_BUSY, 5);
+WIRE(DuelFail, NO_REQUEST, 6);
+WIRE(DuelEnd, DEFEATED, 0);
+WIRE(DuelEnd, DECLINED, 1);
+WIRE(DuelEnd, EXPIRED, 2);
+WIRE(DuelEnd, LEFT, 3);
+WIRE(DuelEnd, DEAD, 4);
+
 // AccountLoginResult — AccountProtocol.h
 WIRE(AccountLoginResult, OK, 0);
 WIRE(AccountLoginResult, BAD_FORM, 1);

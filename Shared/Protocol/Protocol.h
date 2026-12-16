@@ -299,7 +299,21 @@ enum class MsgType : uint16_t
     C2S_FRIEND_REMOVE,           // 1161 — 클라이언트 → 서버: 내 목록의 이 이름(목록에 적힌 그대로)을 뺀다 (답은 S2C_FRIEND_UPDATE(REMOVED) 또는 S2C_FRIEND_FAIL)
     S2C_FRIEND_LIST,             // 1162 — 서버 → 클라이언트: 내 친구 목록 전체 + 접속 여부를 아는지(입장 · 월드 답 · 월드 끊김)
     S2C_FRIEND_UPDATE,           // 1163 — 서버 → 클라이언트: 목록 한 줄의 바뀜(내 요청의 답 · 들어옴 · 나감 알림 · 알림 없는 갱신)
-    S2C_FRIEND_FAIL              // 1164 — 서버 → 클라이언트: 추가 · 삭제 거절 + 사유 (아무것도 안 바뀌었다)
+    S2C_FRIEND_FAIL,             // 1164 — 서버 → 클라이언트: 추가 · 삭제 거절 + 사유 (아무것도 안 바뀌었다)
+
+    //--------------------------------------------------
+    // 1:1 결투 (USE_DUEL) — 신청 · 수락하면 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 결투가 끝난다(진 쪽은 죽음 처리를 안 탄다).
+    //   맵 · 채널 이동 · 끊김 · 쓰러짐으로도 끝난다. 다른 사람 · 몬스터와의 전투 규칙은 그대로
+    //   1165~1169 는 비워 둔다(다른 작업이 친구 목록 뒤에 잇는 자리) — 번호를 못박는다
+    //   (12-16 결투 설계 · 돌려보냄 메모 — 1150 무리는 장비 강화, 1160 무리는 친구 목록이 먼저 썼다. 설계의 차례 그대로 +20)
+    //--------------------------------------------------
+    C2S_DUEL_REQUEST = 1170,     // 클라이언트 → 서버: 이 사람(액터 번호)에게 결투를 신청한다 (답은 받는 사람에게 S2C_DUEL_ASK 또는 나에게 S2C_DUEL_FAIL)
+    C2S_DUEL_ANSWER,             // 1171 — 클라이언트 → 서버: 받은 결투 신청에 답한다(수락 1 · 거절 0)
+    S2C_DUEL_ASK,                // 1172 — 서버 → 받는 사람: 결투 신청이 왔다(신청 번호 · 신청한 사람 · 남은 ms)
+    S2C_DUEL_ASK_END,            // 1173 — 서버 → 받는 사람: 그 신청이 무효가 됐다(EXPIRED · LEFT · DEAD — 창을 닫는다)
+    S2C_DUEL_START,              // 1174 — 서버 → 두 사람: 결투가 열렸다(상대)
+    S2C_DUEL_END,                // 1175 — 서버 → 결투 단계면 두 사람 · 신청 단계면 신청한 사람: 끝남 + 사유 + 그 사람
+    S2C_DUEL_FAIL                // 1176 — 서버 → 본인: 신청 · 답 거절 + 사유 (아무것도 안 바뀌었다)
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -2761,5 +2775,116 @@ static_assert(sizeof(MSG_S2C_FRIEND_UPDATE) == 26, "S2C_FRIEND_UPDATE 는 머리
 static_assert(sizeof(MSG_S2C_FRIEND_FAIL) == 17, "S2C_FRIEND_FAIL 은 머리 4B + 사유 1B + 이름 12B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_FRIEND_ADD)  == 1160, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::S2C_FRIEND_FAIL) == 1164, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 1:1 결투 (USE_DUEL) — 12-16 결투 설계 4절
+//   신청 → 수락 → 결투 → 끝. 「신청 · 답 · 신청 무효 · 끝 · 거절」 틀은 거래(위 TRADE)를 본떴다
+//   봇 시험 bot_duel 이 구현 전에 이 정의를 먼저 넣었다 — 구현 단계는 번호 · 크기를 바꾸지 않고 쓴다(바꾸면 시험도 같이 바뀌어 대조가 무의미)
+//   사유 값은 와이어에 실린다 — 새 값은 끝(COUNT 앞)에만 붙인다(웹 사본 proto.js · Tests/BotTest/WireReasons.h 와 같은 차례)
+//==================================================
+enum class DuelFail : uint8_t
+{
+    NO_TARGET   = 0,   // 대상을 못 찾음 — 0 · 없는 번호 · 몬스터 · NPC · 다른 존(내 화면 = 주변 9섹터의 사람만)
+    SELF        = 1,   // 나 자신에게 신청
+    DEAD        = 2,   // 내가 쓰러져 있다
+    TARGET_DEAD = 3,   // 상대가 쓰러져 있다
+    SELF_BUSY   = 4,   // 내가 보낸 신청 · 받은 신청 · 결투 중 하나라도 있다
+    TARGET_BUSY = 5,   // 상대가 그렇다
+    NO_REQUEST  = 6,   // 답 — 그 번호가 나에게 온 신청이 아니다
+    COUNT
+};
+
+enum class DuelEnd : uint8_t
+{
+    DEFEATED = 0,   // actorId(진 사람)의 체력이 1 에서 멈췄다 — 죽음 처리를 안 탄다
+    DECLINED = 1,   // actorId 가 신청을 거절했다 (신청한 사람에게)
+    EXPIRED  = 2,   // 신청에 답이 없어 시간이 지났다 (actorId 0)
+    LEFT     = 3,   // actorId 가 존에서 빠졌다(맵 · 채널 이동 · 끊김 · 마을로 부활)
+    DEAD     = 4,   // actorId 가 쓰러졌다(끼어든 사람 · 몬스터 · /die)
+    COUNT
+};
+
+// C2S: 이 사람과 결투하자 — 화면에서 누른 캐릭터
+struct MSG_C2S_DUEL_REQUEST
+{
+    static constexpr MsgType TYPE = MsgType::C2S_DUEL_REQUEST;
+    MsgHeader header;
+    int32_t   targetId;   // 누른 액터 번호
+};
+
+// C2S: 받은 결투 신청에 답한다
+struct MSG_C2S_DUEL_ANSWER
+{
+    static constexpr MsgType TYPE = MsgType::C2S_DUEL_ANSWER;
+    MsgHeader header;
+    uint32_t  requestId;  // S2C_DUEL_ASK 의 번호 그대로
+    uint8_t   accept;     // 1 = 수락 · 0 = 거절
+};
+
+// S2C: 결투 신청이 왔다 — 받는 사람에게만
+struct MSG_S2C_DUEL_ASK
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_ASK;
+    MsgHeader   header;
+    uint32_t    requestId;
+    PartyPerson from;       // 신청한 사람
+    uint32_t    remainMs;   // 답할 수 있는 남은 시간
+
+    MSG_S2C_DUEL_ASK() : header{ sizeof(*this), TYPE }, requestId(0), from{}, remainMs(0) {}
+};
+
+// S2C: 그 신청이 무효가 됐다 — 받는 사람에게만(창을 닫는다). 받은 사람이 답해서 끝난 신청에는 안 온다
+struct MSG_S2C_DUEL_ASK_END
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_ASK_END;
+    MsgHeader header;
+    uint32_t  requestId;
+    uint8_t   reason;     // DuelEnd — EXPIRED · LEFT · DEAD
+
+    MSG_S2C_DUEL_ASK_END() : header{ sizeof(*this), TYPE }, requestId(0), reason(0) {}
+};
+
+// S2C: 결투가 열렸다 — 두 사람에게(각자 상대)
+struct MSG_S2C_DUEL_START
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_START;
+    MsgHeader   header;
+    PartyPerson opponent;
+
+    MSG_S2C_DUEL_START() : header{ sizeof(*this), TYPE }, opponent{} {}
+};
+
+// S2C: 신청 · 결투가 끝났다 — 결투 단계면 두 사람에게, 신청 단계면 신청한 사람에게(DECLINED · EXPIRED · LEFT · DEAD)
+//   바닥에서 멈춘 타격의 DAMAGE(주변 방송)보다 먼저 도착할 수 있다 — 받는 쪽은 둘의 차례에 기대지 않는다
+struct MSG_S2C_DUEL_END
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_END;
+    MsgHeader header;
+    uint8_t   reason;     // DuelEnd
+    int32_t   actorId;    // 거절한 · 진 · 떠난 · 쓰러진 사람(EXPIRED 면 0)
+
+    MSG_S2C_DUEL_END() : header{ sizeof(*this), TYPE }, reason(0), actorId(0) {}
+};
+
+// S2C: 요청 거절 — 본인에게만. 아무것도 안 바뀌었다
+struct MSG_S2C_DUEL_FAIL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_FAIL;
+    MsgHeader header;
+    uint8_t   reason;     // DuelFail
+
+    MSG_S2C_DUEL_FAIL() : header{ sizeof(*this), TYPE }, reason(0) {}
+};
+
+// 단언 문구에 긴 줄표를 쓰지 않는다 — 콘솔 클라가 이 파일을 CP949 로 읽어 C4566 경고가 난다(위 S2C_EQUIP_FAIL 번호 단언 줄의 주석)
+static_assert(sizeof(MSG_C2S_DUEL_REQUEST) == 8,  "C2S_DUEL_REQUEST 는 머리 4B + 대상 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_DUEL_ANSWER)  == 9,  "C2S_DUEL_ANSWER 는 머리 4B + 신청 번호 4B + 수락 1B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_ASK)     == 42, "S2C_DUEL_ASK 는 머리 4B + 신청 번호 4B + 사람 30B + 남은 ms 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_ASK_END) == 9,  "S2C_DUEL_ASK_END 는 머리 4B + 신청 번호 4B + 사유 1B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_START)   == 34, "S2C_DUEL_START 는 머리 4B + 사람 30B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_END)     == 9,  "S2C_DUEL_END 는 머리 4B + 사유 1B + 사람 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_FAIL)    == 5,  "S2C_DUEL_FAIL 은 머리 4B + 사유 1B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_DUEL_REQUEST) == 1170, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_DUEL_FAIL)    == 1176, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)

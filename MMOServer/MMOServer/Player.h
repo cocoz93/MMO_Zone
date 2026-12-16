@@ -210,6 +210,12 @@ public:
     int32_t _partyId = 0;
 #endif
 
+#if USE_DUEL
+    // ── 결투 상대 ── NO_ACTOR = 결투 없음. 쓰는 곳은 CDuelSystem 뿐이다(열 때 서로 넣고 끝낼 때 지운다). 저장하지 않는다(접속마다 없음).
+    //   결투 목록의 진실은 CDuelSystem 이고 이것은 사본이다 — 공격 흐름(CombatSystem.cpp)이 「서로 결투 상대인가」를 목록을 안 뒤지고 본다(_partyId 와 같은 꼴)
+    ActorId _duelWith = NO_ACTOR;
+#endif
+
     // C2S_MOVE_START 좌표 수용의 초당 이동량 예산 (치트 방지).
     //   수용은 IDLE 전이 때마다 일어나므로 STOP/START 연타로 무제한 순간이동이 가능했다.
     //   경과 시간만큼 자기 속도에 비례해 적립하고, 수용한 거리만큼 차감한다.
@@ -277,5 +283,17 @@ inline int32_t PartyIdOf(const CCharacter* c)
 {
     const CPlayer* p = As<CPlayer>(c);
     return (p != nullptr) ? p->_partyId : 0;
+}
+#endif
+
+#if USE_DUEL
+// 두 캐릭터가 서로를 결투 상대로 드나 — 둘 다 사람이고 서로의 _duelWith 가 상대의 번호일 때만 참(한쪽만 들면 거짓).
+//   공격 흐름(CombatSystem.cpp — 맞힌 뒤 처리 · 파티 거르기 둘)이 결투 처리를 열지 볼 때 쓴다. 몬스터 · NPC 는 늘 거짓
+inline bool IsDuelPair(const CCharacter* a, const CCharacter* b)
+{
+    const CPlayer* pa = As<CPlayer>(a);
+    const CPlayer* pb = As<CPlayer>(b);
+    return pa != nullptr && pb != nullptr && pa != pb
+        && pa->_duelWith != NO_ACTOR && pa->_duelWith == pb->_actorId && pb->_duelWith == pa->_actorId;
 }
 #endif

@@ -46,6 +46,11 @@
 //     스스로 끊고 다시 들어온다 → 창 끝 15초 전에 멈추고 8초 뒤 더미가 끝 상태를 견준다 → 대조: F0 지난 줄 지움 · F1 전제 · F2 보냄 = 결과 · F3 더미 = 존 · F4 존 ↔ 월드 ·
 //     F5 남에게 안 샘 · F6 다시 들어온 뒤 목록 = 장부 · F7 끝 상태 · F8 지나간 양 · F9 DB = 장부. 아이템 · 돈이 안 오가 개수 꼬리표는 없다(설계 맨 앞 줄).
 //     설계의 자리(N × 3 / 4 — 끝자리 7)는 강화꾼이 먼저 써서 N − 4(끝자리 6)로 옮겼다
+//   1:1 결투(12-16 · 결투 설계 12절): 더미 열에 하나 꼴(번호 % DUEL_EVERY_N == 3 — 끝자리 3 · 300명이면 서른 = 짝 열다섯)이 「결투꾼」이다. 시험이 짝마다 마을(맵 0) 한 자리에
+//     도적 둘(99레벨 도전자 · 1레벨 응수자)을 3칸 떨어뜨려 심는다 → 도전자가 신청(가끔 일부러 틀리게 · 나 · 0번) · 응수자가 받거나 거절 · 열리면 둘이 고른 대상으로 친다 ·
+//     도전자가 가끔 열린 결투에서 스스로 끊는다 → 창 끝 15초 전에 새 신청을 멈추고 열린 결투만 바닥까지 → 대조: DU0 심기 · DU1 전제 · DU2 신청 · 답 더미 = 존 ·
+//     DU3 끝 더미 = 존 · DU4 타격 더미 = 존 · DU5 쓰러짐 · 이상 0 · DU6 지나간 양 · DU7 더미를 내보낸 뒤 DB 그대로(레벨 · 경험치 · 돈 · 가방 · 자리).
+//     아이템 · 돈이 안 오가 개수 꼬리표는 없다(설계 맨 앞 줄 「아니오」). 설계의 자리(N × 3 / 4 — 끝자리 7)는 강화꾼이 먼저 써서 끝자리 3 으로 옮겼다
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -198,6 +203,25 @@ namespace
     //   더미 쪽에만 있는 칸(존이 그 op 에 안 내는 결과) — 0 이어야 한다
     const FriendLabel FRIEND_DUMMY_ONLY[] = { { 0, "not_friend", 0 }, { 1, "not_found", 0 }, { 1, "self", 0 }, { 1, "already", 0 }, { 1, "full", 0 } };
     const char* const FRIEND_MODES[5] = { "login", "resync", "add", "remove", "moving" };
+    // 1:1 결투(12-16 · 결투 설계 12절) — 300명이면 결투꾼 서른 = 짝 열다섯(번호 % N == 3 · 끝자리 3 — 위 일꾼 0 · 5 · 2 · 37 · 9 · 8 · 7 · 6 과 안 겹친다).
+    //   설계의 자리(N × 3 / 4 = 7)는 강화꾼이 먼저 썼다. 몫 10% 는 다른 일꾼과 같다. 앞에서부터 둘씩 짝 — 앞 사람이 도전자(더미 매니저와 같은 규칙)
+    constexpr int DUEL_EVERY_N = 10;
+    constexpr int DUEL_PROB = 10;
+    constexpr int DUEL_JOB = 2;                       // 도적 — 사거리 5(JobTable.csv) · 고른 대상 번호로 친다
+    constexpr int DUEL_LEVEL_CHALLENGER = 99, DUEL_LEVEL_ANSWERER = 1;   // 도전자가 세서 응수자가 바닥(체력 1)에서 멈춘다 — 결투가 빨리 끝나 판 수가 는다
+    constexpr long long DUEL_EXP_CHALLENGER = 27095009, DUEL_EXP_ANSWERER = 0;   // LevelTable.csv 각 레벨 시작 경험치
+    constexpr int64_t DUEL_MONEY = 100;
+    constexpr int DUEL_POTIONS = 3;                   // 쓰는 탭 첫 칸(SEED_SLOT)에 금창약 셋 — 결투는 아무것도 안 바꿔 DU7 이 그대로인지 본다
+    constexpr int DUEL_GAP = 3;                       // 응수자는 (x + 3, y) — 도적 사거리 5 안
+    //   짝마다 한 자리 (x,y) — 응수자는 (x+3,y). 고른 방법(node 로 계산 · 12-16 다시 잼 — 계산 스크립트는 커밋 안 하는 build-vs/duel-spots.js): 맵 0 BlockTable.csv 로 두 칸과 둘레 한 칸(3 × 6 상자)이 안 막히고 맵 안,
+    //   두 칸이 다른 일꾼 자리 · 짝 자리(창고 · 버리기 · 정리(+2,+2) · 강화 — 맵 0 의 54곳)와 유클리드 9칸 넘게, 결투 자리끼리도 9칸 넘게 —
+    //   y 작은 줄부터 x 작은 것부터 첫 통과를 집었다(포털 · 사냥 · 배후는 다른 맵). 설계 때의 15곳은 창고 · 버리기 · 정리꾼 자리만 피했다
+    constexpr int DUEL_SPOTS[15][2] = { { 1, 1 }, { 22, 1 }, { 35, 1 }, { 48, 1 }, { 61, 1 }, { 74, 1 }, { 11, 7 }, { 55, 10 },
+                                        { 68, 10 }, { 1, 13 }, { 1, 23 }, { 2, 32 }, { 1, 41 }, { 2, 50 }, { 6, 59 } };
+    constexpr int DUEL_REASON_COUNT = 7;
+    const char* const DUEL_REASONS[DUEL_REASON_COUNT] = { "no_target", "self", "dead", "target_dead", "self_busy", "target_busy", "no_request" };   // 와이어 DuelFail 0~6 순서 · 존과 같은 이름
+    constexpr bool DUEL_MIXED[DUEL_REASON_COUNT] = { true, true, false, false, false, false, false };   // 도전자가 일부러 섞는 둘(0번 · 나) — 나머지는 0 이어야 한다
+    const char* const DUEL_ENDS[5] = { "defeated", "declined", "expired", "left", "dead" };              // 와이어 DuelEnd 0~4 순서 · 존과 같은 이름
 
     // 격리 사본 INI 에 키 줄이 없으면 [section] 머리 바로 밑에 「key=0」 을 더한다 — sb.Ini 는 있는 키만 고친다(못 찾으면 오류로 쌓는다).
     //   강화꾼 키(12-16)는 Run/bin/MMOStressConfig.ini(CP949)에 안 넣는다(설계 10절 — 기본값은 더미 코드의 0) — 그래서 시험이 사본에만 줄을 만든다. 더하는 것은 ASCII 한 줄이라 CP949 를 안 깬다
@@ -368,6 +392,30 @@ namespace
             "INSERT INTO characters (character_id,x,y,map_id,level,exp,job,hp,money) VALUES " + chars +
             " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=" + std::to_string(HUNT_MAP) + ",level=" + std::to_string(HUNT_LEVEL) + ",exp=" + std::to_string(HUNT_EXP0) +
             ",job=" + std::to_string(HUNT_JOB) + ",hp=-1,money=0;\n";
+        return db.Exec(GAME_DB, sql, &err);
+    }
+
+    // 결투꾼 — 짝마다 맵 0 한 자리(DUEL_SPOTS) · 도전자(짝의 앞 사람)는 (x,y) 99레벨 · 응수자는 (x+3,y) 1레벨 · 도적 · 돈 100 · 금창약 셋.
+    //   ids 는 더미 번호 차례 — k 짝수가 도전자(더미 매니저가 앞에서부터 둘씩 짝짓는 것과 같다). 홀로 남은 마지막 사람도 같은 자리에 둔다
+    bool SeedDuelers(const Db& db, const std::vector<long long>& ids, std::string& err)
+    {
+        if (ids.empty())
+            return true;
+        std::string chars, inv;
+        for (size_t k = 0; k < ids.size(); ++k)
+        {
+            const int* spot = DUEL_SPOTS[(k / 2) % 15];
+            const bool challenger = (k % 2) == 0;
+            chars += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(spot[0] + (challenger ? 0 : DUEL_GAP)) + "," + std::to_string(spot[1]) +
+                     ",0," + std::to_string(challenger ? DUEL_LEVEL_CHALLENGER : DUEL_LEVEL_ANSWERER) + "," + std::to_string(challenger ? DUEL_EXP_CHALLENGER : DUEL_EXP_ANSWERER) +
+                     "," + std::to_string(DUEL_JOB) + ",-1," + std::to_string(DUEL_MONEY) + ")";
+            inv += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(SEED_SLOT) + "," + std::to_string(POTION) + "," + std::to_string(DUEL_POTIONS) + ")";
+        }
+        const std::string sql =
+            "DELETE FROM inventory WHERE character_id IN (" + IdList(ids) + ");\n"
+            "INSERT INTO characters (character_id,x,y,map_id,level,exp,job,hp,money) VALUES " + chars +
+            " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=0,level=VALUES(level),exp=VALUES(exp),job=VALUES(job),hp=-1,money=VALUES(money);\n"
+            "INSERT INTO inventory (character_id,slot,item_id,count) VALUES " + inv + ";\n";
         return db.Exec(GAME_DB, sql, &err);
     }
 
@@ -664,6 +712,12 @@ int main()
     sb.Ini("MMOStressConfig.ini", "Scenario", "FriendEveryN", FRIEND_EVERY_N);
     sb.Ini("MMOStressConfig.ini", "Scenario", "FriendProbability", FRIEND_PROB);
     sb.Ini("MMOStressConfig.ini", "Test", "FriendForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 멈춘다(대조를 읽을 때 길 위에 하나도 없게 · 멈춘 뒤 8초에 더미가 끝 상태를 견준다)
+    AddIniKey(sb, "MMOStressConfig.ini", "Scenario", "DuelEveryN");   // 강화꾼 · 친구꾼 키와 같은 까닭(Run/bin 의 INI 는 CP949 라 안 넣는다 · 기본값은 더미 코드의 0)
+    AddIniKey(sb, "MMOStressConfig.ini", "Scenario", "DuelProbability");
+    AddIniKey(sb, "MMOStressConfig.ini", "Test", "DuelForSec");
+    sb.Ini("MMOStressConfig.ini", "Scenario", "DuelEveryN", DUEL_EVERY_N);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "DuelProbability", DUEL_PROB);
+    sb.Ini("MMOStressConfig.ini", "Test", "DuelForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 새 신청 · 일부러 끊기를 멈추고 열린 결투만 바닥까지 친다(대조를 읽을 때 열린 결투 · 신청 0)
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
     Check(sb.Errors().empty(), "격리 폴더 준비 — 더미 " + std::to_string(clients) + "명 · " + std::to_string(seconds) + "초");
@@ -804,6 +858,40 @@ int main()
           " = 강화꾼 × 6) · 단계 합 " + S(static_cast<double>(eSeedEnh)) + " (기대 0) · 돈 합 " + S(static_cast<double>(eSeedMoney)) + " (기대 " +
           S(static_cast<double>(enhancers) * ENHANCE_MONEY) + " = 강화꾼 × 2,000,000)" + (enhancers >= 1 ? "" : " · 더미 수를 8 이상으로") + " " + enhanceErr);
 
+    // 결투꾼 = 더미 번호 3 · N + 3 … — 더미 매니저와 같은 규칙(위 일꾼 갈래 어느 것과도 안 겹쳐 빼는 번호가 없다 · DummyManager.cpp). 앞에서부터 둘씩 짝
+    std::vector<long long> duelIds;
+    for (int i = 3; i < clients; i += DUEL_EVERY_N)
+        duelIds.push_back(DEV_BASE + i);
+    const int duelers = static_cast<int>(duelIds.size());
+    const int duelPairs = duelers / 2;
+    std::vector<long long> duelChallengerIds, duelAnswererIds;
+    for (int k = 0; k < duelPairs * 2; ++k)
+        (k % 2 == 0 ? duelChallengerIds : duelAnswererIds).push_back(duelIds[k]);
+    const std::string duelList = duelers > 0 ? IdList(duelIds) : std::string("0");
+    const std::string duelChallengerList = duelPairs > 0 ? IdList(duelChallengerIds) : std::string("0");
+    const std::string duelAnswererList = duelPairs > 0 ? IdList(duelAnswererIds) : std::string("0");
+    std::string duelErr;
+    const bool duelSeeded = duelPairs >= 1 && SeedDuelers(db, duelIds, duelErr);
+    //   심은 값 그대로인 사람 — 도전자(99레벨 · 그 경험치) · 응수자(1레벨 · 0) · 도적 · 맵 0 · 돈 100 · 금창약 셋(한 칸)
+    const std::string duelSameSql = "SELECT "
+        "(SELECT COUNT(*) FROM characters WHERE character_id IN (" + duelChallengerList + ") AND level=" + std::to_string(DUEL_LEVEL_CHALLENGER) + " AND exp=" +
+        std::to_string(DUEL_EXP_CHALLENGER) + " AND job=" + std::to_string(DUEL_JOB) + " AND map_id=0 AND money=" + std::to_string(DUEL_MONEY) + "),"
+        "(SELECT COUNT(*) FROM characters WHERE character_id IN (" + duelAnswererList + ") AND level=" + std::to_string(DUEL_LEVEL_ANSWERER) + " AND exp=" +
+        std::to_string(DUEL_EXP_ANSWERER) + " AND job=" + std::to_string(DUEL_JOB) + " AND map_id=0 AND money=" + std::to_string(DUEL_MONEY) + "),"
+        "(SELECT COUNT(*) FROM inventory WHERE character_id IN (" + duelList + ") AND slot=" + std::to_string(SEED_SLOT) + " AND item_id=" + std::to_string(POTION) +
+        " AND count=" + std::to_string(DUEL_POTIONS) + "),"
+        "(SELECT COUNT(*) FROM inventory WHERE character_id IN (" + duelList + ") AND item_id<>0 AND count>0);";
+    const auto duelSeedRow = duelSeeded ? db.Row(GAME_DB, duelSameSql) : std::vector<std::string>{};
+    const int64_t duSeedC = duelSeedRow.size() == 4 ? std::atoll(duelSeedRow[0].c_str()) : -1;
+    const int64_t duSeedA = duelSeedRow.size() == 4 ? std::atoll(duelSeedRow[1].c_str()) : -1;
+    const int64_t duSeedPot = duelSeedRow.size() == 4 ? std::atoll(duelSeedRow[2].c_str()) : -1;
+    const int64_t duSeedRows = duelSeedRow.size() == 4 ? std::atoll(duelSeedRow[3].c_str()) : -1;
+    Check(duelSeeded && duSeedC == duelPairs && duSeedA == duelPairs && duSeedPot == duelers && duSeedRows == duelers,
+          "DU0 결투꾼 " + std::to_string(duelers) + "명(짝 " + std::to_string(duelPairs) + ") 심기 — 99레벨 도전자 " + S(static_cast<double>(duSeedC)) + " · 1레벨 응수자 " +
+          S(static_cast<double>(duSeedA)) + " (기대 " + std::to_string(duelPairs) + " · " + std::to_string(duelPairs) + ") · 금창약 셋 줄 " + S(static_cast<double>(duSeedPot)) +
+          " · 가방 줄 " + S(static_cast<double>(duSeedRows)) + " (기대 " + std::to_string(duelers) + " · " + std::to_string(duelers) + ")" +
+          (duelPairs >= 1 ? "" : " · 더미 수를 14 이상으로") + " " + duelErr);
+
     ServerSet set(sb);
     const int mon = sb.P().zoneMon;
     const int dmon = sb.P().dummyMon;
@@ -886,13 +974,14 @@ int main()
             break;
         const double q = set.MetricSum(mon, "mmo_db_queue_depth", 0);
         queueMax = q > queueMax ? q : queueMax;
-        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s · 배후 성공 %s · 강화 보냄 %s · 친구 요청 %s\n", (elapsed + SAMPLE_MS) / 1000,
+        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s · 배후 성공 %s · 강화 보냄 %s · 친구 요청 %s · 결투 열림 %s · 결투 타격 %s\n", (elapsed + SAMPLE_MS) / 1000,
                     S(set.Metric(mon, "mmo_players_ingame")).c_str(), S(set.Metric(dmon, "mmo_dummy_disconnect_from_server_total")).c_str(), S(q).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_whisper_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_storage_sent_total")).c_str(),
                     S(set.MetricSum(dmon, "mmo_dummy_ground_sent_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_sort_sent_total")).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_hunt_kills_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str(),
                     S(set.MetricSum(dmon, "mmo_dummy_portal_ok_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_blink_ok_total")).c_str(),
-                    S(set.Metric(dmon, "mmo_dummy_enhance_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_friend_sent_total")).c_str());
+                    S(set.Metric(dmon, "mmo_dummy_enhance_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_friend_sent_total")).c_str(),
+                    S(set.Metric(mon, "mmo_duel_opened_total")).c_str(), S(set.Metric(mon, "mmo_duel_hits_total")).c_str());
     }
     const Ticks t1 = ReadTicks(set, mon);
 
@@ -1289,7 +1378,7 @@ int main()
               " · 바뀐 칸 0 " + S(noChange) + " · 잠긴 칸 건너뜀 " + S(locked) + " (기대 모두 > 0)");
     }
 
-    // ── 사냥 대조 — 사냥꾼은 whisperSec 초 뒤 줍기만 하다가 상자 안 땅을 비웠다. 이 서버에서 몬스터를 때리는 것은 사냥꾼뿐이다(다른 일꾼은 마을에서 공격을 안 한다) ──
+    // ── 사냥 대조 — 사냥꾼은 whisperSec 초 뒤 줍기만 하다가 상자 안 땅을 비웠다. 이 서버에서 몬스터를 때리는 것은 사냥꾼뿐이다(다른 일꾼 중엔 결투꾼만 공격한다 — 사람끼리라 떨어지는 것이 없다 · 12-16) ──
     //   존 지표는 이 서버가 뜬 뒤의 누적이라 기준값을 안 뺀다. -1 = 못 읽음 — 등식이 -1 끼리 맞지 않게 칸마다 「다 읽혔나」를 같이 본다
     {
         bool read = true;
@@ -1556,6 +1645,94 @@ int main()
         long long who = 0, mate = 0;
         if (v == 1 && ::sscanf_s(k.c_str(), "mmo_dummy_friend_row{character=\"%lld\",friend=\"%lld\"}", &who, &mate) == 2)
             friendRowsDummy.insert({ who, mate });
+    }
+
+    // ── 결투 대조(12-16 · 결투 설계 12-2) — 결투꾼은 입장 뒤 whisperSec 초에 새 신청 · 일부러 끊기를 멈추고 열린 결투만 바닥까지 쳤다(창 끝 15초 전) ──
+    //   이 서버에서 결투를 신청 · 받는 손님은 결투꾼뿐이라 존 지표의 기준값을 안 뺀다. -1 = 못 읽음 — 칸마다 「다 읽혔나」를 같이 본다.
+    //   아이템 · 돈이 안 오가 개수 꼬리표 칸은 없다(설계 맨 앞 줄 「아니오」) — DB 가 심은 그대로인지는 DU7 이 더미를 내보낸 뒤 본다
+    {
+        bool read = true;
+        const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
+        const auto Z = [&](const std::string& k) { const double v = set.Metric(mon, k); read = read && v >= 0; return v; };
+        const auto lab = [](const char* key, const char* v) { return std::string("{") + key + "=\"" + v + "\"}"; };
+
+        // DU1 전제 — 더미가 센 결투꾼 = 시험이 센 수(번호 % 10 == 3) · 짝 1 이상. 못 읽거나 짝이 없으면 아래 칸이 「0 = 0」으로 헛통과한다
+        const double dWorkers = set.Metric(dmon, "mmo_dummy_duel_workers");
+        Check(dWorkers == duelers && duelPairs >= 1,
+              "DU1 전제 — 더미가 센 결투꾼 " + S(dWorkers) + " (기대 " + std::to_string(duelers) + " · 짝 " + std::to_string(duelPairs) + " — 1 이상)");
+
+        const double dReq = D("mmo_dummy_duel_sent_total" + lab("op", "request")), dAns = D("mmo_dummy_duel_sent_total" + lab("op", "answer"));
+        const double dAtk = D("mmo_dummy_duel_sent_total" + lab("op", "attack"));
+        const double dAsks = D("mmo_dummy_duel_asks_total"), dDeclined = D("mmo_dummy_duel_declined_total"), dStarted = D("mmo_dummy_duel_started_total");
+        const double dLeft = D("mmo_dummy_duel_left_total");
+        const double dDealt = D("mmo_dummy_duel_hits_total" + lab("side", "dealt")), dTaken = D("mmo_dummy_duel_hits_total" + lab("side", "taken"));
+        const double dZero = D("mmo_dummy_duel_zero_hp_total"), dDeath = D("mmo_dummy_duel_self_death_total"), dRespawn = D("mmo_dummy_duel_self_respawn_total");
+        const double dNoAns = D("mmo_dummy_duel_no_answer_total"), dUnexp = D("mmo_dummy_duel_unexpected_total"), dWrong = D("mmo_dummy_duel_wrong_total");
+        double dFailSum = 0, zFailSum = 0;
+        bool failsMatch = true, mixedSeen = true, otherZero = true;
+        std::string failNote;
+        for (int r = 0; r < DUEL_REASON_COUNT; ++r)
+        {
+            const double d = D("mmo_dummy_duel_fail_total" + lab("reason", DUEL_REASONS[r])), z = Z("mmo_duel_fail_total" + lab("reason", DUEL_REASONS[r]));
+            dFailSum += d;
+            zFailSum += z;
+            failsMatch = failsMatch && d == z;
+            if (DUEL_MIXED[r])
+                mixedSeen = mixedSeen && d > 0;
+            else
+                otherZero = otherZero && d == 0;
+            failNote += std::string(r ? " · " : "") + DUEL_REASONS[r] + " " + S(d) + "/" + S(z);
+        }
+        double dEnd[5], zEnded[5], zReqEnded[5], zEndedSum = 0, zReqEndedSum = 0;
+        std::string endNote;
+        for (int w = 0; w < 5; ++w)
+        {
+            dEnd[w] = D("mmo_dummy_duel_end_seen_total" + lab("why", DUEL_ENDS[w]));
+            zEnded[w] = Z("mmo_duel_ended_total" + lab("why", DUEL_ENDS[w]));
+            zReqEnded[w] = Z("mmo_duel_requests_ended_total" + lab("why", DUEL_ENDS[w]));
+            zEndedSum += zEnded[w];
+            zReqEndedSum += zReqEnded[w];
+            endNote += std::string(w ? " · " : "") + DUEL_ENDS[w] + " " + S(dEnd[w]) + "/" + S(zEnded[w]) + "/" + S(zReqEnded[w]);
+        }
+        const double zReq = Z("mmo_duel_requests_total"), zOpened = Z("mmo_duel_opened_total"), zPending = Z("mmo_duel_pending_requests"), zActive = Z("mmo_duel_active");
+        const double zHits = Z("mmo_duel_hits_total"), zFloored = Z("mmo_duel_floored_total"), zAskSent = Z("mmo_duel_ask_sent_total");
+        const double zAskEnd = Z("mmo_duel_ask_end_sent_total"), zStartSent = Z("mmo_duel_start_sent_total");
+        std::printf("  [결투] 더미 신청 %s(일부러 틀림 섞음) · 받은 신청 %s · 답 %s(거절 %s) · START 받음 %s · 일부러 끊음 %s · 휘두름 %s · 타격 넣음 %s · 받음 %s\n",
+                    S(dReq).c_str(), S(dAsks).c_str(), S(dAns).c_str(), S(dDeclined).c_str(), S(dStarted).c_str(), S(dLeft).c_str(), S(dAtk).c_str(), S(dDealt).c_str(), S(dTaken).c_str());
+        std::printf("  [결투] 존 신청 %s · ASK 보냄 %s · ASK_END 보냄 %s · 열림 %s · START 보냄 %s · 타격 %s · 바닥 %s · 신청 표 %s · 열린 결투 %s\n",
+                    S(zReq).c_str(), S(zAskSent).c_str(), S(zAskEnd).c_str(), S(zOpened).c_str(), S(zStartSent).c_str(), S(zHits).c_str(), S(zFloored).c_str(),
+                    S(zPending).c_str(), S(zActive).c_str());
+        std::printf("  [결투] 거절 사유 더미/존 %s\n  [결투] 끝 까닭 더미 END/존 결투 끝/존 신청 끝 %s\n", failNote.c_str(), endNote.c_str());
+
+        // DU2 신청 · 답 더미 = 존 — 보낸 신청 = 존이 표에 넣은 신청 + Σ 존 거절(답은 거절될 일이 없다) · 받은 신청 = 존 신청 = ASK 보냄 ·
+        //   보낸 답 = 존 열림 + 존 거절당한 신청 · 응수자 거절 = 존 거절당한 신청 · 사유마다 더미 = 존
+        Check(read && dReq == zReq + zFailSum && dAsks == zReq && zAskSent == zReq && dAns == zOpened + zReqEnded[1] && dDeclined == zReqEnded[1] && failsMatch,
+              "DU2 신청 · 답 더미 = 존 — 보낸 신청 " + S(dReq) + " = 존 신청 " + S(zReq) + " + 존 거절 " + S(zFailSum) + " · 받은 신청 " + S(dAsks) + " = ASK 보냄 " + S(zAskSent) +
+              " · 보낸 답 " + S(dAns) + " = 열림 " + S(zOpened) + " + 거절당함 " + S(zReqEnded[1]) + " · 응수자 거절 " + S(dDeclined) + " · 사유별 더미/존 (" + failNote + ")");
+        // DU3 끝 더미 = 존 — START 받음 = 존 START 보냄 = 2 × 열림 · 바닥 END 받음 = 2 × 바닥 끝 · 거절 END = 거절당한 신청 · 떠남 END = 떠남 끝 = 일부러 끊음 ·
+        //   존 등식(GameMonitor.h DuelCounters) 신청 = 열림 + Σ 신청 끝 + 신청 표 · 열림 = Σ 결투 끝 + 열린 결투 · 조용해진 뒤 신청 표 · 열린 결투 0
+        Check(read && dStarted == zStartSent && zStartSent == 2 * zOpened && dEnd[0] == 2 * zEnded[0] && dEnd[1] == zReqEnded[1] && dEnd[3] == zEnded[3] && dLeft == zEnded[3] &&
+              zReq == zOpened + zReqEndedSum + zPending && zOpened == zEndedSum + zActive && zPending == 0 && zActive == 0,
+              "DU3 끝 더미 = 존 — START 받음 " + S(dStarted) + " = 보냄 " + S(zStartSent) + " = 2 × 열림 " + S(zOpened) + " · 바닥 END " + S(dEnd[0]) + " = 2 × " + S(zEnded[0]) +
+              " · 거절 END " + S(dEnd[1]) + " = " + S(zReqEnded[1]) + " · 떠남 END " + S(dEnd[3]) + " = 떠남 끝 " + S(zEnded[3]) + " = 일부러 끊음 " + S(dLeft) +
+              " · 신청 표 " + S(zPending) + " · 열린 결투 " + S(zActive) + " (기대 0 · 0)");
+        // DU4 타격 더미 = 존 — 넣음(때린 더미가 셈) = 받음(맞은 더미가 셈) = 존 결투 타격 · 바닥 = 바닥 끝 · 남은 체력 0 인 타격 0
+        Check(read && dDealt == zHits && dTaken == zHits && zFloored == zEnded[0] && dZero == 0,
+              "DU4 타격 더미 = 존 — 넣음 " + S(dDealt) + " · 받음 " + S(dTaken) + " = 존 " + S(zHits) + " · 바닥 " + S(zFloored) + " = 바닥 끝 " + S(zEnded[0]) +
+              " · 남은 체력 0 " + S(dZero) + " (기대 0)");
+        // DU5 쓰러짐 · 이상 0 — 결투꾼은 죽지 않고 되살아나지 않는다 · 답 없음 · 예상 밖 · 번호 틀림 0 · 존의 시간 지남 · 쓰러짐 · 신청 단계 떠남 0
+        Check(read && dDeath == 0 && dRespawn == 0 && dNoAns == 0 && dUnexp == 0 && dWrong == 0 && zEnded[2] == 0 && zEnded[4] == 0 && zReqEnded[2] == 0 &&
+              zReqEnded[3] == 0 && zReqEnded[4] == 0 && zAskEnd == 0 && dEnd[2] == 0 && dEnd[4] == 0,
+              "DU5 쓰러짐 · 이상 0 — 내 죽음 " + S(dDeath) + " · 되살아남 " + S(dRespawn) + " · 답 없음 " + S(dNoAns) + " · 예상 밖 " + S(dUnexp) + " · 번호 틀림 " + S(dWrong) +
+              " · 존 시간 지남/쓰러짐 끝 " + S(zEnded[2] + zReqEnded[2]) + "/" + S(zEnded[4] + zReqEnded[4]) + " · 신청 단계 떠남 " + S(zReqEnded[3]) + " · ASK_END " + S(zAskEnd) + " (기대 모두 0)" +
+              " · 지나간 양: 진 결투 " + S(zEnded[0]) + " · 맞은 타격 " + S(dTaken));
+        // DU6 지나간 양 — 신청 · 열림 · 바닥 끝은 짝 수 이상(짝마다 한 번은 지나감 — 결투 설계 12-2 DU6) · 타격 · 거절 · 일부러 끊음 > 0 ·
+        //   일부러 섞는 사유 둘이 다 지나갔다 · 안 섞는 사유 0 · 휘두름 ≥ 넣은 타격
+        Check(duelPairs >= 1 && zReq >= duelPairs && zOpened >= duelPairs && zEnded[0] >= duelPairs && zHits > 0 && zReqEnded[1] > 0 && dLeft > 0 && mixedSeen && otherZero &&
+                  dAtk >= dDealt,
+              "DU6 지나간 양 — 신청 " + S(zReq) + " · 열림 " + S(zOpened) + " · 바닥 끝 " + S(zEnded[0]) + " (기대 짝 " + std::to_string(duelPairs) + " 이상) · 타격 " + S(zHits) +
+              " · 거절 " + S(zReqEnded[1]) + " · 일부러 끊음 " + S(dLeft) + " (기대 > 0) · 섞은 사유(no_target · self) " + (mixedSeen ? "다 나옴" : "★ 빠짐") + " · 안 섞는 사유 " + (otherZero ? "0" : "★ 나옴") +
+              " · 휘두름 " + S(dAtk) + " ≥ 넣은 타격 " + S(dDealt));
     }
 
     // ── 창고 S5 · S6 — 더미를 내보낸다(나갈 때 저장) → 존이 비고 남은 저장이 0 이 된 뒤 DB 를 읽는다. 위 칸은 전부 더미 지표를 다 읽은 뒤다 ──
@@ -1872,6 +2049,46 @@ int main()
             Check(settled && friendRead && onlyDb.empty() && onlyDummy.empty() && !friendRowsDb.empty(),
                   "F9 DB = 더미 장부 — 친구꾼의 active 줄 " + std::to_string(friendRowsDb.size()) + " · 더미 장부 줄 " + std::to_string(friendRowsDummy.size()) + " · 다른 줄 " +
                   std::to_string(onlyDb.size() + onlyDummy.size()) + " (기대 0 · 줄 > 0)" + note);
+        }
+
+        // DU7 — 결투는 아무것도 안 바꾼다(설계 맨 앞 줄 「아이템 · 돈이 오감: 아니오」 · 진 쪽은 죽음 처리를 안 탄다). 더미를 내보낸 뒤
+        //   존의 열린 결투 · 신청 표 0 · DB 의 결투꾼이 심은 값 그대로(레벨 · 경험치 · 직업 · 맵 0 · 돈 100 · 금창약 셋 한 줄 · 다른 가방 줄 0) · 자리도 그대로(결투꾼은 안 걷는다 · 오차 0.01)
+        {
+            const double zActiveOut = set.Metric(mon, "mmo_duel_active"), zPendingOut = set.Metric(mon, "mmo_duel_pending_requests");
+            std::string posSql = "SELECT COUNT(*) FROM characters WHERE map_id=0 AND (";
+            for (size_t k = 0; k < duelIds.size(); ++k)
+            {
+                const int* spot = DUEL_SPOTS[(k / 2) % 15];
+                posSql += std::string(k ? " OR " : "") + "(character_id=" + std::to_string(duelIds[k]) + " AND ABS(x-" + std::to_string(spot[0] + (k % 2 == 0 ? 0 : DUEL_GAP)) +
+                          ")<0.01 AND ABS(y-" + std::to_string(spot[1]) + ")<0.01)";
+            }
+            posSql += duelIds.empty() ? "0);" : ");";
+            long long sameC = -1, sameA = -1, pots = -1, bagRows = -1, atSpot = -1;
+            // 체력 — 죽은 채 저장(hp 0)인 결투꾼 0 · 진 채 살아서 저장(hp 1)인 응수자 1 이상(지나간 양 — 결투 설계 12-2 DU7)
+            const std::string deadSql = "SELECT COUNT(*) FROM characters WHERE character_id IN (" + duelList + ") AND hp=0;";
+            const std::string atOneSql = "SELECT COUNT(*) FROM characters WHERE character_id IN (" + duelAnswererList + ") AND hp=1;";
+            long long deadSaved = -1, atOne = -1;
+            const auto readDb = [&] {
+                const auto c = db.Row(GAME_DB, duelSameSql);
+                if (c.size() == 4)
+                {
+                    sameC = std::atoll(c[0].c_str());
+                    sameA = std::atoll(c[1].c_str());
+                    pots = std::atoll(c[2].c_str());
+                    bagRows = std::atoll(c[3].c_str());
+                }
+                atSpot = DbInt(db, posSql);
+                deadSaved = DbInt(db, deadSql);
+                atOne = DbInt(db, atOneSql);
+                return sameC == duelPairs && sameA == duelPairs && pots == duelers && bagRows == duelers && atSpot == duelers && deadSaved == 0 && atOne >= 1;
+            };
+            WaitDb(readDb, 10000);
+            Check(settled && duelPairs >= 1 && zActiveOut == 0 && zPendingOut == 0 && sameC == duelPairs && sameA == duelPairs && pots == duelers && bagRows == duelers && atSpot == duelers &&
+                      deadSaved == 0 && atOne >= 1,
+                  "DU7 결투 뒤 그대로(DB) — 더미를 내보낸 뒤 존 열린 결투 " + S(zActiveOut) + " · 신청 표 " + S(zPendingOut) + " (기대 0 · 0) · 심은 그대로인 도전자 " +
+                  std::to_string(sameC) + " · 응수자 " + std::to_string(sameA) + " (기대 " + std::to_string(duelPairs) + ") · 금창약 셋 줄 " + std::to_string(pots) +
+                  " · 가방 줄 " + std::to_string(bagRows) + " · 제자리 " + std::to_string(atSpot) + " (기대 " + std::to_string(duelers) + ") · hp 0 으로 저장 " +
+                  std::to_string(deadSaved) + " (기대 0) · hp 1 로 저장된 응수자 " + std::to_string(atOne) + " (기대 1 이상)");
         }
 
         // C1 — 사람 · 칸 · 아이템 · 개수를 하나씩

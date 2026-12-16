@@ -480,6 +480,46 @@ private:
             ss << "\n";
         }
 
+        // ── 1:1 결투(12-16) — 존 mmo_duel_* 와 대조하는 더미 쪽 장부(결투꾼만 센다 · 결투 설계 12-1) ──
+        {
+            static constexpr const char* OPS[MMOStats::DUEL_OPS]     = { "request", "answer", "attack" };
+            static constexpr const char* FAILS[MMOStats::DUEL_FAILS] = { "no_target", "self", "dead", "target_dead", "self_busy", "target_busy", "no_request" };   // 와이어 DuelFail 차례(존 reason 라벨과 같은 글자)
+            static constexpr const char* ENDS[MMOStats::DUEL_ENDS]   = { "defeated", "declined", "expired", "left", "dead" };                                       // 와이어 DuelEnd 차례(존 why 라벨과 같은 글자)
+            static constexpr const char* SIDES[2]                    = { "dealt", "taken" };
+            ss << "# HELP mmo_dummy_duel_workers Dummies acting as duel workers\n";
+            ss << "# TYPE mmo_dummy_duel_workers gauge\n";
+            ss << "mmo_dummy_duel_workers " << _stats.duelWorkers.load(std::memory_order_relaxed) << "\n\n";
+            ss << "# HELP mmo_dummy_duel_sent_total Duel packets sent, by op\n";
+            ss << "# TYPE mmo_dummy_duel_sent_total counter\n";
+            for (int i = 0; i < MMOStats::DUEL_OPS; ++i)
+                ss << "mmo_dummy_duel_sent_total{op=\"" << OPS[i] << "\"} " << _stats.duelSent[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n# HELP mmo_dummy_duel_fail_total S2C_DUEL_FAIL received, by reason\n";
+            ss << "# TYPE mmo_dummy_duel_fail_total counter\n";
+            for (int i = 0; i < MMOStats::DUEL_FAILS; ++i)
+                ss << "mmo_dummy_duel_fail_total{reason=\"" << FAILS[i] << "\"} " << _stats.duelFail[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_duel_asks_total", "S2C_DUEL_ASK received", _stats.duelAsks);
+            WriteCounter(ss, "mmo_dummy_duel_declined_total", "Duel requests the answering worker declined", _stats.duelDeclined);
+            WriteCounter(ss, "mmo_dummy_duel_started_total", "S2C_DUEL_START received (both sides count)", _stats.duelStarted);
+            ss << "# HELP mmo_dummy_duel_end_seen_total S2C_DUEL_END received, by why\n";
+            ss << "# TYPE mmo_dummy_duel_end_seen_total counter\n";
+            for (int i = 0; i < MMOStats::DUEL_ENDS; ++i)
+                ss << "mmo_dummy_duel_end_seen_total{why=\"" << ENDS[i] << "\"} " << _stats.duelEndSeen[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_duel_left_total", "Challengers that disconnected on purpose during a duel", _stats.duelLeft);
+            ss << "# HELP mmo_dummy_duel_hits_total DAMAGE between duel partners seen, by side\n";
+            ss << "# TYPE mmo_dummy_duel_hits_total counter\n";
+            for (int i = 0; i < 2; ++i)
+                ss << "mmo_dummy_duel_hits_total{side=\"" << SIDES[i] << "\"} " << _stats.duelHits[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_duel_zero_hp_total", "Hits from the duel partner that left 0 hp (must stay 0)", _stats.duelZeroHp);
+            WriteCounter(ss, "mmo_dummy_duel_self_death_total", "S2C_DEATH about the duel worker itself (must stay 0)", _stats.duelSelfDeath);
+            WriteCounter(ss, "mmo_dummy_duel_self_respawn_total", "S2C_RESPAWN about the duel worker itself (must stay 0)", _stats.duelSelfRespawn);
+            WriteCounter(ss, "mmo_dummy_duel_no_answer_total", "Duel requests with no answer in 5 s, attacks with no echo in 3 s, or cut by a disconnect", _stats.duelNoAnswer);
+            WriteCounter(ss, "mmo_dummy_duel_unexpected_total", "Duel packets that should not happen in this run, or a refusal reason other than expected", _stats.duelUnexpected);
+            WriteCounter(ss, "mmo_dummy_duel_wrong_total", "Opponent, loser or swing target id that is not the partner", _stats.duelWrong);
+        }
+
         // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼 · 사냥꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(넷을 안 켜면 사람 수 0 · 줄 없음) ──
         {
             std::lock_guard<std::mutex> lock(_stats.viewLock);

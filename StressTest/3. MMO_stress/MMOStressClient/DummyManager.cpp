@@ -139,6 +139,7 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
         _stats.enhanceTableRows.store(_enhanceTable.MaxLevel(), std::memory_order_relaxed);
     }
     DummyClient* sorterAlone = nullptr;   // 짝을 기다리는 정리꾼
+    DummyClient* duelAlone   = nullptr;   // 짝을 기다리는 결투꾼
     for (int i = 0; i < clientCount; ++i)
     {
         _clients.push_back(std::make_unique<DummyClient>());
@@ -205,6 +206,27 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
         else if (config.friendEveryN >= 5 && i % config.friendEveryN == config.friendEveryN - 4)
         {
             _friendRing.push_back(_clients.back().get());
+        }
+        // 결투꾼 — 같은 시험이 같은 규칙(번호 % N == 3)으로 둘씩 원거리 사거리 안에 심는다(12-16). N = 10 이면 끝자리 3 이라
+        //   창고 0 · 버리기 5 · 정리 2 · 사냥 37 · 포털 9 · 배후 8 · 강화 7 · 친구 6 과 안 겹친다(설계는 N × 3 / 4 = 7 이었으나 그 자리는 강화꾼이 먼저 썼다).
+        //   앞에서부터 둘씩 짝 — 앞 사람이 도전자(신청 · 첫 타 기다림 · 일부러 끊기). 짝은 같은 매니저(스레드 하나)의 더미라 번호를 그냥 읽는다.
+        //   홀로 남은 마지막 결투꾼은 아무것도 안 한다(정리꾼과 같은 꼴)
+        else if (config.duelEveryN > 3 && i % config.duelEveryN == 3)
+        {
+            DummyClient* me = _clients.back().get();
+            me->SetDuelWorker(true);
+            _stats.duelWorkers.fetch_add(1, std::memory_order_relaxed);
+            if (duelAlone == nullptr)
+            {
+                duelAlone = me;
+            }
+            else
+            {
+                duelAlone->SetDuelPartner(me, true, &_duelGoAtMs);
+                me->SetDuelPartner(duelAlone, false, &_duelGoAtMs);
+                duelAlone = nullptr;
+                _hasDuelers = true;
+            }
         }
     }
     // 친구꾼 고리 — 차례 k 의 후보 = 이웃 k−1 · k+1(서로 추가할 수 있다) · 남 k+2(그의 후보는 k+1 · k+3 · k+4 라 k 를 절대 추가하지 않는다).
@@ -429,6 +451,16 @@ void DummyManager::NetworkLoop()
                 allReady = _clients[i]->IsReady();
             if (allReady)
                 _friendGoAtMs = nowMs + FRIEND_START_GRACE_MS;
+        }
+        // 결투꾼이 움직여도 되는 시각 — 친구꾼과 같은 까닭(도전자가 일부러 끊는다) · 같은 여유. 결투꾼 짝이 없으면 안 센다(12-16)
+        if (_hasDuelers && _duelGoAtMs == 0)
+        {
+            static constexpr int64_t DUEL_START_GRACE_MS = 6000;
+            bool allReady = true;
+            for (int i = 0; i < total && allReady; ++i)
+                allReady = _clients[i]->IsReady();
+            if (allReady)
+                _duelGoAtMs = nowMs + DUEL_START_GRACE_MS;
         }
         CheckFriendView(nowMs);   // 친구꾼이 없으면 바로 돌아온다
 

@@ -12,6 +12,9 @@
 #include "Actor.h"           // DirectionFromDelta — 원거리 평타는 던지기 전에 대상 쪽으로 돈다
 #include <algorithm>         // std::find — 필드 보스를 때린 사람 목록(ApplyHit)
 #include <cassert>
+#if USE_DUEL
+#include "DuelSystem.h"      // 바닥에서 멈춘 직후 결투 끝(Defeated)
+#endif
 #if USE_MONSTER
 #include "Monster.h"         // 죽음을 몬스터·플레이어로 갈라 셀 때 As<CMonster> — 완전한 타입이 필요
 #include "MonsterTable.h"    // MonsterDef::fieldBoss — 필드 보스를 때린 사람 적기(ApplyHit)
@@ -56,11 +59,20 @@ namespace
     }
 }
 
+#if USE_DUEL
+CCombatSystem::CCombatSystem(CGameMonitor& gameMonitor, ICombatEvents& events, CDuelSystem& duelSystem)
+    : _gameMonitor(gameMonitor)
+    , _events(events)
+    , _duel(duelSystem)
+{
+}
+#else
 CCombatSystem::CCombatSystem(CGameMonitor& gameMonitor, ICombatEvents& events)
     : _gameMonitor(gameMonitor)
     , _events(events)
 {
 }
+#endif
 
 // 공격 본체 — 플레이어와 몬스터가 같이 쓴다.
 //   읽는 필드가 _zoneId·_lastAttackFrame·_direction·_attackPower·_actorId·_x·_y 로
@@ -217,7 +229,12 @@ CCharacter* CCombatSystem::FindFrontTarget(CZone* zone, CCharacter* attacker, Ca
 #if USE_PARTY
         // 같은 파티는 대상이 아니다(10-17 사용자 결정 — 평타·공격 스킬 둘 다) — 건너뛰면 그 뒤의 다음 가까운 것(보스)이 맞는다.
         //   사거리 안의 파티원만 센다(시체여도 — 시체 대상 사유로 안 세고 여기서 센다). 범위 스킬 쪽은 CollectCandidates 가 같은 판정으로 거른다.
-        if (myParty != 0 && PartyIdOf(candidate) == myParty)
+        //   결투 상대 한 사람은 예외 — 결투 안에서는 파티원도 맞는다(결투 설계 3-2 10 · IsDuelPair)
+        if (myParty != 0 && PartyIdOf(candidate) == myParty
+#if USE_DUEL
+            && !IsDuelPair(attacker, candidate)
+#endif
+            )
         {
             _gameMonitor._party._mateSkippedFront.Inc();
             return;
@@ -267,8 +284,13 @@ CCombatSystem::ChosenTarget CCombatSystem::FindChosenTarget(CZone* zone, CCharac
         return ChosenTarget::NOT_FOUND;
 #if USE_PARTY
     // 같은 파티는 대상이 아니다 — 앞 한 칸(FindFrontTarget)·범위(CollectCandidates)와 같은 판정(10-17 사용자 결정). 없는 것으로 본다
+    //   결투 상대 한 사람은 예외 — 결투 안에서는 파티원도 맞는다(결투 설계 3-2 10 · IsDuelPair)
     const int32_t myParty = PartyIdOf(attacker);
-    if (myParty != 0 && PartyIdOf(found) == myParty)
+    if (myParty != 0 && PartyIdOf(found) == myParty
+#if USE_DUEL
+        && !IsDuelPair(attacker, found)
+#endif
+        )
         return ChosenTarget::NOT_FOUND;
 #endif
     if (HealthOf(found).IsDead())
@@ -329,9 +351,29 @@ void CCombatSystem::ApplyHit(CZone* zone, CCharacter* attacker, CCharacter* targ
     //   최소 1 로 올린 타격은 때린 쪽 종류와 무관하게 센다(뱀이 방어력 높은 사람을 문 것도 여기로 온다).
     CHealthComponent& targetHealth = HealthOf(target);   // 대상 = 후보 목록에서 고른 것(맞을 수 있는 것만 — 위 후보 훑기)
     bool floored = false;
+#if USE_DUEL
+    int32_t damage = Combat::CalcDamage(attackValue, targetHealth.Defense(), floored);
+#else
     const int32_t damage = Combat::CalcDamage(attackValue, targetHealth.Defense(), floored);
+#endif
     if (floored)
         _gameMonitor._combat._damageFloored.Inc();
+
+#if USE_DUEL
+    // ── 결투 ── 서로 결투 상대인 두 사람 사이의 한 대만(IsDuelPair — 그 밖의 타격은 여기를 안 지난다).
+    //   피해 계산은 그대로 두고, 그 피해가 남은 체력 이상이면 「남은 체력 − 1」로 줄인다(남은 체력이 1 이면 0) → 체력 1 에서 멈추고 결투를 끝낸다.
+    //   줄인 값 하나를 아래 적용과 방송에 같이 쓴다(위 ★ 규칙 그대로). Die 로 안 가므로 죽음 처리가 하나도 안 생긴다(결투 설계 3-2 5)
+    bool stoppedAtOne = false;
+    if (IsDuelPair(attacker, target))
+    {
+        _gameMonitor._duel._hits.Inc();
+        if (damage >= targetHealth.Hp())
+        {
+            damage       = targetHealth.Hp() - 1;
+            stoppedAtOne = true;
+        }
+    }
+#endif
 
     // 체력 0 이 되면 죽음 표시(생사·죽은 프레임)까지 체력 컴포넌트가 같이 적는다 — 아래 OnHit 이 불릴 때 이미 서 있다
     //   (OnHit 받는 쪽은 그 칸을 안 읽는다 — CCombatHandler::OnHit 은 피해 방송만).
@@ -351,6 +393,16 @@ void CCombatSystem::ApplyHit(CZone* zone, CCharacter* attacker, CCharacter* targ
             if (std::find(list.begin(), list.end(), hitter->_characterId) == list.end())
                 list.push_back(hitter->_characterId);
         }
+    }
+#endif
+
+#if USE_DUEL
+    if (stoppedAtOne)
+    {
+        // 체력 1 에서 멈췄다 — 이 한 대로 죽을 수 없다(남은 체력 − 1 만 깎았다). 결투를 끝내고 죽음 갈림(Die)으로 안 간다
+        assert(!died && "결투 바닥 처리 — 체력 1 에서 멈췄는데 죽음 표시가 섰다");
+        _duel.Defeated(attacker, target);
+        return;
     }
 #endif
 

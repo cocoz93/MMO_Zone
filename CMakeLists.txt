@@ -198,6 +198,7 @@ set(GAME_SOURCES
     ${SRV_DIR}/StorageHandler.cpp
     ${SRV_DIR}/EnhanceHandler.cpp
     ${SRV_DIR}/TradeHandler.cpp
+    ${SRV_DIR}/DuelHandler.cpp
     ${SRV_DIR}/MailHandler.cpp
     ${SRV_DIR}/AccountMailClient.cpp
     ${SRV_DIR}/MoveHandler.cpp
@@ -237,6 +238,7 @@ set(GAME_SOURCES
     ${SRV_DIR}/EnhanceSystem.cpp
     ${SRV_DIR}/EnhanceTable.cpp
     ${SRV_DIR}/TradeSystem.cpp
+    ${SRV_DIR}/DuelSystem.cpp
     ${SRV_DIR}/MailSystem.cpp
     ${SRV_DIR}/SkillSystem.cpp
     ${SRV_DIR}/BuffSystem.cpp
@@ -635,6 +637,13 @@ if(WIN32)
     #   크롬 판 스크립트(WebClient/tools/check-friend-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
     add_bot_test(bot_web_friend WebFriendTest.cpp "")
     target_compile_definitions(bot_web_friend PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 1:1 결투 — 신청 · 수락 · 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 끝남(진 쪽은 안 죽음) · 맵 떠남 · 끊김 · 쓰러짐으로 끝 · 파티원 결투 (12-16 결투 설계 10절).
+    #   결투는 체력만 바꾸고 아이템 · 돈 · 경험치가 오가는 길이 없어 주변 회귀로 둔다(주요 = 깨지면 아이템 · 돈 · 캐릭터가 사라지는 시험). 월드 · 존 서버 둘
+    add_bot_test(bot_duel DuelTest.cpp "")
+    # 1:1 결투 웹 화면 · 진짜 서버 판 — 진짜 마우스로 캐릭터 메뉴 「결투」 · 신청 창 「수락」을 누르고, 나간 요청 · 서버 지표 · DB · 화면(결투 상대 · 체력 1 · 안내 줄)을 본다(12-16 결투 설계 11절)
+    #   크롬 판 스크립트(WebClient/tools/check-duel-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
+    add_bot_test(bot_web_duel WebDuelTest.cpp "")
+    target_compile_definitions(bot_web_duel PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
 endif()

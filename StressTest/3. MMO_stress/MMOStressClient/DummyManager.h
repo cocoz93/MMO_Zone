@@ -32,6 +32,8 @@ private:
     std::vector<DummyClient*> _friendRing;   // 친구꾼 차례대로(고리) — 5명 미만이면 비운다(12-16)
     bool              _friendChecked = false;   // 끝 상태 대조를 했다
     int64_t           _friendGoAtMs  = 0;       // 친구꾼이 요청 · 다시 접속을 시작해도 되는 시각(0 = 아직 — 더미가 다 안 들어옴). 친구꾼이 주소를 든다
+    bool              _hasDuelers    = false;   // 결투꾼 짝이 하나라도 있다(12-16)
+    int64_t           _duelGoAtMs    = 0;       // 결투꾼이 신청 · 일부러 끊기를 시작해도 되는 시각 — 친구꾼과 같은 까닭 · 같은 여유. 결투꾼이 주소를 든다
     std::thread       _networkThread;
     std::atomic<bool> _running{false};
 
