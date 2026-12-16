@@ -124,6 +124,7 @@ WIRE(MailResult, MONEY_FULL, 23);
 WIRE(MailResult, ACC_OFFLINE, 24);
 WIRE(MailResult, ACC_TIMEOUT, 25);
 WIRE(MailResult, OTHER_CHARACTER, 26);
+WIRE(MailResult, ENHANCED, 27);
 
 // MailCountKind — proto.js MAIL_COUNT_KIND
 WIRE(MailCountKind, UNKNOWN, 0);
@@ -157,6 +158,7 @@ WIRE(DiscardFail, IN_TRADE, 2);
 WIRE(DiscardFail, NOT_DROPPABLE, 3);
 WIRE(DiscardFail, BAD_COUNT, 4);
 WIRE(DiscardFail, ITEM_CHANGED, 5);
+WIRE(DiscardFail, ENHANCED, 6);
 
 // StorageFail — proto.js STORAGE_FAIL
 WIRE(StorageFail, DEAD, 0);
@@ -169,6 +171,21 @@ WIRE(StorageFail, BAD_COUNT, 6);
 WIRE(StorageFail, STORAGE_FULL, 7);
 WIRE(StorageFail, BAG_FULL, 8);
 WIRE(StorageFail, ITEM_CHANGED, 9);
+
+// EnhanceResult — proto.js ENHANCE_RESULT (12-16 장비 강화)
+WIRE(EnhanceResult, SUCCESS, 0);
+WIRE(EnhanceResult, FAILED, 1);
+WIRE(EnhanceResult, DEAD, 2);
+WIRE(EnhanceResult, NO_NPC, 3);
+WIRE(EnhanceResult, NOT_IN_REACH, 4);
+WIRE(EnhanceResult, NOT_SMITH, 5);
+WIRE(EnhanceResult, BAD_SLOT, 6);
+WIRE(EnhanceResult, ITEM_CHANGED, 7);
+WIRE(EnhanceResult, LEVEL_CHANGED, 8);
+WIRE(EnhanceResult, NOT_EQUIP, 9);
+WIRE(EnhanceResult, IN_TRADE, 10);
+WIRE(EnhanceResult, MAX_LEVEL, 11);
+WIRE(EnhanceResult, NOT_ENOUGH_MONEY, 12);
 
 // AccountLoginResult — AccountProtocol.h
 WIRE(AccountLoginResult, OK, 0);

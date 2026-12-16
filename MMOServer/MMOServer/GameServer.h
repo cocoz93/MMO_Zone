@@ -52,6 +52,7 @@
 #include "SkillSystem.h"   // 스킬 규칙 — 멤버로 든다(그 알림 ISkillEvents 는 CCombatHandler 가 구현한다)
 #include "ShopSystem.h"    // 사고팔기 규칙(USE_SHOP) — 멤버로 들고 CShopHandler 에 넘긴다
 #include "StorageSystem.h" // 창고 규칙(USE_STORAGE) — 멤버로 들고 CStorageHandler 에 넘긴다
+#include "EnhanceSystem.h" // 장비 강화 규칙(USE_ENHANCE) — 멤버로 들고 CEnhanceHandler 에 넘긴다
 #include "MonitorManager.h"
 #include "GameMonitor.h"   // 게임 컨텐츠 지표 — 코어(CMonitorManager)와 별개 객체
 #include "ServerMode.h"     // 서버 동작 모드 — 에코 둘 · 게임 서버
@@ -75,6 +76,7 @@
 #include "NpcHandler.h"       // NPC(NPC 틱 · 등장 알림 · 번호 발급 — 토글 없음) — NPC·상점 플랜 4판(C9)
 #include "ShopHandler.h"      // 상점(사기·팔기 요청 · NPC 찾기 · 거절 패킷 — USE_SHOP) — NPC·상점 플랜 4판(C10)
 #include "StorageHandler.h"   // 창고(열기 · 맡기기 · 찾기 요청 · 창고 목록 · 거절 패킷 — USE_STORAGE) — phase2-c3-storage-design.md
+#include "EnhanceHandler.h"   // 장비 강화(요청 · 결과 패킷 — USE_ENHANCE) — 12-16 장비 강화 설계
 #include "QuestSystem.h"      // 퀘스트 규칙(USE_QUEST) — 멤버로 들고 CQuestHandler 에 넘긴다
 #include "QuestHandler.h"     // 퀘스트 진행 내보내기 · 처치 세기 받기(USE_QUEST) — 퀘스트 플랜 조각 4
 #include "TradeHandler.h"     // 거래(거래 요청 여섯 · 거래 알림 · 짝 저장 — USE_TRADE) — trade-plan.md
@@ -257,6 +259,12 @@ private:
     CStorageSystem _storageSystem{ _gameDataFiles, _gameMonitor };
 #endif
 
+#if USE_ENHANCE
+    // 장비 강화 규칙 — 강화 표 · 아이템 표를 참조하고 지표를 센다. 끼운 무기가 강화되면 _statSystem 으로 스탯을 다시 세운다. 부르는 쪽은 CEnhanceHandler(_enhanceHandler).
+    //   ★ _gameDataFiles · _gameMonitor · _statSystem 보다 뒤에 선언해야 한다(_storageSystem 과 같은 까닭).
+    CEnhanceSystem _enhanceSystem{ _gameDataFiles, _gameMonitor, _statSystem };
+#endif
+
     // 프레임 진입 시점 이벤트를 스왑해 받는 로컬 큐 (멤버 재사용 → deque 블록 보존으로 매 프레임 재할당 방지)
     std::queue<NetworkEvent> _localEvents;
     int _cleanupFrameCount = 0;
@@ -326,6 +334,12 @@ private:
     // 창고 — 열기 · 맡기기 · 찾기 요청 · NPC 찾기 · 결과 내보내기(목록 = S2C_STORAGE_LIST · 성공 = CItemHandler 의 FlushInventory · 거절 = S2C_STORAGE_FAIL)(StorageHandler.h).
     //   ★ _sessionHub · _itemHandler · _storageSystem · _mapManager 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
     CStorageHandler _storageHandler{ _sessionHub, _itemHandler, _storageSystem, _mapManager };
+#endif
+
+#if USE_ENHANCE
+    // 장비 강화 — 요청 · NPC 찾기 · 결과 내보내기(돈을 냈으면 CItemHandler 의 FlushInventory 뒤 결과 · 거절은 결과 한 장)(EnhanceHandler.h).
+    //   ★ _sessionHub · _itemHandler · _enhanceSystem · _mapManager 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
+    CEnhanceHandler _enhanceHandler{ _sessionHub, _itemHandler, _enhanceSystem, _mapManager };
 #endif
 
 #if USE_QUEST

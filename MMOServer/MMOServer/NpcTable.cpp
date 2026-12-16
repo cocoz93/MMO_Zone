@@ -39,16 +39,16 @@ bool CNpcTable::Load(const std::string& path, const CMapTable& maps)
     for (const DataLine& dl : lines)
     {
         SplitCsv(dl.text, cell);
-        if (cell.size() < 10)
+        if (cell.size() < 11)
         {
-            SLOG_ERROR("[NpcTable] {}줄: 칸이 {}개입니다 — npcId,mapId,x,y,radius,name,look,greeting,shopId,storage 열이 필요합니다",
+            SLOG_ERROR("[NpcTable] {}줄: 칸이 {}개입니다 — npcId,mapId,x,y,radius,name,look,greeting,shopId,storage,enhance 열이 필요합니다",
                        dl.fileLine, cell.size());
             return false;
         }
 
-        int64_t npcId = 0, mapId = 0, x = 0, y = 0, radius = 0, shopId = 0, storage = 0;
+        int64_t npcId = 0, mapId = 0, x = 0, y = 0, radius = 0, shopId = 0, storage = 0, enhance = 0;
         if (!ParseInt(cell[0], npcId) || !ParseInt(cell[1], mapId) || !ParseInt(cell[2], x) || !ParseInt(cell[3], y) ||
-            !ParseInt(cell[4], radius) || !ParseInt(cell[8], shopId) || !ParseInt(cell[9], storage))
+            !ParseInt(cell[4], radius) || !ParseInt(cell[8], shopId) || !ParseInt(cell[9], storage) || !ParseInt(cell[10], enhance))
         {
             SLOG_ERROR("[NpcTable] {}줄: 숫자여야 하는 칸이 숫자가 아닙니다 — \"{}\"", dl.fileLine, dl.text);
             return false;
@@ -110,6 +110,13 @@ bool CNpcTable::Load(const std::string& path, const CMapTable& maps)
             return false;
         }
 
+        // ⑻ 강화 — 0(아님) 또는 1(대장장이). 다른 값은 오타다(storage 와 같은 검사)
+        if (enhance != 0 && enhance != 1)
+        {
+            SLOG_ERROR("[NpcTable] {}줄: enhance {} 는 0 또는 1 이어야 합니다 (NPC {})", dl.fileLine, enhance, npcId);
+            return false;
+        }
+
         NpcDef d;
         d.npcId    = static_cast<int32_t>(npcId);
         d.mapId    = MapId{ static_cast<int32_t>(mapId) };
@@ -121,6 +128,7 @@ bool CNpcTable::Load(const std::string& path, const CMapTable& maps)
         d.greeting = cell[7];
         d.shopId   = static_cast<int32_t>(shopId);
         d.storage  = (storage == 1);
+        d.enhance  = (enhance == 1);
         d.fileLine = dl.fileLine;
         _rows.push_back(d);
     }

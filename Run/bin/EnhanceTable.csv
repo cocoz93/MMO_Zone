@@ -1,0 +1,22 @@
+# Enhance table - design data, read once at startup (CEnhanceTable, USE_ENHANCE). The web client reads the same file (serve.js /data/EnhanceTable.csv).
+#   UTF-8 without BOM. One row = "a try from level-1 to level": it costs cost jeon whether it succeeds or not, succeeds with successPct %,
+#   and a worn weapon AT this level adds attack (total, not per step). A failure keeps the level and the item - only the money is gone.
+#   level      : 1..N without gaps or duplicates. N = the highest level, at most ENHANCE_LEVEL_CAP (20, Protocol.h).
+#   cost       : 1..100000000 (Item.h MONEY_MAX).
+#   successPct : 0..100 (0 = never, 100 = always).
+#   attack     : 0..10000, never smaller than the row above.
+#   2026-12-15: every value is a placeholder with no balance basis (not in the original game) - change the rows once hunting income is measured.
+#     Expected cost from +0 to +10 is about 69,566 jeon (sum of cost / successPct) over about 29 tries.
+#     +10 on the starting dagger (5 + 24 = 29) stays below a bare top weapon (42) so enhancing does not flip weapon grades.
+#   The first cell must be a number - GameDataCsv treats a line whose first cell is not a number as the header.
+level,cost,successPct,attack
+1,50,100,1
+2,100,90,2
+3,200,80,3
+4,400,70,5
+5,700,60,7
+6,1000,50,9
+7,1500,40,12
+8,2000,30,15
+9,3000,20,19
+10,4000,10,24

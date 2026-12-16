@@ -191,6 +191,10 @@ void CStatSystem::BuildStats(CCharacter* character, bool refill)
                 continue;
             if (const ItemDef* def = _tables.Item().Find(worn.itemId))
                 attack._attackPower += def->attack;
+#if USE_ENHANCE
+            // 강화 몫 — 끼운 칸만(가방에 든 장비는 안 더한다 · 장비 강화 설계 0절). 표의 attack 은 그 단계의 누적값이다(EnhanceTable.h)
+            attack._attackPower += _tables.Enhance().AttackAt(worn.enhance);
+#endif
         }
 #endif
         break;

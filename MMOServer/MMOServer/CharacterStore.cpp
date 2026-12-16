@@ -768,7 +768,7 @@ void CCharacterStore::PrepareBundle(CPlayer* player, DBSaveBundle& head, std::ve
         if (!f.slots.test(static_cast<size_t>(i)))
             continue;
         const Item& s = player->_inventory.At(i);   // 칸의 최종값 — 빈 칸은 item 0 으로 덮는다(DB 계정에 DELETE 권한이 없다)
-        rows.push_back(DBInvRow{ static_cast<int32_t>(CInventory::SlotNumberOf(i)), s.itemId, s.count });
+        rows.push_back(DBInvRow{ static_cast<int32_t>(CInventory::SlotNumberOf(i)), s.itemId, s.count, s.enhance });   // ★ 단계를 빠뜨려도 컴파일은 된다(늘 0 저장)
         ++head.slotCount;
     }
 #endif
@@ -1059,7 +1059,7 @@ void CCharacterStore::FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows
         if (!bits.test(static_cast<size_t>(i)))
             continue;
         const Item& s = player->_inventory.At(i);
-        rows.push_back(DBInvRow{ static_cast<int32_t>(CInventory::SlotNumberOf(i)), s.itemId, s.count });
+        rows.push_back(DBInvRow{ static_cast<int32_t>(CInventory::SlotNumberOf(i)), s.itemId, s.count, s.enhance });   // ★ 단계를 빠뜨려도 컴파일은 된다(늘 0 저장)
     }
 #else
     (void)player;
@@ -1483,12 +1483,23 @@ void CCharacterStore::LoadInventoryRows(CPlayer* player, const DBResult& result)
             skip(InvLoadSkip::UNKNOWN_ITEM, r);
             continue;
         }
+        // 강화 단계 — 그 아이템에 안 맞으면(음수 · 20 초과 · 장비 아닌 줄에 1 이상) 아이템은 넣고 단계만 0 으로 시작한다(돈 BAD_MONEY 와 같은 규칙).
+        //   깨진 값은 크기도 믿을 수 없어 잘라 넣지 않고, 아이템까지 버리면 사라진 걸 아무도 모른다. 다음 저장이 0 으로 덮으므로 원래 값은 로그에.
+        //   표의 최대 단계(10)를 넘지만 20 이하인 단계(표를 줄인 패치)는 그대로 둔다 — 공격력은 표의 마지막 줄 값 · 강화 요청은 MAX_LEVEL(CEnhanceTable::AttackAt)
+        const bool enhanceOk = CInventory::EnhanceFits(*def, r.enhance);
+        const uint8_t enhance = enhanceOk ? static_cast<uint8_t>(r.enhance) : 0;
         // 탭·개수는 가방 규칙이라 가방이 본다 — 여기는 거절을 지표 라벨로 옮겨 세기만
-        const InvLoadResult loaded = player->_inventory.LoadSlot(index, *def, r.count);
+        const InvLoadResult loaded = player->_inventory.LoadSlot(index, *def, r.count, enhance);
         if (loaded != InvLoadResult::OK)
         {
             skip(ToInvLoadSkip(loaded), r);   // 깎아 넣지 않는다 — 깎으면 사라진 걸 아무도 모른다
             continue;
+        }
+        if (!enhanceOk)
+        {
+            counters._loadSkipped[static_cast<int>(InvLoadSkip::BAD_ENHANCE)].Inc();   // 아이템은 들어갔다 — 단계만 0 으로 시작한 줄을 센다
+            SLOG_ERROR("[INV] load bad_enhance (character={}, slot={}, item={}, enhance={}) — 0 으로 시작 · 다음 저장이 덮는다",
+                       player->_characterId, r.slot, r.itemId, r.enhance);
         }
         counters._loadedSlots.Inc();
     }

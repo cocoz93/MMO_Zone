@@ -47,7 +47,7 @@ namespace
         return buf;
     }
 
-    // 거래창 한쪽(Protocol.h TradeSide 210B) — 쓰는 줄 뒤는 0 으로 채운다(고정 길이)
+    // 거래창 한쪽(Protocol.h TradeSide 230B) — 쓰는 줄 뒤는 0 으로 채운다(고정 길이)
     void WriteTradeSide(CSerialBuffer* buf, const TradeHalf& half)
     {
         *buf << static_cast<int64_t>(half.money);
@@ -59,6 +59,7 @@ namespace
             *buf << static_cast<uint16_t>(used ? half.items[static_cast<size_t>(i)].slot : 0);
             *buf << static_cast<int>(used ? half.items[static_cast<size_t>(i)].itemId : 0);
             *buf << static_cast<int>(used ? half.items[static_cast<size_t>(i)].count : 0);
+            *buf << static_cast<uint8_t>(used ? half.items[static_cast<size_t>(i)].enhance : 0);   // 강화 단계 — 받는 사람이 무엇을 받는지 본다
         }
     }
 

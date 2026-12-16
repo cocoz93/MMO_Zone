@@ -681,6 +681,10 @@ bool CGameServer::RegisterRoutes()
     // 창고 열기 · 맡기기 · 찾기 — CStorageHandler 가 자기 줄을 등록한다(CStorageHandler::RegisterRoutes · phase2-c3-storage-design.md). 끄면 크기 줄도 없어 요청이 조용히 버려진다
     ok &= _storageHandler.RegisterRoutes(_routes);
 #endif
+#if USE_ENHANCE
+    // 장비 강화 — CEnhanceHandler 가 자기 줄을 등록한다(CEnhanceHandler::RegisterRoutes). 끄면 크기 줄도 없어 요청이 조용히 버려진다
+    ok &= _enhanceHandler.RegisterRoutes(_routes);
+#endif
 #if USE_QUEST
     // 퀘스트 받기 · 완료 · 포기 — CQuestHandler 가 자기 줄을 등록한다(CQuestHandler::RegisterRoutes · 퀘스트 플랜 3절). 끄면 크기 줄도 없어 요청이 조용히 버려진다
     ok &= _questHandler.RegisterRoutes(_routes);

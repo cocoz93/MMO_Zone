@@ -25,6 +25,7 @@ private:
     MMOStats&          _stats;
     const int          _clientCount;
     PortalRoute        _portalRoute;   // 포털꾼이 오갈 두 포털(PortalGo · PortalBack) — 만들 때 한 번 읽고 포털꾼에게 주소를 준다
+    EnhanceTableView   _enhanceTable;  // 강화꾼이 아는 강화 표(EnhanceTable.csv) — 만들 때 한 번 읽고 강화꾼에게 주소를 준다(12-16)
 
     std::vector<std::unique_ptr<DummyClient>> _clients;
     std::thread       _networkThread;

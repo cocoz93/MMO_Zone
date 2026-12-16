@@ -662,6 +662,29 @@ private:
         }
         ss << "\n";
 #endif
+
+#if USE_ENHANCE
+        // 장비 강화 — 돈을 낸 시도는 목표 단계(1..20) × 결과(성공 · 실패) 한 줄씩(시도가 없는 단계도 0 으로 — 표를 바꿔도 줄 수가 같다),
+        //   쓴 돈은 금액, 거절은 사유마다 한 줄. 「success + fail = 돈을 낸 요청 수」 · 「사유 칸 합 = 거절 수」
+        const auto& en = _gameMonitor._enhance;
+        ss << "# HELP mmo_enhance_tried_total Enhance requests that paid (success or fail), split by target level and result\n";
+        ss << "# TYPE mmo_enhance_tried_total counter\n";
+        for (int lv = 1; lv <= ENHANCE_LEVEL_CAP; ++lv)
+        {
+            ss << "mmo_enhance_tried_total{level=\"" << lv << "\",result=\"success\"} " << en._tried[lv][0] << "\n";
+            ss << "mmo_enhance_tried_total{level=\"" << lv << "\",result=\"fail\"} " << en._tried[lv][1] << "\n";
+        }
+        ss << "\n";
+        WriteCounter(ss, "mmo_enhance_money_spent_total", "Money (jeon) paid for enhancing - success and fail alike", en._moneySpent);
+        ss << "# HELP mmo_enhance_rejected_total Enhance requests refused, split by reason (nothing paid, nothing changed)\n";
+        ss << "# TYPE mmo_enhance_rejected_total counter\n";
+        for (int i = 0; i < static_cast<int>(EnhanceReject::COUNT); ++i)
+        {
+            ss << "mmo_enhance_rejected_total{reason=\"" << EnhanceRejectName(static_cast<EnhanceReject>(i))
+               << "\"} " << en._rejected[i] << "\n";
+        }
+        ss << "\n";
+#endif
 #endif
 
 #if USE_QUEST

@@ -71,6 +71,49 @@ namespace
         route.ok = gotGo && gotBack;
         return route;
     }
+
+    // 강화꾼이 아는 강화 표 — 실행 파일 옆 EnhanceTable.csv(서버와 같은 파일 · Run/bin). 줄 거르기는 위 포털 표와 같다. 칸 = level,cost,successPct,attack
+    //   단계가 1부터 이어지는 줄만 받는다 — 어긋나면 그 자리에서 멈춘다(못 읽으면 줄 0 → 강화꾼은 아무것도 안 보낸다 · 지표 mmo_dummy_enhance_table_rows 0 · 시험 E1 이 잡는다)
+    EnhanceTableView LoadEnhanceTable()
+    {
+        EnhanceTableView table;
+        wchar_t exePath[MAX_PATH];
+        GetModuleFileNameW(NULL, exePath, MAX_PATH);
+        std::wstring path(exePath);
+        path = path.substr(0, path.find_last_of(L"\\/") + 1) + L"EnhanceTable.csv";
+
+        std::ifstream file(path);
+        if (!file)
+            return table;
+        std::string line;
+        while (std::getline(file, line))
+        {
+            if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF)   // UTF-8 BOM
+                line = line.substr(3);
+            if (line.empty() || line[0] < '0' || line[0] > '9')
+                continue;
+            long long v[4] = {};
+            int n = 0;
+            std::stringstream ss(line);
+            std::string cell;
+            while (n < 4 && std::getline(ss, cell, ','))
+            {
+                char* end = nullptr;
+                v[n] = std::strtoll(cell.c_str(), &end, 10);
+                if (end == cell.c_str())
+                    break;
+                ++n;
+            }
+            if (n != 4 || v[0] != static_cast<long long>(table.rows.size()) + 1)
+                break;
+            EnhanceTableView::Row r;
+            r.cost   = v[1];
+            r.pct    = static_cast<int32_t>(v[2]);
+            r.attack = static_cast<int32_t>(v[3]);
+            table.rows.push_back(r);
+        }
+        return table;
+    }
 }
 
 DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int clientCount)
@@ -88,6 +131,12 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
         _stats.portalId[1].store(config.portalBack, std::memory_order_relaxed);
         _stats.portalMap[0].store(_portalRoute.go.map, std::memory_order_relaxed);
         _stats.portalMap[1].store(_portalRoute.back.map, std::memory_order_relaxed);
+    }
+    // 강화꾼이 있을 때만 표를 읽는다 — 읽은 줄 수를 지표로(못 읽으면 0)
+    if (config.enhanceEveryN > 0)
+    {
+        _enhanceTable = LoadEnhanceTable();
+        _stats.enhanceTableRows.store(_enhanceTable.MaxLevel(), std::memory_order_relaxed);
     }
     DummyClient* sorterAlone = nullptr;   // 짝을 기다리는 정리꾼
     for (int i = 0; i < clientCount; ++i)
@@ -143,6 +192,13 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
         {
             _clients.back()->SetBlinkWorker(true);
             _stats.blinkWorkers.fetch_add(1, std::memory_order_relaxed);
+        }
+        // 강화꾼 — 같은 시험이 같은 규칙(번호 % N == N × 3 / 4)으로 대장장이 곁에 심는다(12-16). N = 10 이면 끝자리 7 이라 창고 0 · 버리기 5 · 정리 2 · 포털 9 · 배후 8 과 안 겹친다.
+        //   사냥꾼(번호 % 50 == 37 — 끝자리 7)이 위 갈래에서 먼저 가져가므로 그 번호는 강화꾼이 아니다 — 시험도 같은 규칙으로 센다
+        else if (config.enhanceEveryN > 0 && i % config.enhanceEveryN == (config.enhanceEveryN * 3) / 4)
+        {
+            _clients.back()->SetEnhanceWorker(&_enhanceTable);
+            _stats.enhanceWorkers.fetch_add(1, std::memory_order_relaxed);
         }
     }
 }

@@ -215,7 +215,7 @@ void CTradeSystem::Offer(CPlayer* me, uint16_t slot, int32_t count, int32_t item
     if (half.items.size() >= static_cast<size_t>(TRADE_MAX_ITEMS)) { Fail(me, TradeFail::ITEMS_FULL); return; }
 
     inv.LockSlot(index);
-    half.items.push_back(TradeHalf::Offer{ index, slot, it.itemId, count });
+    half.items.push_back(TradeHalf::Offer{ index, slot, it.itemId, count, it.enhance });   // 단계를 담는다 — 거래창 줄에 실리고 받는 쪽에 그대로 넘어간다
     SendState(*t);
 }
 
@@ -447,7 +447,7 @@ TradeEnd CTradeSystem::Swap(TradeSession& t, ActorId& outWho)
         for (const TradeHalf::Offer& o : t.side[s].items)
         {
             const Item& it = inv.At(o.index);
-            same = same && inv.IsLocked(o.index) && it.itemId == o.itemId && it.count >= o.count;
+            same = same && inv.IsLocked(o.index) && it.itemId == o.itemId && it.count >= o.count && it.enhance == o.enhance;
         }
         if (!same)
         {
@@ -478,7 +478,7 @@ TradeEnd CTradeSystem::Swap(TradeSession& t, ActorId& outWho)
                 outWho = give.player->_actorId;
                 return TradeEnd::CHANGED;        // 그새 표에서 사라졌다(재시작 없이는 안 생긴다)
             }
-            const InvAddResult added = copy[s].TryAdd(*def, o.count);
+            const InvAddResult added = copy[s].TryAdd(*def, o.count, o.enhance);   // 단계가 따라간다(Item.h [강화]) — 빠뜨리면 받는 쪽이 +0 을 받는다
             if (added != InvAddResult::OK)
             {
                 outWho = p[s]->_actorId;

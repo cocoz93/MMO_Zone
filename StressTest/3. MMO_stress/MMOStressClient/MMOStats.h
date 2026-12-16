@@ -9,9 +9,10 @@
 // 가방 · 창고 칸 하나 — 더미가 패킷으로 따라온 값(빈 칸은 장부에 없다)
 struct DummyItemCell
 {
-    int32_t itemId = 0;
-    int32_t count  = 0;
-    bool operator==(const DummyItemCell& o) const { return itemId == o.itemId && count == o.count; }
+    int32_t itemId  = 0;
+    int32_t count   = 0;
+    uint8_t enhance = 0;   // 강화 단계(12-16) — 칸 패킷 · 입장 목록 · 창고 목록이 실어 온다. 장비가 아니면 늘 0
+    bool operator==(const DummyItemCell& o) const { return itemId == o.itemId && count == o.count && enhance == o.enhance; }
     bool operator!=(const DummyItemCell& o) const { return !(*this == o); }
 };
 using DummyItemView = std::map<uint16_t, DummyItemCell>;   // 칸 번호 → 칸
@@ -23,6 +24,14 @@ struct BlinkCharView
     float   x  = 0.0f;
     float   y  = 0.0f;
     int32_t mp = -1;
+};
+
+// 강화꾼 한 사람의 장부(12-16) — 마지막 S2C_MONEY · 그 더미가 강화에 쓴 돈(다시 붙어도 이어진다) · 아는 가방 · 착용 칸(창고는 없다). 더미 QA 가 DB 와 견준다(E7 · E8)
+struct EnhanceCharView
+{
+    int64_t       money = -1;
+    int64_t       spent = 0;
+    DummyItemView cells;
 };
 
 struct MMOStats
@@ -81,7 +90,7 @@ struct MMOStats
     // ── 버리기 · 줍기 (누적) — 더미 QA 가 존 mmo_inv_discard* · mmo_ground_items* · mmo_pickup_rejected_total 과 대조한다 ──
     //   정리꾼이 흩뜨리며 버리고 줍는 것 · 정리 끝 표시(일부러 틀린 버리기)도 여기에 같이 센다 — 존 지표가 사람을 안 가르기 때문이다
     static constexpr int GROUND_OPS         = 2;   // 버리기 · 줍기(DummyClient::GroundOp 순서)
-    static constexpr int DISCARD_FAIL_SLOTS = 6;   // DiscardFail 0~5 · 아래와 함께 DummyClient.cpp 가 와이어 값과 맞는지 본다
+    static constexpr int DISCARD_FAIL_SLOTS = 7;   // DiscardFail 0~6(6 = enhanced · 12-16 — 버리기꾼은 섞지 않아 0 이어야 한다) · 아래와 함께 DummyClient.cpp 가 와이어 값과 맞는지 본다
     static constexpr int PICKUP_FAIL_SLOTS  = 5;   // PickupFail 0~4
     std::atomic<int64_t> discardWorkers       {0};   // 버리기꾼 수 — 매니저가 만들 때 더한다(게이지)
     std::atomic<int64_t> groundSent[GROUND_OPS]  = {};
@@ -161,6 +170,27 @@ struct MMOStats
     std::atomic<int64_t> blinkUnexpected      {0};   // 기대와 다른 답(기대 밖 사유 · 거절을 기대했는데 성공 · 안 기다리는 답)
     std::atomic<int64_t> blinkBadLanding      {0};   // 성공했는데 내려선 자리가 대상 뒤 거리 · 옆 0.6 칸을 벗어났다
 
+    // ── 장비 강화 (누적 · 12-16) — 더미 QA 가 존 mmo_enhance_tried_total · rejected_total · money_spent_total 과 대조한다: 보냄 = 성공 + 실패 + 거절 ──
+    static constexpr int ENHANCE_LEVELS     = 21;  // 목표 단계 1..20(Protocol.h ENHANCE_LEVEL_CAP) — [0] 은 안 쓴다
+    static constexpr int ENHANCE_RESULTS    = 13;  // 와이어 EnhanceResult 0~12 — 0 성공 · 1 실패 · 2~12 거절(존 사유 이름과 맞춘다 · StressMonitorServer)
+    std::atomic<int64_t> enhanceWorkers       {0};   // 강화꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> enhanceTableRows     {0};   // 매니저가 읽은 강화 표 줄 수(게이지) — 0 = 못 읽음(강화꾼이 아무것도 안 한다)
+    std::atomic<int64_t> enhanceSmithSeen     {0};   // 대장장이를 본 강화꾼 수(더미마다 한 번)
+    std::atomic<int64_t> enhanceSent          {0};   // 보낸 강화 요청(일부러 틀린 것 포함)
+    std::atomic<int64_t> enhanceResult[ENHANCE_LEVELS][2] = {};   // [목표 단계][0 성공 · 1 실패] — 돈을 낸 답
+    std::atomic<int64_t> enhanceRejected[ENHANCE_RESULTS] = {};   // 거절, 와이어 값별(0 · 1 칸은 늘 0)
+    std::atomic<int64_t> enhanceNoAnswer      {0};   // 2초 안에 답이 없었거나 답 전에 끊긴 요청(정리 · 끼우기 포함)
+    std::atomic<int64_t> enhanceUnexpected    {0};   // 기대와 다른 답 · 기다리지 않던 칸 · 돈 패킷 · 정리 뒤 배치가 다름
+    std::atomic<int64_t> enhanceMoneySpent    {0};   // 강화에 쓴 돈(전) — 성공 · 실패의 비용 합
+    std::atomic<int64_t> enhanceLedgerChecks  {0};   // 단계 장부를 칸 그림과 견준 횟수
+    std::atomic<int64_t> enhanceLedgerMismatch{0};   // 그때 (아이템, 단계) 묶음 수가 달랐다 — 강화가 두 벌이 되거나 사라졌다
+    std::atomic<int64_t> enhanceWornSuccess   {0};   // 착용 칸(900) 강화 성공
+    std::atomic<int64_t> enhanceStatsOk       {0};   // 그 뒤 500ms 안에 온 S2C_MY_STATS 의 공격력 차 = 표 attack(L+1) − attack(L)
+    std::atomic<int64_t> enhanceStatsWrong    {0};   // 안 왔거나 차가 다름
+    std::atomic<int64_t> enhanceSortSent      {0};   // 강화꾼이 보낸 정리(존 mmo_inv_sorts_total 에 정리꾼 것과 같이 들어간다)
+    std::atomic<int64_t> enhanceSortSlots     {0};   // 그 정리의 답으로 받은 칸 패킷(존 mmo_inv_sort_slots_changed_total 에 같이 들어간다)
+    std::atomic<int64_t> enhanceEquip         {0};   // 끼우기 — 칸 패킷 둘을 받은 것
+
     // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
     //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
@@ -168,6 +198,7 @@ struct MMOStats
     std::map<int64_t, int64_t>       huntPicked;     // 사냥꾼 캐릭터 번호 → 주운 개수(다시 붙어도 이어진다) — 같은 자물쇠
     std::map<int32_t, uint8_t>       huntPiles;      // 사냥꾼이 본 땅 더미 groundId → HUNT_PILE_* bit — 같은 자물쇠. 더미 QA 가 「주운 것 + 남긴 것 = 존이 떨군 것」을 본다
     std::map<int64_t, BlinkCharView> blinkChars;     // 배후꾼 캐릭터 번호 → 성공 수 · 마지막으로 안 자기 자리 · 마력(다시 붙어도 이어진다) — 같은 자물쇠. 더미 QA 가 DB 마력 · 자리와 견준다
+    std::map<int64_t, EnhanceCharView> enhanceChars; // 강화꾼 캐릭터 번호 → 돈 · 쓴 돈 · 아는 칸(views 에 안 넣는다 — 넣으면 칸 장부 C1 이 강화꾼 줄까지 본다) — 같은 자물쇠
 
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
@@ -314,11 +345,29 @@ struct StatsLocal
     int64_t blinkUnexpected      = 0;
     int64_t blinkBadLanding      = 0;
 
+    // 장비 강화
+    int64_t enhanceSmithSeen     = 0;
+    int64_t enhanceSent          = 0;
+    int64_t enhanceResult[MMOStats::ENHANCE_LEVELS][2] = {};
+    int64_t enhanceRejected[MMOStats::ENHANCE_RESULTS] = {};
+    int64_t enhanceNoAnswer      = 0;
+    int64_t enhanceUnexpected    = 0;
+    int64_t enhanceMoneySpent    = 0;
+    int64_t enhanceLedgerChecks  = 0;
+    int64_t enhanceLedgerMismatch = 0;
+    int64_t enhanceWornSuccess   = 0;
+    int64_t enhanceStatsOk       = 0;
+    int64_t enhanceStatsWrong    = 0;
+    int64_t enhanceSortSent      = 0;
+    int64_t enhanceSortSlots     = 0;
+    int64_t enhanceEquip         = 0;
+
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
     std::map<int64_t, int64_t>       huntPicked;   // 사냥꾼 — 이번 바퀴에 바뀐 사람의 주운 개수(누적값을 그대로)
     std::map<int32_t, uint8_t>       huntPiles;    // 사냥꾼 — 이번 바퀴에 본 · 바뀐 땅 더미 bit(합칠 때 bit 합)
     std::map<int64_t, BlinkCharView> blinkChars;   // 배후꾼 — 이번 바퀴에 바뀐 사람의 장부(누적값을 그대로)
+    std::map<int64_t, EnhanceCharView> enhanceChars;   // 강화꾼 — 이번 바퀴에 바뀐 사람의 장부(누적값 · 지금 칸을 그대로)
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -490,7 +539,25 @@ struct StatsLocal
         if (blinkNoAnswer != 0)       g.blinkNoAnswer.fetch_add(blinkNoAnswer, std::memory_order_relaxed);
         if (blinkUnexpected != 0)     g.blinkUnexpected.fetch_add(blinkUnexpected, std::memory_order_relaxed);
         if (blinkBadLanding != 0)     g.blinkBadLanding.fetch_add(blinkBadLanding, std::memory_order_relaxed);
-        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty() || !blinkChars.empty())
+        if (enhanceSmithSeen != 0)    g.enhanceSmithSeen.fetch_add(enhanceSmithSeen, std::memory_order_relaxed);
+        if (enhanceSent != 0)         g.enhanceSent.fetch_add(enhanceSent, std::memory_order_relaxed);
+        for (int lv = 0; lv < MMOStats::ENHANCE_LEVELS; ++lv)
+            for (int r = 0; r < 2; ++r)
+                if (enhanceResult[lv][r] != 0) g.enhanceResult[lv][r].fetch_add(enhanceResult[lv][r], std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::ENHANCE_RESULTS; ++i)
+            if (enhanceRejected[i] != 0) g.enhanceRejected[i].fetch_add(enhanceRejected[i], std::memory_order_relaxed);
+        if (enhanceNoAnswer != 0)     g.enhanceNoAnswer.fetch_add(enhanceNoAnswer, std::memory_order_relaxed);
+        if (enhanceUnexpected != 0)   g.enhanceUnexpected.fetch_add(enhanceUnexpected, std::memory_order_relaxed);
+        if (enhanceMoneySpent != 0)   g.enhanceMoneySpent.fetch_add(enhanceMoneySpent, std::memory_order_relaxed);
+        if (enhanceLedgerChecks != 0) g.enhanceLedgerChecks.fetch_add(enhanceLedgerChecks, std::memory_order_relaxed);
+        if (enhanceLedgerMismatch != 0) g.enhanceLedgerMismatch.fetch_add(enhanceLedgerMismatch, std::memory_order_relaxed);
+        if (enhanceWornSuccess != 0)  g.enhanceWornSuccess.fetch_add(enhanceWornSuccess, std::memory_order_relaxed);
+        if (enhanceStatsOk != 0)      g.enhanceStatsOk.fetch_add(enhanceStatsOk, std::memory_order_relaxed);
+        if (enhanceStatsWrong != 0)   g.enhanceStatsWrong.fetch_add(enhanceStatsWrong, std::memory_order_relaxed);
+        if (enhanceSortSent != 0)     g.enhanceSortSent.fetch_add(enhanceSortSent, std::memory_order_relaxed);
+        if (enhanceSortSlots != 0)    g.enhanceSortSlots.fetch_add(enhanceSortSlots, std::memory_order_relaxed);
+        if (enhanceEquip != 0)        g.enhanceEquip.fetch_add(enhanceEquip, std::memory_order_relaxed);
+        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty() || !blinkChars.empty() || !enhanceChars.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
             for (auto& v : views)
@@ -501,6 +568,8 @@ struct StatsLocal
                 g.huntPiles[p.first] |= p.second;
             for (const auto& b : blinkChars)
                 g.blinkChars[b.first] = b.second;
+            for (auto& e : enhanceChars)
+                g.enhanceChars[e.first] = std::move(e.second);
         }
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
@@ -643,10 +712,26 @@ struct StatsLocal
         blinkNoAnswer = 0;
         blinkUnexpected = 0;
         blinkBadLanding = 0;
+        enhanceSmithSeen = 0;
+        enhanceSent = 0;
+        std::memset(enhanceResult, 0, sizeof(enhanceResult));
+        std::memset(enhanceRejected, 0, sizeof(enhanceRejected));
+        enhanceNoAnswer = 0;
+        enhanceUnexpected = 0;
+        enhanceMoneySpent = 0;
+        enhanceLedgerChecks = 0;
+        enhanceLedgerMismatch = 0;
+        enhanceWornSuccess = 0;
+        enhanceStatsOk = 0;
+        enhanceStatsWrong = 0;
+        enhanceSortSent = 0;
+        enhanceSortSlots = 0;
+        enhanceEquip = 0;
         views.clear();
         huntPicked.clear();
         huntPiles.clear();
         blinkChars.clear();
+        enhanceChars.clear();
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;

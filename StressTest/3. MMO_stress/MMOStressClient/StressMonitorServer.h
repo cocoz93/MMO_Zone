@@ -187,7 +187,7 @@ private:
         ss << "mmo_dummy_discard_workers " << _stats.discardWorkers.load(std::memory_order_relaxed) << "\n\n";
         {
             static constexpr const char* OPS[MMOStats::GROUND_OPS] = { "discard", "pickup" };   // DummyClient::GroundOp 순서
-            static constexpr const char* DISCARD_REASONS[MMOStats::DISCARD_FAIL_SLOTS] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count", "item_changed" };   // DiscardFail 순서 · 존과 같은 이름
+            static constexpr const char* DISCARD_REASONS[MMOStats::DISCARD_FAIL_SLOTS] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count", "item_changed", "enhanced" };   // DiscardFail 순서 · 존과 같은 이름
             static constexpr const char* PICKUP_REASONS[MMOStats::PICKUP_FAIL_SLOTS] = { "dead", "no_item", "not_owner", "tab_full", "money_full" };          // PickupFail 순서 · 존과 같은 이름
             const auto WriteAll = [&](const char* name, const char* help, const char* label, const char* const* values, const std::atomic<int64_t>* v, int n) {
                 ss << "# HELP " << name << " " << help << "\n";
@@ -369,6 +369,60 @@ private:
                 ss << "mmo_dummy_blink_char{character=\"" << who << "\",field=\"y\"} " << b.second.y << "\n";
                 ss << "mmo_dummy_blink_char{character=\"" << who << "\",field=\"mp\"} " << b.second.mp << "\n";
             }
+            ss << "\n";
+        }
+
+        // ── 장비 강화(12-16) — 존 mmo_enhance_tried_total · rejected_total · money_spent_total 과 대조하는 더미 쪽 장부(강화꾼만 센다) ──
+        {
+            ss << "# HELP mmo_dummy_enhance_workers Dummies acting as enhance workers\n";
+            ss << "# TYPE mmo_dummy_enhance_workers gauge\n";
+            ss << "mmo_dummy_enhance_workers " << _stats.enhanceWorkers.load(std::memory_order_relaxed) << "\n\n";
+            ss << "# HELP mmo_dummy_enhance_table_rows Rows of EnhanceTable.csv the dummies read (0 = not read - enhance workers do nothing)\n";
+            ss << "# TYPE mmo_dummy_enhance_table_rows gauge\n";
+            ss << "mmo_dummy_enhance_table_rows " << _stats.enhanceTableRows.load(std::memory_order_relaxed) << "\n\n";
+            WriteCounter(ss, "mmo_dummy_enhance_smith_seen_total", "Enhance workers that saw the smith (once per dummy)", _stats.enhanceSmithSeen);
+            WriteCounter(ss, "mmo_dummy_enhance_sent_total", "Total enhance requests sent (on-purpose wrong ones included)", _stats.enhanceSent);
+            ss << "# HELP mmo_dummy_enhance_result_total Enhance requests that paid, by target level and result\n";
+            ss << "# TYPE mmo_dummy_enhance_result_total counter\n";
+            for (int lv = 1; lv < MMOStats::ENHANCE_LEVELS; ++lv)
+            {
+                ss << "mmo_dummy_enhance_result_total{level=\"" << lv << "\",result=\"success\"} " << _stats.enhanceResult[lv][0].load(std::memory_order_relaxed) << "\n";
+                ss << "mmo_dummy_enhance_result_total{level=\"" << lv << "\",result=\"fail\"} " << _stats.enhanceResult[lv][1].load(std::memory_order_relaxed) << "\n";
+            }
+            ss << "\n";
+            //   와이어 EnhanceResult 2~12 순서 · 존 mmo_enhance_rejected_total 과 같은 이름
+            static constexpr const char* REASONS[MMOStats::ENHANCE_RESULTS] = { "success", "failed", "dead", "no_npc", "not_in_reach", "not_smith", "bad_slot",
+                                                                                "item_changed", "level_changed", "not_equip", "in_trade", "max_level", "not_enough_money" };
+            ss << "# HELP mmo_dummy_enhance_rejected_total Total enhance rejections received, by wire reason\n";
+            ss << "# TYPE mmo_dummy_enhance_rejected_total counter\n";
+            for (int i = 2; i < MMOStats::ENHANCE_RESULTS; ++i)
+                ss << "mmo_dummy_enhance_rejected_total{reason=\"" << REASONS[i] << "\"} " << _stats.enhanceRejected[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_enhance_no_answer_total", "Enhance, sort or equip requests with no answer in time or cut by a disconnect", _stats.enhanceNoAnswer);
+            WriteCounter(ss, "mmo_dummy_enhance_unexpected_total", "Enhance answers other than expected, slot or money packets nobody waited for, sorts with a wrong layout", _stats.enhanceUnexpected);
+            WriteCounter(ss, "mmo_dummy_enhance_money_spent_total", "Money (jeon) the enhance workers paid - success and fail alike", _stats.enhanceMoneySpent);
+            WriteCounter(ss, "mmo_dummy_enhance_ledger_checks_total", "Times an enhance worker compared its (item, level) ledger with its cells", _stats.enhanceLedgerChecks);
+            WriteCounter(ss, "mmo_dummy_enhance_ledger_mismatch_total", "Ledger checks whose (item, level) counts differed - a level doubled or vanished", _stats.enhanceLedgerMismatch);
+            WriteCounter(ss, "mmo_dummy_enhance_worn_success_total", "Enhance successes on the worn slot (900)", _stats.enhanceWornSuccess);
+            WriteCounter(ss, "mmo_dummy_enhance_stats_ok_total", "Worn successes followed in 500 ms by MY_STATS whose attack rose by the table step", _stats.enhanceStatsOk);
+            WriteCounter(ss, "mmo_dummy_enhance_stats_wrong_total", "Worn successes without that MY_STATS or with another attack change", _stats.enhanceStatsWrong);
+            WriteCounter(ss, "mmo_dummy_enhance_sort_sent_total", "Bag sorts the enhance workers sent", _stats.enhanceSortSent);
+            WriteCounter(ss, "mmo_dummy_enhance_sort_slots_total", "Slot packets the enhance workers received as sort answers", _stats.enhanceSortSlots);
+            WriteCounter(ss, "mmo_dummy_enhance_equip_total", "Equips the enhance workers made (two slot packets each)", _stats.enhanceEquip);
+            std::lock_guard<std::mutex> lock(_stats.viewLock);
+            ss << "# HELP mmo_dummy_enhance_money One enhance worker's last S2C_MONEY\n";
+            ss << "# TYPE mmo_dummy_enhance_money gauge\n";
+            for (const auto& e : _stats.enhanceChars)
+                ss << "mmo_dummy_enhance_money{character=\"" << e.first << "\"} " << e.second.money << "\n";
+            ss << "\n# HELP mmo_dummy_enhance_spent Money one enhance worker paid for enhancing (kept over reconnects)\n";
+            ss << "# TYPE mmo_dummy_enhance_spent gauge\n";
+            for (const auto& e : _stats.enhanceChars)
+                ss << "mmo_dummy_enhance_spent{character=\"" << e.first << "\"} " << e.second.spent << "\n";
+            ss << "\n# HELP mmo_dummy_enhance_cell One enhance worker's known cell - the value is the enhance level\n";
+            ss << "# TYPE mmo_dummy_enhance_cell gauge\n";
+            for (const auto& e : _stats.enhanceChars)
+                for (const auto& c : e.second.cells)
+                    ss << "mmo_dummy_enhance_cell{character=\"" << e.first << "\",slot=\"" << c.first << "\",item=\"" << c.second.itemId << "\"} " << static_cast<int>(c.second.enhance) << "\n";
             ss << "\n";
         }
 

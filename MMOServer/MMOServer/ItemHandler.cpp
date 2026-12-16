@@ -104,13 +104,14 @@ namespace
     // ── 인벤토리 (USE_INVENTORY) ──
     //   필드 순서는 Protocol.h 의 InventoryEntry·MSG_S2C_INVENTORY_SLOT 와 글자 그대로 같아야 한다.
 
-    CSerialBuffer* MakeInventorySlot(uint16_t slot, int32_t itemId, int32_t count)
+    CSerialBuffer* MakeInventorySlot(uint16_t slot, int32_t itemId, int32_t count, uint8_t enhance)
     {
         CSerialBuffer* buf = CSerialBuffer::Alloc();
         BeginPacket(buf, MSG_S2C_INVENTORY_SLOT::TYPE);
         *buf << static_cast<uint16_t>(slot);
         *buf << static_cast<int>(itemId);
         *buf << static_cast<int>(count);
+        *buf << static_cast<uint8_t>(enhance);   // 강화 단계 — 칸 상태 한 장에 같이(Protocol.h MSG_S2C_INVENTORY_SLOT)
         FinalizePacket(buf);
         assert(buf->GetDataSize() == sizeof(MSG_S2C_INVENTORY_SLOT));
         return buf;
@@ -162,6 +163,7 @@ namespace
         case DiscardReject::ITEM_CHANGED:  return DiscardFail::ITEM_CHANGED;
         case DiscardReject::IN_TRADE:      return DiscardFail::IN_TRADE;
         case DiscardReject::NOT_DROPPABLE: return DiscardFail::NOT_DROPPABLE;
+        case DiscardReject::ENHANCED:      return DiscardFail::ENHANCED;
         case DiscardReject::BAD_COUNT:     return DiscardFail::BAD_COUNT;
         case DiscardReject::COUNT:         break;
         }
@@ -216,7 +218,7 @@ void CItemHandler::FlushInventory(CPlayer* player)
         // 칸의 "최종값"을 보낸다 — 증감이 아니라서 같은 칸이 두 번 가도 결과가 같다
         const Item& s = inv.At(index);
         const uint16_t slotNo = CInventory::SlotNumberOf(index);
-        _sessionHub.SendPacket(player, MakeInventorySlot(slotNo, s.itemId, s.count));
+        _sessionHub.SendPacket(player, MakeInventorySlot(slotNo, s.itemId, s.count, s.enhance));
         _gameMonitor._inventory._slotUpdatesSent.Inc();
     });
 

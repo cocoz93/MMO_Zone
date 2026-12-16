@@ -95,6 +95,7 @@ struct DBInvRow
     int32_t slot;
     int32_t itemId;
     int32_t count;
+    int32_t enhance;   // 강화 단계 — int32 인 까닭은 칸 번호와 같다(망가진 행 · 불러오기가 CInventory::EnhanceFits 로 본다). 가방을 켠 빌드면 늘 있다(USE_ENHANCE 와 상관없음)
 };
 
 // 퀘스트 진행 한 줄(character_quest) — 불러온 줄(DB 값 그대로 · 검사는 게임 스레드가 한다: 표에 있는 번호 · 상태 값 · 센 수)이자
@@ -180,6 +181,7 @@ struct DBInvRowBuf
     int32_t slot;        // 칸 번호 (Protocol.h INV_TAB_RANGES)
     int32_t itemId;      // 0 = 빈 칸 — 행을 지우지 않고 0 으로 덮는다(DB 계정에 DELETE 권한이 없다)
     int32_t count;
+    int32_t enhance;     // 강화 단계(빈 칸 · 장비 아님 = 0)
 };
 
 // 결과에 실을 수 있는 가방 줄 수 — 칸 60 의 두 배로 잡았다(창고를 켜면 칸이 81이라 여유는 39줄). 망가진 행이 섞여 있어도 멀쩡한 행을 잃지 않게 넉넉히 둔다.

@@ -137,16 +137,29 @@ PREPARE s FROM @add_job; EXECUTE s; DEALLOCATE PREPARE s;
 --   together with the character row in ONE transaction (a "save bundle"), so a crash
 --   never leaves a potion used without its heal, or a weapon in two slots / none.
 --   Final values: writing the same row twice gives the same result and a retry is safe.
+--   enhance (2026-12-16 equipment enhancing): the slot's enhance level 0..20 (Protocol.h ENHANCE_LEVEL_CAP).
+--     Old rows are 0 (+0). Always 0 for anything that is not equipment. INT like count (the column table takes int32 only).
+--     The server checks it on load - a broken value keeps the item and starts at 0 (counter mmo_inv_load_skipped_total{reason="bad_enhance"}).
 -- ==========================================================================
 CREATE TABLE IF NOT EXISTS inventory (
     character_id BIGINT      NOT NULL,
     slot       INT         NOT NULL,
     item_id    INT         NOT NULL DEFAULT 0,
     count      INT         NOT NULL DEFAULT 0,
+    enhance    INT         NOT NULL DEFAULT 0,
     updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
                            ON UPDATE CURRENT_TIMESTAMP(3),
     PRIMARY KEY (character_id, slot)
 ) ENGINE=InnoDB;
+
+-- Upgrade an older DB: add enhance right after count (same place as a fresh table - bot_db_upgrade compares the column shape).
+--   Must stay AFTER the CREATE TABLE above - on a fresh DB the table would not exist yet. Running it again does nothing.
+SET @add_enhance := (SELECT IF(COUNT(*) = 0,
+    'ALTER TABLE inventory ADD COLUMN enhance INT NOT NULL DEFAULT 0 AFTER count',
+    'DO 0')
+    FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = 'gamedb' AND TABLE_NAME = 'inventory' AND COLUMN_NAME = 'enhance');
+PREPARE s FROM @add_enhance; EXECUTE s; DEALLOCATE PREPARE s;
 
 -- Queries used by CDBWorker (numeric-only params -> no injection surface):
 --   (the column lists are built from one column table in DBWorker.cpp - kCharColumns / kInvColumns)
@@ -157,13 +170,13 @@ CREATE TABLE IF NOT EXISTS inventory (
 --     INSERT INTO characters (character_id,x,y,map_id,level,exp,hp,mp,skill_cooldowns,buffs,job,money)
 --       VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE x=?,y=?,map_id=?,level=?,exp=?,hp=?,mp=?,skill_cooldowns=?,buffs=?,job=?,money=?
 --       (money only in a build with the bag - USE_INVENTORY)
---     INSERT INTO inventory (character_id,slot,item_id,count) VALUES (?,?,?,?)
---       ON DUPLICATE KEY UPDATE item_id=?, count=?
+--     INSERT INTO inventory (character_id,slot,item_id,count,enhance) VALUES (?,?,?,?,?)
+--       ON DUPLICATE KEY UPDATE item_id=?, count=?, enhance=?
 --   Load:
 --     SELECT x,y,map_id,level,exp,hp,mp,skill_cooldowns,buffs,job,money FROM characters WHERE character_id=?
 --   Inventory load (second statement of the same load job, run even when the
 --   character row is missing - see DBWorker.cpp RunLoadOnce):
---     SELECT slot,item_id,count FROM inventory WHERE character_id=? AND item_id<>0 ORDER BY slot
+--     SELECT slot,item_id,count,enhance FROM inventory WHERE character_id=? AND item_id<>0 ORDER BY slot
 
 -- Character ownership: who owns which character, name, look, delete state.
 -- The character server writes it; the zone server only reads name and look.

@@ -230,6 +230,19 @@
 	#error "USE_EQUIP requires USE_INVENTORY=1 (끼울 장비가 가방에서 온다)"
 #endif
 
+// 장비 강화 — 대장장이 앞에서 돈을 내고 장비 한 개를 +1(확률). 규칙 CEnhanceSystem · 표 EnhanceTable.csv · 와이어 Protocol.h 강화 절
+//   1: 요청을 받고, 끼운 무기의 단계를 공격력에 더한다 [기본 = 장착을 따름]
+//   0: 요청이 조용히 버려진다(크기 등록이 빠짐) · 공격력에 강화 몫을 안 더한다 · EnhanceTable.csv 를 안 읽는다.
+//      ★ 칸의 단계(Item::enhance · DB 열 · 와이어 칸 · 옮기기 · 우편/버리기 막기)는 가방을 따라 늘 있다 — 끈 빌드가 단계를 잃거나 엉뚱한 아이템에 붙이지 않게
+//   NPC 표의 enhance 칸은 이 토글과 상관없이 읽는다(세계 데이터 — 창고 storage 칸과 같은 규칙).
+#ifndef USE_ENHANCE
+#define USE_ENHANCE USE_EQUIP
+#endif
+
+#if USE_ENHANCE && !USE_EQUIP
+	#error "USE_ENHANCE requires USE_EQUIP=1 (단계가 끼운 무기의 공격력에 더해진다)"
+#endif
+
 // 거래 — 가까이 선 두 사람이 가방 칸·돈을 맞바꾼다(trade-plan.md). 규칙은 CTradeSystem, 와이어는 Protocol.h 거래 절.
 //   두 사람 저장은 「짝 묶음」 하나 = 트랜잭션 하나(CCharacterStore::SaveTrade) — 따로 저장하다 죽으면 복사·증발이라서.
 //   1: 거래 활성 — 거래 요청을 받는다 [기본 = 가방을 따름]

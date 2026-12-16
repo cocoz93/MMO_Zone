@@ -281,8 +281,15 @@ enum class MsgType : uint16_t
     //--------------------------------------------------
     // 가방 정리 (USE_INVENTORY) — 탭마다 같은 아이템을 합치고 아이템 번호 순서로 앞 칸부터 채운다
     //   1135~1139 는 비워 둔다(다른 작업이 창고 뒤에 잇는 자리) — 번호를 못박는다
+    //   1141~1149 는 비워 둔다(다른 작업이 정리 뒤에 잇는 자리) — 번호를 못박는다
     //--------------------------------------------------
-    C2S_INVENTORY_SORT = 1140    // 클라이언트 → 서버: 가방을 정리한다 (몸 없음 — 답은 바뀐 칸마다 S2C_INVENTORY_SLOT. 거절이 없고, 바뀐 칸이 없으면 답도 없다)
+    C2S_INVENTORY_SORT = 1140,   // 클라이언트 → 서버: 가방을 정리한다 (몸 없음 — 답은 바뀐 칸마다 S2C_INVENTORY_SLOT. 거절이 없고, 바뀐 칸이 없으면 답도 없다)
+
+    //--------------------------------------------------
+    // 장비 강화 (USE_ENHANCE) — 대장장이 앞에서 돈을 내고 장비 한 칸을 +1(확률)
+    //--------------------------------------------------
+    C2S_ITEM_ENHANCE = 1150,     // 클라이언트 → 서버: 이 NPC 앞에서 이 칸의 장비를 +1 강화한다
+    S2C_ITEM_ENHANCE_RESULT      // 1151 — 서버 → 클라이언트: 강화 요청 하나에 반드시 한 장(성공 · 실패 · 거절)
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -898,12 +905,13 @@ static_assert(EQUIP_SLOT_FIRST >= INV_TAB_RANGES[static_cast<unsigned>(InvTab::C
                                   INV_TAB_RANGES[static_cast<unsigned>(InvTab::COUNT) - 1].slotCount,
               "착용 칸 번호가 가방 탭 구간과 겹친다");
 
-// 가방 한 칸 (10B, pack(1))
+// 가방 한 칸 (11B, pack(1)) — 칸 상태 전부(무엇 · 몇 개 · 강화 단계). 거래창 한쪽(TradeSide)과 창고 목록도 같은 줄을 쓴다
 struct InventoryEntry
 {
     uint16_t slot;     // 칸 번호 (위 구간 안)
     int32_t  itemId;   // 아이템 번호 (Run/bin/ItemTable.csv). 0 = 빈 칸 — 전체 목록에는 안 실린다
     int32_t  count;    // 개수 (1 ~ 그 아이템의 maxStack)
+    uint8_t  enhance;  // 강화 단계 (0 ~ ENHANCE_LEVEL_CAP) — 빈 칸은 0 · 장비가 아니면 늘 0(12-16 장비 강화)
 };
 
 // S2C: 가방 전체 — 입장 때 한 번.
@@ -921,16 +929,21 @@ struct MSG_S2C_INVENTORY
 };
 
 // S2C: 가방 한 칸이 바뀜 — 넣기·쓰기 모두 이것 하나로 알린다. 칸의 "최종값"이다(증감 아님).
+//   강화 단계도 이 한 장에 실린다(15B) — 뒤따르는 패킷으로 따로 보내면 보내는 길마다 그 패킷을 기억해야 한다(ActorSnapshot 위 주석과 같은 까닭)
 struct MSG_S2C_INVENTORY_SLOT
 {
     static constexpr MsgType TYPE = MsgType::S2C_INVENTORY_SLOT;
     MsgHeader header;
-    uint16_t  slot;
-    int32_t   itemId;   // 0 = 이 칸이 비었다
-    int32_t   count;
+    uint16_t  slot;      // @4
+    int32_t   itemId;    // @6 — 0 = 이 칸이 비었다
+    int32_t   count;     // @10
+    uint8_t   enhance;   // @14 — 강화 단계(빈 칸 · 장비 아님 = 0)
 
-    MSG_S2C_INVENTORY_SLOT() : header{ sizeof(*this), TYPE }, slot(0), itemId(0), count(0) {}
+    MSG_S2C_INVENTORY_SLOT() : header{ sizeof(*this), TYPE }, slot(0), itemId(0), count(0), enhance(0) {}
 };
+static_assert(sizeof(InventoryEntry) == 11, "가방 칸 한 줄은 11B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_INVENTORY_SLOT) == 15 && offsetof(MSG_S2C_INVENTORY_SLOT, enhance) == 14,
+              "S2C_INVENTORY_SLOT 은 15B · 단계 @14 (proto.js 와 맞출 것)");
 
 // 아이템 쓰기 거절 사유 — 서버는 위에서부터 차례로 보고 먼저 걸린 하나로 답한다(순서가 곧 확인 순서).
 //   ★ 값이 와이어에 실린다 — 중간에 끼우지 말고 끝(COUNT 앞)에만 붙인다. WebClient/proto.js 에 같은 순서로 옮겨 둔다.
@@ -1652,7 +1665,7 @@ enum class TradeEnd : uint8_t
     COUNT
 };
 
-// 거래창 한쪽 (210B, pack(1)) — 올린 순서대로 count 줄(그 뒤 줄은 0). 칸 한 줄은 가방 칸과 같은 꼴(InventoryEntry —
+// 거래창 한쪽 (230B, pack(1)) — 올린 순서대로 count 줄(그 뒤 줄은 0). 칸 한 줄은 가방 칸과 같은 꼴(InventoryEntry —
 //   slot = 그 사람 가방의 칸 번호 · 웹은 내 쪽 칸 번호로 가방 그림에 「올림」 표시를 하고 상대 쪽 칸 번호는 안 쓴다).
 struct TradeSide
 {
@@ -1770,7 +1783,7 @@ struct MSG_S2C_TRADE_FAIL
     MSG_S2C_TRADE_FAIL() : header{ sizeof(*this), TYPE }, reason(0) {}
 };
 
-static_assert(sizeof(TradeSide)              == 210, "TradeSide 는 210B (proto.js TRADE_SIDE_BYTES 와 맞출 것)");
+static_assert(sizeof(TradeSide)              == 230, "TradeSide 는 230B (proto.js TRADE_SIDE_BYTES 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_REQUEST)  == 8,   "C2S_TRADE_REQUEST 는 8B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_ANSWER)   == 9,   "C2S_TRADE_ANSWER 는 9B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_OFFER)    == 14,  "C2S_TRADE_OFFER 는 14B (proto.js 와 맞출 것)");
@@ -1779,7 +1792,7 @@ static_assert(sizeof(MSG_C2S_TRADE_COMMIT)   == 4,   "C2S_TRADE_COMMIT 은 헤�
 static_assert(sizeof(MSG_C2S_TRADE_CANCEL)   == 4,   "C2S_TRADE_CANCEL 은 헤더뿐");
 static_assert(sizeof(MSG_S2C_TRADE_ASK)      == 42,  "TRADE_ASK 는 42B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_TRADE_ASK_END)  == 9,   "TRADE_ASK_END 는 9B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_S2C_TRADE_STATE)    == 458, "TRADE_STATE 는 458B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_TRADE_STATE)    == 498, "TRADE_STATE 는 498B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_TRADE_END)      == 9,   "TRADE_END 는 9B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_TRADE_FAIL)     == 5,   "TRADE_FAIL 은 5B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_TRADE_REQUEST) == 1065, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
@@ -1986,6 +1999,7 @@ enum class MailResult : uint8_t
     ACC_OFFLINE,       // 계정 우편 — 월드 서버 연결이 없다(UseServerLink=0 포함)
     ACC_TIMEOUT,       // 계정 우편 — 시한 안에 답을 못 받았다(처리 중일 수 있다 — 다시 열면 이어진다)
     OTHER_CHARACTER,   // 계정 우편 — 다른 캐릭터가 받는 중이다(name 에 그 이름 · 그 캐릭터로 들어가면 이어진다)
+    ENHANCED,          // 강화된 장비는 우편으로 못 보냄 — 보낼 때 이미 강화됨 · 이름을 찾는 왕복 사이에 강화됨(첨부 형식에 단계 자리가 없다 · 12-16 장비 강화)
     COUNT
 };
 
@@ -2407,6 +2421,7 @@ enum class DiscardFail : uint8_t
     NOT_DROPPABLE = 3,   // 거래 불가 아이템(땅에 놓으면 남이 주워 거래를 우회한다) · 표에서 사라진 번호
     BAD_COUNT     = 4,   // 개수가 1..그 칸 개수 밖
     ITEM_CHANGED  = 5,   // 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 BAD_SLOT 바로 뒤 · IN_TRADE 앞에 본다(ItemSystem.h DiscardReject)
+    ENHANCED      = 6,   // 강화된 장비는 못 버림 — 땅 아이템이 단계를 못 싣는다(12-16 장비 강화). 서버는 NOT_DROPPABLE 바로 뒤에 본다
     COUNT
 };
 
@@ -2532,7 +2547,7 @@ struct MSG_S2C_STORAGE_FAIL
 
 static_assert(sizeof(MSG_C2S_STORAGE_OPEN) == 8,   "C2S_STORAGE_OPEN 은 머리 4B + NPC 액터 4B (proto.js 와 맞출 것)");
 static_assert(offsetof(MSG_S2C_STORAGE_LIST, entries) == 6, "STORAGE_LIST 머리는 머리 4B + 개수 2B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 206, "S2C_STORAGE_LIST 는 머리 4B + 개수 2B + 칸 10B x 20 (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 226, "S2C_STORAGE_LIST 는 머리 4B + 개수 2B + 칸 11B x 20 (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_STORAGE_PUT)  == 18,  "C2S_STORAGE_PUT 은 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B + 아이템 4B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_STORAGE_TAKE) == 18,  "C2S_STORAGE_TAKE 는 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B + 아이템 4B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_STORAGE_FAIL) == 7,   "S2C_STORAGE_FAIL 은 머리 4B + 칸 2B + 사유 1B (proto.js 와 맞출 것)");
@@ -2557,5 +2572,69 @@ struct MSG_C2S_INVENTORY_SORT
 
 static_assert(sizeof(MSG_C2S_INVENTORY_SORT) == 4, "C2S_INVENTORY_SORT 는 헤더뿐 (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_INVENTORY_SORT) == 1140, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 장비 강화 (USE_ENHANCE) — 대장장이(NPC 표 enhance 1) 앞에서 돈을 내고 장비 한 칸을 +1. 확률로 성공 · 실패(12-16 장비 강화 설계)
+//==================================================
+//   비용 · 확률 · 단계별 공격력은 강화 표(Run/bin/EnhanceTable.csv · 서버 CEnhanceTable · 웹 serve.js /data/EnhanceTable.csv)가 정한다.
+//   실패하면 낸 돈만 잃는다 — 단계와 아이템은 그대로다. 단계는 칸 상태의 일부라 칸 패킷 · 입장 목록 · 창고 목록 · 거래창에 같이 실린다(InventoryEntry).
+//   한 요청의 답이 오는 차례:
+//     성공 — 칸 패킷 한 장(새 단계) → S2C_MONEY → RESULT(SUCCESS). 착용 칸이었으면 그 틱 끝에 S2C_MY_STATS(CStatSync)
+//     실패 — S2C_MONEY → RESULT(FAILED). 칸 패킷은 없다
+//     거절 — RESULT(사유) 한 장뿐. 칸 · 돈 패킷은 없다
+//   성공에도 결과 패킷을 따로 보내는 까닭 — 실패도 돈 패킷만 와서, 화면 · 봇 · 더미가 「끝났다 · 성공인가」를 가를 수 없다(우편 MailResult OK 와 같은 꼴).
+
+constexpr int ENHANCE_LEVEL_CAP = 20;   // 단계 상한 — 와이어 u8 · 강화 표 줄 수 상한 · 불러오기가 받는 상한(웹 칸에 「+20」까지 들어간다)
+
+// 강화 결과 — 값이 와이어에 실린다. 끝(COUNT 앞)에만 붙인다. 2 이상은 서버 판정 순서 그대로(겹치면 먼저 걸린 하나 · EnhanceSystem.h EnhanceReject)
+enum class EnhanceResult : uint8_t
+{
+    SUCCESS          = 0,  // 돈을 냈고 단계 +1
+    FAILED           = 1,  // 돈을 냈고 확률에 졌다 — 단계 · 아이템 그대로
+    DEAD             = 2,  // 쓰러져 있다
+    NO_NPC           = 3,  // 주변에 그 번호가 없다 · NPC 가 아니다
+    NOT_IN_REACH     = 4,  // 그 NPC 의 손 닿는 범위 밖
+    NOT_SMITH        = 5,  // 강화를 안 하는 NPC(NpcTable enhance 0)
+    BAD_SLOT         = 6,  // 가방 칸 · 착용 칸이 아니다(범위 밖 · 창고 칸 500~) · 빈 칸
+    ITEM_CHANGED     = 7,  // 그 칸 아이템 ≠ 요청 itemId
+    LEVEL_CHANGED    = 8,  // 그 칸 단계 ≠ 요청 level(화면이 옛것 · 두 번 누름) — 돈을 안 뗀다
+    NOT_EQUIP        = 9,  // 장비가 아니다(물약 칸 등)
+    IN_TRADE         = 10, // 거래창에 올린 칸
+    MAX_LEVEL        = 11, // 이미 표의 마지막 단계(또는 그 위)
+    NOT_ENOUGH_MONEY = 12, // 비용 > 쓸 수 있는 돈(가진 돈 − 거래창에 잠근 돈)
+    COUNT
+};
+
+// C2S: 이 NPC 앞에서 이 칸의 장비를 +1 강화한다
+struct MSG_C2S_ITEM_ENHANCE
+{
+    static constexpr MsgType TYPE = MsgType::C2S_ITEM_ENHANCE;
+    MsgHeader header;
+    int32_t   npcActorId;   // @4 — 등장 엔트리의 playerId(NPC 표 번호 아님 · 상점 · 창고와 같은 꼴)
+    uint16_t  slot;         // @8 — 가방 칸(0~ · 100~ · 200~) 또는 착용 칸 900
+    int32_t   itemId;       // @10 — 그 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석)
+    uint8_t   level;        // @14 — 그 칸의 지금 단계라고 보는 값(같지 않으면 LEVEL_CHANGED — 돈을 안 뗀다 · 두 번 누름 막기)
+
+    MSG_C2S_ITEM_ENHANCE() : header{ sizeof(*this), TYPE }, npcActorId(0), slot(0), itemId(0), level(0) {}
+};
+
+// S2C: 강화 결과 — 요청 하나에 반드시 한 장(본인)
+struct MSG_S2C_ITEM_ENHANCE_RESULT
+{
+    static constexpr MsgType TYPE = MsgType::S2C_ITEM_ENHANCE_RESULT;
+    MsgHeader header;
+    uint16_t  slot;     // @4 — 요청의 칸 번호 그대로
+    uint8_t   result;   // @6 — EnhanceResult
+    uint8_t   level;    // @7 — 처리 뒤 그 칸의 단계. 칸 번호가 가방 · 착용 칸이고 찬 칸이면 그 칸 값, 아니면 0
+
+    MSG_S2C_ITEM_ENHANCE_RESULT() : header{ sizeof(*this), TYPE }, slot(0), result(0), level(0) {}
+};
+
+static_assert(ENHANCE_LEVEL_CAP <= 255, "단계가 와이어 u8 에 들어가야 한다");
+static_assert(sizeof(MSG_C2S_ITEM_ENHANCE) == 15, "C2S_ITEM_ENHANCE 는 머리 4B + NPC 액터 4B + 칸 2B + 아이템 4B + 단계 1B (proto.js 와 맞출 것)");
+static_assert(offsetof(MSG_C2S_ITEM_ENHANCE, itemId) == 10 && offsetof(MSG_C2S_ITEM_ENHANCE, level) == 14, "C2S_ITEM_ENHANCE 칸 자리 (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_ITEM_ENHANCE_RESULT) == 8, "S2C_ITEM_ENHANCE_RESULT 는 머리 4B + 칸 2B + 결과 1B + 단계 1B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_ITEM_ENHANCE)        == 1150, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_ITEM_ENHANCE_RESULT) == 1151, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)

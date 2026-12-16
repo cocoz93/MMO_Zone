@@ -212,6 +212,10 @@ DiscardReject CItemSystem::CheckDiscard(const CPlayer* player, uint16_t slot, in
     if (def == nullptr || !def->tradable)
         return DiscardReject::NOT_DROPPABLE;
 
+    // 강화된 장비는 못 버린다 — 땅 아이템(S2C_GROUND_ITEM_CREATE · 줍기의 TryAdd)에 단계 자리가 없어 줍는 사람이 +0 을 받는다
+    if (s.enhance > 0)
+        return DiscardReject::ENHANCED;
+
     if (count < 1 || count > s.count)
         return DiscardReject::BAD_COUNT;
 

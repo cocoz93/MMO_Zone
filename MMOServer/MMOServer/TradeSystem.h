@@ -58,6 +58,7 @@ struct TradeHalf
         uint16_t slot   = 0;    // 와이어·DB 칸 번호(INV_TAB_RANGES)
         int32_t  itemId = 0;    // 올릴 때의 아이템 — 맞바꾸기 직전에 칸과 다시 견준다(잠근 칸이라 같아야 한다)
         int32_t  count  = 0;    // 올린 개수(1..그 칸 개수)
+        uint8_t  enhance = 0;   // 올릴 때의 강화 단계 — 받는 쪽 넣기(TryAdd)에 넘기고, 맞바꾸기 직전에 칸과 다시 견준다(잠근 칸이라 같아야 한다 · 강화 요청은 IN_TRADE)
     };
     CPlayer*           player = nullptr;
     std::vector<Offer> items;            // 0 ~ TRADE_MAX_ITEMS

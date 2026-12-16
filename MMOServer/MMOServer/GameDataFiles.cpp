@@ -29,6 +29,11 @@ bool CGameDataFiles::LoadAll(const std::string& dir)
     if (!_item.Load(dir + "ItemTable.csv"))
         return false;
 #endif
+#if USE_ENHANCE
+    // 강화 표 — 아이템 표 뒤(장비 강화 설계 5절). 끈 빌드는 안 읽는다(칸의 단계는 남지만 공격력에 안 더한다)
+    if (!_enhance.Load(dir + "EnhanceTable.csv"))
+        return false;
+#endif
 #if USE_SHOP
     // ★ 아이템 표 "뒤" — 상점 줄의 아이템 번호 · 돈 줄인지 · 값을 대조한다
     if (!_shop.Load(dir + "ShopTable.csv", _item))

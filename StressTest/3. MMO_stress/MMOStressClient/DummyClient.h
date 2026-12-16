@@ -5,11 +5,30 @@
 #include <random>
 #include <map>
 #include <set>
+#include <vector>
+#include <climits>
 #include "../../../ServerCore/Base/RingBuffer.h"
 #include "../../../Shared/Protocol/Protocol.h"
 #include "MMOStats.h"   // StatsLocal · DummyItemView(가방 · 창고 칸 장부)
 
 struct MMOStressConfig;
+
+// 강화 표 한 벌(EnhanceTable.csv level,cost,successPct,attack — 서버와 같은 파일 · Run/bin) — 강화꾼이 단계마다 비용 · 공격력 · 최고 단계를 안다(12-16).
+//   매니저가 한 번 읽어 강화꾼에게 주소를 준다(포털 표와 같은 꼴). 값 검사는 서버가 기동 때 했다 — 여기는 1부터 이어지는 줄만 받는다
+struct EnhanceTableView
+{
+    struct Row { int64_t cost = 0; int32_t pct = 0; int32_t attack = 0; };
+    std::vector<Row> rows;   // [0] = 단계 1
+    int MaxLevel() const { return static_cast<int>(rows.size()); }
+    const Row* At(int level) const { return (level >= 1 && level <= MaxLevel()) ? &rows[static_cast<size_t>(level - 1)] : nullptr; }
+    // 그 단계인 끼운 무기의 공격력 몫(누적) — 서버 CEnhanceTable::AttackAt 과 같은 식(최고를 넘으면 마지막 줄)
+    int32_t AttackAt(int level) const
+    {
+        if (level <= 0 || rows.empty())
+            return 0;
+        return rows[static_cast<size_t>((level < MaxLevel() ? level : MaxLevel()) - 1)].attack;
+    }
+};
 
 enum class ClientState { DISCONNECTED, CONNECTING, CONNECTED };
 
@@ -75,6 +94,9 @@ public:
     void SetPortalWorker(const PortalRoute* route) { _portalRoute = route; }
     // 매니저가 만들 때 한 번 — 배후꾼(더미 QA · 12-16). 멈춘 몬스터 뒤로 이동 스킬을 쓰고, 가끔 일부러 틀린다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다(귓속말 굴림은 그대로)
     void SetBlinkWorker(bool on) { _blinkWorker = on; }
+    // 매니저가 만들 때 한 번 — 강화꾼(더미 QA · 12-16). 대장장이 앞에서 장비를 강화하고 가끔 정리 · 끼우기 · 일부러 틀린다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다(귓속말 굴림은 그대로)
+    //   table = 매니저가 가진 강화 표(매니저보다 먼저 사라지지 않는다). nullptr = 강화꾼 아님
+    void SetEnhanceWorker(const EnhanceTableView* table) { _enhanceTable = table; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -215,6 +237,23 @@ private:
     void SendBlink(StatsLocal& stats, BlinkKind kind, int32_t target, const MMOStressConfig& config, int64_t nowMs);
     void PublishBlinkChar(StatsLocal& stats);
     void ClearBlinkSession();
+
+    // 장비 강화 — 강화꾼만(12-16). 한 번에 요청 하나(강화 · 정리 · 끼우기) · 답을 받은 뒤 다음
+    enum class EnhOp : uint8_t { NONE, ENHANCE, SORT, EQUIP };
+    void EnhanceSeeEntry(StatsLocal& stats, const CreatePlayerEntry& e);   // 등장 엔트리 — 대장장이(NPC 3)면 액터 번호를 적는다
+    void HandleEnhanceInventory(StatsLocal& stats, const char* packet);
+    void HandleEnhanceSlot(StatsLocal& stats, const char* packet);
+    void HandleEnhanceMoney(StatsLocal& stats, const char* packet);
+    void HandleEnhanceStats(StatsLocal& stats, const char* packet);
+    void HandleEnhanceResult(StatsLocal& stats, const char* packet);
+    void HandleEnhanceEquipFail(StatsLocal& stats);
+    void EnhanceTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    void SendEnhance(StatsLocal& stats, int32_t npc, uint16_t slot, int32_t itemId, int level, int expect, int expectLevel, int64_t nowMs);
+    void FinishEnhance(StatsLocal& stats);
+    void EnhanceLedgerCheck(StatsLocal& stats);   // (아이템, 단계) 장부와 칸 그림(장비 탭 + 착용 칸)을 견준다
+    void PublishEnhance(StatsLocal& stats);       // 돈 · 쓴 돈 · 아는 칸을 지표로(시험이 DB 와 견준다)
+    static DummyItemView EnhanceSortedBag(const DummyItemView& cells);   // 정리하면 이렇게 돼야 한다(서버와 따로 계산 · 장비는 단계를 갖고 옮겨진다)
+    void ClearEnhanceSession();
 
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
@@ -411,6 +450,46 @@ private:
         bool      gotCast   = false;             // 시전 방송(나 · 그 스킬)을 받았다
         bool      gotSync   = false;             // 본인 자리 동기화를 받았다
     } _bkPending;
+
+    // 장비 강화 — 더미 QA 용(12-16). 앞 넷은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearEnhanceSession)
+    const EnhanceTableView* _enhanceTable = nullptr;   // 강화꾼이면 매니저의 표
+    bool        _smithCounted     = false;  // 대장장이를 본 강화꾼 수는 더미마다 한 번만 센다
+    int64_t     _enhanceUntilMs   = 0;      // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 새 요청을 안 보낸다
+    int64_t     _enhSpent         = 0;      // 이 더미가 강화에 쓴 돈 — 시험이 「DB 돈 = 2,000,000 − 쓴 돈」으로 견준다(E7)
+    int32_t     _smithId          = 0;      // 대장장이 액터 번호(등장 엔트리의 playerId) — 0 = 아직 못 봄
+    DummyItemView _enhCells;                // 가방 칸 · 착용 칸(900) — 창고는 없다. 빈 칸은 없다
+    bool        _enhCellsKnown    = false;  // 이번 접속의 입장 목록을 받았다
+    int64_t     _enhMoney         = -1;     // 마지막 S2C_MONEY — -1 = 이번 접속에서 아직 못 받음(첫 장은 입장 때 오는 기준값)
+    int32_t     _enhAttack        = INT32_MIN;   // 마지막 S2C_MY_STATS 의 공격력 — 끼운 무기 강화 뒤 늘어난 몫을 본다
+    std::map<std::pair<int32_t, int>, int> _enhLedger;   // (아이템, 단계) → 개수 — 입장 목록에서 세고 성공 때만 한 개를 L → L+1 로 옮긴다
+    int64_t     _enhLastEquipMs   = 0;      // 지난 끼우기 — 서버 끼우기 대기(1초) 안에는 안 보낸다
+    struct EnhancePending
+    {
+        EnhOp     op          = EnhOp::NONE;   // NONE = 기다리는 답 없음
+        // 강화
+        int       expect      = -1;            // -1 = 돈을 내는 답(성공 · 실패) 기대 · 2 이상 = 그 EnhanceResult 거절 기대
+        int       expectLevel = 0;             // 거절의 결과 단계(@7) 기대 — 그 칸이 찬 가방 · 착용 칸이면 그 칸 단계, 아니면 0
+        uint16_t  slot        = 0;
+        int32_t   itemId      = 0;
+        int       level       = 0;             // 보낸 단계(그 칸의 지금 단계라고 본 값)
+        int64_t   cost        = 0;             // 표의 다음 단계 비용
+        int32_t   attackDelta = 0;             // 표 attack(L+1) − attack(L) — 끼운 무기 성공 뒤 공격력이 늘 몫
+        int64_t   moneyBefore = -1;
+        int32_t   attackBefore = INT32_MIN;
+        bool      gotResult   = false;
+        bool      gotMoney    = false;
+        int64_t   moneyAfter  = -1;
+        int       slotPackets = 0;             // 강화 · 정리 · 끼우기의 답으로 받은 칸 패킷 수
+        uint16_t  slotNo      = 0;             // 강화 — 받은 칸 패킷의 칸 · 값
+        DummyItemCell slotCell;
+        bool      waitStats   = false;         // 끼운 무기 성공 — S2C_MY_STATS 를 기다린다
+        int64_t   resultMs    = 0;
+        // 정리 · 끼우기
+        DummyItemView before;                  // 보내기 전 칸
+        DummyItemView want;                    // 끼우기 — 답 뒤에 돼 있어야 할 칸
+        int64_t   equipDoneMs = 0;             // 끼우기 — 칸 패킷 둘을 다 받은 시각
+        int64_t   sentMs      = 0;
+    } _enPending;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

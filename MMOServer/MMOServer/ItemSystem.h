@@ -75,6 +75,7 @@ enum class DiscardReject : uint8_t
     ITEM_CHANGED,    // 그 칸의 아이템이 요청의 itemId 와 다르다(화면이 옛것) — 와이어 DiscardFail 에서는 맨 끝 값이다(끝에만 붙인다)
     IN_TRADE,        // 거래창에 올린 칸(가방이 잠갔다) — 버리면 올린 것이 사라진다
     NOT_DROPPABLE,   // 거래 불가 아이템 — 땅에 놓으면 남이 주워 가므로 거래창을 거치지 않고 넘기는 길이 된다 · 표에서 사라진 번호 포함
+    ENHANCED,        // 강화된 장비 — 땅 아이템이 단계를 못 싣는다(줍는 사람이 +0 을 받는다 · 12-16 장비 강화). 와이어 DiscardFail 에서는 맨 끝 값(6)
     BAD_COUNT,       // 개수가 1..그 칸 개수 밖
     COUNT
 };

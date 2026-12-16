@@ -118,6 +118,7 @@ void DummyClient::ResetState()
     ClearHuntSession();
     ClearPortalSession();
     ClearBlinkSession();
+    ClearEnhanceSession();
 }
 
 void DummyClient::ClearDiscardSession()
@@ -155,6 +156,8 @@ void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
         stats.portalNoAnswer += 1;
     if (_bkPending.kind != BlinkKind::NONE)
         stats.blinkNoAnswer += 1;
+    if (_enPending.op != EnhOp::NONE)
+        stats.enhanceNoAnswer += 1;
     if (_ptOnMap >= 0)
     {
         stats.portalOnMapDelta[_ptOnMap] -= 1;   // 게이지에서 뺀다 — 다시 들어오면 첫 존 정보가 다시 올린다
@@ -424,6 +427,8 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
     // USE_STORAGE: 창고 — 창고꾼이 보낼 때만 온다(StorageEveryN > 0). 목록은 가변 길이(최소 = 머리 · 빈 창고), 거절은 고정 크기
     case MsgType::S2C_STORAGE_LIST:       return static_cast<uint16_t>(offsetof(MSG_S2C_STORAGE_LIST, entries));
     case MsgType::S2C_STORAGE_FAIL:       return sizeof(MSG_S2C_STORAGE_FAIL);
+    // USE_ENHANCE: 강화 결과 — 강화꾼이 보낼 때만 온다(EnhanceEveryN > 0 · 12-16). 고정 크기 8B. 칸 패킷(15B)은 위 S2C_INVENTORY_SLOT 그대로
+    case MsgType::S2C_ITEM_ENHANCE_RESULT: return sizeof(MSG_S2C_ITEM_ENHANCE_RESULT);
     default: return 0;
     }
 }
@@ -516,6 +521,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleHuntEntry(stats, config, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
             if (_blinkWorker)
                 BlinkSeeEntry(stats, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
+            if (_enhanceTable != nullptr)
+                EnhanceSeeEntry(stats, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
             break;
         case MsgType::S2C_DELETE_PLAYER:
             HandleDeletePlayer(packet);
@@ -542,7 +549,7 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleBlinkSector(packet);   // 몬스터 자리 · 멈춤 여부
             break;
         case MsgType::S2C_CREATE_PLAYER_BATCH:                                          // 읽고 버림 (더미는 타인 미추적 — HandleCreateOtherPlayer와 동일)
-            if (_storageWorker || _huntWorker || _blinkWorker)
+            if (_storageWorker || _huntWorker || _blinkWorker || _enhanceTable != nullptr)
                 HandleCreateBatch(stats, config, packet);   // 창고꾼 — 주모의 액터 번호를 찾는다 · 사냥꾼 — 노릴 몬스터를 찾는다 · 배후꾼 — 몬스터를 적는다
             break;
         case MsgType::S2C_DELETE_PLAYER_BATCH:                                  // 읽고 버림
@@ -601,6 +608,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_INVENTORY:
             if (_storageWorker || _discardWorker || _sortWorker || _huntWorker || _portalRoute != nullptr)
                 HandleInventory(stats, packet);
+            if (_enhanceTable != nullptr)
+                HandleEnhanceInventory(stats, packet);   // 강화꾼 — 가방 · 착용 칸 · 단계 장부(칸 장부 C1 에는 안 낸다)
             _sortDirty = _sortWorker;   // 심은 가방은 흩어져 있다 — 첫 일은 정리
             if (_portalRoute != nullptr)
             {
@@ -618,10 +627,14 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleSortSlot(stats, packet);
             else if (_huntWorker)
                 HandleHuntSlot(stats, config, packet);
+            else if (_enhanceTable != nullptr)
+                HandleEnhanceSlot(stats, packet);
             else if (_portalRoute != nullptr)
                 stats.portalBagChanges += 1;   // 포털꾼은 아이템을 안 쓴다 — 칸이 바뀌었다면 포털이 바꾼 것
             break;
         case MsgType::S2C_MONEY:   // 다른 더미는 예전처럼 버린다
+            if (_enhanceTable != nullptr)
+                HandleEnhanceMoney(stats, packet);
             if (_portalRoute != nullptr)
             {
                 if (_ptMoneySeen)
@@ -676,6 +689,19 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_TRADE_ASK_END:
             if (_sortWorker)
                 stats.sortTradeUnexpected += 1;   // 신청은 받자마자 수락한다 — 무효가 될 틈이 없다
+            break;
+        // 장비 강화 — 결과 · 공격력 · 끼우기 거절은 강화꾼만 읽는다(나머지 더미는 예전처럼 버린다)
+        case MsgType::S2C_ITEM_ENHANCE_RESULT:
+            if (_enhanceTable != nullptr)
+                HandleEnhanceResult(stats, packet);
+            break;
+        case MsgType::S2C_MY_STATS:
+            if (_enhanceTable != nullptr)
+                HandleEnhanceStats(stats, packet);
+            break;
+        case MsgType::S2C_EQUIP_FAIL:
+            if (_enhanceTable != nullptr)
+                HandleEnhanceEquipFail(stats);
             break;
         case MsgType::S2C_STORAGE_LIST:        HandleStorageList(stats, packet); break;
         case MsgType::S2C_STORAGE_FAIL:        HandleStorageFail(stats, packet); break;
@@ -825,6 +851,8 @@ void DummyClient::HandleCreateBatch(StatsLocal& stats, const MMOStressConfig& co
             HandleHuntEntry(stats, config, msg->entries[i]);
         if (_blinkWorker)
             BlinkSeeEntry(stats, msg->entries[i]);
+        if (_enhanceTable != nullptr)
+            EnhanceSeeEntry(stats, msg->entries[i]);
     }
 }
 
@@ -842,7 +870,7 @@ void DummyClient::HandleInventory(StatsLocal& stats, const char* packet)
     {
         const InventoryEntry& e = msg->entries[i];
         if (e.itemId != 0 && e.count > 0 && e.slot < STORAGE_SLOT_FIRST)
-            _bagView[e.slot] = { e.itemId, e.count };
+            _bagView[e.slot] = { e.itemId, e.count, e.enhance };
     }
     PublishView(stats);
 }
@@ -884,7 +912,7 @@ void DummyClient::HandleInventorySlot(StatsLocal& stats, const char* packet)
     if (msg->itemId == 0 || msg->count <= 0)
         view.erase(msg->slot);
     else
-        view[msg->slot] = { msg->itemId, msg->count };
+        view[msg->slot] = { msg->itemId, msg->count, msg->enhance };
     PublishView(stats);
 
     StoragePending& p = _stPending;
@@ -922,7 +950,7 @@ void DummyClient::HandleStorageList(StatsLocal& stats, const char* packet)
     {
         const InventoryEntry& e = msg->entries[i];
         const bool inRange = e.slot >= STORAGE_SLOT_FIRST && e.slot < STORAGE_SLOT_FIRST + STORAGE_SLOTS;
-        if (!inRange || e.itemId == 0 || e.count <= 0 || !list.emplace(e.slot, DummyItemCell{ e.itemId, e.count }).second)
+        if (!inRange || e.itemId == 0 || e.count <= 0 || !list.emplace(e.slot, DummyItemCell{ e.itemId, e.count, e.enhance }).second)
             wellFormed = false;
     }
     if (!wellFormed || (_storageKnown && list != _storeView))
@@ -1158,7 +1186,7 @@ void DummyClient::HandleDiscardSlot(StatsLocal& stats, const char* packet)
     if (msg->itemId == 0 || msg->count <= 0)
         _bagView.erase(msg->slot);
     else
-        _bagView[msg->slot] = { msg->itemId, msg->count };
+        _bagView[msg->slot] = { msg->itemId, msg->count, msg->enhance };
     PublishView(stats);
 
     GroundPending& p = _gdPending;
@@ -1509,7 +1537,7 @@ void DummyClient::HandleSortSlot(StatsLocal& stats, const char* packet)
     if (msg->itemId == 0 || msg->count <= 0)
         _bagView.erase(msg->slot);
     else
-        _bagView[msg->slot] = { msg->itemId, msg->count };
+        _bagView[msg->slot] = { msg->itemId, msg->count, msg->enhance };
     PublishView(stats);
 
     SortPending& p = _srPending;
@@ -1997,7 +2025,7 @@ void DummyClient::HandleHuntSlot(StatsLocal& stats, const MMOStressConfig& confi
     if (msg->itemId == 0 || msg->count <= 0)
         _bagView.erase(msg->slot);
     else
-        _bagView[msg->slot] = { msg->itemId, msg->count };
+        _bagView[msg->slot] = { msg->itemId, msg->count, msg->enhance };
     PublishView(stats);
 
     HuntPending& p = _htPending;
@@ -3073,6 +3101,475 @@ void DummyClient::BlinkTick(StatsLocal& stats, const MMOStressConfig& config, in
         SendBlink(stats, BlinkKind::NORMAL, best, config, nowMs);
 }
 
+// ─────────────────────────────────────────────────────────────────
+// 장비 강화 — 강화꾼만(더미 QA · 12-16 장비 강화 설계 10절). 서버 판정 순서 · 답이 오는 차례는 MMOServer EnhanceSystem.cpp · Protocol.h 강화 절
+//   한 번에 요청 하나. 답 대조: 성공 = 칸 패킷(새 단계) → 돈(−비용) → 결과 · 실패 = 돈 → 결과 · 거절 = 결과뿐.
+//   단계 장부((아이템, 단계) → 개수)를 입장 목록에서 세고 성공 때만 옮긴다 — 답 · 정리 · 끼우기 뒤마다 칸 그림과 견준다(두 벌 · 사라짐)
+// ─────────────────────────────────────────────────────────────────
+namespace
+{
+    constexpr int32_t  SMITH_NPC_ID           = 3;      // 대장장이 — NpcTable.csv enhance 1 · 맵 0 (42,16) 반경 10. 시험이 강화꾼의 캐릭터 행을 그 곁에 심는다
+    constexpr int64_t  ENHANCE_ANSWER_MS      = 2000;   // 결과 한 장 · 끼우기 칸 패킷을 이만큼 못 받으면 「답 없음」(설계 10절 — 마을 한 곳 왕복은 수 ms)
+    constexpr int64_t  ENHANCE_STATS_MS       = 500;    // 착용 칸 성공 뒤 S2C_MY_STATS 를 기다리는 시간(그 틱 끝 · CStatSync — 틱 40ms 의 열두 배)
+    constexpr int64_t  ENHANCE_SORT_MS        = 500;    // 정리를 보낸 뒤 칸 패킷을 모으는 시간(서버는 받은 틱에 바뀐 칸마다 한 장씩 보낸다)
+    constexpr int64_t  ENHANCE_EQUIP_STATS_MS = 300;    // 끼우기 칸 패킷 둘 뒤 MY_STATS 를 기다리는 시간 — 오면 공격력 기준값만 바꾼다
+    constexpr int64_t  ENHANCE_EQUIP_GAP_MS   = 1200;   // 끼우기 사이 — 서버 끼우기 대기 1초(ItemSystem.h EQUIP_COOLDOWN_FRAMES) + 틈
+    constexpr int      ENHANCE_WRONG_PCT      = 10;     // 일부러 틀리는 몫(%) — NPC 0 · 아이템 번호 +1 · 단계 +1 · 금창약 칸 · 빈 장비 칸 다섯을 고루
+    constexpr int      ENHANCE_SORT_PCT       = 8;      // 정리 몫(%)
+    constexpr int      ENHANCE_EQUIP_PCT      = 5;      // 끼우기 몫(%) — 나머지는 강화
+    constexpr uint16_t ENHANCE_WORN_SLOT      = EQUIP_SLOT_FIRST;   // 착용 칸(무기 900)
+    constexpr uint16_t ENHANCE_EQUIP_TAB_END  = 20;     // 장비 탭 칸 0~19(Protocol.h INV_TAB_RANGES[0])
+    constexpr uint16_t ENHANCE_USE_FIRST      = 100, ENHANCE_USE_END = 120;   // 소비 탭 — 일부러 틀리기(NOT_EQUIP)에 금창약 칸을 쓴다
+    constexpr int      ENHANCE_REJ_NO_NPC = 3, ENHANCE_REJ_BAD_SLOT = 6, ENHANCE_REJ_ITEM_CHANGED = 7, ENHANCE_REJ_LEVEL_CHANGED = 8,
+                       ENHANCE_REJ_NOT_EQUIP = 9, ENHANCE_REJ_MAX_LEVEL = 11;   // 와이어 EnhanceResult 값(WireReasons.h 가 못박는다)
+    bool IsEnhanceEquipSlot(uint16_t slot) { return slot < ENHANCE_EQUIP_TAB_END || slot == ENHANCE_WORN_SLOT; }
+
+    std::map<std::pair<int32_t, int>, int> EnhancePairs(const DummyItemView& cells)
+    {
+        std::map<std::pair<int32_t, int>, int> out;
+        for (const auto& c : cells)
+            if (IsEnhanceEquipSlot(c.first))
+                out[{ c.second.itemId, static_cast<int>(c.second.enhance) }] += c.second.count;
+        return out;
+    }
+
+    // 두 칸 그림의 다른 칸 수(빈 칸 포함) — 정리의 답(바뀐 칸마다 한 장)과 견준다
+    int CellDiff(const DummyItemView& a, const DummyItemView& b)
+    {
+        std::set<uint16_t> keys;
+        for (const auto& c : a) keys.insert(c.first);
+        for (const auto& c : b) keys.insert(c.first);
+        int n = 0;
+        for (const uint16_t k : keys)
+        {
+            const auto ia = a.find(k), ib = b.find(k);
+            const DummyItemCell va = ia == a.end() ? DummyItemCell{} : ia->second;
+            const DummyItemCell vb = ib == b.end() ? DummyItemCell{} : ib->second;
+            n += (va != vb) ? 1 : 0;
+        }
+        return n;
+    }
+}
+
+void DummyClient::ClearEnhanceSession()
+{
+    _smithId       = 0;
+    _enhCells.clear();
+    _enhCellsKnown = false;
+    _enhMoney      = -1;
+    _enhAttack     = INT32_MIN;
+    _enhLedger.clear();
+    _enPending     = EnhancePending{};
+}
+
+void DummyClient::EnhanceSeeEntry(StatsLocal& stats, const CreatePlayerEntry& e)
+{
+    if (e.displayChar != DISPLAY_NPC || e.defId != SMITH_NPC_ID)
+        return;
+    _smithId = e.playerId;
+    if (!_smithCounted)
+    {
+        _smithCounted = true;
+        stats.enhanceSmithSeen += 1;
+    }
+}
+
+void DummyClient::PublishEnhance(StatsLocal& stats)
+{
+    EnhanceCharView& v = stats.enhanceChars[_devCharacterId];
+    v.money = _enhMoney;
+    v.spent = _enhSpent;
+    v.cells = _enhCells;
+}
+
+// 가방 전체(입장 때 한 장) — 가방 칸 · 착용 칸 · 단계를 담고 단계 장부를 새로 센다(다시 붙으면 DB 에서 온 값이 새 기준이다)
+void DummyClient::HandleEnhanceInventory(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>((msg->header.size - offsetof(MSG_S2C_INVENTORY, entries)) / sizeof(InventoryEntry));
+    if (count > avail)
+        count = avail;
+    _enhCells.clear();
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        const InventoryEntry& e = msg->entries[i];
+        if (e.itemId != 0 && e.count > 0 && (e.slot < STORAGE_SLOT_FIRST || e.slot >= EQUIP_SLOT_FIRST))
+            _enhCells[e.slot] = { e.itemId, e.count, e.enhance };
+    }
+    _enhLedger = EnhancePairs(_enhCells);
+    _enhCellsKnown = true;
+    PublishEnhance(stats);
+}
+
+// 칸 하나의 최종값 — 강화 성공 · 정리 · 끼우기의 답. 기다리는 것이 없는데 오면 예상 밖(강화꾼의 칸은 그 셋으로만 바뀐다)
+void DummyClient::HandleEnhanceSlot(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY_SLOT*>(packet);
+    if (msg->slot >= STORAGE_SLOT_FIRST && msg->slot < EQUIP_SLOT_FIRST)
+    {
+        stats.enhanceUnexpected += 1;   // 창고 칸 — 강화꾼은 창고를 안 쓴다
+        return;
+    }
+    if (msg->itemId == 0 || msg->count <= 0)
+        _enhCells.erase(msg->slot);
+    else
+        _enhCells[msg->slot] = { msg->itemId, msg->count, msg->enhance };
+    PublishEnhance(stats);
+
+    EnhancePending& p = _enPending;
+    switch (p.op)
+    {
+    case EnhOp::ENHANCE:
+        if (p.gotResult || p.expect != -1)
+        {
+            stats.enhanceUnexpected += 1;   // 결과 뒤에 왔거나 · 거절을 기대한 요청에 칸이 바뀌었다
+            return;
+        }
+        p.slotPackets += 1;
+        p.slotNo   = msg->slot;
+        p.slotCell = { msg->itemId, msg->count, msg->enhance };
+        return;
+    case EnhOp::SORT:
+        p.slotPackets += 1;
+        return;
+    case EnhOp::EQUIP:
+        p.slotPackets += 1;
+        if (p.slotPackets == 2)
+            p.equipDoneMs = NowMs();
+        return;
+    case EnhOp::NONE:
+        stats.enhanceUnexpected += 1;
+        return;
+    }
+}
+
+// 돈 — 입장 때 첫 장은 기준값. 그 뒤로는 돈을 내는 강화(성공 · 실패)의 답에서만 와야 한다
+void DummyClient::HandleEnhanceMoney(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_MONEY*>(packet);
+    const bool first = _enhMoney < 0;
+    _enhMoney = msg->money;
+    PublishEnhance(stats);
+    if (first)
+        return;
+    EnhancePending& p = _enPending;
+    if (p.op != EnhOp::ENHANCE || p.gotResult || p.expect != -1 || p.gotMoney)
+    {
+        stats.enhanceUnexpected += 1;
+        return;
+    }
+    p.gotMoney   = true;
+    p.moneyAfter = msg->money;
+}
+
+// 공격력 — 기준값을 늘 고친다. 끼운 무기 성공을 기다리는 중이면 늘어난 몫이 표의 차와 같은지 본다
+void DummyClient::HandleEnhanceStats(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_MY_STATS*>(packet);
+    _enhAttack = msg->attack;
+    EnhancePending& p = _enPending;
+    if (p.op == EnhOp::ENHANCE && p.waitStats)
+    {
+        if (p.attackBefore != INT32_MIN && msg->attack - p.attackBefore == p.attackDelta)
+            stats.enhanceStatsOk += 1;
+        else
+            stats.enhanceStatsWrong += 1;
+        FinishEnhance(stats);
+    }
+}
+
+// 결과 — 요청 하나에 반드시 한 장. 앞서 온 칸 · 돈 패킷과 함께 기대와 맞는지 본다
+void DummyClient::HandleEnhanceResult(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_ITEM_ENHANCE_RESULT*>(packet);
+    const int r = msg->result;
+    if (r >= 2 && r < MMOStats::ENHANCE_RESULTS)
+        stats.enhanceRejected[r] += 1;
+    EnhancePending& p = _enPending;
+    if (p.op != EnhOp::ENHANCE || p.gotResult || r >= MMOStats::ENHANCE_RESULTS)
+    {
+        stats.enhanceUnexpected += 1;   // 기다리지 않는 결과 · 와이어에 없는 값
+        return;
+    }
+    p.gotResult = true;
+    bool ok = msg->slot == p.slot;
+    if (r == 0 || r == 1)
+    {
+        // 돈을 냈다 — 성공 · 실패 모두. 쓴 돈은 받은 돈 패킷의 차(없으면 표 비용)로 센다 — 존 지표와 견준다(E3)
+        const int target = p.level + 1;
+        if (target >= 1 && target < MMOStats::ENHANCE_LEVELS)
+            stats.enhanceResult[target][r] += 1;
+        const int64_t spent = (p.gotMoney && p.moneyBefore >= 0) ? p.moneyBefore - p.moneyAfter : p.cost;
+        stats.enhanceMoneySpent += spent;
+        _enhSpent += spent;
+        ok = ok && p.expect == -1 && p.gotMoney && p.moneyBefore >= 0 && p.moneyAfter == p.moneyBefore - p.cost;
+        if (r == 0)
+        {
+            ok = ok && msg->level == target && p.slotPackets == 1 && p.slotNo == p.slot && p.slotCell.itemId == p.itemId && p.slotCell.enhance == target;
+            auto it = _enhLedger.find({ p.itemId, p.level });   // 장부 — 한 개를 L → L+1
+            if (it != _enhLedger.end() && --it->second == 0)
+                _enhLedger.erase(it);
+            _enhLedger[{ p.itemId, target }] += 1;
+            if (p.slot == ENHANCE_WORN_SLOT)
+            {
+                stats.enhanceWornSuccess += 1;
+                p.waitStats = true;
+                p.resultMs  = NowMs();
+            }
+        }
+        else
+        {
+            ok = ok && msg->level == p.level && p.slotPackets == 0;
+        }
+    }
+    else
+    {
+        ok = ok && p.expect == r && msg->level == p.expectLevel && p.slotPackets == 0 && !p.gotMoney;
+    }
+    if (!ok)
+        stats.enhanceUnexpected += 1;
+    PublishEnhance(stats);
+    if (!p.waitStats)
+        FinishEnhance(stats);
+}
+
+void DummyClient::HandleEnhanceEquipFail(StatsLocal& stats)
+{
+    stats.enhanceUnexpected += 1;   // 끼우기는 대기 · 장비 칸만 골라 보낸다 — 거절이 오면 안 된다
+    if (_enPending.op == EnhOp::EQUIP)
+        _enPending = EnhancePending{};
+}
+
+void DummyClient::EnhanceLedgerCheck(StatsLocal& stats)
+{
+    stats.enhanceLedgerChecks += 1;
+    if (EnhancePairs(_enhCells) != _enhLedger)
+        stats.enhanceLedgerMismatch += 1;
+}
+
+void DummyClient::FinishEnhance(StatsLocal& stats)
+{
+    EnhanceLedgerCheck(stats);
+    _enPending = EnhancePending{};
+}
+
+// 정리 뒤 모습 — 소비 · 기타 탭은 정리꾼과 같은 계산(단계 0), 장비 탭은 한 칸씩 아이템 번호 오름 · 개수 내림 · 단계 내림으로 앞 칸부터(서버 CInventory::SortTab ⑶).
+//   착용 칸은 정리가 안 건드린다
+DummyItemView DummyClient::EnhanceSortedBag(const DummyItemView& cells)
+{
+    DummyItemView out = SortedBag(cells, -1);
+    std::vector<DummyItemCell> equip;
+    for (const auto& c : cells)
+        if (c.first < ENHANCE_EQUIP_TAB_END)
+            equip.push_back(c.second);
+    std::stable_sort(equip.begin(), equip.end(), [](const DummyItemCell& a, const DummyItemCell& b) {
+        if (a.itemId != b.itemId)
+            return a.itemId < b.itemId;
+        if (a.count != b.count)
+            return a.count > b.count;
+        return a.enhance > b.enhance;
+    });
+    for (uint16_t s = 0; s < ENHANCE_EQUIP_TAB_END; ++s)
+        out.erase(s);
+    for (size_t i = 0; i < equip.size(); ++i)
+        out[static_cast<uint16_t>(i)] = equip[i];
+    for (const auto& c : cells)
+        if (c.first >= EQUIP_SLOT_FIRST)
+            out[c.first] = c.second;
+    return out;
+}
+
+void DummyClient::SendEnhance(StatsLocal& stats, int32_t npc, uint16_t slot, int32_t itemId, int level, int expect, int expectLevel, int64_t nowMs)
+{
+    MSG_C2S_ITEM_ENHANCE msg;
+    msg.npcActorId = npc;
+    msg.slot       = slot;
+    msg.itemId     = itemId;
+    msg.level      = static_cast<uint8_t>(level);
+    if (!Queue(stats, &msg, sizeof(msg)))
+        return;
+    stats.enhanceSent += 1;
+    EnhancePending& p = _enPending;
+    p = EnhancePending{};
+    p.op           = EnhOp::ENHANCE;
+    p.expect       = expect;
+    p.expectLevel  = expectLevel;
+    p.slot         = slot;
+    p.itemId       = itemId;
+    p.level        = level;
+    const EnhanceTableView::Row* row = _enhanceTable->At(level + 1);
+    p.cost         = row != nullptr ? row->cost : 0;
+    p.attackDelta  = _enhanceTable->AttackAt(level + 1) - _enhanceTable->AttackAt(level);
+    p.moneyBefore  = _enhMoney;
+    p.attackBefore = _enhAttack;
+    p.sentMs       = nowMs;
+}
+
+// 강화꾼의 틱 — 답을 기다리는 중이면 아무것도 안 보낸다(한 번에 하나). 고르기: 일부러 틀림 10 · 정리 8 · 끼우기 5 · 나머지 강화
+void DummyClient::EnhanceTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_enhanceUntilMs == 0)
+        _enhanceUntilMs = config.enhanceForSec > 0 ? nowMs + static_cast<int64_t>(config.enhanceForSec) * 1000 : INT64_MAX;
+
+    EnhancePending& p = _enPending;
+    switch (p.op)
+    {
+    case EnhOp::ENHANCE:
+        if (p.waitStats)
+        {
+            if (nowMs - p.resultMs > ENHANCE_STATS_MS)
+            {
+                stats.enhanceStatsWrong += 1;   // 끼운 무기가 강화됐는데 공격력 알림이 안 왔다
+                FinishEnhance(stats);
+            }
+            return;
+        }
+        if (nowMs - p.sentMs > ENHANCE_ANSWER_MS)
+        {
+            stats.enhanceNoAnswer += 1;
+            _enPending = EnhancePending{};
+        }
+        return;
+    case EnhOp::SORT:
+    {
+        if (nowMs - p.sentMs < ENHANCE_SORT_MS)
+            return;
+        stats.enhanceSortSlots += p.slotPackets;
+        const DummyItemView want = EnhanceSortedBag(p.before);
+        if (want != _enhCells || p.slotPackets != CellDiff(p.before, want))
+            stats.enhanceUnexpected += 1;   // 배치가 다르거나 · 바뀐 칸마다 한 장이 아니다
+        FinishEnhance(stats);
+        return;
+    }
+    case EnhOp::EQUIP:
+        if (p.slotPackets >= 2)
+        {
+            if (nowMs - p.equipDoneMs < ENHANCE_EQUIP_STATS_MS)
+                return;
+            stats.enhanceEquip += 1;
+            if (p.slotPackets != 2 || _enhCells != p.want)
+                stats.enhanceUnexpected += 1;   // 두 칸이 맞바뀌지 않았다(단계가 따라가야 한다)
+            FinishEnhance(stats);
+            return;
+        }
+        if (nowMs - p.sentMs > ENHANCE_ANSWER_MS)
+        {
+            stats.enhanceNoAnswer += 1;
+            _enPending = EnhancePending{};
+        }
+        return;
+    case EnhOp::NONE:
+        break;
+    }
+
+    if (_enhanceTable == nullptr || _enhanceTable->MaxLevel() == 0 || _smithId == 0 || !_enhCellsKnown || _enhMoney < 0 ||
+        nowMs >= _enhanceUntilMs || config.enhanceProbability <= 0)
+        return;
+    std::uniform_int_distribution<int> roll(1, 100);
+    if (roll(_rng) > config.enhanceProbability)
+        return;
+
+    // 장비 칸(가방 장비 탭 · 착용 칸) — 찬 칸 · 빈 칸
+    std::vector<uint16_t> bagFilled, bagEmpty, equipCells;
+    for (uint16_t s = 0; s < ENHANCE_EQUIP_TAB_END; ++s)
+        (_enhCells.count(s) != 0 ? bagFilled : bagEmpty).push_back(s);
+    equipCells = bagFilled;
+    if (_enhCells.count(ENHANCE_WORN_SLOT) != 0)
+        equipCells.push_back(ENHANCE_WORN_SLOT);
+    if (equipCells.empty())
+        return;
+    const auto pickOf = [this](const std::vector<uint16_t>& v) {
+        std::uniform_int_distribution<size_t> d(0, v.size() - 1);
+        return v[d(_rng)];
+    };
+
+    const int r = roll(_rng);
+    if (r <= ENHANCE_WRONG_PCT)
+    {
+        std::uniform_int_distribution<int> kind(0, 4);
+        const uint16_t s = pickOf(equipCells);
+        const DummyItemCell c = _enhCells[s];
+        switch (kind(_rng))
+        {
+        case 0:   // NPC 번호 0 — 아무도 아니다(NPC 판정이 칸 판정보다 먼저 · 결과 단계는 그 칸 값)
+            SendEnhance(stats, 0, s, c.itemId, c.enhance, ENHANCE_REJ_NO_NPC, c.enhance, nowMs);
+            return;
+        case 1:   // 찬 칸에 다른 아이템 번호 — 화면이 옛것
+            SendEnhance(stats, _smithId, s, c.itemId + 1, c.enhance, ENHANCE_REJ_ITEM_CHANGED, c.enhance, nowMs);
+            return;
+        case 2:   // 단계 +1 — 두 번 누름 · 화면이 옛것
+            SendEnhance(stats, _smithId, s, c.itemId, c.enhance + 1, ENHANCE_REJ_LEVEL_CHANGED, c.enhance, nowMs);
+            return;
+        case 3:   // 금창약 칸 — 장비가 아니다(소비 탭에 찬 칸이 없으면 빈 장비 칸으로)
+        {
+            for (uint16_t u = ENHANCE_USE_FIRST; u < ENHANCE_USE_END; ++u)
+            {
+                const auto it = _enhCells.find(u);
+                if (it == _enhCells.end())
+                    continue;
+                SendEnhance(stats, _smithId, u, it->second.itemId, it->second.enhance, ENHANCE_REJ_NOT_EQUIP, it->second.enhance, nowMs);
+                return;
+            }
+            if (!bagEmpty.empty())
+                SendEnhance(stats, _smithId, pickOf(bagEmpty), 0, 0, ENHANCE_REJ_BAD_SLOT, 0, nowMs);
+            return;
+        }
+        default:  // 빈 장비 칸 — 강화할 것이 없다
+            if (!bagEmpty.empty())
+                SendEnhance(stats, _smithId, pickOf(bagEmpty), 0, 0, ENHANCE_REJ_BAD_SLOT, 0, nowMs);
+            return;
+        }
+    }
+    if (r <= ENHANCE_WRONG_PCT + ENHANCE_SORT_PCT)
+    {
+        MSG_C2S_INVENTORY_SORT msg;
+        if (!Queue(stats, &msg, sizeof(msg)))
+            return;
+        stats.enhanceSortSent += 1;
+        p = EnhancePending{};
+        p.op     = EnhOp::SORT;
+        p.before = _enhCells;
+        p.sentMs = nowMs;
+        return;
+    }
+    if (r <= ENHANCE_WRONG_PCT + ENHANCE_SORT_PCT + ENHANCE_EQUIP_PCT && !bagFilled.empty() && nowMs - _enhLastEquipMs >= ENHANCE_EQUIP_GAP_MS)
+    {
+        const uint16_t s = pickOf(bagFilled);
+        const DummyItemCell c = _enhCells[s];
+        MSG_C2S_EQUIP msg{};   // ★ 생성자가 없는 구조체 — 머리(크기 · 번호)를 직접 채운다(안 채우면 크기 0 으로 나가 서버가 끊는다 · 12-16 더미 QA 첫 판)
+        msg.header = MsgHeader{ static_cast<uint16_t>(sizeof(MSG_C2S_EQUIP)), MSG_C2S_EQUIP::TYPE };
+        msg.slot   = s;
+        msg.itemId = c.itemId;
+        if (!Queue(stats, &msg, sizeof(msg)))
+            return;
+        p = EnhancePending{};
+        p.op     = EnhOp::EQUIP;
+        p.before = _enhCells;
+        p.want   = _enhCells;   // 가방 칸 ↔ 착용 칸 — 단계가 따라간다(CInventory::SwapSlots)
+        const auto worn = _enhCells.find(ENHANCE_WORN_SLOT);
+        if (worn != _enhCells.end())
+            p.want[s] = worn->second;
+        else
+            p.want.erase(s);
+        p.want[ENHANCE_WORN_SLOT] = c;
+        p.sentMs = nowMs;
+        _enhLastEquipMs = nowMs;
+        return;
+    }
+
+    // 강화 — 최고 단계가 아닌 장비 칸을 먼저. 다 최고면 최고 칸을 보내 MAX_LEVEL 을 기대한다
+    std::vector<uint16_t> open;
+    for (const uint16_t s : equipCells)
+        if (static_cast<int>(_enhCells[s].enhance) < _enhanceTable->MaxLevel())
+            open.push_back(s);
+    const bool atMax = open.empty();
+    const uint16_t s = pickOf(atMax ? equipCells : open);
+    const DummyItemCell c = _enhCells[s];
+    SendEnhance(stats, _smithId, s, c.itemId, c.enhance, atMax ? ENHANCE_REJ_MAX_LEVEL : -1, c.enhance, nowMs);
+}
+
+
 void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
 {
     if (!_ready) return;
@@ -3132,6 +3629,12 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_blinkWorker)
     {
         BlinkTick(stats, config, nowMs);
+        return;
+    }
+    // 강화꾼 — 대장장이 손 닿는 곳에 머물러야 해서 같다
+    if (_enhanceTable != nullptr)
+    {
+        EnhanceTick(stats, config, nowMs);
         return;
     }
 

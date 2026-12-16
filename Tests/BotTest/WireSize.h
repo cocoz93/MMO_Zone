@@ -95,6 +95,7 @@ namespace BotTest
         FIXED(S2C_WHISPER_FAIL)
         FIXED(S2C_ITEM_DISCARD_FAIL)
         FIXED(S2C_STORAGE_FAIL)
+        FIXED(S2C_ITEM_ENHANCE_RESULT)   // 12-16 장비 강화 — 요청 하나에 결과 한 장(8B)
 #undef FIXED
 #define COUNTED(T, TCount) case MsgType::T: return judge(CountedSizeOk<TCount>(bytes, offsetof(MSG_##T, count), offsetof(MSG_##T, entries), \
             sizeof(MSG_##T::entries[0]), sizeof(MSG_##T::entries) / sizeof(MSG_##T::entries[0])), "줄 수와 길이가 안 맞음");

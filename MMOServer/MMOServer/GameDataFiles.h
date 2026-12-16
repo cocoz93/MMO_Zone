@@ -18,6 +18,7 @@
 #include "NpcTable.h"
 #include "BlockTable.h"
 #include "QuestTable.h"
+#include "EnhanceTable.h"
 
 // 담는 자리는 늘 있다 — 맵 표는 토글이 없다(MapTable.h [토글 없음]). 나머지 표는 표마다 토글이 따로다
 //   (레벨 표 USE_COMBAT · USE_INVENTORY · USE_MONSTER · USE_DROP · USE_SKILL).
@@ -69,6 +70,9 @@ public:
 #if USE_SHOP
     const CShopTable& Shops() const { return _shop; }
 #endif
+#if USE_ENHANCE
+    const CEnhanceTable& Enhance() const { return _enhance; }   // 강화 표 — 비용 · 확률 · 단계별 공격력(EnhanceTable.h)
+#endif
 #if USE_MONSTER
     // 속도 상한 대조(CheckSpeed)는 여기서 안 한다 — 상한은 AI 사정이라 CGameServer::LoadGameDataFiles 가 대조한다.
     const CMonsterTable& Monsters() const { return _monster; }
@@ -102,6 +106,9 @@ private:
 #endif
 #if USE_SHOP
     CShopTable _shop;   // 아이템 표를 먼저 읽고 번호·담는 자리·값을 대조한다(LoadAll 순서)
+#endif
+#if USE_ENHANCE
+    CEnhanceTable _enhance;   // 아이템 표 뒤에 읽는다(LoadAll 순서) — 다른 표와 대조하는 칸은 없다
 #endif
     CNpcTable _npc;     // 맵 표 · (상점을 켠 빌드면) 상점 표를 먼저 읽고 대조한다(LoadAll 순서). 토글 없음
     CBlockTable _block; // 맵 표 바로 뒤에 읽고, 포털·NPC·스폰 표를 다 읽은 뒤 「배치 위치가 막힌 칸이 아닌가」를 본다(LoadAll 순서). 토글 없음

@@ -36,6 +36,11 @@
 //     가끔 일부러 틀린다(대상 0 · 사거리 밖 · 쿨타임 중) → 창 끝 15초 전에 멈춘 뒤 대조: B0 심기 · B1 전제 · B2 보냄 = 성공 + 거절 · B3 더미 = 존 ·
 //     B4 지나간 양 · B5 내려선 자리 · B6 마력 장부(DB) · B7 자리 장부(DB). 아이템 · 돈이 오가지 않아 개수 꼬리표는 없다(설계 맨 앞 줄).
 //     설계의 자리(번호 % N == N × 3 / 4 — 끝자리 7)는 사냥꾼(번호 % 50 == 37)과 겹쳐 N − 2(끝자리 8)로 옮겼다
+//   장비 강화(12-16 · 설계 「장비 강화 — 대장장이 앞에서 돈을 내고 장비 한 개를 +1」 10절): 더미 열에 하나 꼴(번호 % ENHANCE_EVERY_N == N × 3 / 4 — 끝자리 7)이
+//     「강화꾼」이다. 사냥꾼(번호 % 50 == 37)이 먼저 가져가 그 번호는 빠진다(300명이면 스물넷). 대장장이 곁에 장비 다섯 · 금창약 5 · 돈 2,000,000 으로 심고,
+//     강화꾼은 강화하고 가끔 정리 · 끼우기 · 일부러 틀린다(NPC 0 · 아이템 번호 · 단계 · 금창약 칸 · 빈 칸) → 창 끝 15초 전에 멈춘 뒤 대조:
+//     E0 심기 · E1 전제 · E2 보냄 = 답 · E3 더미 = 존 · E4 지나간 양 · E5 확률 · E6 능력치 · E7 돈 · E8 단계 · E9 아이템(E7~E9 = 개수 대조 [개수 bot_item_enhance]).
+//     서버는 리포의 강화 표 그대로다(격리 사본을 안 바꾼다). 강화꾼은 칸 장부(C1)를 안 낸다 — 자기 지표(mmo_dummy_enhance_*)로 따로 견준다
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -84,10 +89,10 @@ namespace
     constexpr int DISCARD_SPOTS[][2] = { { 20, 20 }, { 34, 20 }, { 41, 20 }, { 76, 20 }, { 20, 27 }, { 34, 27 }, { 41, 27 }, { 62, 27 },
                                          { 76, 27 }, { 20, 34 }, { 41, 34 }, { 20, 41 }, { 34, 41 }, { 48, 41 }, { 20, 55 }, { 41, 55 } };
     constexpr int DISCARD_SPOT_COUNT = static_cast<int>(sizeof(DISCARD_SPOTS) / sizeof(DISCARD_SPOTS[0]));
-    constexpr int DISCARD_REASON_COUNT = 6;
+    constexpr int DISCARD_REASON_COUNT = 7;
     constexpr int PICKUP_REASON_COUNT = 5;
-    const char* const DISCARD_REASONS[DISCARD_REASON_COUNT] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count", "item_changed" };   // DiscardFail 0~5 순서
-    constexpr bool DISCARD_MIXED[DISCARD_REASON_COUNT] = { false, true, false, false, true, true };                            // 일부러 섞는 셋
+    const char* const DISCARD_REASONS[DISCARD_REASON_COUNT] = { "dead", "bad_slot", "in_trade", "not_droppable", "bad_count", "item_changed", "enhanced" };   // DiscardFail 0~6 순서(6 = 강화된 장비 · 12-16)
+    constexpr bool DISCARD_MIXED[DISCARD_REASON_COUNT] = { false, true, false, false, true, true, false };                     // 일부러 섞는 셋(enhanced 는 안 섞는다 — 버리기꾼은 강화 안 한 장비만 든다 · 0 이어야 한다)
     const char* const PICKUP_REASONS[PICKUP_REASON_COUNT] = { "dead", "no_item", "not_owner", "tab_full", "money_full" };        // PickupFail 0~4 순서
     constexpr bool PICKUP_MIXED[PICKUP_REASON_COUNT] = { false, true, true, false, false };                                    // 정상 사용에서 나오는 둘
     // 심는 줄 하나 — 칸 · 아이템 · 개수
@@ -152,6 +157,63 @@ namespace
     constexpr int BLINK_MIXED[BLINK_REASON_COUNT] = { 0, 0, 1, 0, 1, 0, 1, 0, 2 };   // 1 = 일부러 섞는 셋(> 0 이어야) · 0 = 안 나와야 · 2 = 값만 찍음(blocked — 나무 · 맵 끝 옆 몬스터에서 자연히 날 수 있다)
     const char* const BLINK_KINDS[4] = { "normal", "target0", "far", "cooldown_probe" };
     constexpr float BLINK_POS_TOL = 0.01f;   // DB 자리 대조 — 더미가 마지막으로 안 자리(본인 SYNC_POSITION 은 float 그대로 · 섹터 묶음은 1/512 눈금)
+    // 장비 강화(12-16) — 300명이면 강화꾼 스물넷(끝자리 7 · 사냥꾼 37 · 87 … 여섯은 빼고). 몫은 다른 일꾼과 같은 10%
+    constexpr int ENHANCE_EVERY_N = 10;
+    constexpr int ENHANCE_PROB = 10;
+    //   대장장이 (42,16) 에서 4.1칸 안 · 둘레 한 칸까지 안 막힘(BlockTable.csv 맵 0) — 자리마다 연달아 쌓는다(강화꾼은 안 걷고 안 줍는다)
+    constexpr int ENHANCE_SPOTS[][2] = { { 44, 16 }, { 40, 16 }, { 42, 18 }, { 46, 16 }, { 38, 16 } };
+    constexpr int ENHANCE_SPOT_COUNT = static_cast<int>(sizeof(ENHANCE_SPOTS) / sizeof(ENHANCE_SPOTS[0]));
+    //   시간 안에 많아야 약 160번 × 4000 = 64만 — 모자라지 않아 NOT_ENOUGH_MONEY 는 0 이어야 한다(설계 10절)
+    constexpr int64_t ENHANCE_MONEY = 2000000;
+    //   같은 단검 둘을 다른 아이템 사이에 두어 정리가 단계가 다른 같은 아이템을 옮기게 한다 — 엄니 단검 30 · 낡은 단검 4 둘 · 독니검 31 · 금창약 5 · 끼운 낡은 단검
+    const std::vector<SeedRow> ENHANCE_BAG = { { 0, 30, 1 }, { 1, 4, 1 }, { 2, 4, 1 }, { 3, 31, 1 }, { 100, 1, 5 }, { 900, 4, 1 } };
+    constexpr int ENHANCE_TABLE_ROWS = 10;     // 리포 Run/bin/EnhanceTable.csv 줄 수 — 더미가 읽은 줄과 견준다(E1)
+    constexpr int ENHANCE_LEVEL_LABELS = 20;   // 지표 단계 라벨 1..20(Protocol.h ENHANCE_LEVEL_CAP)
+    constexpr int ENHANCE_REASON_COUNT = 11;
+    const char* const ENHANCE_REASONS[ENHANCE_REASON_COUNT] = { "dead", "no_npc", "not_in_reach", "not_smith", "bad_slot", "item_changed", "level_changed",
+                                                                "not_equip", "in_trade", "max_level", "not_enough_money" };   // 와이어 EnhanceResult 2~12 순서 · 존과 같은 이름
+    constexpr int ENHANCE_MIXED[ENHANCE_REASON_COUNT] = { 0, 1, 0, 0, 1, 1, 1, 1, 0, 2, 0 };   // 1 = 일부러 섞는 다섯(> 0) · 0 = 안 나와야 · 2 = 값만 찍음(max_level — 다 올린 사람에게 자연히 난다)
+
+    // 격리 사본 INI 에 키 줄이 없으면 [section] 머리 바로 밑에 「key=0」 을 더한다 — sb.Ini 는 있는 키만 고친다(못 찾으면 오류로 쌓는다).
+    //   강화꾼 키(12-16)는 Run/bin/MMOStressConfig.ini(CP949)에 안 넣는다(설계 10절 — 기본값은 더미 코드의 0) — 그래서 시험이 사본에만 줄을 만든다. 더하는 것은 ASCII 한 줄이라 CP949 를 안 깬다
+    bool AddIniKey(Sandbox& sb, const std::string& file, const std::string& section, const std::string& key)
+    {
+        std::string text = sb.ReadTable(file);
+        if (text.empty())
+            return false;
+        std::string probe = text;
+        if (SetIniValue(probe, section, key, "0"))
+            return true;   // 이미 있다
+        const std::string head = "[" + section + "]";
+        const size_t at = text.find(head);
+        if (at == std::string::npos)
+            return false;
+        const size_t eol = text.find('\n', at);
+        if (eol == std::string::npos)
+            return false;
+        text.insert(eol + 1, key + "=0\r\n");
+        return sb.ReplaceTable(file, text);
+    }
+
+    // 강화 표 — level,cost,successPct,attack 에서 단계 → 확률(%) (E5). 서버와 같은 파일을 격리 사본에서 읽는다
+    std::map<int, int> ReadEnhancePct(const std::string& text)
+    {
+        std::map<int, int> out;
+        size_t pos = 0;
+        while (pos < text.size())
+        {
+            size_t end = text.find('\n', pos);
+            if (end == std::string::npos)
+                end = text.size();
+            const std::string line = text.substr(pos, end - pos);
+            pos = end + 1;
+            int level = 0, pct = 0;
+            long long cost = 0;
+            if (!line.empty() && line[0] >= '0' && line[0] <= '9' && ::sscanf_s(line.c_str(), "%d,%lld,%d", &level, &cost, &pct) == 3)
+                out[level] = pct;
+        }
+        return out;
+    }
     constexpr int SAMPLE_MS = 10000;
     // 틱 판정 — 틱 일 시간(mmo_tick_duration_seconds)이 틱 주기 40ms(MMOStressConfig TickIntervalMs · 서버 틱)를 넘으면 다음 틱이 밀린다.
     //   0.1% = 120초 창(틱 약 2,930)에 2번까지 · 30초 창(약 730)이면 0번. 200ms(히스토그램 맨 위 경계 · 5틱)를 넘는 틱은 사람이 끊김으로 느껴 하나도 안 된다
@@ -565,6 +627,12 @@ int main()
     sb.Ini("MMOStressConfig.ini", "Scenario", "BlinkRange", blinkTables ? blink.area : 0);
     sb.Ini("MMOStressConfig.ini", "Scenario", "BlinkLandGapX100", blinkTables ? static_cast<int>(std::lround((blinkBoarRadius + blink.power) * 100.0f)) : 0);
     sb.Ini("MMOStressConfig.ini", "Test", "BlinkForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 멈춘다(대조를 읽을 때 길 위에 하나도 없게)
+    AddIniKey(sb, "MMOStressConfig.ini", "Scenario", "EnhanceEveryN");   // 못 더하면 아래 sb.Ini 가 오류를 쌓아 「격리 폴더 준비」 칸이 빨갛다
+    AddIniKey(sb, "MMOStressConfig.ini", "Scenario", "EnhanceProbability");
+    AddIniKey(sb, "MMOStressConfig.ini", "Test", "EnhanceForSec");
+    sb.Ini("MMOStressConfig.ini", "Scenario", "EnhanceEveryN", ENHANCE_EVERY_N);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "EnhanceProbability", ENHANCE_PROB);
+    sb.Ini("MMOStressConfig.ini", "Test", "EnhanceForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 새 요청을 멈추고 기다리던 답만 받는다
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
     Check(sb.Errors().empty(), "격리 폴더 준비 — 더미 " + std::to_string(clients) + "명 · " + std::to_string(seconds) + "초");
@@ -667,6 +735,28 @@ int main()
           std::to_string(blink.costMp) + " · 사거리 " + std::to_string(blink.area) + ") · 멧돼지 몸 반지름 " + std::to_string(blinkBoarRadius) + " · 20레벨 최대 마력 " +
           std::to_string(blinkMaxMp) + (blinkTables ? "" : " · ★ 표를 못 읽음") + (blinkers >= 1 ? "" : " · 더미 수를 9 이상으로") + " " + blinkErr);
 
+    // 강화꾼 = 더미 번호 N×3/4 · N + N×3/4 … 에서 사냥꾼(번호 % 50 == 37)을 뺀 것 — 더미 매니저와 같은 규칙(사냥꾼 갈래가 먼저다 · DummyManager.cpp)
+    std::vector<long long> enhanceIds;
+    for (int i = ENHANCE_EVERY_N * 3 / 4; i < clients; i += ENHANCE_EVERY_N)
+        if (i % HUNT_EVERY_N != HUNT_EVERY_N * 3 / 4)
+            enhanceIds.push_back(DEV_BASE + i);
+    const int enhancers = static_cast<int>(enhanceIds.size());
+    const std::string enhanceList = enhancers > 0 ? IdList(enhanceIds) : std::string("0");
+    std::string enhanceErr;
+    const bool enhanceSeeded = enhancers >= 1 && SeedWorkers(db, enhanceIds, ENHANCE_SPOTS, ENHANCE_SPOT_COUNT, 1, 0, ENHANCE_BAG, 0, ENHANCE_MONEY, enhanceErr);
+    const auto enhanceSeedRow = enhanceSeeded ? db.Row(GAME_DB,
+        "SELECT (SELECT COUNT(*) FROM inventory WHERE character_id IN (" + enhanceList + ") AND item_id<>0),"
+        "(SELECT COALESCE(SUM(enhance),0) FROM inventory WHERE character_id IN (" + enhanceList + ")),"
+        "(SELECT COALESCE(SUM(money),0) FROM characters WHERE character_id IN (" + enhanceList + "));") : std::vector<std::string>{};
+    const int64_t eSeedRows = enhanceSeedRow.size() == 3 ? std::atoll(enhanceSeedRow[0].c_str()) : -1;
+    const int64_t eSeedEnh = enhanceSeedRow.size() == 3 ? std::atoll(enhanceSeedRow[1].c_str()) : -1;
+    const int64_t eSeedMoney = enhanceSeedRow.size() == 3 ? std::atoll(enhanceSeedRow[2].c_str()) : -1;
+    const int64_t eRowsWant = static_cast<int64_t>(enhancers) * static_cast<int64_t>(ENHANCE_BAG.size());
+    Check(enhanceSeeded && eSeedRows == eRowsWant && eSeedEnh == 0 && eSeedMoney == static_cast<int64_t>(enhancers) * ENHANCE_MONEY,
+          "E0 강화꾼 " + std::to_string(enhancers) + "명 심기 — 대장장이 곁 · 줄 " + S(static_cast<double>(eSeedRows)) + " (기대 " + S(static_cast<double>(eRowsWant)) +
+          " = 강화꾼 × 6) · 단계 합 " + S(static_cast<double>(eSeedEnh)) + " (기대 0) · 돈 합 " + S(static_cast<double>(eSeedMoney)) + " (기대 " +
+          S(static_cast<double>(enhancers) * ENHANCE_MONEY) + " = 강화꾼 × 2,000,000)" + (enhancers >= 1 ? "" : " · 더미 수를 8 이상으로") + " " + enhanceErr);
+
     ServerSet set(sb);
     const int mon = sb.P().zoneMon;
     const int dmon = sb.P().dummyMon;
@@ -728,6 +818,14 @@ int main()
     Check(blinkersSaw && blinkers >= 1 && dBlinkers == blinkers && dBlinkSaw == blinkers,
           "B1 전제 — 더미가 센 배후꾼 " + S(dBlinkers) + " · 몬스터를 본 배후꾼 " + S(dBlinkSaw) + " (기대 " + std::to_string(blinkers) + " · " + std::to_string(blinkers) + ")");
 
+    // E1 전제 — 더미가 센 강화꾼 수 · 15초 안에 대장장이(NPC 3)를 찾은 강화꾼 · 더미가 읽은 강화 표 줄 수. 못 읽거나 못 찾으면 아래 강화 칸이 「0 = 0」으로 헛통과한다
+    const bool smithSeen = TestHelp::WaitUntil([&] { return set.Metric(dmon, "mmo_dummy_enhance_smith_seen_total", 0) >= enhancers; }, 15000);
+    const double dEnhancers = set.Metric(dmon, "mmo_dummy_enhance_workers"), dSmithSeen = set.Metric(dmon, "mmo_dummy_enhance_smith_seen_total");
+    const double dEnhTable = set.Metric(dmon, "mmo_dummy_enhance_table_rows");
+    Check(smithSeen && enhancers >= 1 && dEnhancers == enhancers && dSmithSeen == enhancers && dEnhTable == ENHANCE_TABLE_ROWS,
+          "E1 전제 — 더미가 센 강화꾼 " + S(dEnhancers) + " · 대장장이를 찾은 강화꾼 " + S(dSmithSeen) + " · 더미가 읽은 강화 표 줄 " + S(dEnhTable) + " (기대 " +
+          std::to_string(enhancers) + " · " + std::to_string(enhancers) + " · " + std::to_string(ENHANCE_TABLE_ROWS) + ")");
+
     const Ticks t0 = ReadTicks(set, mon);
     const double moves0 = set.Metric(dmon, "mmo_dummy_move_start_total", 0);
     bool zoneAlive = true, dummyAlive = true;
@@ -741,12 +839,13 @@ int main()
             break;
         const double q = set.MetricSum(mon, "mmo_db_queue_depth", 0);
         queueMax = q > queueMax ? q : queueMax;
-        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s · 배후 성공 %s\n", (elapsed + SAMPLE_MS) / 1000,
+        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s · 배후 성공 %s · 강화 보냄 %s\n", (elapsed + SAMPLE_MS) / 1000,
                     S(set.Metric(mon, "mmo_players_ingame")).c_str(), S(set.Metric(dmon, "mmo_dummy_disconnect_from_server_total")).c_str(), S(q).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_whisper_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_storage_sent_total")).c_str(),
                     S(set.MetricSum(dmon, "mmo_dummy_ground_sent_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_sort_sent_total")).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_hunt_kills_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str(),
-                    S(set.MetricSum(dmon, "mmo_dummy_portal_ok_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_blink_ok_total")).c_str());
+                    S(set.MetricSum(dmon, "mmo_dummy_portal_ok_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_blink_ok_total")).c_str(),
+                    S(set.Metric(dmon, "mmo_dummy_enhance_sent_total")).c_str());
     }
     const Ticks t1 = ReadTicks(set, mon);
 
@@ -1008,8 +1107,11 @@ int main()
 
         Check(read && sent == ok && wrong == 0 && noAnswer == 0 && tradeOdd == 0,
               "G2 더미 정리 = 맞음 (" + S(sent) + " = " + S(ok) + ") — 가방 통째 · 바뀐 칸만 한 번씩 · 틀림 " + S(wrong) + " · 답 없음 " + S(noAnswer) + " · 예상 밖 거래 " + S(tradeOdd) + " (기대 0 · 0 · 0)");
-        Check(read && sent == zSorts && slots == zSlots && opened == zOpened && cancelled == zCancelled,
-              "G3 더미 = 존 — 정리 " + S(sent) + "/" + S(zSorts) + " · 바뀐 칸 " + S(slots) + "/" + S(zSlots) + " · 연 거래 " + S(opened) + "/" + S(zOpened) + " · 취소 " + S(cancelled) + "/" + S(zCancelled));
+        //   강화꾼도 정리를 보낸다(12-16) — 존의 정리 수 · 바뀐 칸 수 = 정리꾼 몫 + 강화꾼 몫
+        const double eSorts = D("mmo_dummy_enhance_sort_sent_total"), eSlots = D("mmo_dummy_enhance_sort_slots_total");
+        Check(read && sent + eSorts == zSorts && slots + eSlots == zSlots && opened == zOpened && cancelled == zCancelled,
+              "G3 더미 = 존 — 정리 " + S(sent) + " + 강화꾼 " + S(eSorts) + " / 존 " + S(zSorts) + " · 바뀐 칸 " + S(slots) + " + 강화꾼 " + S(eSlots) + " / 존 " + S(zSlots) +
+              " · 연 거래 " + S(opened) + "/" + S(zOpened) + " · 취소 " + S(cancelled) + "/" + S(zCancelled));
         Check(sent >= sorters && slots > 0 && tabsSeen && merged > 0 && noChange > 0 && locked > 0,
               "G4 지나간 양 — 정리 " + S(sent) + "(기대 " + std::to_string(sorters) + " 이상) · 바뀐 칸 " + S(slots) + " · 탭이 바뀐 정리 " + tabNote + " · 합쳐짐 " + S(merged) +
               " · 바뀐 칸 0 " + S(noChange) + " · 잠긴 칸 건너뜀 " + S(locked) + " (기대 모두 > 0)");
@@ -1155,6 +1257,89 @@ int main()
               "B5 내려선 자리 — 대상 뒤 거리 · 옆 0.6 칸을 벗어난 성공 " + S(badLanding) + " / 성공 " + S(ok) + " (기대 0)");
     }
 
+    // ── 장비 강화 대조(12-16) — 강화꾼은 whisperSec 초 뒤 새 요청을 멈추고 기다리던 답만 받았다. 이 서버에서 강화하는 것은 강화꾼뿐이다 ──
+    double enhSuccessDummy = -1, enhSuccessZone = -1;   // E8 이 DB 단계 합과 견준다
+    {
+        bool read = true;
+        const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
+        const auto Z = [&](const std::string& k) { const double v = set.Metric(mon, k); read = read && v >= 0; return v; };
+        const double sent = D("mmo_dummy_enhance_sent_total"), noAnswer = D("mmo_dummy_enhance_no_answer_total"), odd = D("mmo_dummy_enhance_unexpected_total");
+        const double spent = D("mmo_dummy_enhance_money_spent_total"), zSpent = Z("mmo_enhance_money_spent_total");
+        const double checks = D("mmo_dummy_enhance_ledger_checks_total"), mismatch = D("mmo_dummy_enhance_ledger_mismatch_total");
+        const double worn = D("mmo_dummy_enhance_worn_success_total"), statsOk = D("mmo_dummy_enhance_stats_ok_total"), statsWrong = D("mmo_dummy_enhance_stats_wrong_total");
+        const double sorts = D("mmo_dummy_enhance_sort_sent_total"), sortSlots = D("mmo_dummy_enhance_sort_slots_total"), equips = D("mmo_dummy_enhance_equip_total");
+        const std::map<int, int> pct = ReadEnhancePct(sb.ReadTable("EnhanceTable.csv"));
+        double succ = 0, fail = 0, zSucc = 0, zFail = 0, level1Fail = -1;
+        bool levelsMatch = true, probOk = true;
+        int probLevels = 0;
+        std::string levelNote, probNote;
+        for (int lv = 1; lv <= ENHANCE_LEVEL_LABELS; ++lv)
+        {
+            const std::string ls = "{level=\"" + std::to_string(lv) + "\",result=\"success\"}", lf = "{level=\"" + std::to_string(lv) + "\",result=\"fail\"}";
+            const double s = D("mmo_dummy_enhance_result_total" + ls), fl = D("mmo_dummy_enhance_result_total" + lf);
+            const double zs = Z("mmo_enhance_tried_total" + ls), zf = Z("mmo_enhance_tried_total" + lf);
+            succ += s;
+            fail += fl;
+            zSucc += zs;
+            zFail += zf;
+            levelsMatch = levelsMatch && s == zs && fl == zf;
+            if (lv == 1)
+                level1Fail = fl;
+            if (s + fl > 0 || zs + zf > 0)
+                levelNote += std::string(levelNote.empty() ? "" : " · ") + "+" + std::to_string(lv) + " " + S(s) + "/" + S(fl) + (s == zs && fl == zf ? "" : " (존 " + S(zs) + "/" + S(zf) + ")");
+            // E5 — 시도가 100번 이상인 단계마다 |성공률 − 표 확률| ≤ 4·√(p(1−p)/n) + 0.02(설계 10절)
+            const double n = s + fl;
+            const auto pt = pct.find(lv);
+            if (n >= 100 && pt != pct.end())
+            {
+                const double p = pt->second / 100.0, rate = s / n, tol = 4.0 * std::sqrt(p * (1.0 - p) / n) + 0.02;
+                const bool lvOk = std::fabs(rate - p) <= tol;
+                probOk = probOk && lvOk;
+                ++probLevels;
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "+%d %.3f/%.2f(±%.3f · n %.0f)%s", lv, rate, p, tol, n, lvOk ? "" : " ★");
+                probNote += std::string(probNote.empty() ? "" : " · ") + buf;
+            }
+        }
+        double rejSum = 0;
+        bool reasonsMatch = true, mixedSeen = true, otherZero = true;
+        std::string rejNote, mixedNote, otherNote, maxNote;
+        for (int r = 0; r < ENHANCE_REASON_COUNT; ++r)
+        {
+            const std::string label = std::string("{reason=\"") + ENHANCE_REASONS[r] + "\"}";
+            const double v = D("mmo_dummy_enhance_rejected_total" + label), zv = Z("mmo_enhance_rejected_total" + label);
+            rejSum += v;
+            reasonsMatch = reasonsMatch && v == zv;
+            if (ENHANCE_MIXED[r] == 1)
+                mixedSeen = mixedSeen && v > 0;
+            else if (ENHANCE_MIXED[r] == 0)
+                otherZero = otherZero && v == 0 && zv == 0;
+            rejNote += std::string(r ? " · " : "") + ENHANCE_REASONS[r] + " " + S(v) + "/" + S(zv);
+            std::string& note = ENHANCE_MIXED[r] == 1 ? mixedNote : ENHANCE_MIXED[r] == 0 ? otherNote : maxNote;
+            note += std::string(note.empty() ? "" : " · ") + ENHANCE_REASONS[r] + " " + S(v);
+        }
+        enhSuccessDummy = succ;
+        enhSuccessZone = zSucc;
+        std::printf("  [강화] 더미 보냄 %s · 성공 %s · 실패 %s · 거절 %s · 답 없음 %s · 예상 밖 %s · 쓴 돈 %s/%s · 장부 견줌 %s · 어긋남 %s · 착용 성공 %s · 능력치 맞음 %s · 틀림 %s · 정리 %s(칸 %s) · 끼우기 %s\n",
+                    S(sent).c_str(), S(succ).c_str(), S(fail).c_str(), S(rejSum).c_str(), S(noAnswer).c_str(), S(odd).c_str(), S(spent).c_str(), S(zSpent).c_str(), S(checks).c_str(),
+                    S(mismatch).c_str(), S(worn).c_str(), S(statsOk).c_str(), S(statsWrong).c_str(), S(sorts).c_str(), S(sortSlots).c_str(), S(equips).c_str());
+        std::printf("  [강화] 단계별 성공/실패 %s\n  [강화] 거절 더미/존 %s\n", levelNote.c_str(), rejNote.c_str());
+
+        Check(read && sent == succ + fail + rejSum && noAnswer == 0 && odd == 0 && mismatch == 0 && checks > 0,
+              "E2 더미 보냄 = 답 (" + S(sent) + " = 성공 " + S(succ) + " + 실패 " + S(fail) + " + 거절 " + S(rejSum) + ") · 답 없음 " + S(noAnswer) + " · 예상 밖 " + S(odd) +
+              " · 단계 장부 어긋남 " + S(mismatch) + " / 견줌 " + S(checks) + " (기대 0 · 0 · 0 / > 0)");
+        Check(read && levelsMatch && reasonsMatch && spent == zSpent && succ == zSucc && fail == zFail,
+              "E3 더미 = 존 — 단계 · 결과마다 " + std::string(levelsMatch ? "같음" : "다름") + " (성공 " + S(succ) + "/" + S(zSucc) + " · 실패 " + S(fail) + "/" + S(zFail) +
+              ") · 사유별 거절 " + (reasonsMatch ? "같음" : "다름 (" + rejNote + ")") + " · 쓴 돈 " + S(spent) + "/" + S(zSpent));
+        Check(sent >= enhancers && succ > 0 && fail > 0 && worn > 0 && sorts > 0 && equips > 0 && mixedSeen && otherZero,
+              "E4 지나간 양 — 보냄 " + S(sent) + " (기대 " + std::to_string(enhancers) + " 이상) · 성공 " + S(succ) + " · 실패 " + S(fail) + " · 착용 칸 성공 " + S(worn) + " · 정리 " +
+              S(sorts) + " · 끼우기 " + S(equips) + " (기대 모두 > 0) · 섞은 사유 " + mixedNote + " (기대 > 0) · 안 섞은 사유 " + otherNote + " (기대 0) · " + maxNote + " (값만)");
+        Check(probOk && probLevels >= 3 && level1Fail == 0,
+              "E5 확률 — 시도 100번 이상인 단계 " + std::to_string(probLevels) + "개 (기대 3 이상) " + probNote + " · 1단계(100%) 실패 " + S(level1Fail) + " (기대 0)");
+        Check(read && worn > 0 && statsOk == worn && statsWrong == 0,
+              "E6 능력치 — 끼운 무기 강화 성공 " + S(worn) + " = 뒤따른 공격력 알림이 표의 차와 같음 " + S(statsOk) + " · 틀림 " + S(statsWrong) + " (기대 같음 · 0)");
+    }
+
     // 칸 장부 — 더미를 내보내기 전에 읽는다(내보내면 지표도 사라진다). 장부를 낸 사람 수가 맞아야 「없는 칸 = 안 낸 사람」이 아니다
     const Metrics dummyLast = set.Read(dmon);
     const Ledger dummyCells = DummyLedger(dummyLast);
@@ -1178,6 +1363,20 @@ int main()
             portalViewPotions += cell.second;
     //   배후꾼 — 사람마다 성공 수 · 마지막으로 안 자기 자리 · 마력(B6 · B7 이 DB 와 견준다)
     const std::map<long long, BlinkView> blinkViews = BlinkViews(dummyLast);
+    //   강화꾼 — 사람마다 마지막 돈 · 쓴 돈 · 아는 칸의 단계(E7 · E8 이 DB 와 견준다). 칸 = (캐릭터, 칸) → (아이템, 단계)
+    std::map<long long, double> enhMoneyOf, enhSpentOf;
+    std::map<std::pair<long long, int>, std::pair<int, int>> enhCellOf;
+    for (const auto& [k, v] : dummyLast)
+    {
+        long long who = 0;
+        int slot = 0, item = 0;
+        if (::sscanf_s(k.c_str(), "mmo_dummy_enhance_money{character=\"%lld\"}", &who) == 1)
+            enhMoneyOf[who] = v;
+        else if (::sscanf_s(k.c_str(), "mmo_dummy_enhance_spent{character=\"%lld\"}", &who) == 1)
+            enhSpentOf[who] = v;
+        else if (::sscanf_s(k.c_str(), "mmo_dummy_enhance_cell{character=\"%lld\",slot=\"%d\",item=\"%d\"}", &who, &slot, &item) == 3)
+            enhCellOf[{ who, slot }] = { item, static_cast<int>(v) };
+    }
 
     // ── 창고 S5 · S6 — 더미를 내보낸다(나갈 때 저장) → 존이 비고 남은 저장이 0 이 된 뒤 DB 를 읽는다. 위 칸은 전부 더미 지표를 다 읽은 뒤다 ──
     {
@@ -1382,6 +1581,88 @@ int main()
                   std::to_string(static_cast<long long>(blink.costMp) * okSum) + mpNote);
             Check(settled && blinkDbOk && blinkers >= 1 && posSame == blinkers,
                   "B7 자리 장부(DB) — DB x · y = 더미가 마지막으로 안 자기 자리(0.01 안) · 맵 5 인 배후꾼 " + std::to_string(posSame) + "/" + std::to_string(blinkers) + posNote);
+        }
+
+        // E7 · E8 · E9 — 강화꾼의 돈 · 단계 · 아이템(DB) — 개수 대조(창고 S5 의 「창고 금창약 = 맡김 − 찾음」과 같은 방식).
+        //   더미가 직접 센 것(사람마다 쓴 돈 · 마지막 돈 · 아는 칸의 단계)을 더미를 내보낸 뒤의 DB 와 견준다. 강화는 돈만 쓰고 아이템을 만들거나 없애지 않는다
+        {
+            const double zSpentNow = set.Metric(mon, "mmo_enhance_money_spent_total", -1);
+            bool moneyRead = false;
+            const std::string mtext = db.Run(GAME_DB, "SELECT character_id, money FROM characters WHERE character_id IN (" + enhanceList + ");", moneyRead);
+            int moneySame = 0;
+            long long dbMoneySum = 0;
+            std::string moneyNote;
+            size_t pos = 0;
+            while (moneyRead && pos < mtext.size())
+            {
+                size_t end = mtext.find('\n', pos);
+                if (end == std::string::npos)
+                    end = mtext.size();
+                long long who = 0, money = 0;
+                if (::sscanf_s(mtext.substr(pos, end - pos).c_str(), "%lld\t%lld", &who, &money) == 2)
+                {
+                    dbMoneySum += money;
+                    const auto gm = enhMoneyOf.find(who), gs = enhSpentOf.find(who);
+                    const bool same = gm != enhMoneyOf.end() && gs != enhSpentOf.end() && static_cast<double>(money) == gm->second &&
+                                      static_cast<double>(money) == static_cast<double>(ENHANCE_MONEY) - gs->second;
+                    if (same)
+                        ++moneySame;
+                    else if (moneyNote.size() < 300)
+                        moneyNote += " · " + std::to_string(who) + " DB " + std::to_string(money) + " / 더미 돈 " + (gm == enhMoneyOf.end() ? std::string("없음") : S(gm->second)) +
+                                     " · 2,000,000 − 쓴 돈 " + (gs == enhSpentOf.end() ? std::string("없음") : S(static_cast<double>(ENHANCE_MONEY) - gs->second));
+                }
+                pos = end + 1;
+            }
+            const double moneyWant = static_cast<double>(enhancers) * ENHANCE_MONEY - zSpentNow;
+            Check(settled && moneyRead && moneySame == enhancers && zSpentNow > 0 && static_cast<double>(dbMoneySum) == moneyWant,
+                  "[개수 bot_item_enhance] E7 돈 — 더미를 내보낸 뒤 DB money = 그 더미의 마지막 돈 = 2,000,000 − 그 더미가 쓴 돈인 강화꾼 " + std::to_string(moneySame) + "/" +
+                  std::to_string(enhancers) + " · DB 합 " + S(static_cast<double>(dbMoneySum)) + " = 강화꾼 × 2,000,000 − 존 쓴 돈 " + S(zSpentNow) + " → " + S(moneyWant) + moneyNote);
+
+            // E8 — DB (캐릭터, 칸, item_id, enhance) 줄이 더미가 아는 칸과 하나씩 같다 · DB 단계 합 = 더미 성공 합 = 존 성공 합
+            bool cellRead = false;
+            const std::string ctext = db.Run(GAME_DB, "SELECT character_id, slot, item_id, enhance FROM inventory WHERE character_id IN (" + enhanceList + ") AND item_id<>0 AND count>0;", cellRead);
+            std::map<std::pair<long long, int>, std::pair<int, int>> dbCell;
+            long long dbEnhSum = 0;
+            pos = 0;
+            while (cellRead && pos < ctext.size())
+            {
+                size_t end = ctext.find('\n', pos);
+                if (end == std::string::npos)
+                    end = ctext.size();
+                long long who = 0;
+                int slot = 0, item = 0, enh = 0;
+                if (::sscanf_s(ctext.substr(pos, end - pos).c_str(), "%lld\t%d\t%d\t%d", &who, &slot, &item, &enh) == 4)
+                {
+                    dbCell[{ who, slot }] = { item, enh };
+                    dbEnhSum += enh;
+                }
+                pos = end + 1;
+            }
+            std::map<std::pair<long long, int>, std::pair<int, int>> keys = dbCell;
+            keys.insert(enhCellOf.begin(), enhCellOf.end());
+            int cellDiff = 0;
+            std::string cellNote;
+            for (const auto& [key, ignored] : keys)
+            {
+                const auto a = enhCellOf.find(key), b = dbCell.find(key);
+                if (a != enhCellOf.end() && b != dbCell.end() && a->second == b->second)
+                    continue;
+                if (++cellDiff <= 3)
+                    cellNote += " · " + std::to_string(key.first) + " 칸 " + std::to_string(key.second) + " 더미 " +
+                                (a == enhCellOf.end() ? std::string("없음") : std::to_string(a->second.first) + "+" + std::to_string(a->second.second)) + " / DB " +
+                                (b == dbCell.end() ? std::string("없음") : std::to_string(b->second.first) + "+" + std::to_string(b->second.second));
+            }
+            Check(settled && cellRead && cellDiff == 0 && static_cast<int64_t>(dbCell.size()) == eRowsWant && static_cast<double>(dbEnhSum) == enhSuccessDummy &&
+                      enhSuccessDummy == enhSuccessZone && enhSuccessDummy > 0,
+                  "[개수 bot_item_enhance] E8 단계 — DB (캐릭터, 칸, 아이템, 단계) 줄 " + std::to_string(dbCell.size()) + " (기대 " + S(static_cast<double>(eRowsWant)) +
+                  " = 강화꾼 × 6) · 더미가 아는 칸과 다른 줄 " + std::to_string(cellDiff) + " (기대 0) · DB 단계 합 " + S(static_cast<double>(dbEnhSum)) + " = 더미 성공 합 " +
+                  S(enhSuccessDummy) + " = 존 성공 합 " + S(enhSuccessZone) + cellNote);
+
+            // E9 — 강화꾼마다 아이템별 개수가 심은 그대로(낡은 단검 3 · 엄니 단검 1 · 독니검 1 · 금창약 5) — 강화 · 정리 · 끼우기는 아이템을 만들거나 없애지 않는다
+            const int64_t enhWhole = DbInt(db, WholeBagSql(enhanceList, ENHANCE_BAG));
+            Check(settled && enhWhole == enhancers,
+                  "[개수 bot_item_enhance] E9 아이템 — 아이템별 개수가 심은 그대로(낡은 단검 3 · 엄니 단검 1 · 독니검 1 · 금창약 5)인 강화꾼 " + S(static_cast<double>(enhWhole)) + "/" +
+                  std::to_string(enhancers));
         }
 
         // C1 — 사람 · 칸 · 아이템 · 개수를 하나씩

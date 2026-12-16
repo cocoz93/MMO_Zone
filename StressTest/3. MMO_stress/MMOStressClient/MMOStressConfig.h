@@ -50,6 +50,8 @@ struct MMOStressConfig
     int         blinkCooldownMs         = 0;   // 그 스킬의 cooldownMs — 시전 방송을 받은 뒤 이만큼(+ 틈) 지나야 다음을 보낸다
     int         blinkRange              = 0;   // 그 스킬의 사거리(area 칸) — 고를 대상의 거리 기준
     int         blinkLandGapX100        = 0;   // 대상 중심에서 내려설 자리까지(대상 몸 반지름 + power) × 100 — INI 는 정수만 읽는다
+    int         enhanceEveryN           = 0;   // 더미 번호 % N == N × 3 / 4 가 강화꾼(대장장이 앞에서 장비를 강화 · 가끔 정리 · 끼우기 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16)
+    int         enhanceProbability      = 0;   // 강화꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -65,6 +67,7 @@ struct MMOStressConfig
     int         huntForSec          = 0;   // 입장 뒤 이 초 동안만 공격한다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라져 개수가 샌다)
     int         portalForSec        = 0;   // 입장 뒤 이 초 동안만 새로 걷기 · 누르기를 한다(0 = 끝없이) — 걷던 것은 포털까지 가서 누르고 도착 자리에 선다
     int         blinkForSec         = 0;   // 입장 뒤 이 초 동안만 배후 이동을 쓴다(0 = 끝없이) — 끝나기 전에 멈춰 대조를 읽을 때 길 위에 하나도 없게
+    int         enhanceForSec       = 0;   // 입장 뒤 이 초 동안만 새 요청을 보낸다(0 = 끝없이) — 그 뒤엔 기다리던 답만 받는다(대조를 읽을 때 길 위에 하나도 없게)
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -148,6 +151,8 @@ struct MMOStressConfig
         blinkCooldownMs         = GetPrivateProfileIntW(L"Scenario", L"BlinkCooldownMs", blinkCooldownMs, path);
         blinkRange              = GetPrivateProfileIntW(L"Scenario", L"BlinkRange", blinkRange, path);
         blinkLandGapX100        = GetPrivateProfileIntW(L"Scenario", L"BlinkLandGapX100", blinkLandGapX100, path);
+        enhanceEveryN           = GetPrivateProfileIntW(L"Scenario", L"EnhanceEveryN", enhanceEveryN, path);
+        enhanceProbability      = GetPrivateProfileIntW(L"Scenario", L"EnhanceProbability", enhanceProbability, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -166,6 +171,7 @@ struct MMOStressConfig
         huntForSec          = GetPrivateProfileIntW(L"Test", L"HuntForSec", huntForSec, path);
         portalForSec        = GetPrivateProfileIntW(L"Test", L"PortalForSec", portalForSec, path);
         blinkForSec         = GetPrivateProfileIntW(L"Test", L"BlinkForSec", blinkForSec, path);
+        enhanceForSec       = GetPrivateProfileIntW(L"Test", L"EnhanceForSec", enhanceForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -230,6 +236,8 @@ private:
         wprintf(L"  BlinkEveryN       : %d\n", blinkEveryN);
         wprintf(L"  BlinkProbab       : %d\n", blinkProbability);
         wprintf(L"  BlinkSkill        : %d (cooldown %d ms · range %d · land gap x100 %d)\n", blinkSkillId, blinkCooldownMs, blinkRange, blinkLandGapX100);
+        wprintf(L"  EnhanceEveryN     : %d\n", enhanceEveryN);
+        wprintf(L"  EnhanceProbab     : %d\n", enhanceProbability);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -243,5 +251,6 @@ private:
         wprintf(L"  HuntForSec        : %d\n", huntForSec);
         wprintf(L"  PortalForSec      : %d\n", portalForSec);
         wprintf(L"  BlinkForSec       : %d\n", blinkForSec);
+        wprintf(L"  EnhanceForSec     : %d\n", enhanceForSec);
     }
 };

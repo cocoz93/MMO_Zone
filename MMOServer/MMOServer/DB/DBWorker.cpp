@@ -570,6 +570,7 @@ static constexpr DbColumn kInvColumns[] = {
     DB_COL(DBInvRowBuf, DBInvRow, slot,    slot,   true),
     DB_COL(DBInvRowBuf, DBInvRow, item_id, itemId, false),
     DB_COL(DBInvRowBuf, DBInvRow, count,   count,  false),
+    DB_COL(DBInvRowBuf, DBInvRow, enhance, enhance, false),   // 강화 단계(12-16) — USE_ENHANCE 와 상관없이 가방을 따른다(끈 빌드가 저장하며 단계를 0 으로 덮지 않게)
 };
 static constexpr int kInvColCount = static_cast<int>(sizeof(kInvColumns) / sizeof(kInvColumns[0]));
 #endif
@@ -1874,7 +1875,7 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
         const DBInvRow* hr = rows[h];
         for (int i = 0; i < hb.slotCount; ++i)
         {
-            slot.bItem = DBInvRowBuf{ hb.row.characterId, hr[i].slot, hr[i].itemId, hr[i].count };
+            slot.bItem = DBInvRowBuf{ hb.row.characterId, hr[i].slot, hr[i].itemId, hr[i].count, hr[i].enhance };   // ★ 단계를 빠뜨려도 컴파일은 된다(늘 0 저장) — 열 표의 enhance 와 같이 볼 것
             if (mysql_stmt_execute(stItem) != 0)
                 return fail(mysql_stmt_errno(stItem), "slot row", mysql_stmt_error(stItem));
             ++stmtNo;

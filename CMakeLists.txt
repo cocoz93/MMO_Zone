@@ -196,6 +196,7 @@ set(GAME_SOURCES
     ${SRV_DIR}/NpcLookup.cpp
     ${SRV_DIR}/ShopHandler.cpp
     ${SRV_DIR}/StorageHandler.cpp
+    ${SRV_DIR}/EnhanceHandler.cpp
     ${SRV_DIR}/TradeHandler.cpp
     ${SRV_DIR}/MailHandler.cpp
     ${SRV_DIR}/AccountMailClient.cpp
@@ -231,6 +232,8 @@ set(GAME_SOURCES
     ${SRV_DIR}/ItemSystem.cpp
     ${SRV_DIR}/ShopSystem.cpp
     ${SRV_DIR}/StorageSystem.cpp
+    ${SRV_DIR}/EnhanceSystem.cpp
+    ${SRV_DIR}/EnhanceTable.cpp
     ${SRV_DIR}/TradeSystem.cpp
     ${SRV_DIR}/MailSystem.cpp
     ${SRV_DIR}/SkillSystem.cpp
@@ -586,6 +589,10 @@ if(WIN32)
     add_bot_test(bot_storage StorageTest.cpp "critical")
     # 가방 정리 — 칸을 합치고 옮기는 길이라 틀리면 아이템이 사라지거나 늘고, 옛 화면의 칸 번호로 엉뚱한 아이템을 버리거나 판다(창고 · 거래와 같은 까닭) — 주요로 (12-14 가방 정리)
     add_bot_test(bot_bag_sort BagSortTest.cpp "critical")
+    # 장비 강화 — 돈을 내고 장비 한 칸의 단계를 올리고, 그 단계가 저장 · 거래 · 창고 · 정리를 지나간다. 틀리면 돈이 두 번 빠지거나 강화가 두 벌이 되거나 사라진다(거래 · 창고 · 정리와 같은 까닭) — 주요로 (12-16 장비 강화)
+    #   T16(옛 DB 올리기)이 리포의 schema.sql 을 읽는다 — 리포 뿌리를 넣어 준다
+    add_bot_test(bot_item_enhance ItemEnhanceTest.cpp "critical")
+    target_compile_definitions(bot_item_enhance PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 주변 회귀 — 이름표 bot 만(공정의 주변 회귀 단계가 --except critical 로 돈다)
     add_bot_test(bot_zone_move ZoneMoveTest.cpp "")
     add_bot_test(bot_room_reward RoomRewardTest.cpp "")
@@ -608,6 +615,10 @@ if(WIN32)
     # 배후 이동 웹 화면 진짜 서버 판(12-16) — 화면 없는 크롬이 진짜 Tab · 키 6 · 두 번 클릭으로 누르고 소켓 요청 · 서버 지표 · DB 를 본다. 크롬 · WebClient 의 ws 꾸러미가 필요하다
     add_bot_test(bot_web_skill_blink WebSkillBlinkTest.cpp "")
     target_compile_definitions(bot_web_skill_blink PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 장비 강화 웹 화면 · 진짜 서버 판 — 화면에서 대장장이 → 「강화」 줄 → 칸 0 → 「강화」를 진짜 마우스로 누르고, 나간 요청 · 서버 지표 · DB · 화면을 본다(12-16 장비 강화 설계 9절)
+    #   크롬 판 스크립트(WebClient/tools/check-item-enhance-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
+    add_bot_test(bot_web_item_enhance WebItemEnhanceTest.cpp "")
+    target_compile_definitions(bot_web_item_enhance PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
 endif()

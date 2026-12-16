@@ -31,6 +31,7 @@
 #include "Room.h"             // USE_PARTY — 방 들어가기 결과(RoomEntryReject) 수만큼 칸을 잡는다
 #include "ShopSystem.h"       // USE_SHOP — 사고팔기 거절 사유(ShopReject) 수만큼 칸을 잡는다
 #include "StorageSystem.h"    // USE_STORAGE — 창고 거절 사유(StorageReject) 수만큼 칸을 잡는다
+#include "EnhanceSystem.h"    // USE_ENHANCE — 강화 거절 사유(EnhanceReject) 수만큼 칸을 잡는다
 #include "QuestRules.h"       // USE_QUEST — 퀘스트 거절 사유(QuestReject) 수만큼 칸을 잡는다
 
 // [사유 enum 의 집 — 규칙 하나] 사유는 그것을 정하는 층의 헤더에 산다(10-06, 아키텍처 전수검사 7번).
@@ -97,7 +98,7 @@ inline const char* TradeEndName(TradeEnd r)
 // 우편의 지표 라벨 둘 — 결과(MailResult)는 와이어 enum 그대로다(Protocol.h 우편 절 · 거래와 같은 규칙). 지표가 모든 값을 0 부터 내보낸다
 inline const char* MailResultName(MailResult r)
 {
-    static_assert(static_cast<int>(MailResult::COUNT) == 27, "MailResult 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(MailResult::COUNT) == 28, "MailResult 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case MailResult::OK:               return "ok";
@@ -127,6 +128,7 @@ inline const char* MailResultName(MailResult r)
     case MailResult::ACC_OFFLINE:      return "acc_offline";
     case MailResult::ACC_TIMEOUT:      return "acc_timeout";
     case MailResult::OTHER_CHARACTER:  return "other_character";
+    case MailResult::ENHANCED:         return "enhanced";
     case MailResult::COUNT:            break;
     }
     return "?";
@@ -468,12 +470,13 @@ enum class InvLoadSkip : uint8_t
     BAD_COUNT,       // 개수가 0 이하이거나 쌓임 한도를 넘는다
     TOO_MANY_ROWS,   // 결과에 다 못 실은 줄(DB_INV_MAX_ROWS 초과)
     BAD_MONEY,       // 캐릭터 행의 돈이 범위 밖(음수 · MONEY_MAX 초과) — 안 넣고 0 으로 시작(원래 값은 로그 · npc-shop-plan.md 따라 나온 것 7)
+    BAD_ENHANCE,     // 칸 줄의 강화 단계가 그 아이템에 안 맞음(음수 · 20 초과 · 장비 아닌 줄에 1 이상) — ★ 아이템은 넣고 단계만 0 으로 시작(돈과 같은 규칙 · 원래 값은 로그)
     COUNT
 };
 
 inline const char* InvLoadSkipName(InvLoadSkip r)
 {
-    static_assert(static_cast<int>(InvLoadSkip::COUNT) == 6, "InvLoadSkip 을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(InvLoadSkip::COUNT) == 7, "InvLoadSkip 을 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case InvLoadSkip::BAD_SLOT:      return "bad_slot";
@@ -482,16 +485,18 @@ inline const char* InvLoadSkipName(InvLoadSkip r)
     case InvLoadSkip::BAD_COUNT:     return "bad_count";
     case InvLoadSkip::TOO_MANY_ROWS: return "too_many_rows";
     case InvLoadSkip::BAD_MONEY:     return "bad_money";
+    case InvLoadSkip::BAD_ENHANCE:   return "bad_enhance";
     case InvLoadSkip::COUNT:         break;
     }
     return "?";
 }
 
 // 돈이 들어온 길 · 나간 길 — 지표 라벨(mmo_money_in_total{source} · mmo_money_out_total{sink}). 세는 곳은 돈이 실제로 바뀐 자리마다 한 줄
-//   (들어옴 = 줍기 · 팔기 · 방 보상 · 운영 명령 /item · 우편 받기 · 나감 = 사기 · 우편 보내기 · 우편 수수료). 「넣은 돈 − 뺀 돈 = 지금 가진 돈의 합(접속 중 · 불러온 몫 제외)」을 시험이 맞춘다.
+//   (들어옴 = 줍기 · 팔기 · 방 보상 · 운영 명령 /item · 우편 받기 · 나감 = 사기 · 우편 보내기 · 우편 수수료 · 장비 강화). 「넣은 돈 − 뺀 돈 = 지금 가진 돈의 합(접속 중 · 불러온 몫 제외)」을 시험이 맞춘다.
 //   우편은 보낸 사람의 돈이 MAIL_SEND 로 나가고 받는 사람이 받을 때 MAIL 로 들어온다 — 그 사이(안 받은 우편)는 DB 에만 있다. 수수료는 사라진다(MAIL_FEE).
+//   강화 비용도 사라진다(ENHANCE — 성공 · 실패 모두 · 12-16. 강화 지표 mmo_enhance_money_spent_total 과 같은 값이다).
 enum class MoneySource : uint8_t { PICKUP, SELL, REWARD, COMMAND, MAIL, COUNT };
-enum class MoneySink   : uint8_t { BUY, MAIL_SEND, MAIL_FEE, COUNT };
+enum class MoneySink   : uint8_t { BUY, MAIL_SEND, MAIL_FEE, ENHANCE, COUNT };
 
 inline const char* MoneySourceName(MoneySource s)
 {
@@ -510,12 +515,13 @@ inline const char* MoneySourceName(MoneySource s)
 
 inline const char* MoneySinkName(MoneySink s)
 {
-    static_assert(static_cast<int>(MoneySink::COUNT) == 3, "MoneySink 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(MoneySink::COUNT) == 4, "MoneySink 를 늘렸으면 이름도 붙일 것");
     switch (s)
     {
     case MoneySink::BUY:       return "buy";
     case MoneySink::MAIL_SEND: return "mail_send";
     case MoneySink::MAIL_FEE:  return "mail_fee";
+    case MoneySink::ENHANCE:   return "enhance";
     case MoneySink::COUNT:     break;
     }
     return "?";
@@ -562,7 +568,7 @@ inline const char* EquipRejectName(EquipReject r)
 #if USE_DROP
 inline const char* DiscardRejectName(DiscardReject r)
 {
-    static_assert(static_cast<int>(DiscardReject::COUNT) == 6, "DiscardReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(DiscardReject::COUNT) == 7, "DiscardReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case DiscardReject::DEAD:          return "dead";
@@ -570,6 +576,7 @@ inline const char* DiscardRejectName(DiscardReject r)
     case DiscardReject::ITEM_CHANGED:  return "item_changed";
     case DiscardReject::IN_TRADE:      return "in_trade";
     case DiscardReject::NOT_DROPPABLE: return "not_droppable";
+    case DiscardReject::ENHANCED:      return "enhanced";
     case DiscardReject::BAD_COUNT:     return "bad_count";
     case DiscardReject::COUNT:         break;
     }
@@ -643,6 +650,30 @@ inline const char* StorageRejectName(StorageReject r)
     case StorageReject::STORAGE_FULL: return "storage_full";
     case StorageReject::BAG_FULL:     return "bag_full";
     case StorageReject::COUNT:        break;
+    }
+    return "?";
+}
+#endif
+
+#if USE_ENHANCE
+// 강화 거절의 지표 라벨 — 사유 enum 은 CEnhanceSystem 이 정한다(EnhanceSystem.h). 와이어 값으로는 CEnhanceHandler 가 바꾼다.
+inline const char* EnhanceRejectName(EnhanceReject r)
+{
+    static_assert(static_cast<int>(EnhanceReject::COUNT) == 11, "EnhanceReject 를 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case EnhanceReject::DEAD:             return "dead";
+    case EnhanceReject::NO_NPC:           return "no_npc";
+    case EnhanceReject::NOT_IN_REACH:     return "not_in_reach";
+    case EnhanceReject::NOT_SMITH:        return "not_smith";
+    case EnhanceReject::BAD_SLOT:         return "bad_slot";
+    case EnhanceReject::ITEM_CHANGED:     return "item_changed";
+    case EnhanceReject::LEVEL_CHANGED:    return "level_changed";
+    case EnhanceReject::NOT_EQUIP:        return "not_equip";
+    case EnhanceReject::IN_TRADE:         return "in_trade";
+    case EnhanceReject::MAX_LEVEL:        return "max_level";
+    case EnhanceReject::NOT_ENOUGH_MONEY: return "not_enough_money";
+    case EnhanceReject::COUNT:            break;
     }
     return "?";
 }
@@ -1001,6 +1032,19 @@ public:
         Counter _opened;                                               // 열기 성공 = 보낸 창고 목록(S2C_STORAGE_LIST) 수
         Counter _rejected[static_cast<int>(StorageReject::COUNT)];     // 거절, 사유별
     } _storage;
+#endif
+
+#if USE_ENHANCE
+    // ══════════════════════════════════════════════════════════════
+    // 장비 강화 (USE_ENHANCE) — 돈을 낸 시도는 목표 단계 · 결과마다 한 칸, 거절은 사유마다 한 칸(배열). 쓴 돈은 금액(전).
+    //   세는 곳은 CEnhanceSystem::Try 한 곳 — 「사유 칸 합 = 거절 수」 · 「success + fail = 돈을 낸 요청 수」 · 「쓴 돈 = 돈 나감{enhance}」.
+    // ══════════════════════════════════════════════════════════════
+    struct alignas(64) EnhanceCounters
+    {
+        Counter _tried[ENHANCE_LEVEL_CAP + 1][2];                      // [목표 단계 1..20][0 성공 · 1 실패] — [0] 줄은 안 쓴다
+        Counter _moneySpent;                                           // 강화에 쓴 돈(전) — 성공 · 실패 모두
+        Counter _rejected[static_cast<int>(EnhanceReject::COUNT)];     // 거절, 사유별(돈 안 냄)
+    } _enhance;
 #endif
 #endif
 
