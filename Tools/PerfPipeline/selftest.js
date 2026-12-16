@@ -2,7 +2,8 @@
 // 성능 공정 자체 시험 — 프로세스를 띄우는 무거운 시험(표적 · 판)은 answer-test.js, 여기는 몸통의 순수한 부분을 본다
 //   쓰는 법: node Tools/PerfPipeline/selftest.js [--only <묶음 이름 일부>]    수 초 · 리포의 추적 파일을 안 건드린다(임시 폴더만)
 //   끝줄 = 「== perf_selftest n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) · 한 바퀴(조각 11) · 동시성 관문(조각 12) · 반복 · 장시간(조각 13) — 그 뒤 조각도 여기에 묶음을 더한다
+//   묶음: 약속 검사(조각 1) · 자기 지문(조각 1) · 잠금 T17(조각 4) · 관문(조각 5) · 판정기(조각 6) · 결과 같음(조각 8) · 원인 찾기(조각 9) · 수정기(조각 10) · 한 바퀴(조각 11) · 동시성 관문(조각 12) · 반복 · 장시간(조각 13) · 결과 폴더 · 디스크 여유(묶음 5 수리) — 그 뒤 조각도 여기에 묶음을 더한다
+//   시작 전 디스크 여유가 runs.minFreeMB 아래면 종료 2(lib/runs.js) · 판정기의 나눠 확인 파일(selftest/judge-split-<시각>.json)은 최근 runs.keep 개만
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -15,6 +16,10 @@ const PERF = path.join(TOOL, 'perf.js');
 const { repoRoot, EXIT } = require('./lib/paths');
 const { KEYS, PROMISES } = require('./lib/adapter');
 const { perfHash, sourceHash, dirHash } = require('./lib/srchash');
+const RUNS = require('./lib/runs');
+
+// 디스크 여유 — 임시 폴더 · 나눠 확인 파일을 쓰기 전에. 모자라면 드라이브 · 여유 MB 를 찍고 종료 2
+{ const g = RUNS.diskGate({ what: '자체 시험' }); if (!g.ok) { console.error(g.why); process.exit(EXIT.cannotStart); } }
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'perf-selftest-'));
 process.env.GIT_CEILING_DIRECTORIES = TMP;   // 임시 폴더 위로 올라가 남의 리포를 찾지 않게
@@ -337,6 +342,9 @@ section('판정기', () => {
   const outFile = path.join(outDir, `judge-split-${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}.json`);
   fs.writeFileSync(outFile, JSON.stringify({ at: new Date().toISOString(), cfg: jcfg, N: 4, order: ord, dists: split }, null, 1) + '\n');
   check(fs.existsSync(outFile), '나눠 확인 분포(중앙 · 최대 · 상한을 넘은 벌 수 · 벌마다 값)를 결과 파일에 적음', outFile);
+  const rot = RUNS.rotate({ tool: 'selftest', pattern: 'judgeSplit', kind: 'file', current: outFile });
+  const leftSplit = fs.readdirSync(outDir).filter(n => RUNS.PATTERNS.judgeSplit.test(n));
+  check(rot.ok && fs.existsSync(outFile) && leftSplit.length <= require('./lib/paths').config().runs.keep, '나눠 확인 파일은 최근 runs.keep 개만 남음(방금 쓴 것 포함)', `${RUNS.rotationLine(rot)} · 남은 ${leftSplit.length}개`);
 
   // 여섯 갈래 — 값을 돌려주는 함수 하나(verdict)로
   const P = (olds, news) => ({ better: 'lower', pairs: olds.map((o, i) => ({ old: o, new: news[i] })) });
@@ -811,6 +819,76 @@ section('반복 · 장시간', () => {
   const shown = g(repo, ['show', '--name-only', '--format=%B', 'HEAD']).stdout, count = g(repo, ['rev-list', '--count', 'HEAD']).stdout.trim(), dirty = g(repo, ['status', '--short']).stdout.trim();
   check(c1.done && count === '2' && /game\/a\.cpp/.test(shown) && !/game\/b\.cpp/.test(shown) && !/Co-Authored-By|Claude/i.test(shown) && dirty === 'M game/b.cpp' && !c2.done && /뿌리가 아님/.test(c2.why) && !c3.done,
     '확정 커밋 — 저장소 뿌리에서 준 파일(a.cpp)만 · 메시지 그대로 · 다른 변경(b.cpp)은 안 담음 · 하위 폴더 · 저장소 밖은 안 함', `${c1.done ? c1.hash.slice(0, 7) : c1.why} · 커밋 ${count} · 남은 변경 ${dirty} · ${c2.why} · ${c3.why}`);
+});
+
+// ── 결과 폴더 · 디스크 여유(묶음 5 수리) — 가짜 리포 뿌리(임시 폴더)의 build-vs/perf-runs 에서. 진짜 결과 폴더는 안 건드린다
+//   돌려 쓰기: 최근 K 개만 · 지금 판 · 도는 중인 판 · 고정한 판은 남김 · 꼴이 아닌 이름 · 다른 부모는 손대지 않음 · 같은 초의 번호(-2 · -10)를 숫자로
+//   디스크 여유: 문턱이 크면 막고 드라이브 · 여유 MB 를 냄 · 0 이면 통과 · 도구 셋(answer-test · mutate-perf · perf.js)이 시작 전에 멈춤 · 돌려 쓰기가 도구에 이어져 있음
+section('결과 폴더', () => {
+  const FR = path.join(TMP, 'runs-root');
+  const keep = 3;
+  const P = tool => path.join(FR, 'build-vs', 'perf-runs', tool);
+  const mk = (tool, names, files = []) => { for (const n of names) fs.mkdirSync(path.join(P(tool), n), { recursive: true }); for (const f of files) put(path.join(P(tool), f), '{}\n'); };
+  const stamped = tool => fs.readdirSync(P(tool)).filter(n => RUNS.PATTERNS.stamp.test(n) && fs.statSync(path.join(P(tool), n)).isDirectory()).sort();
+  // 1. 최근 K 개 · 꼴이 아닌 이름 그대로 · -10 이 -2 보다 새것
+  const names = ['20261201-010101', '20261202-010101', '20261203-010101', '20261203-010101-2', '20261203-010101-10', '20261204-010101'];
+  mk('answer-test', [...names, 'scratch', 'keep-me', '2026-bad'], ['20261205-010101']);
+  const r1 = RUNS.rotate({ tool: 'answer-test', keep, root: FR });
+  const left1 = stamped('answer-test');
+  check(r1.ok && JSON.stringify(left1) === JSON.stringify(['20261203-010101-10', '20261204-010101', '20261203-010101-2'].sort()) && r1.removed.length === 3,
+    '돌려 쓰기 — 시각 폴더 여섯 → 최근 셋만(같은 초 번호는 숫자로 — -10 이 -2 보다 새것)', `${RUNS.rotationLine(r1)} · 남음 ${left1.join(' · ')}`);
+  check(['scratch', 'keep-me', '2026-bad', '20261205-010101'].every(n => fs.existsSync(path.join(P('answer-test'), n))), '꼴이 아닌 이름 · 폴더 꼴 자리의 파일은 그대로', fs.readdirSync(P('answer-test')).join(' · '));
+  // 2. 지금 판(가장 옛것이어도) · 도는 중(살아 있는 pid) · 고정 · 죽은 pid 의 표식은 끝난 판
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout.trim();
+  mk('t2', ['20261101-000000', '20261102-000000', '20261103-000000', '20261104-000000', '20261105-000000', '20261106-000000', '20261107-000000']);
+  put(path.join(P('t2'), '20261102-000000', RUNS.RUNNING), JSON.stringify({ pid: process.pid }));
+  put(path.join(P('t2'), '20261103-000000', RUNS.RUNNING), JSON.stringify({ pid: Number(dead) }));
+  put(path.join(P('t2'), '20261104-000000', RUNS.KEEP), 'T13 근거\n');
+  const r2 = RUNS.rotate({ tool: 't2', keep, root: FR, current: path.join(P('t2'), '20261101-000000') });
+  const left2 = stamped('t2');
+  check(r2.ok && left2.includes('20261101-000000') && left2.includes('20261102-000000') && left2.includes('20261104-000000') && !left2.includes('20261103-000000')
+    && left2.filter(n => n >= '20261105').length === 2 && left2.length === 5,
+    '지금 판(가장 옛것)은 K 에 세고 남김 · 도는 중(살아 있는 pid) · 고정(.perf-keep)은 남김 · 죽은 pid 표식은 지움', `${RUNS.rotationLine(r2)} · 남음 ${left2.join(' · ')}`);
+  // 3. 부모 검사 — 결과 폴더 뿌리 자체 · 이상한 도구 이름 · 남길 수 0 은 거부하고 아무것도 안 지움
+  const before3 = fs.readdirSync(path.join(FR, 'build-vs', 'perf-runs')).join(',');
+  const bads = [RUNS.rotate({ tool: '', keep, root: FR }), RUNS.rotate({ tool: '..', keep, root: FR }), RUNS.rotate({ tool: 'a/../answer-test', keep, root: FR }), RUNS.rotate({ tool: 'answer-test', keep: 0, root: FR })];
+  check(bads.every(r => !r.ok && r.removed.length === 0 && r.why) && fs.readdirSync(path.join(FR, 'build-vs', 'perf-runs')).join(',') === before3 && stamped('answer-test').length === 3,
+    '부모 검사 — 뿌리 자체 · .. · 경로 섞인 이름 · 남길 수 0 은 거부(지운 것 0)', bads.map(r => r.why).join(' / '));
+  check(!!RUNS.parentProblem(path.join(TMP, 'elsewhere', 'answer-test'), 'answer-test', FR) && RUNS.parentProblem(P('answer-test'), 'answer-test', FR) === null,
+    '부모 검사 — <perf-runs>/<도구> 가 아닌 자리는 거부 · 맞는 자리는 통과', RUNS.parentProblem(path.join(TMP, 'elsewhere', 'answer-test'), 'answer-test', FR));
+  // 4. 파일 꼴(나눠 확인 · 돌연변이 결과)
+  mk('selftest', [], ['judge-split-20261201T010101.json', 'judge-split-20261202T010101.json', 'judge-split-20261203T010101.json', 'judge-split-20261204T010101.json', 'judge-split-20261205T010101.json', 'other.json']);
+  const r4 = RUNS.rotate({ tool: 'selftest', pattern: 'judgeSplit', kind: 'file', keep, root: FR });
+  const left4 = fs.readdirSync(P('selftest')).sort();
+  check(r4.ok && JSON.stringify(left4) === JSON.stringify(['judge-split-20261203T010101.json', 'judge-split-20261204T010101.json', 'judge-split-20261205T010101.json', 'other.json']),
+    '파일 꼴 — 나눠 확인 파일 다섯 → 최근 셋 · 꼴이 아닌 파일 그대로', left4.join(' · '));
+  // 5. 디스크 여유 — 문턱이 크면 막고(드라이브 · 여유 MB) · 0 이면 통과 · 못 읽는 자리는 막음
+  const huge = 1e12;
+  const g1 = RUNS.diskGate({ dir: TMP, minMB: huge }), g0 = RUNS.diskGate({ dir: TMP, minMB: 0 });
+  const drive = RUNS.driveOf(TMP);
+  check(!g1.ok && g1.free_mb > 0 && g1.why.includes(drive) && g1.why.includes(`${g1.free_mb}MB`) && g0.ok && g0.free_mb === g1.free_mb,
+    '디스크 여유 — 문턱이 여유보다 크면 막고 드라이브 · 여유 MB 를 냄 · 문턱 0 이면 통과', `${g1.why} · 문턱 0 → ${g0.ok}`);
+  // 6. 도구에 이어졌나 — 가짜 뿌리(PERF_REPO_ROOT)에서 정답 시험을 빈 묶음으로: 문턱이 크면 폴더를 안 만들고 종료 2 · 0 이면 다섯 번 돌려도 시각 폴더가 K 개
+  const env = { PERF_REPO_ROOT: FR, TEMP: TMP, TMP: TMP };
+  const ans = extra => spawnSync(process.execPath, [path.join(TOOL, 'answer-test.js'), '--only', '없는묶음-selftest'], { encoding: 'utf8', env: Object.assign({}, process.env, env, extra), windowsHide: true, timeout: 60000 });
+  const AT = P('answer-test'), n0 = stamped('answer-test').length;
+  const stop = ans({ PERF_MIN_FREE_MB: String(huge) });
+  check(stop.status === EXIT.cannotStart && /디스크 여유 부족/.test(stop.stderr) && stop.stderr.includes(drive) && stamped('answer-test').length === n0,
+    '정답 시험 — 디스크 여유가 문턱 아래면 시작 전에 종료 2 · 결과 폴더를 안 만듦', `끝 코드 ${stop.status} · ${stop.stderr.trim().split(/\r?\n/).pop()}`);
+  const outs = [];
+  for (let i = 0; i < 5; i++) { const x = ans({ PERF_MIN_FREE_MB: '0' }); outs.push(x.status); }
+  const left6 = stamped('answer-test');
+  check(outs.every(c => c === 0) && left6.length === keep && fs.readdirSync(AT).every(n => !RUNS.PATTERNS.stamp.test(n) || !fs.existsSync(path.join(AT, n, RUNS.RUNNING))),
+    `정답 시험 다섯 번 → 시각 폴더가 K(${keep})개로 묶임 · 끝난 판은 도는 중 표식이 없음`, `끝 코드 ${outs.join(',')} · 남음 ${left6.length}`);
+  const mut = extra => spawnSync(process.execPath, [path.join(TOOL, 'mutate-perf.js'), '--only', '없는칸', '--no-kill'], { encoding: 'utf8', env: Object.assign({}, process.env, env, extra), windowsHide: true, timeout: 60000 });
+  const ms = mut({ PERF_MIN_FREE_MB: String(huge) });
+  check(ms.status === EXIT.cannotStart && /디스크 여유 부족/.test(ms.stdout + ms.stderr) && !fs.existsSync(P('mutate')), '돌연변이 시험 — 디스크 여유가 문턱 아래면 시작 전에 종료 2 · 로그 폴더를 안 만듦', `끝 코드 ${ms.status}`);
+  for (let i = 0; i < 5; i++) mut({ PERF_MIN_FREE_MB: '0' });
+  const ml = fs.existsSync(P('mutate')) ? fs.readdirSync(P('mutate')) : [];
+  check(ml.filter(n => RUNS.PATTERNS.mutateLogs.test(n)).length === keep && ml.filter(n => RUNS.PATTERNS.mutateResult.test(n)).length === keep,
+    `돌연변이 시험 다섯 번 → 로그 폴더 · 결과 파일이 각각 K(${keep})개`, ml.join(' · '));
+  const pb = perf(['build', '--adapter', 'target'], Object.assign({}, env, { PERF_MIN_FREE_MB: String(huge) }));
+  check(pb.status === EXIT.cannotStart && /디스크 여유 부족/.test(pb.stderr) && pb.stderr.includes(drive), 'perf.js build — 디스크 여유가 문턱 아래면 빌드 전에 종료 2', `끝 코드 ${pb.status} · ${pb.stderr.trim()}`);
 });
 
 (async () => {

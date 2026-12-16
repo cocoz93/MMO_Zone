@@ -15,10 +15,14 @@
 //   끝줄 = 「== perf_mutate 걸림 a/b · 뒤집기 c/d · 죽임 e/f · TSAN 환경 칸 …」 · 안 걸린 칸 · 못 심은 칸이 있으면 종료 1
 //   결과 = build-vs/perf-runs/mutate/result-<시각>.json · 칸마다 시험 출력 mutate/logs-<시각>/<번호>.txt
 //     디스크를 아끼려고 걸린 칸의 사본과 시험 결과물 폴더(answer-test/<시각>)는 지운다 — 안 걸린 칸은 남긴다(왜 안 걸렸나 볼 수 있게)
+//     로그 폴더 · 결과 파일은 최근 runs.keep 개만(lib/runs.js — 도는 중인 로그 폴더는 안 지움). 정답 시험 결과물도 그쪽 돌려 쓰기로 최근 K 벌만 남아
+//     안 걸린 칸의 결과물이 뒤 칸에 밀려 지워질 수 있다 — 칸마다의 시험 출력은 로그 파일에 그대로 남는다
+//   디스크 여유 — 시작 전 · 칸마다 runs.minFreeMB 아래면 「디스크 여유 부족 — <드라이브> 여유 <n>MB …」 로 멈춤(시작 전이면 종료 2)
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
-const { repoRoot, runsDir } = require('./lib/paths');
+const { repoRoot, runsDir, EXIT } = require('./lib/paths');
+const runs = require('./lib/runs');
 
 const TOOL = __dirname;
 const ROOT = repoRoot();
@@ -252,6 +256,9 @@ async function main() {
     return;
   }
   const only = opt('--only') ? opt('--only').split(',') : null;
+  // 디스크 여유 — 사본 · 로그를 만들기 전에. 모자라면 종료 2
+  const g0 = runs.diskGate({ dir: runsDir(ROOT), what: '돌연변이 시험' });
+  if (!g0.ok) { console.log(g0.why); process.exitCode = EXIT.cannotStart; return; }
   const start = gitStatus();
   const gone = sweep();
   console.log(`남은 사본 ${gone.length}개 치움`);
@@ -260,6 +267,8 @@ async function main() {
   let at = stamp();
   for (let i = 2; ; i++) { try { fs.mkdirSync(path.join(MUT, `logs-${at}`)); break; } catch (e) { if (e.code !== 'EEXIST') throw e; at = `${stamp()}-${i}`; } }
   const logDir = path.join(MUT, `logs-${at}`);
+  const endMark = runs.markRunning(logDir, 'mutate');
+  console.log(runs.rotationLine(runs.rotate({ tool: 'mutate', pattern: 'mutateLogs', kind: 'dir', current: logDir, root: ROOT })));
   const recs = [];
   const TAG = { caught: '[걸림]  ', later: '[미룸]  ', noEnv: '[미검증]', clean: '[대조 통과]', dirty: '[대조 실패]', suspect: '[의심]  ', plantFailed: '[못 심음]', missed: '[안 걸림]' };
   const say = r => console.log(`${TAG[r.status] || r.status} ${r.id} ${r.what} → ${r.test || ''}${r.sec !== undefined ? ` (${r.sec}초)` : ''}`
@@ -269,6 +278,8 @@ async function main() {
   const list = ALL.filter(e => !only || only.includes(e.id));
   let stopped = null;
   for (const e of list) {
+    const g = runs.diskGate({ dir: runsDir(ROOT), what: `돌연변이 칸 ${e.id}` });
+    if (!g.ok) { stopped = g.why; console.log(stopped); break; }
     const r = await runEntry(e, logDir);
     recs.push(r); say(r);
     if (r.status === 'dirty') { stopped = `대조 ${r.id} 가 원본에서 실패 — 돌연변이를 안 돌리고 멈춤(로그 ${r.log})`; console.log(stopped); break; }
@@ -284,11 +295,13 @@ async function main() {
   const result = { at, root: ROOT, tool: TOOL, stopped, git_same: start !== null && start === end, git_empty_at_end: end === '', counts: { control: [cc, ct], mutants: [mc, mt], flips: [vc, vt], kill: [kc, kt], tsan: [tc, tt] }, records: recs };
   const file = path.join(MUT, `result-${at}.json`);
   fs.writeFileSync(file, JSON.stringify(result, (k, v) => (v instanceof RegExp ? String(v) : v), 2) + '\n');
+  endMark();
+  console.log(runs.rotationLine(runs.rotate({ tool: 'mutate', pattern: 'mutateResult', kind: 'file', current: file, root: ROOT })));
   console.log(`리포 git status --short — 시작과 ${result.git_same ? '같음' : '다름'} · 끝에 ${end === '' ? '비어 있음' : `${(end || '').trim().split(/\r?\n/).length}줄`}`);
   console.log(`결과 파일: ${file}`);
   const tsanPart = tt ? `TSAN 환경 칸 ${tc}/${tt}` : noEnv.length ? `TSAN 환경 칸 환경 없음 — 미검증 ${noEnv.length}` : '';
-  console.log(`== perf_mutate ${ct ? `대조 ${cc}/${ct} · ` : ''}걸림 ${mc}/${mt} · 뒤집기 ${vc}/${vt}${kt ? ` · 죽임 ${kc}/${kt}` : ''}${tsanPart ? ` · ${tsanPart}` : ''}${noEnv.length && tt ? ` · 미검증 ${noEnv.length}` : ''}${later.length ? ` · 미룸 ${later.map(r => r.id).join(' · ')}` : ''}${stopped ? ' · 대조 실패로 멈춤' : ''}`);
-  process.exitCode = bad.length || !result.git_same ? 1 : 0;
+  console.log(`== perf_mutate ${ct ? `대조 ${cc}/${ct} · ` : ''}걸림 ${mc}/${mt} · 뒤집기 ${vc}/${vt}${kt ? ` · 죽임 ${kc}/${kt}` : ''}${tsanPart ? ` · ${tsanPart}` : ''}${noEnv.length && tt ? ` · 미검증 ${noEnv.length}` : ''}${later.length ? ` · 미룸 ${later.map(r => r.id).join(' · ')}` : ''}${stopped ? (/디스크/.test(stopped) ? ' · 디스크 여유 부족으로 멈춤' : ' · 대조 실패로 멈춤') : ''}`);
+  process.exitCode = bad.length || !result.git_same || stopped ? 1 : 0;
 }
 
 main().catch(e => { console.error(e.stack); process.exitCode = 1; });

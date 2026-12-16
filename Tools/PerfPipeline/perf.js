@@ -34,6 +34,9 @@
 //               옛 것(첫 잠정 채택의 옛 묶음) · 새 것(마지막 잠정 채택의 새 묶음)을 장시간 판 하나씩 → 실패하면 마지막 채택부터 빼고 다시(두 번까지)
 //               확정 · 모두 빠짐 · 미결 · 잠정 채택 없음 0 · 못 읽음 4 · 멈춤(옛 것이 못 버팀 · 되돌린 지문이 다름) 5 · 끝줄 「결과 파일: <판 묶음>/confirm-<n>/confirm.json」
 //     check · verify — 조각마다 붙는다(아직 없는 명령은 종료 2)
+//     tidy      결과 폴더 돌려 쓰기 — 시험 도구(answer-test · selftest · mutate)의 시각 항목을 최근 runs.keep 개만 남기고 앞뒤 디스크 여유를 찍는다(lib/runs.js)
+//   빌드 · 판을 띄우는 명령(build · measure · noise · compare · same · find · fix · round · loop · confirm · check)은 시작 전에 디스크 여유를 본다 —
+//     runs.minFreeMB 아래면 「디스크 여유 부족 — <드라이브> 여유 <n>MB …」 종료 2(빌드 도중에 실패하지 않게)
 //   끝 코드 = lib/paths.js 의 EXIT
 const fs = require('fs');
 const path = require('path');
@@ -51,6 +54,7 @@ const { fixCore } = require('./lib/fix');
 const { runRound } = require('./lib/round');
 const { runLoop } = require('./lib/loop');
 const { confirmCore } = require('./lib/longrun');
+const runs = require('./lib/runs');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -97,6 +101,22 @@ const COMMANDS = {
     const a = adapterOf(opt);
     say(`약속 검사 통과: ${a.name} — 장면 ${a.scenes.map(s => s.name).join(' · ')} · 결과 같음 ${a.sameMode} · 관문 ${a.gateProfile.mode}`);
     return EXIT.ok;
+  },
+  // 결과 폴더 돌려 쓰기 — 시험 도구 셋의 시각 항목을 최근 K개만(지금 도는 판 · 고정한 판 · 바로 가기는 안 지움). 앞뒤 디스크 여유를 같이 찍는다
+  tidy(opt) {
+    const root = repoRoot();
+    const keep = opt.keep !== undefined ? Number(opt.keep) : config().runs.keep;
+    const free0 = runs.freeMB(runsDir(root));
+    say(`디스크 여유 앞 — ${runs.driveOf(runsDir(root))} ${free0 === null ? '못 읽음' : free0 + 'MB'}`);
+    let bad = 0;
+    for (const [tool, pattern, kind] of [['answer-test', 'stamp', 'dir'], ['selftest', 'judgeSplit', 'file'], ['mutate', 'mutateLogs', 'dir'], ['mutate', 'mutateResult', 'file']]) {
+      const r = runs.rotate({ tool, pattern, kind, keep, root });
+      if (!r.ok) bad++;
+      say(`${tool} ${pattern} — ${runs.rotationLine(r)}`);
+    }
+    const free1 = runs.freeMB(runsDir(root));
+    say(`디스크 여유 뒤 — ${runs.driveOf(runsDir(root))} ${free1 === null ? '못 읽음' : free1 + 'MB'}${free0 !== null && free1 !== null ? ` (${free1 - free0 >= 0 ? '+' : ''}${free1 - free0}MB)` : ''}`);
+    return bad ? EXIT.cannotStart : EXIT.ok;
   },
   hash(opt) {
     const root = opt.root ? require('path').resolve(opt.root) : repoRoot();
@@ -354,6 +374,7 @@ const COMMANDS = {
 };
 // 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절)
 const LATER = { check: 17, verify: 17 };
+const DISK_CMDS = new Set(['build', 'measure', 'noise', 'compare', 'same', 'find', 'fix', 'round', 'loop', 'confirm', 'check']);
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
@@ -366,6 +387,11 @@ async function main() {
   if (!COMMANDS[cmd]) {
     warn(LATER[cmd] ? `명령 ${cmd} 는 아직 없다 — 플랜 조각 ${LATER[cmd]} 에서 붙는다` : `모르는 명령: ${cmd}`);
     return EXIT.cannotStart;
+  }
+  // 디스크 여유 — 빌드 · 판을 띄우는 명령은 시작 전에(도중에 실패하지 않게). 모자라면 드라이브 · 여유 MB 를 찍고 종료 2
+  if (DISK_CMDS.has(cmd)) {
+    const g = runs.diskGate({ dir: runsDir(repoRoot()), what: `perf ${cmd}` });
+    if (!g.ok) { warn(g.why); return EXIT.cannotStart; }
   }
   try {
     return await COMMANDS[cmd](opt);

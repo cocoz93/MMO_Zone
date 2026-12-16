@@ -73,6 +73,10 @@
       "why": "기록 — 12-15 조각 2 의 native/check-target.js 한 판씩(Release · 기본 인자 150틱). 게임 스레드 구간별 서버 시계(ms) 몫 / work_units 몫, %. S1 = view · S2 = move · S3 = batch 구간. 플랜 6.2 의 목표 몫(약 60 · 15 · 10)은 가정이었고 이것이 잰 값 — S2 는 dense 에서만 15% 꼴(sparse · churn 은 이웃이 적어 6~7%). 유휴 CPU 관문 없이 잰 판이라 몫만 쓰고 절대 시간은 인용하지 않는다"
     }
   },
+  "runs": {
+    "keep": { "value": 3, "why": "가정 — 시험 도구(answer-test · selftest 의 나눠 확인 파일 · mutate 의 로그 · 결과)마다 시각 항목을 최근 3벌만 남긴다(lib/runs.js). 정답 시험 한 벌이 약 300MB(12-16 묶음 4 재확인 — answer-test 89벌 3.2G)라 3벌이면 약 1GB. 1벌이면 방금 실패한 판을 그 앞 판과 못 견주고, 2벌이면 돌연변이 시험이 칸마다 정답 시험을 부르는 사이 사람이 볼 앞 판이 하나뿐이라 한 벌 더 둠. 근거로 인용한 판은 .perf-keep 으로 고정해 이 수에 안 셈" },
+    "minFreeMB": { "value": 2048, "why": "가정 — 빌드 · 시험을 시작할 최소 드라이브 여유. 기록: 원 리포 MMO_Zone/build-vs 1.2G(12-16 du · Release · Debug 섞임) · 정답 시험 한 벌 약 300MB. 둘을 더한 1.5G 위에 남의 세션 몫을 조금 얹음. 조각 15 때 C: 여유 0MB 에서 빌드가 도중에 실패했다 — 도중 실패보다 시작 전 멈춤(종료 2)" }
+  },
   "perfHash": {
     "dropDirs": { "value": ["Tests"], "why": "컨텐츠 공정이 시험 단계마다 Tests/BotTest 에 시험을 쓴다(pipeline.json:32) — 그대로 두면 기계의 「해당 없음」이 한 번도 안 걸린다(플랜 조각 17)" },
     "cmakeFile": { "value": "CMakeLists.txt", "why": "같은 까닭 — 봇 시험 등록이 이 파일 끝에 붙는다" },

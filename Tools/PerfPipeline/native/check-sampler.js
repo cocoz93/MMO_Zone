@@ -3,6 +3,7 @@
 //   부른 쪽과 소스 줄이 같이 나옴. --tick-ms 로 재운 판에서 기다린 표본이 따로 세어지고 1위는 그대로 S1(몫도 같은 크기)
 //   node Tools/PerfPipeline/native/check-sampler.js [--build] [--build-dir DIR] [--out DIR] [--seconds 5]
 //   끝줄 == sampler_check n/n. 표본 도구가 못 붙으면(끝 코드 3) 그 오류 문구를 찍고 실패 — 우회하지 않는다(플랜 8.1 ⑴)
+//   시작 전 디스크 여유가 runs.minFreeMB 아래면 「디스크 여유 부족 — …」 종료 2(lib/runs.js — 빌드 도중에 실패하지 않게)
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
@@ -126,5 +127,8 @@ async function main(argv) {
   return finish();
 }
 
-if (require.main === module) main(process.argv.slice(2)).then(c => { process.exitCode = c; }, e => { console.error(e); process.exitCode = 2; });
+if (require.main === module) {
+  const g = require('../lib/runs').diskGate({ what: '표본 도구 점검' });
+  if (!g.ok) { console.error(g.why); process.exitCode = 2; } else main(process.argv.slice(2)).then(c => { process.exitCode = c; }, e => { console.error(e); process.exitCode = 2; });
+}
 module.exports = { main };

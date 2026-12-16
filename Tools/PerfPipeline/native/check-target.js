@@ -3,6 +3,7 @@
 //   node Tools/PerfPipeline/native/check-target.js [--build] [--src DIR] [--build-dir DIR] [--out DIR]
 //   --build 이면 처음부터 다시 지어 경고를 센다(이미 지은 파일은 경고를 다시 안 찍으므로 --clean-first)
 //   끝줄 == target_check n/n · 잰 몫은 「몫:」 줄(perf-pipeline.json target.shares 에 옮겨 적는 값)
+//   시작 전 디스크 여유가 runs.minFreeMB 아래면 「디스크 여유 부족 — …」 종료 2(lib/runs.js — 빌드 도중에 실패하지 않게)
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -124,5 +125,8 @@ function finish(pass, total) {
   return pass === total ? 0 : 1;
 }
 
-if (require.main === module) process.exitCode = main(process.argv.slice(2));
+if (require.main === module) {
+  const g = require('../lib/runs').diskGate({ what: '표적 점검' });
+  if (!g.ok) { console.error(g.why); process.exitCode = 2; } else process.exitCode = main(process.argv.slice(2));
+}
 module.exports = { main, grepCounting, COUNTING };

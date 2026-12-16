@@ -11,11 +11,12 @@
 //   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12 · 13) · 반복(조각 13 — 8.2 멈출 조건) · 진짜 AI(조각 15 T13 — --live 일 때만)
 //   끝줄 「· 미검증 k」 = 환경 예외 칸(TSAN 환경 · 진짜 AI)이 환경이 안 서서 통과 · 실패로 안 센 수(정확한 오류 문구는 그 칸 줄에)
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
+//   결과물 폴더는 최근 runs.keep 벌만 남긴다(lib/runs.js — 지금 판 · 도는 중인 판 · .perf-keep 고정은 안 지움) · 시작 전 디스크 여유가 runs.minFreeMB 아래면 종료 2
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { runsDir, repoRoot, EXIT, botCommon } = require('./lib/paths');
-const { newRunRoot } = require('./lib/measure');
+const runs = require('./lib/runs');
 
 const args = process.argv.slice(2);
 const ONLY = args.includes('--only') ? args[args.indexOf('--only') + 1] : null;
@@ -25,7 +26,10 @@ const LIVE = args.includes('--live');
 const matchOnly = name => !ONLY || (ONLY.startsWith('=') ? name === ONLY.slice(1) : name.includes(ONLY));
 const TOOL = __dirname;
 const PERF = path.join(TOOL, 'perf.js');
-const OUT = newRunRoot(path.join(runsDir(), 'answer-test'));
+// 디스크 여유 → 시각 폴더(도는 중 표식) → 돌려 쓰기. 여유가 모자라면 폴더를 만들기 전에 멈춘다
+const RUN = runs.startRun('answer-test', { what: '정답 시험' });
+if (!RUN.ok) { console.error(RUN.why); process.exit(EXIT.cannotStart); }
+const OUT = RUN.dir;
 const LOCKTMP = path.join(OUT, 'tmp');
 fs.mkdirSync(LOCKTMP, { recursive: true });
 const ENV = Object.assign({}, process.env, { TEMP: LOCKTMP, TMP: LOCKTMP });
@@ -962,11 +966,13 @@ if (LIVE) section('진짜 AI', async () => {
 
 (async () => {
   console.log(`결과물: ${OUT}`);
+  console.log(`${runs.rotationLine(RUN.rotation)} · 디스크 여유 ${RUN.gate.drive} ${RUN.gate.free_mb}MB`);
   for (const s of SECTIONS) {
     if (!matchOnly(s.name)) continue;
     console.log(`── ${s.name}`);
     try { await s.fn(); } catch (e) { check(false, `${s.name} 묶음이 도중에 죽음`, e.stack.split('\n').slice(0, 3).join(' | ')); }
   }
+  RUN.end();
   console.log(`== perf_answer_test ${total - bad}/${total}${unverified ? ` · 미검증 ${unverified}` : ''}`);
   process.exitCode = bad ? 1 : 0;
 })();
