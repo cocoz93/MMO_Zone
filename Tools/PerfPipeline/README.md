@@ -1,0 +1,82 @@
+# 서버 성능 공정
+
+서버 코드를 고친 것이 **정말 빨라졌는지**를 사람 없이 가려내는 도구입니다. 코드가 서버에 올라가기 전에 PC 한 대에서 돕니다.
+고친 것이 ① 정말 빨라졌고 ② 클라에 나가는 것을 안 바꿨고 ③ 다른 장면을 안 망쳤고 ④ 새지 않고 ⑤ 경합을 안 만들었는지를 판정하고,
+그 판정이 PC 상태나 도구 자신의 실수에 속지 않게 합니다. 설계와 판정 규칙의 근거는 플랜(`MyDocs/claude-plans/perf-pipeline/perf-pipeline-plan.md`)에 있습니다.
+
+## 흐름
+
+```
+옛 묶음 굳히기 → 표본 판 · 원인 찾기 → 수정기(AI) → 범위 검사 → 빌드 → 결과 같음 → 교대 비교(고친 장면 · 다른 장면) → 동시성 관문 → 잠정 채택 · 되돌림
+                                                                                         └ 반복(loop) 끝에 장시간 판으로 확정(confirm)
+```
+
+- **몸통**(`perf.js` · `lib/`)은 서버 이름을 모릅니다. 서버를 아는 곳은 **연결부**(`adapters/`) 하나입니다 — 약속 열넷(`lib/adapter.js`)을 채우면 같은 실행기로 돕니다.
+- 연결부: `target`(시험용 표적 프로그램 — `native/target`) · `mmo-zone`(존 서버 — 연결 확인까지) · `scripted`(시험 전용 대본 — `test/`에만 있음)
+- 공정은 커밋하지 않습니다. 채택은 `build-vs/perf-runs/…/adopted/` 에 남기고, 커밋은 부른 쪽이 정합니다(`--commit-on-adopt` 는 확정 때만).
+
+## 쓰는 법
+
+| 명령 | 하는 일 |
+|---|---|
+| `node Tools/PerfPipeline/perf.js round --adapter target --scene dense` | 한 바퀴 — 원인 찾기부터 잠정 채택 · 기각까지 |
+| `perf.js loop …` · `perf.js confirm --run-root <판 묶음>` | 반복 · 장시간 판으로 확정 |
+| `perf.js noise --scene <장면>` | 흔들림 표본 20쌍 → 채택 문턱 T · 다른 장면 문턱 S 를 계산 |
+| `perf.js measure` · `build` · `compare` · `same` · `find` · `fix` | 한 바퀴의 단계를 하나씩 |
+| `perf.js check [--init]` · `perf.js verify` | 컨텐츠 공정의 머지 전 성능 검사(아래) |
+| `perf.js tidy` | 시험 결과 폴더를 최근 셋만 남김 |
+| `node Tools/PerfPipeline/adapters/mmo-zone-ready.js [--fill] [--configure]` | 존 서버 준비물 점검 · 원 리포에서 채우기 · build-vs 를 소스 줄 정보(`/Zi`)로 구성 |
+| `node Tools/PerfPipeline/adapters/mmo-zone.js --print` · `--launch-check` | 존 서버 명령줄 · 설정 사본 값 찍어 보기 · 설정 사본으로 한 번 띄워 시험 DB · 포트 적용 확인 |
+
+명령마다의 인자와 끝 코드는 `perf.js` 머리 주석에 있습니다. 끝 코드는 `lib/paths.js` 의 `EXIT`(통과 0 · 막힘 1 · 시작 못 함 2 · 지문 읽기 실패 3 · 못 읽음 4 · 멈춤 5 · 잠금 6)입니다.
+
+**시험 도구 넷** — 공정을 고쳤으면 이 넷을 하나씩 차례로 돌립니다(둘을 동시에 돌리지 않습니다 — 둘 다 프로세스를 띄웁니다).
+
+| 도구 | 보는 것 | 걸린 시간(12-16 최종 판) |
+|---|---|---|
+| `selftest.js` | 몸통의 순수한 부분(판정기 · 관문 · 결과 같음 · 원인 찾기 · T10 …) | 91초 |
+| `answer-test.js` | 정답 심은 시험 T1~T18 — 표적 · 대본 연결부로 진짜 프로세스를 띄움 | 1,579초(약 26분) |
+| `native/check-target.js` · `native/check-sampler.js` | 표적 프로그램 · 표본 도구 | 20초 · 11초 |
+| `mutate-perf.js` | 공정을 일부러 틀려 위 시험이 잡는지(플랜 6.4 두 방향) | 8,329초(약 2시간 18분) |
+
+## 컨텐츠 공정에 꽂은 자리
+
+컨텐츠 공정(`Tools/Pipeline`)의 **주요 테스트(머지 전 마지막) 단계**에 `perf` 검사가 있습니다(`Tools/Pipeline/pipeline.json` 의 `checks.perf`).
+
+- 사람이 「필요 · 해당 없음」을 고르지 않습니다. 승인 때 화면 서버가 `perf.js verify` 를 불러 **그 끝 코드와 끝줄을 그대로** 씁니다.
+- `verify` 가 묻는 것은 하나 — **지금 성능 지문으로 통과한 `check` 결과가 있는가.** 서버 쪽이 안 바뀐 컨텐츠는 지난 결과가 그대로 맞으므로 통과합니다(기계가 내는 「해당 없음」).
+- 결과 파일을 가르는 칸: 성능 지문 · 연결부(`pipeline.json` 에 적힌 이름 — `target` · `scripted` 로 만든 결과는 거부) · 필수 장면이 다 있음 · 끝까지 돎 · `ok`.
+- 처음 한 번은 `perf.js check --init` 으로 기준 묶음(`build-vs/perf-runs/baseline/`)을 굳힙니다. 「느려졌지만 받아들인다」는 사람이 그 폴더를 치우고 다시 `--init` 하는 것으로만 합니다.
+
+**알려 둘 것 둘.**
+1. **이 가지(`도구/성능공정`)는 main 에 합치지 않았습니다.** 합치는 순간부터 서버 쪽을 바꾼 컨텐츠는 `perf` 결과 없이 머지 전 단계를 못 넘는데, 존 서버의 흔들림 표본과 첫 기준 묶음은 실부하 한 바퀴(이번 범위 밖) 때 생깁니다. 그것이 생긴 뒤에 합칩니다 — 합치는 일은 사용자 몫입니다.
+2. **화면에는 `perf` 줄에도 「해당 없음」 선택이 그려집니다**(`Tools/Pipeline/index.html` 이 검사 정의에서 줄을 그림). 골라도 서버가 무시하고 `verify` 로 판정합니다. 그 선택을 숨기는 일은 이번에 고친 세 파일 밖이라 하지 않았습니다.
+
+## 완성 기준 대조 (플랜 1절)
+
+| # | 기준 | 닫는 시험(최종 판의 통과 칸) | 통과한 결과 파일 |
+|---|---|---|---|
+| C1 | 심어 둔 가장 느린 함수를 1위 후보로 — 기다림이 긴 판에서도 함수 · 부른 쪽 · 소스 줄까지 | T1 6칸 | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+| C2 | 좋은 수정을 채택하고 앞뒤 값 · 근거를 적음 | T2 5칸 · T13 진짜 AI 1건(6-15) | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) · T13 은 `build-vs/perf-runs/answer-test/20261216-074856/live/round-1/record.json`(고정 · 진짜 `claude -p` · 잠정 채택) |
+| C3 | 효과 없는 · 느려지는 수정을 기각 · 판정 한 번의 거짓 채택 3% 이하 · 순서 효과에 안 속음 | T3 1 · T4 1 · T14 2칸 · 판정기 모의(selftest 「판정기」 절 31칸 — 모의 칸 포함) | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) · `build-vs/perf-runs/final-20261216/selftest.txt` |
+| C4 | 결과를 바꾸는 수정을 막고 원래대로 돌림 | T5 4칸 | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+| C5 | 오염된 판을 스스로 버림 · 수정 탓 실패는 오염으로 안 버림 | T6 2칸 · T15 절 12칸 | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+| C6 | 다른 장면이 느려지는 수정을 기각 | T7 1칸 | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+| C7 | 계속 새는 수정을 확정 전에 뺌 · 차고 멈추는 캐시는 통과 | T8 6칸 | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+| C8 | 경합을 만드는 수정을 막고 검사가 그 코드를 돌았는지 확인 | T9 4칸(진짜 TSAN — WSL) | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+| C9 | 머지 전 자리에서 결과 파일이 없거나 · 지금 소스 것이 아니거나 · 다른 연결부 · 장면 빠짐 · 끝까지 안 돎이면 막음 · 「해당 없음」은 기계만 | T10 17칸 · 컨텐츠 공정 `[perf]` 5칸 · answer-test 「성능 검사」 10칸 | `build-vs/perf-runs/final-20261216/selftest.txt` · `build-vs/perf-runs/final-20261216/pipeline.txt` · `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+| C10 | 도구 자신의 거짓말을 막음 | T10 지문 칸 · T11 2 · T12 1칸 · T17(selftest 「잠금」 6칸) | `build-vs/perf-runs/final-20261216/selftest.txt` · `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+| C11 | 공정을 일부러 틀리면 시험이 실패 · 정답을 뒤집으면 판정이 뒤집힘 | 6.4 두 방향(`mutate-perf.js` — 돌연변이 24 · 정답 뒤집기 8 · 대조 2 · 죽임 1 · TSAN 환경 칸 2) | `build-vs/perf-runs/final-20261216/mutate.txt` · `build-vs/perf-runs/final-20261216/result-20261216-115035.json` |
+| C12 | 몸통이 게임을 모름 — 표적과 대본 연결부가 같은 실행기로 · 몸통 파일에 서버 이름 0건 · MMO_Zone 연결부는 연결 확인까지 | T18 3칸 · grep 0건 · MMO 연결부 13칸 · 연결 확인(띄우기 · 표본 도구) | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) · `build-vs/perf-runs/final-20261216/grep-body.txt` · `build-vs/perf-runs/final-20261216/mmo-launch-check.txt` · `build-vs/perf-runs/final-20261216/mmo-link-check.txt` |
+| C13 | 일을 덜 하거나 셈만 줄인 수정을 채택 안 함 | T16 4 · T11 2칸 | `build-vs/perf-runs/final-20261216/answer.txt`(판 `build-vs/perf-runs/answer-test/20261216-112251/` · 고정) |
+
+**다시 돌린 끝줄** (12-16 11:21:20 · 커밋 baccfe1 위에서 처음부터 한 번씩)
+
+- `selftest.js` — `== perf_selftest 271/271`
+- `answer-test.js` — `== perf_answer_test 165/165`
+- `native/check-target.js` — `== target_check 26/26`
+- `native/check-sampler.js` — `== sampler_check 15/15`
+- `Tools/Pipeline/selftest.js` — `== pipeline_selftest 77/77`
+- `mutate-perf.js` — `== perf_mutate 대조 2/2 · 걸림 24/24 · 뒤집기 8/8 · 죽임 1/1 · TSAN 환경 칸 2/2`
+
+**미검증 — 환경 예외 셋 가운데** **MMO_Zone 실부하 하나**(사용자가 실물을 미룸 — 플랜 9절). 연결부는 연결 확인까지 했다 — 설정 사본으로 띄워 시험 DB · 포트 적용 확인 셋이 참(`final-20261216/mmo-launch-check.txt`), `bot_dummy_qa`(300명 · 120초)가 도는 동안 표본 도구가 관리자 없이 존 서버에 붙어 게임 루프 스레드와 소스 줄을 냄(`final-20261216/mmo-link-check.txt`). 존 서버의 흔들림 표본 · 첫 기준 묶음 · 꼬리 지연 한계는 실부하 한 바퀴 때 정한다. TSAN 환경(C8)과 진짜 AI 1건(C2 의 T13)은 미검증이 아니다 — T9 는 이 최종 판에서 진짜 TSAN 으로 돌았고, T13 은 6-15 에 진짜 `claude -p` 로 통과한 판을 고정해 인용한다(최종 판에서 다시 부르지 않음 — `--live` 는 AI 사용량을 써서 따로만 돈다).
