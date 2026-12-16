@@ -73,6 +73,8 @@ public:
     // 매니저가 만들 때 한 번 — 포털꾼(더미 QA). 두 포털 사이를 걸어가 누르고, 가끔 일부러 틀린다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다(귓속말 굴림은 그대로)
     //   route = 매니저가 가진 표(매니저보다 먼저 사라지지 않는다). nullptr = 포털꾼 아님
     void SetPortalWorker(const PortalRoute* route) { _portalRoute = route; }
+    // 매니저가 만들 때 한 번 — 배후꾼(더미 QA · 12-16). 멈춘 몬스터 뒤로 이동 스킬을 쓰고, 가끔 일부러 틀린다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다(귓속말 굴림은 그대로)
+    void SetBlinkWorker(bool on) { _blinkWorker = on; }
 
     bool IsReadyToConnect(int64_t nowMs) const;
     bool IsConnectTimedOut(int64_t nowMs, int timeoutMs) const
@@ -197,6 +199,22 @@ private:
     void SendPortalUse(StatsLocal& stats, const PortalEnd& portal, PortalKind kind, int64_t nowMs);
     void SendMoveStartDir(StatsLocal& stats, uint8_t dir);                     // 정한 방향으로 걷기 시작(SendMoveStart 는 방향을 무작위로 고른다)
     void ClearPortalSession();
+
+    // 배후 이동 — 배후꾼만(12-16). 한 번에 시전 하나 · 답(시전 방송 + 본인 자리 동기화, 또는 거절)을 받은 뒤 다음
+    enum class BlinkKind : uint8_t { NORMAL = 0, TARGET0 = 1, AWAY = 2, COOLDOWN_PROBE = 3, NONE = 4 };   // 앞 넷 = 지표 kind 칸 순서(MMOStats::BLINK_KINDS · normal · target0 · far · cooldown_probe). FAR 는 Windows.h 매크로라 AWAY
+    void BlinkSeeEntry(StatsLocal& stats, const CreatePlayerEntry& e);   // 등장 엔트리 — 몬스터면 적는다(멈춤 여부 포함)
+    void BlinkPlace(int32_t id, float x, float y, int moving);          // 아는 몬스터면 자리를 고친다 · moving -1 = 멈춤 여부는 그대로
+    void HandleBlinkDeleteBatch(const char* packet);
+    void HandleBlinkSector(const char* packet);
+    void HandleBlinkCast(StatsLocal& stats, const MMOStressConfig& config, const char* packet);
+    void HandleBlinkSync(StatsLocal& stats, const MMOStressConfig& config, const char* packet);   // HandleSyncPosition 뒤에 — 본인 자리는 이미 고쳤다
+    void HandleBlinkFail(StatsLocal& stats, const MMOStressConfig& config, const char* packet);
+    void HandleBlinkMp(StatsLocal& stats, const char* packet);
+    void FinishBlinkOk(StatsLocal& stats, const MMOStressConfig& config);
+    void BlinkTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    void SendBlink(StatsLocal& stats, BlinkKind kind, int32_t target, const MMOStressConfig& config, int64_t nowMs);
+    void PublishBlinkChar(StatsLocal& stats);
+    void ClearBlinkSession();
 
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
@@ -369,6 +387,30 @@ private:
         float      y        = 0.0f;
         int64_t    sentMs   = 0;
     } _ptPending;
+
+    // 배후 이동 — 더미 QA 용(12-16). 앞 넷은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearBlinkSession)
+    bool        _blinkWorker      = false;
+    bool        _blinkSawCounted  = false;  // 몬스터를 본 배후꾼 수는 더미마다 한 번만 센다
+    int64_t     _blinkUntilMs     = 0;      // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 새로 안 보낸다
+    int64_t     _blinkOkTotal     = 0;      // 성공 수 — 시험이 DB 마력(최대 − 비용 × 성공)과 견준다
+    struct BlinkMob { float x = 0; float y = 0; bool stopped = false; };
+    std::map<int32_t, BlinkMob> _blinkMobs;   // 보이는 몬스터 액터 번호 → 마지막으로 안 자리 · 멈춤
+    int64_t     _blinkReadyMs     = 0;      // 이 시각 전엔 보통 시전을 안 보낸다(내 시전 방송 + cooldownMs + 틈)
+    int64_t     _blinkCastMs      = 0;      // 마지막으로 내 시전 방송을 받은 시각 — 쿨타임 시험은 그 뒤 쿨타임이 넉넉히 남았을 때만
+    bool        _blinkProbeArmed  = false;  // 다음 틱에 쿨타임 시험을 보낸다(성공 뒤 30%)
+    int32_t     _mp               = -1;     // 마지막 S2C_ACTOR_MP 의 마력 — -1 = 이번 접속에서 아직 못 받음
+    struct BlinkPending
+    {
+        BlinkKind kind      = BlinkKind::NONE;   // NONE = 기다리는 답 없음
+        int32_t   target    = 0;
+        int64_t   sentMs    = 0;
+        float     mobX      = 0.0f;              // 보낸 순간 대상 자리 · 내 자리(내려선 자리 대조 — 4방향은 이 둘로 정한다)
+        float     mobY      = 0.0f;
+        float     fromX     = 0.0f;
+        float     fromY     = 0.0f;
+        bool      gotCast   = false;             // 시전 방송(나 · 그 스킬)을 받았다
+        bool      gotSync   = false;             // 본인 자리 동기화를 받았다
+    } _bkPending;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

@@ -47,7 +47,21 @@ namespace
     constexpr int      PORTAL_WRONG_PCT   = 10;     // 이 이하면(위가 아니면) 일부러 다른 맵의 포털을 누른다 — 나머지는 걸어가 누른다
     constexpr float    PORTAL_STOP_INSIDE = 1.0f;   // 반경보다 이만큼 안에서 서서 누른다 — 서버 자리가 한두 틱(속도 7 × 40ms ≈ 0.3칸) 어긋나도 반경 안
     constexpr int      PORTAL_REJECT_FAR = 4, PORTAL_REJECT_NONE = 5;   // MSG_S2C_ZONE_CHANGE_FAIL 사유 — 4 포털에서 멂 · 5 포털 없음(다른 맵의 포털 포함)
+    // 배후꾼(더미 QA · 12-16) — 서버 쪽은 MMOServer SkillSystem.cpp(CheckCaster → SelectTargets → CheckMoveSpot) · SkillTable.h BehindTarget
+    constexpr int64_t  BLINK_ANSWER_MS     = 3000;  // 답(시전 방송 + 본인 자리 동기화 · 거절)은 받은 틱에 온다 — 이만큼 못 받으면 「답 없음」
+    constexpr int64_t  BLINK_READY_SLACK_MS = 400;  // 쿨타임 끝 = 내 시전 방송을 받은 시각 + cooldownMs + 이만큼(틱 올림 · 왕복 틈)
+    constexpr int64_t  BLINK_PROBE_MARGIN_MS = 1000; // 쿨타임 시험은 쿨타임이 이만큼 넘게 남았을 때만 — 서버가 처리할 때도 아직 쿨타임이게
+    constexpr int      BLINK_PROBE_PCT     = 30;    // 성공 뒤 다음 틱에 쿨타임 시험을 보내는 몫(%)
+    constexpr int      BLINK_TARGET0_PCT   = 10;    // 섞기 굴림(1~100)이 이 이하면 대상 0(no_target)
+    constexpr int      BLINK_AWAY_PCT      = 20;    // 이 이하면(위가 아니면) 일부러 사거리 밖(out_of_range) — 그런 몬스터가 없으면 보통으로
+    constexpr float    BLINK_NEAR_MIN      = 1.5f;  // 보통 — 이보다 가까운 몬스터는 안 고른다(바로 곁이면 4방향이 흔들린다)
+    constexpr float    BLINK_RANGE_SLACK   = 1.0f;  // 보통 — 사거리에서 이만큼 안쪽만(한 틱 걸음 0.24 에도 사거리 밖이 안 되게)
+    constexpr float    BLINK_AXIS_MARGIN   = 1.0f;  // 보통 — 가로 · 세로 차의 절댓값 차가 이 이상(대각선이면 서버와 더미의 4방향이 갈릴 수 있다)
+    constexpr float    BLINK_AWAY_EXTRA    = 2.5f;  // 일부러 멀리 — 사거리 + 이만큼 이상(맵 5 는 멧돼지뿐 · 몸 반지름 0)
+    constexpr float    BLINK_AWAY_MAX      = 25.0f; //   이하(서버가 훑는 반경 60 · 시야 안)
+    constexpr float    BLINK_LAND_TOL      = 0.6f;  // 내려선 자리 대조 — 두 틱 걸음(0.48) + 와이어 눈금
 }
+static_assert(MMOStats::BLINK_FAIL_SLOTS == static_cast<int>(SkillFail::COUNT), "스킬 거절 사유를 늘렸으면 더미 지표 칸(MMOStats) · 사유 이름(StressMonitorServer) · 시험도");
 static_assert(sizeof(SORT_TABS) / sizeof(SORT_TABS[0]) == MMOStats::SORT_TABS && sizeof(INV_TAB_RANGES) / sizeof(INV_TAB_RANGES[0]) == MMOStats::SORT_TABS,
               "가방 탭을 늘렸으면 더미 지표 칸(MMOStats) · 탭 이름(StressMonitorServer) · 시험도");
 static_assert(MMOStats::DISCARD_FAIL_SLOTS == static_cast<int>(DiscardFail::COUNT) && MMOStats::PICKUP_FAIL_SLOTS == static_cast<int>(PickupFail::COUNT),
@@ -103,6 +117,7 @@ void DummyClient::ResetState()
     ClearSortSession();
     ClearHuntSession();
     ClearPortalSession();
+    ClearBlinkSession();
 }
 
 void DummyClient::ClearDiscardSession()
@@ -138,6 +153,8 @@ void DummyClient::Disconnect(StatsLocal& stats, int reconnectDelayMs)
         stats.huntNoAnswer += 1;
     if (_ptPending.kind != PortalKind::NONE)
         stats.portalNoAnswer += 1;
+    if (_bkPending.kind != BlinkKind::NONE)
+        stats.blinkNoAnswer += 1;
     if (_ptOnMap >= 0)
     {
         stats.portalOnMapDelta[_ptOnMap] -= 1;   // 게이지에서 뺀다 — 다시 들어오면 첫 존 정보가 다시 올린다
@@ -459,6 +476,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             bool wasReady = _ready;
             HandleCreateMyPlayer(packet);
             if (_ready && !wasReady) stats.readyDelta += 1;
+            if (_blinkWorker)
+                PublishBlinkChar(stats);   // 배후꾼 — 들어온 자리부터 장부에(한 번도 못 옮긴 사람도 B7 이 DB 와 견준다)
             break;
         }
         case MsgType::S2C_MOVE_START:
@@ -466,6 +485,9 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             if (_huntWorker)   // 사냥꾼 — 노릴 몬스터의 자리(다른 더미는 예전처럼 안 본다)
                 HuntPlace(reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->playerId, reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->x,
                           reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->y);
+            if (_blinkWorker)   // 배후꾼 — 몬스터 자리 · 걷는 중(묶음을 끈 빌드)
+                BlinkPlace(reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->playerId, reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->x,
+                           reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->y, 1);
             break;
         case MsgType::S2C_MOVE_STOP:
             HandleMoveStop(packet);
@@ -474,12 +496,17 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             if (_huntWorker)
                 HuntPlace(reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->playerId, reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->x,
                           reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->y);
+            if (_blinkWorker)
+                BlinkPlace(reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->playerId, reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->x,
+                           reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet)->y, 0);
             break;
         case MsgType::S2C_SYNC_POSITION:
             HandleSyncPosition(packet);
             if (_huntWorker)
                 HuntPlace(reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->playerId, reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->x,
                           reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->y);
+            if (_blinkWorker)
+                HandleBlinkSync(stats, config, packet);   // 내 것이면 옮겨진 것 · 남의 것이면 몬스터 자리
             break;
         case MsgType::S2C_CREATE_OTHER_PLAYER:
             HandleCreateOtherPlayer(packet);
@@ -487,11 +514,15 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleCreateEntry(stats, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
             if (_huntWorker)
                 HandleHuntEntry(stats, config, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
+            if (_blinkWorker)
+                BlinkSeeEntry(stats, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
             break;
         case MsgType::S2C_DELETE_PLAYER:
             HandleDeletePlayer(packet);
             if (_huntWorker)
                 _huntMobs.erase(reinterpret_cast<const MSG_S2C_DELETE_PLAYER*>(packet)->playerId);
+            if (_blinkWorker)
+                _blinkMobs.erase(reinterpret_cast<const MSG_S2C_DELETE_PLAYER*>(packet)->playerId);
             break;
         case MsgType::S2C_CHAT:
             HandleChat(packet);
@@ -507,14 +538,31 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleHuntSector(packet);   // 몬스터 자리는 주로 이것으로 온다
             if (_portalRoute != nullptr)
                 HandlePortalSector(stats, packet);   // 포털 쪽으로 걷다가 서버가 세웠나(벽)
+            if (_blinkWorker)
+                HandleBlinkSector(packet);   // 몬스터 자리 · 멈춤 여부
             break;
         case MsgType::S2C_CREATE_PLAYER_BATCH:                                          // 읽고 버림 (더미는 타인 미추적 — HandleCreateOtherPlayer와 동일)
-            if (_storageWorker || _huntWorker)
-                HandleCreateBatch(stats, config, packet);   // 창고꾼 — 주모의 액터 번호를 찾는다 · 사냥꾼 — 노릴 몬스터를 찾는다
+            if (_storageWorker || _huntWorker || _blinkWorker)
+                HandleCreateBatch(stats, config, packet);   // 창고꾼 — 주모의 액터 번호를 찾는다 · 사냥꾼 — 노릴 몬스터를 찾는다 · 배후꾼 — 몬스터를 적는다
             break;
         case MsgType::S2C_DELETE_PLAYER_BATCH:                                  // 읽고 버림
             if (_huntWorker)
                 HandleHuntDeleteBatch(packet);
+            if (_blinkWorker)
+                HandleBlinkDeleteBatch(packet);
+            break;
+        // 배후 이동 — 시전 방송 · 거절 · 마력은 배후꾼만 읽는다(나머지 더미는 예전처럼 버린다)
+        case MsgType::S2C_SKILL_CAST:
+            if (_blinkWorker)
+                HandleBlinkCast(stats, config, packet);
+            break;
+        case MsgType::S2C_SKILL_FAIL:
+            if (_blinkWorker)
+                HandleBlinkFail(stats, config, packet);
+            break;
+        case MsgType::S2C_ACTOR_MP:
+            if (_blinkWorker)
+                HandleBlinkMp(stats, packet);
             break;
         // 사냥 — 피해 · 죽음 · 경험치는 사냥꾼만 읽는다(나머지 더미는 예전처럼 버린다)
         case MsgType::S2C_DAMAGE:
@@ -524,6 +572,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_DEATH:
             if (_huntWorker)
                 HandleHuntDeath(stats, packet);
+            if (_blinkWorker)
+                _blinkMobs.erase(reinterpret_cast<const MSG_S2C_DEATH*>(packet)->targetId);   // 쓰러진 몬스터는 대상이 아니다
             break;
         case MsgType::S2C_EXP:
             if (_huntWorker)
@@ -773,6 +823,8 @@ void DummyClient::HandleCreateBatch(StatsLocal& stats, const MMOStressConfig& co
             HandleCreateEntry(stats, msg->entries[i]);
         if (_huntWorker)
             HandleHuntEntry(stats, config, msg->entries[i]);
+        if (_blinkWorker)
+            BlinkSeeEntry(stats, msg->entries[i]);
     }
 }
 
@@ -2760,6 +2812,267 @@ void DummyClient::SendZoneChange(StatsLocal& stats, int targetMapId)
     stats.zoneChangeSent += 1;
 }
 
+// ─────────────────────────────────────────────────────────────────
+// 배후 이동 — 배후꾼만(더미 QA · 12-16). 서버 판정 차례는 MMOServer SkillSystem.cpp(시전자 → 대상 → 갈 자리) · 뒤 자리 식은 SkillTable.h BehindTarget.
+//   한 번에 시전 하나 — 성공은 시전 방송(나 · 그 스킬) + 본인 자리 동기화 두 장을 다 받았을 때, 거절은 SKILL_FAIL 한 장.
+//   보내는 꼴 넷: 보통(멈춘 몬스터 — 성공 또는 BLOCKED) · 대상 0(NO_TARGET) · 일부러 멀리(OUT_OF_RANGE) · 쿨타임 중(COOLDOWN)
+// ─────────────────────────────────────────────────────────────────
+void DummyClient::ClearBlinkSession()
+{
+    _blinkMobs.clear();
+    _blinkReadyMs    = 0;
+    _blinkCastMs     = 0;
+    _blinkProbeArmed = false;
+    _mp              = -1;
+    _bkPending       = BlinkPending{};
+}
+
+void DummyClient::PublishBlinkChar(StatsLocal& stats)
+{
+    stats.blinkChars[_devCharacterId] = BlinkCharView{ _blinkOkTotal, _x, _y, _mp };
+}
+
+void DummyClient::BlinkSeeEntry(StatsLocal& stats, const CreatePlayerEntry& e)
+{
+    if (e.displayChar != DISPLAY_MONSTER)
+        return;
+    _blinkMobs[e.playerId] = BlinkMob{ e.x, e.y, e.moveState == 0 };
+    if (!_blinkSawCounted)
+    {
+        _blinkSawCounted = true;
+        stats.blinkSawMonster += 1;
+    }
+}
+
+void DummyClient::BlinkPlace(int32_t id, float x, float y, int moving)
+{
+    const auto it = _blinkMobs.find(id);
+    if (it == _blinkMobs.end())
+        return;
+    it->second.x = x;
+    it->second.y = y;
+    if (moving >= 0)
+        it->second.stopped = (moving == 0);
+}
+
+void DummyClient::HandleBlinkDeleteBatch(const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_DELETE_PLAYER_BATCH*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_DELETE_PLAYER_BATCH, entries)) / sizeof(DeletePlayerBatchEntry));
+    if (count > avail)
+        count = avail;
+    for (uint16_t i = 0; i < count; ++i)
+        _blinkMobs.erase(msg->entries[i].playerId);
+}
+
+// 섹터 묶음 — 몬스터 자리는 주로 이것으로 온다. 걷는 몬스터는 자리를 띄엄띄엄 보내므로(서버 주기 동기화) 멈춤(state 0)인 것만 보통 시전의 대상으로 쓴다
+void DummyClient::HandleBlinkSector(const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_SECTOR_UPDATES*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_SECTOR_UPDATES, entries)) / sizeof(SectorUpdateEntry));
+    if (count > avail)
+        count = avail;
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        const SectorUpdateEntry& e = msg->entries[i];
+        BlinkPlace(e.playerId, DequantizePos(e.qx), DequantizePos(e.qy), UnpackState(e.dirState) != 0 ? 1 : 0);
+    }
+}
+
+// 시전 방송 — 주변 모두에게 온다. 나 · 그 스킬만 본다. 쿨타임은 이 순간부터 센다(서버는 처리한 틱부터 — 받는 쪽이 늦으니 늘 서버보다 뒤에 끝난다)
+void DummyClient::HandleBlinkCast(StatsLocal& stats, const MMOStressConfig& config, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_SKILL_CAST*>(packet);
+    if (msg->casterId != _playerId || msg->skillId != static_cast<uint16_t>(config.blinkSkillId))
+        return;
+    const int64_t now = NowMs();
+    _blinkCastMs  = now;
+    _blinkReadyMs = now + config.blinkCooldownMs + BLINK_READY_SLACK_MS;
+    if (_bkPending.kind != BlinkKind::NORMAL || _bkPending.gotCast)
+    {
+        stats.blinkUnexpected += 1;   // 거절을 기대했는데 시전됐다 · 안 기다리는 시전
+        return;
+    }
+    _bkPending.gotCast = true;
+    if (_bkPending.gotSync)
+        FinishBlinkOk(stats, config);
+}
+
+// 자리 동기화 — HandleSyncPosition 이 내 자리를 이미 고쳤다. 남의 것이면 몬스터 자리(멈춤 여부는 그대로)
+void DummyClient::HandleBlinkSync(StatsLocal& stats, const MMOStressConfig& config, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet);
+    if (msg->playerId != _playerId)
+    {
+        BlinkPlace(msg->playerId, msg->x, msg->y, -1);
+        return;
+    }
+    PublishBlinkChar(stats);   // 배후꾼은 안 걸으니 내 자리가 바뀌는 길은 이것뿐이다 — 장부(B7)에 바로
+    if (_bkPending.kind != BlinkKind::NORMAL || _bkPending.gotSync)
+    {
+        stats.blinkUnexpected += 1;   // 옮겨지면 안 될 때 옮겨졌다
+        return;
+    }
+    _bkPending.gotSync = true;
+    if (_bkPending.gotCast)
+        FinishBlinkOk(stats, config);
+}
+
+// 거절 — 본인에게만 온다. 사유마다 세고, 기다리던 꼴의 기대 사유와 견준다
+void DummyClient::HandleBlinkFail(StatsLocal& stats, const MMOStressConfig& config, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_SKILL_FAIL*>(packet);
+    if (msg->skillId != static_cast<uint16_t>(config.blinkSkillId))
+        return;
+    if (msg->reason < MMOStats::BLINK_FAIL_SLOTS)
+        stats.blinkRejected[msg->reason] += 1;
+    uint8_t want = 0xFF;
+    switch (_bkPending.kind)
+    {
+    case BlinkKind::NORMAL:         want = static_cast<uint8_t>(SkillFail::BLOCKED); break;        // 더미는 막힌 칸 표를 몰라 나무 · 맵 끝 옆 몬스터에서 자연히 난다
+    case BlinkKind::TARGET0:        want = static_cast<uint8_t>(SkillFail::NO_TARGET); break;
+    case BlinkKind::AWAY:           want = static_cast<uint8_t>(SkillFail::OUT_OF_RANGE); break;
+    case BlinkKind::COOLDOWN_PROBE: want = static_cast<uint8_t>(SkillFail::COOLDOWN); break;     // 쿨타임은 대상 고르기보다 먼저 본다(CheckCaster)
+    case BlinkKind::NONE:           break;
+    }
+    if (msg->reason != want || _bkPending.gotCast || _bkPending.gotSync)
+        stats.blinkUnexpected += 1;
+    _bkPending = BlinkPending{};
+}
+
+void DummyClient::HandleBlinkMp(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_ACTOR_MP*>(packet);
+    if (msg->actorId != _playerId)
+        return;
+    _mp = msg->mp;
+    PublishBlinkChar(stats);
+}
+
+// 성공 — 내려선 자리 대조: 보낸 순간 (대상 − 나)의 4방향(서버와 같은 규칙 — 더 큰 축 · 보낼 때 대각선은 걸렀다)으로
+//   (내려선 자리 − 대상)을 앞 · 옆 성분으로 나눠 앞 = 내려설 거리(BlinkLandGapX100 / 100) · 옆 = 0 에서 각 0.6 안인가
+void DummyClient::FinishBlinkOk(StatsLocal& stats, const MMOStressConfig& config)
+{
+    const float dx = _bkPending.mobX - _bkPending.fromX, dy = _bkPending.mobY - _bkPending.fromY;
+    const bool horizontal = std::fabs(dx) >= std::fabs(dy);
+    const float fx = horizontal ? (dx >= 0 ? 1.0f : -1.0f) : 0.0f;
+    const float fy = horizontal ? 0.0f : (dy >= 0 ? 1.0f : -1.0f);
+    const float rx = _x - _bkPending.mobX, ry = _y - _bkPending.mobY;
+    const float along = rx * fx + ry * fy;
+    const float side = rx * -fy + ry * fx;
+    const float gap = static_cast<float>(config.blinkLandGapX100) / 100.0f;
+    if (std::fabs(along - gap) > BLINK_LAND_TOL || std::fabs(side) > BLINK_LAND_TOL)
+        stats.blinkBadLanding += 1;
+    stats.blinkOk += 1;
+    _blinkOkTotal += 1;
+    std::uniform_int_distribution<int> roll(1, 100);
+    _blinkProbeArmed = roll(_rng) <= BLINK_PROBE_PCT;
+    PublishBlinkChar(stats);
+    _bkPending = BlinkPending{};
+}
+
+void DummyClient::SendBlink(StatsLocal& stats, BlinkKind kind, int32_t target, const MMOStressConfig& config, int64_t nowMs)
+{
+    MSG_C2S_USE_SKILL msg{};
+    msg.header.size   = sizeof(msg);
+    msg.header.type   = MsgType::C2S_USE_SKILL;
+    msg.targetActorId = target;
+    msg.skillId       = static_cast<uint16_t>(config.blinkSkillId);
+    if (!Queue(stats, &msg, sizeof(msg)))
+        return;   // 보내기 버퍼가 찼다 — 안 보낸 것은 안 센다(sendBufferFull 이 센다)
+    stats.blinkSent[static_cast<int>(kind)] += 1;
+    _bkPending = BlinkPending{};
+    _bkPending.kind   = kind;
+    _bkPending.target = target;
+    _bkPending.sentMs = nowMs;
+    _bkPending.fromX  = _x;
+    _bkPending.fromY  = _y;
+    const auto it = _blinkMobs.find(target);
+    if (it != _blinkMobs.end())
+    {
+        _bkPending.mobX = it->second.x;
+        _bkPending.mobY = it->second.y;
+    }
+}
+
+void DummyClient::BlinkTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_bkPending.kind != BlinkKind::NONE)
+    {
+        if (nowMs - _bkPending.sentMs > BLINK_ANSWER_MS)
+        {
+            stats.blinkNoAnswer += 1;
+            _bkPending = BlinkPending{};
+        }
+        return;
+    }
+    if (_blinkUntilMs == 0)
+        _blinkUntilMs = config.blinkForSec > 0 ? nowMs + static_cast<int64_t>(config.blinkForSec) * 1000 : INT64_MAX;
+    if (nowMs >= _blinkUntilMs || config.blinkSkillId <= 0)
+        return;
+
+    // 쿨타임 시험 — 성공 직후(30%) 한 번. 대상은 아무 몬스터나(쿨타임은 대상보다 먼저 본다) · 아는 몬스터가 없으면 0
+    if (_blinkProbeArmed)
+    {
+        _blinkProbeArmed = false;
+        if (nowMs < _blinkCastMs + config.blinkCooldownMs - BLINK_PROBE_MARGIN_MS)
+        {
+            SendBlink(stats, BlinkKind::COOLDOWN_PROBE, _blinkMobs.empty() ? 0 : _blinkMobs.begin()->first, config, nowMs);
+            return;
+        }
+    }
+    if (nowMs < _blinkReadyMs)
+        return;
+    std::uniform_int_distribution<int> roll(1, 100);
+    if (roll(_rng) > config.blinkProbability)
+        return;
+
+    const int mix = roll(_rng);
+    if (mix <= BLINK_TARGET0_PCT)
+    {
+        SendBlink(stats, BlinkKind::TARGET0, 0, config, nowMs);
+        return;
+    }
+    const float range = static_cast<float>(config.blinkRange);
+    if (mix <= BLINK_AWAY_PCT)
+    {
+        // 일부러 멀리 — 멈춘 몬스터 중 사거리 + 2.5 ~ 25 칸
+        for (const auto& [id, m] : _blinkMobs)
+        {
+            const float d = std::hypot(m.x - _x, m.y - _y);
+            if (m.stopped && d >= range + BLINK_AWAY_EXTRA && d <= BLINK_AWAY_MAX)
+            {
+                SendBlink(stats, BlinkKind::AWAY, id, config, nowMs);
+                return;
+            }
+        }
+        // 없으면 보통으로
+    }
+    // 보통 — 멈춘 몬스터 중 1.5 ~ 사거리 − 1 칸 · 대각선이 아닌 가장 가까운 것. 없으면 이번 틱은 쉰다
+    int32_t best = 0;
+    float bestD = 0.0f;
+    for (const auto& [id, m] : _blinkMobs)
+    {
+        if (!m.stopped)
+            continue;
+        const float dx = m.x - _x, dy = m.y - _y;
+        const float d = std::hypot(dx, dy);
+        if (d < BLINK_NEAR_MIN || d > range - BLINK_RANGE_SLACK || std::fabs(std::fabs(dx) - std::fabs(dy)) < BLINK_AXIS_MARGIN)
+            continue;
+        if (best == 0 || d < bestD)
+        {
+            best = id;
+            bestD = d;
+        }
+    }
+    if (best != 0)
+        SendBlink(stats, BlinkKind::NORMAL, best, config, nowMs);
+}
+
 void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
 {
     if (!_ready) return;
@@ -2813,6 +3126,12 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_portalRoute != nullptr)
     {
         PortalTick(stats, config, nowMs);
+        return;
+    }
+    // 배후꾼 — 시험이 심은 출현 구역 안에서 몬스터 뒤로만 옮겨야 해서 같다(걸으면 막힌 칸 옆에 서게 된다)
+    if (_blinkWorker)
+    {
+        BlinkTick(stats, config, nowMs);
         return;
     }
 

@@ -31,6 +31,11 @@
 //     가끔 일부러 멀리서 · 다른 맵의 포털을 누른다 → 창 끝 15초 전에 멈추면 모두 어느 쪽 도착 자리에 선다 → 대조: P0 심기 · P1 전제 ·
 //     P2 더미 요청 = 결과 · P3 더미 = 존(mmo_portal_*) · P4 지나간 양 · P5 내보낸 뒤 DB 의 가방 · 돈 · 맵 · 자리 = 더미가 센 것(개수 대조). 포털꾼도 칸 장부를 낸다(C1).
 //     설계의 자리(번호 % N == N × 3 / 4 — 끝자리 7)는 그 뒤에 들어온 사냥꾼(번호 % 50 == 37)과 겹쳐 N − 1(끝자리 9)로 옮겼다
+//   배후 이동(12-16 · 설계 「검사 이동기 배후 이동」 10 · 11절): 더미 열에 하나 꼴(번호 % BLINK_EVERY_N == N − 2 — 300명이면 8 · 18 … 서른)이 「배후꾼」이다.
+//     시험이 맵 5 출현 구역 여섯 안(막힌 칸이 없는 것이 서버 규칙)에 직업 1 · 20레벨로 심는다 → 배후꾼은 걷지 않고 멈춘 멧돼지 뒤로 이동 스킬을 쓰고,
+//     가끔 일부러 틀린다(대상 0 · 사거리 밖 · 쿨타임 중) → 창 끝 15초 전에 멈춘 뒤 대조: B0 심기 · B1 전제 · B2 보냄 = 성공 + 거절 · B3 더미 = 존 ·
+//     B4 지나간 양 · B5 내려선 자리 · B6 마력 장부(DB) · B7 자리 장부(DB). 아이템 · 돈이 오가지 않아 개수 꼬리표는 없다(설계 맨 앞 줄).
+//     설계의 자리(번호 % N == N × 3 / 4 — 끝자리 7)는 사냥꾼(번호 % 50 == 37)과 겹쳐 N − 2(끝자리 8)로 옮겼다
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -132,6 +137,21 @@ namespace
     //   쉼터 — 맵 35 (23,9) = 823 도착 · 맵 36 (24,8) = 822 도착. 표가 바뀌면 bot_map36 T6 이 먼저 잡는다. 모두 같은 자리에 심는다(포털꾼끼리 다툴 것이 없다)
     constexpr int PORTAL_SPOTS[1][2] = { { 23, 9 } };
     constexpr int PORTAL_REST_DOWN[2] = { 24, 8 };
+    // 배후 이동 — 300명이면 배후꾼 30명(번호 끝자리 8 — 위 다섯의 0 · 5 · 2 · 사냥꾼 37 · 포털꾼 9 와 안 겹친다). 몫 10% 는 다른 일꾼과 같다
+    constexpr int BLINK_EVERY_N = 10;
+    constexpr int BLINK_PROB = 10;
+    constexpr int BLINK_LEVEL = 20;          // 마력이 자연 회복되지 않는다(CharacterComponents.h) — Lv20 최대 마력 290 이면 29번, 창 105초 · 쿨타임 8초면 많아야 14번이라 LOW_MP 가 안 난다
+    constexpr int BLINK_JOB = 1;             // 9번 줄이 임시로 붙는 근접 직업(설계 1-5)
+    constexpr int BLINK_MAP = 5;
+    constexpr int BLINK_MONSTER = 101;       // 맵 5 의 몬스터는 멧돼지뿐(SpawnRegion.csv 맵 5 여섯 줄)
+    //   맵 5 출현 구역 여섯 [x0,x1) × [y0,y1) — 구역 안은 막힌 칸이 없다(서버 규칙 CBlockTable::TouchesBlocked). 구역마다 다섯 자리 (x0 + 3.5 + 5k, y0 + 8.5)
+    constexpr int BLINK_REGIONS[6][4] = { { 11, 19, 39, 36 }, { 50, 19, 78, 36 }, { 21, 43, 49, 60 }, { 60, 43, 88, 60 }, { 7, 66, 35, 83 }, { 46, 66, 74, 83 } };
+    constexpr int BLINK_SPOTS_PER_REGION = 5;
+    constexpr int BLINK_REASON_COUNT = 9;
+    const char* const BLINK_REASONS[BLINK_REASON_COUNT] = { "bad_skill", "dead", "cooldown", "low_hp", "no_target", "low_mp", "out_of_range", "casting", "blocked" };   // 와이어 SkillFail 0~8 순서
+    constexpr int BLINK_MIXED[BLINK_REASON_COUNT] = { 0, 0, 1, 0, 1, 0, 1, 0, 2 };   // 1 = 일부러 섞는 셋(> 0 이어야) · 0 = 안 나와야 · 2 = 값만 찍음(blocked — 나무 · 맵 끝 옆 몬스터에서 자연히 날 수 있다)
+    const char* const BLINK_KINDS[4] = { "normal", "target0", "far", "cooldown_probe" };
+    constexpr float BLINK_POS_TOL = 0.01f;   // DB 자리 대조 — 더미가 마지막으로 안 자리(본인 SYNC_POSITION 은 float 그대로 · 섹터 묶음은 1/512 눈금)
     constexpr int SAMPLE_MS = 10000;
     // 틱 판정 — 틱 일 시간(mmo_tick_duration_seconds)이 틱 주기 40ms(MMOStressConfig TickIntervalMs · 서버 틱)를 넘으면 다음 틱이 밀린다.
     //   0.1% = 120초 창(틱 약 2,930)에 2번까지 · 30초 창(약 730)이면 0번. 200ms(히스토그램 맨 위 경계 · 5틱)를 넘는 틱은 사람이 끊김으로 느껴 하나도 안 된다
@@ -262,6 +282,135 @@ namespace
             " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=" + std::to_string(HUNT_MAP) + ",level=" + std::to_string(HUNT_LEVEL) + ",exp=" + std::to_string(HUNT_EXP0) +
             ",job=" + std::to_string(HUNT_JOB) + ",hp=-1,money=0;\n";
         return db.Exec(GAME_DB, sql, &err);
+    }
+
+    // ── 표 읽기(배후 이동 — 격리 사본에서) ──
+    //   값 줄 = 첫 칸이 숫자(GameDataCsv 와 같은 규칙) · 끝의 CR 과 첫 줄 BOM 은 뗀다
+    std::vector<std::vector<std::string>> CsvRows(const std::string& text)
+    {
+        std::vector<std::vector<std::string>> rows;
+        size_t pos = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+        while (pos < text.size())
+        {
+            size_t end = text.find('\n', pos);
+            if (end == std::string::npos)
+                end = text.size();
+            std::string line = text.substr(pos, end - pos);
+            pos = end + 1;
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (line.empty() || line[0] < '0' || line[0] > '9')
+                continue;
+            std::vector<std::string> cells;
+            size_t p = 0;
+            for (;;)
+            {
+                const size_t comma = line.find(',', p);
+                cells.push_back(line.substr(p, comma == std::string::npos ? std::string::npos : comma - p));
+                if (comma == std::string::npos)
+                    break;
+                p = comma + 1;
+            }
+            rows.push_back(std::move(cells));
+        }
+        return rows;
+    }
+
+    // 이동 스킬 줄 — SkillTable.csv 에서 effect move · user player(빈 칸 포함) · job 1 인 첫 줄. 못 찾으면 id 0
+    struct BlinkSkill
+    {
+        int id = 0, power = -1, cooldownMs = -1, costMp = -1, area = -1;
+    };
+
+    BlinkSkill ReadBlinkSkill(const std::string& table)
+    {
+        BlinkSkill s;
+        for (const auto& c : CsvRows(table))
+        {
+            if (c.size() < 11 || c[3] != "move" || !(c[9].empty() || c[9] == "player") || c[10] != std::to_string(BLINK_JOB))
+                continue;
+            s.id = std::atoi(c[0].c_str());
+            s.power = std::atoi(c[5].c_str());
+            s.cooldownMs = std::atoi(c[6].c_str());
+            s.costMp = std::atoi(c[7].c_str());
+            s.area = std::atoi(c[8].c_str());
+            return s;
+        }
+        return s;
+    }
+
+    // 몬스터 몸 반지름(9번째 칸 · 빈 칸 = 0) · 줄이 없으면 -1
+    float ReadBodyRadius(const std::string& table, int monsterId)
+    {
+        for (const auto& c : CsvRows(table))
+            if (c[0] == std::to_string(monsterId))
+                return c.size() > 8 && !c[8].empty() ? static_cast<float>(std::atof(c[8].c_str())) : 0.0f;
+        return -1.0f;
+    }
+
+    // 레벨 표 maxMp(6번째 칸) — level · job 줄. 없으면 -1
+    int ReadMaxMp(const std::string& table, int level, int job)
+    {
+        for (const auto& c : CsvRows(table))
+            if (c.size() >= 7 && c[0] == std::to_string(level) && c[6] == std::to_string(job))
+                return std::atoi(c[5].c_str());
+        return -1;
+    }
+
+    // 배후꾼 k 번째의 자리 — 출현 구역 여섯 × 다섯 자리를 돌려 쓴다(서른 명 넘으면 겹쳐 선다 — 몬스터 뒤로 옮기면 곧 흩어진다)
+    std::pair<double, double> BlinkSpot(size_t k)
+    {
+        const int* r = BLINK_REGIONS[(k / BLINK_SPOTS_PER_REGION) % 6];
+        return { r[0] + 3.5 + 5.0 * static_cast<double>(k % BLINK_SPOTS_PER_REGION), r[1] + 8.5 };
+    }
+
+    // 배후꾼 — 맵 5 출현 구역 안 · 직업 1 · 20레벨 · 경험치 0 · 체력 · 마력 가득(-1) · 쿨타임 · 버프 비움(지난 실행이 남긴 쿨타임 · 마력을 지운다)
+    bool SeedBlinkers(const Db& db, const std::vector<long long>& ids, std::string& err)
+    {
+        if (ids.empty())
+            return true;
+        std::string chars;
+        char b[64];
+        for (size_t k = 0; k < ids.size(); ++k)
+        {
+            const auto [x, y] = BlinkSpot(k);
+            std::snprintf(b, sizeof(b), "%.1f,%.1f", x, y);
+            chars += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + b + "," + std::to_string(BLINK_MAP) + "," + std::to_string(BLINK_LEVEL) + ",0," +
+                     std::to_string(BLINK_JOB) + ",-1,-1,'','')";
+        }
+        const std::string sql =
+            "INSERT INTO characters (character_id,x,y,map_id,level,exp,job,hp,mp,skill_cooldowns,buffs) VALUES " + chars +
+            " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=VALUES(map_id),level=VALUES(level),exp=0,job=VALUES(job),hp=-1,mp=-1,skill_cooldowns='',buffs='';\n";
+        return db.Exec(GAME_DB, sql, &err);
+    }
+
+    // 더미가 낸 배후꾼 장부 — mmo_dummy_blink_char{character="…",field="ok|x|y|mp"}
+    struct BlinkView
+    {
+        double ok = -1, x = -1, y = -1, mp = -1;
+    };
+
+    std::map<long long, BlinkView> BlinkViews(const Metrics& m)
+    {
+        static const std::string PREFIX = "mmo_dummy_blink_char{character=\"";
+        std::map<long long, BlinkView> out;
+        for (const auto& [k, v] : m)
+        {
+            if (k.compare(0, PREFIX.size(), PREFIX) != 0)
+                continue;
+            const size_t idEnd = k.find('"', PREFIX.size());
+            const size_t fieldAt = k.find("field=\"", idEnd);
+            if (idEnd == std::string::npos || fieldAt == std::string::npos)
+                continue;
+            const long long who = std::atoll(k.substr(PREFIX.size(), idEnd - PREFIX.size()).c_str());
+            const std::string field = k.substr(fieldAt + 7, k.find('"', fieldAt + 7) - (fieldAt + 7));
+            BlinkView& view = out[who];
+            if (field == "ok") view.ok = v;
+            else if (field == "x") view.x = v;
+            else if (field == "y") view.y = v;
+            else if (field == "mp") view.mp = v;
+        }
+        return out;
     }
 
     int64_t DbInt(const Db& db, const std::string& sql)
@@ -404,6 +553,18 @@ int main()
     sb.Ini("MMOStressConfig.ini", "Scenario", "PortalGo", PORTAL_GO);
     sb.Ini("MMOStressConfig.ini", "Scenario", "PortalBack", PORTAL_BACK);
     sb.Ini("MMOStressConfig.ini", "Test", "PortalForSec", whisperSec);   // 같은 값 — 남은 15초 동안 걷던 것을 마치고 도착 자리에 선다(대조를 읽을 때 길 위에 하나도 없게)
+    //   배후꾼 — 스킬 번호 · 쿨타임 · 사거리 · 내려설 거리는 격리 사본 표에서 읽는다(못 읽으면 스킬 번호 0 = 배후꾼 없음 → B0 이 실패)
+    const BlinkSkill blink = ReadBlinkSkill(sb.ReadTable("SkillTable.csv"));
+    const float blinkBoarRadius = ReadBodyRadius(sb.ReadTable("MonsterTable.csv"), BLINK_MONSTER);
+    const int blinkMaxMp = ReadMaxMp(sb.ReadTable("LevelTable.csv"), BLINK_LEVEL, BLINK_JOB);
+    const bool blinkTables = blink.id > 0 && blink.power >= 1 && blink.cooldownMs >= 0 && blink.costMp >= 0 && blink.area >= 1 && blinkBoarRadius >= 0 && blinkMaxMp > 0;
+    sb.Ini("MMOStressConfig.ini", "Scenario", "BlinkEveryN", BLINK_EVERY_N);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "BlinkProbability", BLINK_PROB);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "BlinkSkillId", blinkTables ? blink.id : 0);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "BlinkCooldownMs", blinkTables ? blink.cooldownMs : 0);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "BlinkRange", blinkTables ? blink.area : 0);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "BlinkLandGapX100", blinkTables ? static_cast<int>(std::lround((blinkBoarRadius + blink.power) * 100.0f)) : 0);
+    sb.Ini("MMOStressConfig.ini", "Test", "BlinkForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 멈춘다(대조를 읽을 때 길 위에 하나도 없게)
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
     Check(sb.Errors().empty(), "격리 폴더 준비 — 더미 " + std::to_string(clients) + "명 · " + std::to_string(seconds) + "초");
@@ -490,6 +651,22 @@ int main()
           " · 돈 합 " + S(static_cast<double>(pSeedMoney)) + " (기대 " + std::to_string(portalers) + " · " + std::to_string(portalers * POTIONS) + " · " +
           S(static_cast<double>(portalers * PORTAL_MONEY)) + ")" + (portalers >= 1 ? "" : " · 더미 수를 10 이상으로") + " " + portalErr);
 
+    // 배후꾼 = 더미 번호 N−2 · 2N−2 … (300명 · N 10 이면 8 · 18 … 298) — 맵 5 출현 구역 안 · 직업 1 · 20레벨
+    std::vector<long long> blinkIds;
+    for (int i = BLINK_EVERY_N - 2; i < clients; i += BLINK_EVERY_N)
+        blinkIds.push_back(DEV_BASE + i);
+    const int blinkers = static_cast<int>(blinkIds.size());
+    const std::string blinkList = blinkers > 0 ? IdList(blinkIds) : std::string("0");
+    std::string blinkErr;
+    const bool blinkSeeded = blinkers >= 1 && SeedBlinkers(db, blinkIds, blinkErr);
+    const int64_t bSeedRows = blinkSeeded ? DbInt(db, "SELECT COUNT(*) FROM characters WHERE character_id IN (" + blinkList + ") AND map_id=" + std::to_string(BLINK_MAP) +
+                                                      " AND level=" + std::to_string(BLINK_LEVEL) + " AND job=" + std::to_string(BLINK_JOB) + " AND mp=-1;") : -1;
+    Check(blinkTables && blinkSeeded && bSeedRows == blinkers,
+          "B0 배후꾼 " + std::to_string(blinkers) + "명 심기 — 맵 5 출현 구역 안 · 직업 1 · 20레벨 · 마력 가득 줄 " + S(static_cast<double>(bSeedRows)) + " (기대 " + std::to_string(blinkers) +
+          ") · 표에서 읽은 이동 스킬 " + std::to_string(blink.id) + "(power " + std::to_string(blink.power) + " · 쿨타임 " + std::to_string(blink.cooldownMs) + "ms · 마력 " +
+          std::to_string(blink.costMp) + " · 사거리 " + std::to_string(blink.area) + ") · 멧돼지 몸 반지름 " + std::to_string(blinkBoarRadius) + " · 20레벨 최대 마력 " +
+          std::to_string(blinkMaxMp) + (blinkTables ? "" : " · ★ 표를 못 읽음") + (blinkers >= 1 ? "" : " · 더미 수를 9 이상으로") + " " + blinkErr);
+
     ServerSet set(sb);
     const int mon = sb.P().zoneMon;
     const int dmon = sb.P().dummyMon;
@@ -545,6 +722,12 @@ int main()
           "P1 전제 — 더미가 센 포털꾼 " + S(dPortalers) + " · 표 읽음 " + S(dPortalTable) + " · 처음 들어온 맵 35 " + S(dEnterUp) + " · 36 " + S(dEnterDown) + " · 그 밖 " + S(dEnterOther) +
           " (기대 " + std::to_string(portalers) + " · 1 · " + std::to_string(portalers) + " · 0 · 0)");
 
+    // B1 전제 — 더미가 센 배후꾼 수 · 몬스터를 본 배후꾼 수(20초 안). 설정 키를 못 읽으면 둘 다 0 으로 맞아떨어지므로 시험이 정한 수와 견준다
+    const bool blinkersSaw = TestHelp::WaitUntil([&] { return set.Metric(dmon, "mmo_dummy_blink_saw_monster_total", 0) >= blinkers; }, 20000);
+    const double dBlinkers = set.Metric(dmon, "mmo_dummy_blink_workers"), dBlinkSaw = set.Metric(dmon, "mmo_dummy_blink_saw_monster_total");
+    Check(blinkersSaw && blinkers >= 1 && dBlinkers == blinkers && dBlinkSaw == blinkers,
+          "B1 전제 — 더미가 센 배후꾼 " + S(dBlinkers) + " · 몬스터를 본 배후꾼 " + S(dBlinkSaw) + " (기대 " + std::to_string(blinkers) + " · " + std::to_string(blinkers) + ")");
+
     const Ticks t0 = ReadTicks(set, mon);
     const double moves0 = set.Metric(dmon, "mmo_dummy_move_start_total", 0);
     bool zoneAlive = true, dummyAlive = true;
@@ -558,12 +741,12 @@ int main()
             break;
         const double q = set.MetricSum(mon, "mmo_db_queue_depth", 0);
         queueMax = q > queueMax ? q : queueMax;
-        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s\n", (elapsed + SAMPLE_MS) / 1000,
+        std::printf("  [진행] %3d초 · 게임 안 %s명 · 서버가 끊은 더미 %s · DB 큐 %s · 귓속말 보냄 %s · 창고 요청 %s · 버리기/줍기 %s · 정리 %s · 사냥 잡음 %s · 땅 %s · 포털 %s · 배후 성공 %s\n", (elapsed + SAMPLE_MS) / 1000,
                     S(set.Metric(mon, "mmo_players_ingame")).c_str(), S(set.Metric(dmon, "mmo_dummy_disconnect_from_server_total")).c_str(), S(q).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_whisper_sent_total")).c_str(), S(set.MetricSum(dmon, "mmo_dummy_storage_sent_total")).c_str(),
                     S(set.MetricSum(dmon, "mmo_dummy_ground_sent_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_sort_sent_total")).c_str(),
                     S(set.Metric(dmon, "mmo_dummy_hunt_kills_total")).c_str(), S(set.Metric(mon, "mmo_ground_items")).c_str(),
-                    S(set.MetricSum(dmon, "mmo_dummy_portal_ok_total")).c_str());
+                    S(set.MetricSum(dmon, "mmo_dummy_portal_ok_total")).c_str(), S(set.Metric(dmon, "mmo_dummy_blink_ok_total")).c_str());
     }
     const Ticks t1 = ReadTicks(set, mon);
 
@@ -912,6 +1095,66 @@ int main()
               " (기대 > 0) · 지금 맵 35 " + S(onUp) + " + 36 " + S(onDown) + " = " + S(onUp + onDown) + " (기대 " + std::to_string(portalers) + ")");
     }
 
+    // ── 배후 이동 대조 — 배후꾼은 whisperSec 초 뒤 새로 안 보냈다(창 끝 15초 전). 한 번에 시전 하나라 길 위에 남은 것이 없다 ──
+    //   이 서버에서 스킬을 쓰는 사람은 배후꾼뿐이라(다른 더미는 스킬을 안 쓴다 — DummyClient.cpp SendBlink 한 곳 · 몬스터 시전은 mmo_monster_skill_* 로 따로) 존 지표의 기준값을 안 뺀다.
+    //   -1 = 못 읽음 — 등식이 -1 끼리 맞지 않게 칸마다 「다 읽혔나」를 같이 본다
+    {
+        bool read = true;
+        const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
+        const auto Z = [&](const std::string& k) { const double v = set.Metric(mon, k); read = read && v >= 0; return v; };
+        const std::string skillLabel = "{skill=\"" + std::to_string(blink.id) + "\"}";
+        double sent[4], sentSum = 0;
+        std::string sentNote;
+        for (int k = 0; k < 4; ++k)
+        {
+            sent[k] = D(std::string("mmo_dummy_blink_sent_total{kind=\"") + BLINK_KINDS[k] + "\"}");
+            sentSum += sent[k];
+            sentNote += std::string(k ? " · " : "") + BLINK_KINDS[k] + " " + S(sent[k]);
+        }
+        const double ok = D("mmo_dummy_blink_ok_total"), noAnswer = D("mmo_dummy_blink_no_answer_total"), odd = D("mmo_dummy_blink_unexpected_total");
+        const double badLanding = D("mmo_dummy_blink_bad_landing_total");
+        double rej[BLINK_REASON_COUNT], zRej[BLINK_REASON_COUNT], rejSum = 0;
+        bool reasonsMatch = true, mixedSeen = true, otherZero = true;
+        std::string rejNote, mixedNote, otherNote;
+        for (int r = 0; r < BLINK_REASON_COUNT; ++r)
+        {
+            const std::string label = std::string("{reason=\"") + BLINK_REASONS[r] + "\"}";
+            rej[r] = D("mmo_dummy_blink_rejected_total" + label);
+            //   존의 거절 사유 — 와이어 BAD_SKILL 은 존의 bad_skill + not_for_caster 둘이다(CombatHandler.cpp ToSkillFail). 나머지는 이름이 같다
+            zRej[r] = Z("mmo_skill_rejected_total" + label) + (r == 0 ? Z("mmo_skill_rejected_total{reason=\"not_for_caster\"}") : 0.0);
+            rejSum += rej[r];
+            reasonsMatch = reasonsMatch && rej[r] == zRej[r];
+            if (BLINK_MIXED[r] == 1)
+                mixedSeen = mixedSeen && rej[r] > 0;
+            else if (BLINK_MIXED[r] == 0)
+                otherZero = otherZero && rej[r] == 0 && zRej[r] == 0;
+            rejNote += std::string(r ? " · " : "") + BLINK_REASONS[r] + " " + S(rej[r]) + "/" + S(zRej[r]);
+            std::string& n = BLINK_MIXED[r] == 1 ? mixedNote : otherNote;
+            if (BLINK_MIXED[r] != 2)
+                n += std::string(n.empty() ? "" : " · ") + BLINK_REASONS[r] + " " + S(rej[r]);
+        }
+        const double zCast = Z("mmo_skill_cast_total" + skillLabel), zMoves = Z("mmo_skill_moves_total" + skillLabel);
+        const double zStarted = Z("mmo_skill_cast_started_total" + skillLabel);
+        const double zBlocked = Z("mmo_skill_rejected_total{reason=\"blocked\"}");
+        const double zOutside = Z("mmo_skill_move_blocked_total{why=\"outside\"}"), zCell = Z("mmo_skill_move_blocked_total{why=\"blocked_cell\"}");
+        const double zWall = Z("mmo_skill_move_blocked_total{why=\"through_wall\"}");
+        std::printf("  [배후] 더미 보냄 %s(%s) · 성공 %s · 거절 %s · 답 없음 %s · 예상 밖 %s · 내려선 자리 어긋남 %s\n", S(sentSum).c_str(), sentNote.c_str(), S(ok).c_str(),
+                    S(rejSum).c_str(), S(noAnswer).c_str(), S(odd).c_str(), S(badLanding).c_str());
+        std::printf("  [배후] 존 시전 %s · 옮김 %s · 외우기 시작 %s · 거절 더미/존 %s · 갈 자리 거절 맵 밖 %s · 막힌 칸 %s · 벽 너머 %s\n", S(zCast).c_str(), S(zMoves).c_str(),
+                    S(zStarted).c_str(), rejNote.c_str(), S(zOutside).c_str(), S(zCell).c_str(), S(zWall).c_str());
+
+        Check(read && sentSum == ok + rejSum && noAnswer == 0 && odd == 0,
+              "B2 더미 보냄 = 성공 + 거절 (" + S(sentSum) + " = " + S(ok) + " + " + S(rejSum) + ") · 답 없음 " + S(noAnswer) + " · 예상 밖 답 " + S(odd) + " (기대 0 · 0)");
+        Check(read && ok == zCast && zCast == zMoves && reasonsMatch && zOutside + zCell + zWall == zBlocked && zStarted == 0,
+              "B3 더미 = 존 — 성공 " + S(ok) + " = 존 시전 " + S(zCast) + " = 존 옮김 " + S(zMoves) + " · 사유별 거절 " + (reasonsMatch ? "같음" : "다름 (" + rejNote + ")") +
+              " · 갈 자리 거절 까닭 합 " + S(zOutside + zCell + zWall) + " = 존 blocked " + S(zBlocked) + " · 외우기 시작 " + S(zStarted) + " (기대 0 — 표 castMs 0)");
+        Check(ok >= blinkers && mixedSeen && otherZero,
+              "B4 지나간 양 — 성공 " + S(ok) + " (기대 " + std::to_string(blinkers) + " 이상) · 섞은 사유 " + mixedNote + " (기대 > 0) · 안 섞은 사유 " + otherNote + " (기대 0) · blocked " +
+              S(rej[8]) + " (값만 — 막힌 칸 옆 몬스터에서 자연히 난다)");
+        Check(read && badLanding == 0 && ok > 0,
+              "B5 내려선 자리 — 대상 뒤 거리 · 옆 0.6 칸을 벗어난 성공 " + S(badLanding) + " / 성공 " + S(ok) + " (기대 0)");
+    }
+
     // 칸 장부 — 더미를 내보내기 전에 읽는다(내보내면 지표도 사라진다). 장부를 낸 사람 수가 맞아야 「없는 칸 = 안 낸 사람」이 아니다
     const Metrics dummyLast = set.Read(dmon);
     const Ledger dummyCells = DummyLedger(dummyLast);
@@ -933,6 +1176,8 @@ int main()
     for (const auto& [key, cell] : dummyCells)
         if (cell.first == POTION && std::find(portalIds.begin(), portalIds.end(), key.first) != portalIds.end())
             portalViewPotions += cell.second;
+    //   배후꾼 — 사람마다 성공 수 · 마지막으로 안 자기 자리 · 마력(B6 · B7 이 DB 와 견준다)
+    const std::map<long long, BlinkView> blinkViews = BlinkViews(dummyLast);
 
     // ── 창고 S5 · S6 — 더미를 내보낸다(나갈 때 저장) → 존이 비고 남은 저장이 0 이 된 뒤 DB 를 읽는다. 위 칸은 전부 더미 지표를 다 읽은 뒤다 ──
     {
@@ -1071,6 +1316,72 @@ int main()
                   " · 돈 4321 인 사람 " + std::to_string(rich) + " (기대 " + std::to_string(portalers) + ") · 다른 아이템 줄 " + std::to_string(otherItems) + " (기대 0) · 맵 36 (24,8) 줄 " +
                   std::to_string(atDown) + " = 더미가 센 맵 36 " + S(lastOnDown) + " · 맵 35 (23,9) 줄 " + std::to_string(atUp) + " = 더미가 센 맵 35 " + S(lastOnUp) +
                   " · 그 밖 자리 " + std::to_string(elsewhere) + " (기대 0 · 줄 " + std::to_string(rows) + "/" + std::to_string(portalers) + ")");
+        }
+
+        // B6 · B7 — 배후꾼의 마력 · 자리 장부(DB). 배후꾼은 20레벨 · 마력 가득으로 들어가 배후 이동만 썼다(마력은 자연 회복이 없다) →
+        //   사람마다 DB 마력(-1 = 가득 = 최대 마력) = 최대 마력 − 비용 × 그 사람의 성공 수 · 합도 같은 식 / DB 자리 = 더미가 마지막으로 안 자기 자리(0.01 안) · 맵 5.
+        //   거절에도 마력을 떼거나, 옮긴 자리를 저장 표시 없이 두는 결함이 여기서 걸린다
+        {
+            bool blinkDbOk = false;
+            const std::string text = db.Run(GAME_DB, "SELECT character_id, mp, x, y, map_id FROM characters WHERE character_id IN (" + blinkList + ");", blinkDbOk);
+            struct Row
+            {
+                long long mp = -2;
+                double x = -1, y = -1;
+                int map = -1;
+            };
+            std::map<long long, Row> rows;
+            size_t pos = 0;
+            while (blinkDbOk && pos < text.size())
+            {
+                size_t end = text.find('\n', pos);
+                if (end == std::string::npos)
+                    end = text.size();
+                long long who = 0, mp = 0;
+                double x = 0, y = 0;
+                int map = 0;
+                if (::sscanf_s(text.substr(pos, end - pos).c_str(), "%lld\t%lld\t%lf\t%lf\t%d", &who, &mp, &x, &y, &map) == 5)
+                    rows[who] = Row{ mp, x, y, map };
+                else if (end > pos)
+                    blinkDbOk = false;   // 읽을 수 없는 줄 — 「못 읽음」을 0 으로 치지 않는다
+                pos = end + 1;
+            }
+            int mpSame = 0, posSame = 0, viewRead = 0;
+            long long spent = 0, okSum = 0;
+            std::string mpNote, posNote;
+            for (const long long id : blinkIds)
+            {
+                const auto v = blinkViews.find(id);
+                const auto r = rows.find(id);
+                const bool haveView = v != blinkViews.end() && v->second.ok >= 0 && v->second.x >= 0 && v->second.y >= 0;
+                viewRead += haveView ? 1 : 0;
+                if (!haveView || r == rows.end())
+                {
+                    if (mpNote.size() < 200)
+                        mpNote += " · " + std::to_string(id) + (haveView ? " DB 줄 없음" : " 더미 장부 없음");
+                    continue;
+                }
+                const long long dbMp = r->second.mp < 0 ? blinkMaxMp : r->second.mp;
+                const long long ok = static_cast<long long>(v->second.ok);
+                const long long want = blinkMaxMp - static_cast<long long>(blink.costMp) * ok;
+                spent += blinkMaxMp - dbMp;
+                okSum += ok;
+                if (dbMp == want)
+                    ++mpSame;
+                else if (mpNote.size() < 200)
+                    mpNote += " · " + std::to_string(id) + " DB 마력 " + std::to_string(dbMp) + " / 기대 " + std::to_string(want) + "(성공 " + std::to_string(ok) + ")";
+                if (std::fabs(r->second.x - v->second.x) <= BLINK_POS_TOL && std::fabs(r->second.y - v->second.y) <= BLINK_POS_TOL && r->second.map == BLINK_MAP)
+                    ++posSame;
+                else if (posNote.size() < 200)
+                    posNote += " · " + std::to_string(id) + " DB (" + S(r->second.x * 100) + "," + S(r->second.y * 100) + ")/100 맵 " + std::to_string(r->second.map) +
+                               " · 더미 (" + S(v->second.x * 100) + "," + S(v->second.y * 100) + ")/100";
+            }
+            Check(settled && blinkDbOk && blinkers >= 1 && viewRead == blinkers && mpSame == blinkers && spent == static_cast<long long>(blink.costMp) * okSum,
+                  "B6 마력 장부(DB) — DB 마력 = 최대 " + std::to_string(blinkMaxMp) + " − 비용 " + std::to_string(blink.costMp) + " × 그 사람의 성공 수인 배후꾼 " + std::to_string(mpSame) + "/" +
+                  std::to_string(blinkers) + " (더미가 장부를 낸 사람 " + std::to_string(viewRead) + ") · 쓴 마력 합 " + std::to_string(spent) + " = 비용 × 성공 합 " +
+                  std::to_string(static_cast<long long>(blink.costMp) * okSum) + mpNote);
+            Check(settled && blinkDbOk && blinkers >= 1 && posSame == blinkers,
+                  "B7 자리 장부(DB) — DB x · y = 더미가 마지막으로 안 자기 자리(0.01 안) · 맵 5 인 배후꾼 " + std::to_string(posSame) + "/" + std::to_string(blinkers) + posNote);
         }
 
         // C1 — 사람 · 칸 · 아이템 · 개수를 하나씩

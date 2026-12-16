@@ -1149,6 +1149,7 @@ enum class SkillFail : uint8_t
     LOW_MP,      // 마력이 비용보다 적다 — 판정은 LOW_HP 다음, NO_TARGET 앞이다(와이어 값만 끝에 붙였다)
     OUT_OF_RANGE, // 대상 지정 기술의 대상이 사거리 밖이다(11-03)
     CASTING,     // 다른 주문을 외우는 중이다 — 시전 시간이 있는 스킬(SkillTable.csv castMs)을 외우는 동안 다른 스킬은 거절(12-09)
+    BLOCKED,     // 갈 자리가 못 가는 칸이다(맵 밖 · 막힌 칸 · 대상과 그 자리 사이에 막힌 칸) — 이동 스킬(effect move). 판정은 NO_TARGET 다음(와이어 값만 끝에)
     COUNT
 };
 

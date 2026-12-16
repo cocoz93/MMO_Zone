@@ -88,6 +88,7 @@ namespace
         case SkillReject::LOW_MP:    return SkillFail::LOW_MP;
         case SkillReject::NO_TARGET: return SkillFail::NO_TARGET;
         case SkillReject::OUT_OF_RANGE: return SkillFail::OUT_OF_RANGE;
+        case SkillReject::BLOCKED:   return SkillFail::BLOCKED;   // 이동 스킬의 갈 자리(12-16) — 이 switch 는 빠진 case 를 경고하지 않는다. 빠뜨리면 아래 assert 뒤 BAD_SKILL 로 나간다
         case SkillReject::COUNT:     break;
         }
         assert(false && "거절이 아닌 결과를 실패 패킷으로 바꾸려 했다");
@@ -390,6 +391,22 @@ void CCombatHandler::OnRevive(CZone* zone, CCharacter* caster, int32_t monsterId
     (void)zone;
     (void)monsterId;   // 몬스터를 끈 빌드엔 되살리기를 쓰는 몬스터가 없다(되살리기 줄은 user=monster)
 #endif
+}
+
+// 옮겨라 — 효과 MOVE(시전 알림 뒤 · 12-16 검사 이동기). 자리 · 바라볼 쪽 · 갈 수 있는지는 CSkillSystem 이 정하고 봤다.
+//   옮기기는 운영자 /goto 와 같은 한 길(CPlayerPlacement::MoveWithinZone) — 멈춤 · 좌표 · 저장 표시 · 동기화 기준 · 섹터 등록 · 본인 SYNC_POSITION · 주변 멈춤.
+//   와이어(묶음 모드) = SKILL_CAST(옛 자리 주변) → SYNC_POSITION(본인) → (틱 끝) SECTOR_UPDATES(새 자리 주변 — 새 자리 · 멈춤 · 대상 쪽) → 시야 변화 → ACTOR_MP(본인)
+void CCombatHandler::OnSkillMove(CZone* zone, CCharacter* caster, const SkillDef& def, float x, float y, Direction face)
+{
+    CPlayer* player = As<CPlayer>(caster);
+    assert(player != nullptr && "move 는 user player 만 — 표 읽기가 막는다");
+    if (player == nullptr)
+        return;
+
+    // 바라볼 쪽을 옮기기 앞에서 — 묶음을 끈 빌드의 MOVE_STOP(MoveWithinZone 안)과 틱 끝 SECTOR_UPDATES 가 그 순간의 _direction 을 싣는다
+    player->_direction = face;
+    _placement.MoveWithinZone(player, zone, x, y);
+    _gameMonitor._skill._moves[def.index].Inc();   // 옮기기를 부른 뒤 — 등식: 이동 줄의 _cast 와 같다
 }
 
 #endif // USE_SKILL

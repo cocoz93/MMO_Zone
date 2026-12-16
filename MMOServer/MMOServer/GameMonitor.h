@@ -26,6 +26,7 @@
 #include "SkillTable.h"       // USE_SKILL — 스킬 표 줄 수 상한(MAX_SKILL_ROWS)만큼 시전 칸을 잡는다
 #include "EnterGate.h"        // 입장 번호 판정(EnterCodeResult) 수만큼 칸을 잡는다
 #include "MapManager.h"       // 존 이동 요청 결과(ZoneChangeReject — 맵 관리자의 어휘) 수만큼 칸을 잡는다
+#include "Zone.h"             // USE_SKILL — 이동 스킬의 갈 자리 거절 까닭(LandCheck — 존의 어휘) 수만큼 칸을 잡는다
 #include <Protocol/PartyNoticeName.h>   // 존 서버가 낸 파티 거절의 지표 이름
 #include "Room.h"             // USE_PARTY — 방 들어가기 결과(RoomEntryReject) 수만큼 칸을 잡는다
 #include "ShopSystem.h"       // USE_SHOP — 사고팔기 거절 사유(ShopReject) 수만큼 칸을 잡는다
@@ -721,7 +722,7 @@ inline const char* BuffEndName(BuffEnd e)
 //   ★ 위 USE_INVENTORY 블록 밖이어야 한다 — 스킬은 가방과 따로 켜고 끈다(가방을 끈 빌드에서 이름표가 사라졌던 판, 10-10 토글 빌드).
 inline const char* SkillRejectName(SkillReject r)
 {
-    static_assert(static_cast<int>(SkillReject::COUNT) == 9, "SkillReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(SkillReject::COUNT) == 10, "SkillReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case SkillReject::BAD_SKILL: return "bad_skill";
@@ -733,7 +734,23 @@ inline const char* SkillRejectName(SkillReject r)
     case SkillReject::LOW_MP:    return "low_mp";
     case SkillReject::NO_TARGET: return "no_target";
     case SkillReject::OUT_OF_RANGE: return "out_of_range";
+    case SkillReject::BLOCKED:   return "blocked";
     case SkillReject::COUNT:     break;
+    }
+    return "?";
+}
+
+// 이동 스킬의 갈 자리 거절 까닭의 지표 라벨(12-16) — 까닭 enum 은 존이 정한다(Zone.h LandCheck). OK 칸은 세지 않는다
+inline const char* LandCheckName(LandCheck c)
+{
+    static_assert(static_cast<int>(LandCheck::COUNT) == 4, "LandCheck 를 늘렸으면 이름도 붙일 것");
+    switch (c)
+    {
+    case LandCheck::OK:           return "ok";
+    case LandCheck::OUTSIDE:      return "outside";
+    case LandCheck::BLOCKED_CELL: return "blocked_cell";
+    case LandCheck::THROUGH_WALL: return "through_wall";
+    case LandCheck::COUNT:        break;
     }
     return "?";
 }
@@ -1039,6 +1056,10 @@ public:
         Counter _castCancelled[static_cast<int>(CastCancel::COUNT)];   // 끊긴 주문, 사유별 — 끊는 자리마다 사유가 달라 한 자리를 빠뜨리면 그 칸만 0 이다.
                                                                     //   등식(조용해진 뒤) = 외운 스킬의 _castStarted 합 = 그 스킬들의 _cast 합 + _castCancelled 합
         Counter _hits[MAX_SKILL_ROWS];                              // 스킬로 맞힌 대상 수, 스킬별 — 범위 스킬은 한 시전에 여럿. 피해 스킬만(지속 효과는 _buff 가 센다)
+        Counter _moves[MAX_SKILL_ROWS];                             // 이동 스킬로 실제로 옮긴 수, 스킬별(12-16). 세는 곳 = CCombatHandler::OnSkillMove(옮기기를 부른 뒤).
+                                                                    //   등식 = 이동 줄의 _cast 와 같다(비용을 뗀 시전마다 한 번 옮긴다)
+        Counter _moveBlocked[static_cast<int>(LandCheck::COUNT)];   // 이동 스킬의 갈 자리 거절, 까닭별(Zone.h LandCheck — OK 칸은 안 쓴다). 세는 곳 = CSkillSystem::CheckMoveSpot.
+                                                                    //   등식 = 셋의 합이 _rejected[BLOCKED] 와 같다(시작 · 끝 검사 둘 다)
 
         // 몬스터(보스)가 쓴 몫 — 위 셋과 같은 칸 모양이다. 위 셋은 **사람 몫** 그대로 두고(이름·뜻 불변 — 대시보드 호환) 몬스터 것은 따로 센다.
         //   안 가르면 보스의 시전이 사람 시전 수에 섞인다(SkillSystem.cpp UseSkill 의 약속, 10-13). 가르는 곳은 CSkillSystem 한 곳(시전자 종류).

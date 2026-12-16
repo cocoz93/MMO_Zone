@@ -46,6 +46,8 @@ WIRE(SkillFail, LOW_HP, 3);
 WIRE(SkillFail, NO_TARGET, 4);
 WIRE(SkillFail, LOW_MP, 5);
 WIRE(SkillFail, OUT_OF_RANGE, 6);
+WIRE(SkillFail, CASTING, 7);
+WIRE(SkillFail, BLOCKED, 8);
 
 // ShopFail — proto.js SHOP_FAIL
 WIRE(ShopFail, DEAD, 0);

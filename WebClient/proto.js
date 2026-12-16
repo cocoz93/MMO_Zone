@@ -128,7 +128,7 @@
   // 끼우기·빼기 거절 사유 — Protocol.h EquipFail 순서 그대로(값이 와이어에 실린다)
   const EQUIP_FAIL = ['BAD_SLOT','EMPTY','NOT_EQUIPPABLE','DEAD','COOLDOWN','TAB_FULL','IN_TRADE','ITEM_CHANGED'];
   // 스킬 거절 사유 — Protocol.h SkillFail 순서 그대로(값이 와이어에 실린다). 거절이면 체력·마력·쿨타임이 그대로다
-  const SKILL_FAIL = ['BAD_SKILL','DEAD','COOLDOWN','LOW_HP','NO_TARGET','LOW_MP','OUT_OF_RANGE','CASTING'];
+  const SKILL_FAIL = ['BAD_SKILL','DEAD','COOLDOWN','LOW_HP','NO_TARGET','LOW_MP','OUT_OF_RANGE','CASTING','BLOCKED'];
   // 주문이 끊긴 까닭 — Protocol.h SkillCancel 순서 그대로(12-09). 맞는 것으로는 안 끊긴다
   const SKILL_CANCEL = ['MOVE','ATTACK','DEAD','END_CHECK'];
   // 맵 이동 실패 사유 — Protocol.h MSG_S2C_ZONE_CHANGE_FAIL 의 reason 주석 순서 그대로(존 이동 요청 · 포털 공통)

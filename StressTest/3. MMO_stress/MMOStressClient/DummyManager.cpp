@@ -137,6 +137,13 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
             _clients.back()->SetPortalWorker(&_portalRoute);
             _stats.portalWorkers.fetch_add(1, std::memory_order_relaxed);
         }
+        // 배후꾼 — 같은 시험이 같은 규칙(번호 % N == N − 2)으로 맵 5 출현 구역 안에 심는다(12-16). N = 10 이면 끝자리 8 이라 위 다섯(0 · 5 · 2 · 사냥꾼 37 · 포털꾼 9)과 안 겹친다
+        //   (설계는 N × 3 / 4 = 7 이었으나 그 자리는 사냥꾼(번호 % 50 == 37)이 쓴다 — 겹치면 위 갈래가 먼저 가져가 시험이 센 수와 어긋난다)
+        else if (config.blinkEveryN >= 2 && config.blinkSkillId > 0 && i % config.blinkEveryN == config.blinkEveryN - 2)
+        {
+            _clients.back()->SetBlinkWorker(true);
+            _stats.blinkWorkers.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 }
 

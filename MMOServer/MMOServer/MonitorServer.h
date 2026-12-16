@@ -728,6 +728,20 @@ private:
                << "\"} " << sk._rejected[i] << "\n";
         }
         ss << "\n";
+        // 이동 스킬(12-16) — 옮긴 수는 스킬마다(이동 줄의 mmo_skill_cast_total 과 같아야 한다), 갈 자리 거절은 까닭마다(셋의 합 = rejected{reason="blocked"})
+        ss << "# HELP mmo_skill_moves_total Times a movement skill actually moved its caster (equals mmo_skill_cast_total of the movement rows), split by skill id\n";
+        ss << "# TYPE mmo_skill_moves_total counter\n";
+        for (int i = 0; i < sk._skillRows; ++i)
+            ss << "mmo_skill_moves_total{skill=\"" << sk._skillIdOf[i] << "\"} " << sk._moves[i] << "\n";
+        ss << "\n";
+        ss << "# HELP mmo_skill_move_blocked_total Movement skill casts refused because the landing spot is not walkable (sum = mmo_skill_rejected_total{reason=\"blocked\"}), split by why\n";
+        ss << "# TYPE mmo_skill_move_blocked_total counter\n";
+        for (int i = static_cast<int>(LandCheck::OK) + 1; i < static_cast<int>(LandCheck::COUNT); ++i)
+        {
+            ss << "mmo_skill_move_blocked_total{why=\"" << LandCheckName(static_cast<LandCheck>(i))
+               << "\"} " << sk._moveBlocked[i] << "\n";
+        }
+        ss << "\n";
         // 위 셋의 몬스터(보스) 몫 — 사람 지표와 이름이 겹치지 않게 따로 낸다(합치면 sum(mmo_skill_cast_total) 에 보스가 섞인다)
         ss << "# HELP mmo_monster_skill_cast_total Skill casts by monsters that passed every check, split by skill id (players' casts are mmo_skill_cast_total)\n";
         ss << "# TYPE mmo_monster_skill_cast_total counter\n";

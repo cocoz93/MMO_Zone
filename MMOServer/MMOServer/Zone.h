@@ -53,6 +53,17 @@ public:
     virtual void OnCharacterMoveStop(CZone* zone, CCharacter* character) = 0;
 };
 
+// 순간 이동의 도착 자리 판정 결과(CZone::CheckLanding · 12-16 검사 이동기) — 먼저 걸린 하나. 정하는 층이 존이라 여기 둔다(GameMonitor.h 머리의 규칙).
+//   지표가 까닭마다 한 칸이다(GameMonitor.h SkillCounters::_moveBlocked) — 셋을 한 칸에 세면 어느 규칙이 막았는지 시험이 못 가른다
+enum class LandCheck : uint8_t
+{
+    OK,              // 갈 수 있다
+    OUTSIDE,         // 맵 밖(IsInsideMap 거짓 — 0 ≤ 좌표 < 맵 크기를 벗어남 · NaN 포함)
+    BLOCKED_CELL,    // 도착 칸이 막힌 칸
+    THROUGH_WALL,    // 출발 → 도착 선분이 막힌 칸을 지난다(벽 너머)
+    COUNT
+};
+
 // Tick에서 섹터 변경이 발생한 캐릭터 정보
 struct SectorChangeInfo
 {
@@ -116,6 +127,9 @@ public:
     bool IsWalkable(float x, float y) const;                      // 맵 안이고 막힌 칸이 아닌가 — 저장된 자리를 그대로 써도 되나
     bool StepBlocked(float x, float y, Direction dir) const;      // 그쪽으로 한 발이 막혔나 — 맵 끝 벽(IsBlockedByWall) 또는 막힌 칸. 출발·방향 바꾸기가 본다
     bool IsPathBlocked(float x0, float y0, float x1, float y1) const;  // 두 자리 사이 선분이 막힌 칸을 지나나 — 클라가 보낸 좌표를 받을 때(벽 건너편 좌표 거절)
+    // 순간 이동의 도착 자리 — 맵 안인가 → 막힌 칸이 아닌가 → from→도착 선분이 막힌 칸을 안 지나나. 먼저 걸린 하나(12-16 이동 스킬 · CSkillSystem::CheckMoveSpot).
+    //   맵 밖의 기준은 벽 선(폭−1)이 아니라 맵 크기다 — 걸어서도 [폭−1, 폭) 에 선다(ClampToMap 은 폭 이상만 되돌린다). 판정은 서버만 한다(웹 · 콘솔 사본 없음)
+    LandCheck CheckLanding(float fromX, float fromY, float x, float y) const;
 
     // ── 섹터 이동 ── 좌표를 바꾼 쪽이 부른다. 좌표가 가리키는 섹터로 등록을 옮긴다.
     void UpdateSectorAndQueue(CCharacter* character);   // 옮기고 섹터 이동 대기열에 — 화면은 틱 끝(게임 루프 3)에 CSightBroadcaster 가 고친다

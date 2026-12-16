@@ -16,6 +16,15 @@ struct DummyItemCell
 };
 using DummyItemView = std::map<uint16_t, DummyItemCell>;   // 칸 번호 → 칸
 
+// 배후꾼 한 사람이 아는 자기 장부(12-16) — 성공 수 · 마지막으로 안 자기 자리 · 마지막 마력(-1 = 아직 못 받음). 더미 QA 가 DB 와 견준다(B6 마력 · B7 자리)
+struct BlinkCharView
+{
+    int64_t ok = 0;
+    float   x  = 0.0f;
+    float   y  = 0.0f;
+    int32_t mp = -1;
+};
+
 struct MMOStats
 {
     // ── 접속 상태 ───────────────────────────────────────────────
@@ -140,12 +149,25 @@ struct MMOStats
     std::atomic<int64_t> portalBagChanges     {0};   // 입장 때 한 장씩 뒤로 받은 가방 · 칸 · 돈 패킷 — 포털꾼은 아이템 · 돈을 안 쓰니 0 이어야 한다(서버는 맵을 옮겨도 가방 · 돈을 다시 안 보낸다)
     std::atomic<int64_t> portalOnMap[2]       = {};   // 지금 그 맵(Go 맵 · Back 맵)에 선 포털꾼 수(게이지)
 
+    // ── 배후 이동 (누적 · 12-16) — 더미 QA 가 존 mmo_skill_cast_total · mmo_skill_moves_total · mmo_skill_rejected_total 과 대조한다: 보냄 = 성공 + 거절 ──
+    static constexpr int BLINK_KINDS       = 4;   // 보내는 꼴 — 보통 · 대상 0 · 일부러 멀리 · 쿨타임 중(DummyClient::BlinkKind 순서)
+    static constexpr int BLINK_FAIL_SLOTS  = 9;   // 와이어 SkillFail 0~8(BAD_SKILL … BLOCKED) — 존 사유 이름과 맞춘다(StressMonitorServer)
+    std::atomic<int64_t> blinkWorkers         {0};   // 배후꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> blinkSawMonster      {0};   // 몬스터를 본 배후꾼 수(더미마다 한 번)
+    std::atomic<int64_t> blinkSent[BLINK_KINDS] = {};
+    std::atomic<int64_t> blinkOk              {0};   // 시전 방송(나 · 그 스킬) + 본인 자리 동기화 둘 다 왔다
+    std::atomic<int64_t> blinkRejected[BLINK_FAIL_SLOTS] = {};
+    std::atomic<int64_t> blinkNoAnswer        {0};   // 3초 안에 답이 없었거나 답 전에 끊긴 시전
+    std::atomic<int64_t> blinkUnexpected      {0};   // 기대와 다른 답(기대 밖 사유 · 거절을 기대했는데 성공 · 안 기다리는 답)
+    std::atomic<int64_t> blinkBadLanding      {0};   // 성공했는데 내려선 자리가 대상 뒤 거리 · 옆 0.6 칸을 벗어났다
+
     // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
     //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
     std::map<int64_t, DummyItemView> views;          // 캐릭터 번호 → 칸
     std::map<int64_t, int64_t>       huntPicked;     // 사냥꾼 캐릭터 번호 → 주운 개수(다시 붙어도 이어진다) — 같은 자물쇠
     std::map<int32_t, uint8_t>       huntPiles;      // 사냥꾼이 본 땅 더미 groundId → HUNT_PILE_* bit — 같은 자물쇠. 더미 QA 가 「주운 것 + 남긴 것 = 존이 떨군 것」을 본다
+    std::map<int64_t, BlinkCharView> blinkChars;     // 배후꾼 캐릭터 번호 → 성공 수 · 마지막으로 안 자기 자리 · 마력(다시 붙어도 이어진다) — 같은 자물쇠. 더미 QA 가 DB 마력 · 자리와 견준다
 
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
@@ -283,10 +305,20 @@ struct StatsLocal
     int64_t portalBagChanges     = 0;
     int64_t portalOnMapDelta[2]  = {};   // 게이지 델타(양수/음수)
 
+    // 배후 이동
+    int64_t blinkSawMonster      = 0;
+    int64_t blinkSent[MMOStats::BLINK_KINDS] = {};
+    int64_t blinkOk              = 0;
+    int64_t blinkRejected[MMOStats::BLINK_FAIL_SLOTS] = {};
+    int64_t blinkNoAnswer        = 0;
+    int64_t blinkUnexpected      = 0;
+    int64_t blinkBadLanding      = 0;
+
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
     std::map<int64_t, int64_t>       huntPicked;   // 사냥꾼 — 이번 바퀴에 바뀐 사람의 주운 개수(누적값을 그대로)
     std::map<int32_t, uint8_t>       huntPiles;    // 사냥꾼 — 이번 바퀴에 본 · 바뀐 땅 더미 bit(합칠 때 bit 합)
+    std::map<int64_t, BlinkCharView> blinkChars;   // 배후꾼 — 이번 바퀴에 바뀐 사람의 장부(누적값을 그대로)
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -449,7 +481,16 @@ struct StatsLocal
         if (portalWallStops != 0)     g.portalWallStops.fetch_add(portalWallStops, std::memory_order_relaxed);
         if (portalLost != 0)          g.portalLost.fetch_add(portalLost, std::memory_order_relaxed);
         if (portalBagChanges != 0)    g.portalBagChanges.fetch_add(portalBagChanges, std::memory_order_relaxed);
-        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty())
+        if (blinkSawMonster != 0)     g.blinkSawMonster.fetch_add(blinkSawMonster, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::BLINK_KINDS; ++i)
+            if (blinkSent[i] != 0)    g.blinkSent[i].fetch_add(blinkSent[i], std::memory_order_relaxed);
+        if (blinkOk != 0)             g.blinkOk.fetch_add(blinkOk, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::BLINK_FAIL_SLOTS; ++i)
+            if (blinkRejected[i] != 0) g.blinkRejected[i].fetch_add(blinkRejected[i], std::memory_order_relaxed);
+        if (blinkNoAnswer != 0)       g.blinkNoAnswer.fetch_add(blinkNoAnswer, std::memory_order_relaxed);
+        if (blinkUnexpected != 0)     g.blinkUnexpected.fetch_add(blinkUnexpected, std::memory_order_relaxed);
+        if (blinkBadLanding != 0)     g.blinkBadLanding.fetch_add(blinkBadLanding, std::memory_order_relaxed);
+        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty() || !blinkChars.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
             for (auto& v : views)
@@ -458,6 +499,8 @@ struct StatsLocal
                 g.huntPicked[h.first] = h.second;
             for (const auto& p : huntPiles)
                 g.huntPiles[p.first] |= p.second;
+            for (const auto& b : blinkChars)
+                g.blinkChars[b.first] = b.second;
         }
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
@@ -593,9 +636,17 @@ struct StatsLocal
         portalLost = 0;
         portalBagChanges = 0;
         std::memset(portalOnMapDelta, 0, sizeof(portalOnMapDelta));
+        blinkSawMonster = 0;
+        std::memset(blinkSent, 0, sizeof(blinkSent));
+        blinkOk = 0;
+        std::memset(blinkRejected, 0, sizeof(blinkRejected));
+        blinkNoAnswer = 0;
+        blinkUnexpected = 0;
+        blinkBadLanding = 0;
         views.clear();
         huntPicked.clear();
         huntPiles.clear();
+        blinkChars.clear();
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;

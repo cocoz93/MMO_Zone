@@ -66,6 +66,7 @@ namespace BotTest
         FIXED(S2C_ACTOR_MP)
         FIXED(S2C_ACTOR_BUFF)
         FIXED(S2C_SKILL_COOLDOWN_REMAIN)
+        FIXED(S2C_SKILL_CANCEL)   // 12-09 시전 시간 때 빠졌다 — 외우다 끊긴 주문(주변 방송). bot_skill_blink T13 이 처음 받아 T16 에 걸림(12-16)
         FIXED(S2C_ACTOR_SPEED)
         FIXED(S2C_PARTY_ASK)
         FIXED(S2C_PARTY_ASK_END)

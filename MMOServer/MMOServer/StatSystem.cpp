@@ -38,8 +38,10 @@ namespace
         if (const CAttackComponent* a = c.Attack())
         {
             v.attack = a->_attackPower;
+#if USE_SKILL   // 마력 칸은 스킬 토글 소유다(CharacterComponents.h) — 끈 빌드에선 0 그대로(12-16 스킬 끈 빌드가 여기서 안 지어졌다)
             v.mp     = a->Mp();
             v.maxMp  = a->MaxMp();
+#endif
         }
         return v;
     }

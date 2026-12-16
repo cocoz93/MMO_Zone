@@ -44,6 +44,12 @@ struct MMOStressConfig
     int         portalProbability       = 0;   // 포털꾼이 도착 자리에 선 동안 틱마다 다음 걸음(걷기 · 일부러 틀린 누르기)을 굴리는 몫(%)
     int         portalGo                = 822; // 포털꾼이 오갈 포털 한 쌍(PortalTable.csv portalId) — 실행 파일 옆 표에서 두 줄을 읽는다
     int         portalBack              = 823;
+    int         blinkEveryN             = 0;   // 더미 번호 % N == N − 2 가 배후꾼(멈춘 몬스터 뒤로 이동 스킬을 쓴다 · 무작위로 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16)
+    int         blinkProbability        = 0;   // 배후꾼이 쿨타임이 끝난 뒤 틱마다 다음 시전을 굴리는 몫(%)
+    int         blinkSkillId            = 0;   // 이동 스킬 번호(SkillTable.csv effect move) — 0 = 배후꾼 없음
+    int         blinkCooldownMs         = 0;   // 그 스킬의 cooldownMs — 시전 방송을 받은 뒤 이만큼(+ 틈) 지나야 다음을 보낸다
+    int         blinkRange              = 0;   // 그 스킬의 사거리(area 칸) — 고를 대상의 거리 기준
+    int         blinkLandGapX100        = 0;   // 대상 중심에서 내려설 자리까지(대상 몸 반지름 + power) × 100 — INI 는 정수만 읽는다
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -58,6 +64,7 @@ struct MMOStressConfig
     int         sortForSec          = 0;   // 입장 뒤 이 초 동안만 정리한다(0 = 끝없이) — 그 뒤엔 열린 거래를 취소하고 땅에 둔 것을 줍고 쉰다
     int         huntForSec          = 0;   // 입장 뒤 이 초 동안만 공격한다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라져 개수가 샌다)
     int         portalForSec        = 0;   // 입장 뒤 이 초 동안만 새로 걷기 · 누르기를 한다(0 = 끝없이) — 걷던 것은 포털까지 가서 누르고 도착 자리에 선다
+    int         blinkForSec         = 0;   // 입장 뒤 이 초 동안만 배후 이동을 쓴다(0 = 끝없이) — 끝나기 전에 멈춰 대조를 읽을 때 길 위에 하나도 없게
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -135,6 +142,12 @@ struct MMOStressConfig
         portalProbability       = GetPrivateProfileIntW(L"Scenario", L"PortalProbability", portalProbability, path);
         portalGo                = GetPrivateProfileIntW(L"Scenario", L"PortalGo", portalGo, path);
         portalBack              = GetPrivateProfileIntW(L"Scenario", L"PortalBack", portalBack, path);
+        blinkEveryN             = GetPrivateProfileIntW(L"Scenario", L"BlinkEveryN", blinkEveryN, path);
+        blinkProbability        = GetPrivateProfileIntW(L"Scenario", L"BlinkProbability", blinkProbability, path);
+        blinkSkillId            = GetPrivateProfileIntW(L"Scenario", L"BlinkSkillId", blinkSkillId, path);
+        blinkCooldownMs         = GetPrivateProfileIntW(L"Scenario", L"BlinkCooldownMs", blinkCooldownMs, path);
+        blinkRange              = GetPrivateProfileIntW(L"Scenario", L"BlinkRange", blinkRange, path);
+        blinkLandGapX100        = GetPrivateProfileIntW(L"Scenario", L"BlinkLandGapX100", blinkLandGapX100, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -152,6 +165,7 @@ struct MMOStressConfig
         sortForSec          = GetPrivateProfileIntW(L"Test", L"SortForSec", sortForSec, path);
         huntForSec          = GetPrivateProfileIntW(L"Test", L"HuntForSec", huntForSec, path);
         portalForSec        = GetPrivateProfileIntW(L"Test", L"PortalForSec", portalForSec, path);
+        blinkForSec         = GetPrivateProfileIntW(L"Test", L"BlinkForSec", blinkForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -213,6 +227,9 @@ private:
         wprintf(L"  PortalProbab      : %d\n", portalProbability);
         wprintf(L"  PortalGo          : %d\n", portalGo);
         wprintf(L"  PortalBack        : %d\n", portalBack);
+        wprintf(L"  BlinkEveryN       : %d\n", blinkEveryN);
+        wprintf(L"  BlinkProbab       : %d\n", blinkProbability);
+        wprintf(L"  BlinkSkill        : %d (cooldown %d ms · range %d · land gap x100 %d)\n", blinkSkillId, blinkCooldownMs, blinkRange, blinkLandGapX100);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -225,5 +242,6 @@ private:
         wprintf(L"  SortForSec        : %d\n", sortForSec);
         wprintf(L"  HuntForSec        : %d\n", huntForSec);
         wprintf(L"  PortalForSec      : %d\n", portalForSec);
+        wprintf(L"  BlinkForSec       : %d\n", blinkForSec);
     }
 };

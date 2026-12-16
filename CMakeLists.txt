@@ -602,6 +602,12 @@ if(WIN32)
     add_bot_test(bot_kiln_cave_snake KilnCaveSnakeTest.cpp "")
     # 폐가마 굴 2층(맵 36) — 포털 822 · 823 왕복 · 저장 · 막힌 칸 · 출현 · 길 이어짐 (12-15)
     add_bot_test(bot_map36 Map36Test.cpp "")
+    # 검사 이동기 「배후 이동」(스킬 9 · 효과 move) — 고른 대상의 뒤 칸으로 순간 이동 · 못 가는 자리 거절 · castMs · 표 읽기 거부 (12-16).
+    #   새 돈 · 아이템 길이 없어(자리 · 방향 · 마력 · 쿨타임만 바뀜) 주변 회귀로 둔다. 존 기동 다섯 번(두 판 + 기동 거부 셋) · 몬스터 기다림 포함 2~3분
+    add_bot_test(bot_skill_blink SkillBlinkTest.cpp "")
+    # 배후 이동 웹 화면 진짜 서버 판(12-16) — 화면 없는 크롬이 진짜 Tab · 키 6 · 두 번 클릭으로 누르고 소켓 요청 · 서버 지표 · DB 를 본다. 크롬 · WebClient 의 ws 꾸러미가 필요하다
+    add_bot_test(bot_web_skill_blink WebSkillBlinkTest.cpp "")
+    target_compile_definitions(bot_web_skill_blink PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
 endif()

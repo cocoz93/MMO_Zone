@@ -455,6 +455,18 @@ bool CZone::IsPathBlocked(float x0, float y0, float x1, float y1) const
     return _walk != nullptr && _walk->SegmentBlocked(x0, y0, x1, y1);
 }
 
+LandCheck CZone::CheckLanding(float fromX, float fromY, float x, float y) const
+{
+    // 차례가 곧 답이다 — 선분 검사(SegmentBlocked)는 끝점을 포함하므로 막힌 칸 줄이 없어도 거절은 같지만, 까닭(지표 칸)이 갈린다
+    if (!IsInsideMap(x, y))
+        return LandCheck::OUTSIDE;
+    if (_walk != nullptr && _walk->IsBlockedAt(x, y))
+        return LandCheck::BLOCKED_CELL;
+    if (IsPathBlocked(fromX, fromY, x, y))
+        return LandCheck::THROUGH_WALL;
+    return LandCheck::OK;
+}
+
 void CZone::CalcSpawnPos(float& outX, float& outY) const
 {
     thread_local std::mt19937 rng{ std::random_device{}() };

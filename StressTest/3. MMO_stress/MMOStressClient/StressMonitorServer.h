@@ -335,6 +335,43 @@ private:
             ss << "mmo_dummy_portal_on_map{map=\"" << map1 << "\"} " << _stats.portalOnMap[1].load(std::memory_order_relaxed) << "\n\n";
         }
 
+        // ── 배후 이동(12-16) — 존 mmo_skill_cast_total · mmo_skill_moves_total · mmo_skill_rejected_total 과 대조하는 더미 쪽 장부(배후꾼만 센다) ──
+        {
+            ss << "# HELP mmo_dummy_blink_workers Dummies acting as blink workers\n";
+            ss << "# TYPE mmo_dummy_blink_workers gauge\n";
+            ss << "mmo_dummy_blink_workers " << _stats.blinkWorkers.load(std::memory_order_relaxed) << "\n\n";
+            WriteCounter(ss, "mmo_dummy_blink_saw_monster_total", "Blink workers that saw a monster (once per dummy)", _stats.blinkSawMonster);
+            static constexpr const char* KINDS[MMOStats::BLINK_KINDS] = { "normal", "target0", "far", "cooldown_probe" };   // DummyClient::BlinkKind 순서
+            ss << "# HELP mmo_dummy_blink_sent_total Total blink casts sent, by kind (normal = a stopped monster in reach · target0 = no target · far = on purpose out of range · cooldown_probe = on purpose during the cooldown)\n";
+            ss << "# TYPE mmo_dummy_blink_sent_total counter\n";
+            for (int i = 0; i < MMOStats::BLINK_KINDS; ++i)
+                ss << "mmo_dummy_blink_sent_total{kind=\"" << KINDS[i] << "\"} " << _stats.blinkSent[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_blink_ok_total", "Blink casts answered with the cast broadcast and the caster's own position sync", _stats.blinkOk);
+            //   와이어 SkillFail 0~8 순서 · 존 mmo_skill_rejected_total 과 같은 이름(존의 not_for_caster 는 와이어로 bad_skill 이다)
+            static constexpr const char* REASONS[MMOStats::BLINK_FAIL_SLOTS] = { "bad_skill", "dead", "cooldown", "low_hp", "no_target", "low_mp", "out_of_range", "casting", "blocked" };
+            ss << "# HELP mmo_dummy_blink_rejected_total Total blink rejections received, by wire reason\n";
+            ss << "# TYPE mmo_dummy_blink_rejected_total counter\n";
+            for (int i = 0; i < MMOStats::BLINK_FAIL_SLOTS; ++i)
+                ss << "mmo_dummy_blink_rejected_total{reason=\"" << REASONS[i] << "\"} " << _stats.blinkRejected[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_blink_no_answer_total", "Blink casts with no answer in time or cut by a disconnect", _stats.blinkNoAnswer);
+            WriteCounter(ss, "mmo_dummy_blink_unexpected_total", "Blink answers other than the expected ones, or nobody waited for", _stats.blinkUnexpected);
+            WriteCounter(ss, "mmo_dummy_blink_bad_landing_total", "Blink successes whose landing spot is off the spot behind the target by more than 0.6 tiles", _stats.blinkBadLanding);
+            std::lock_guard<std::mutex> lock(_stats.viewLock);
+            ss << "# HELP mmo_dummy_blink_char One blink worker's own ledger - successes, last known own position, last mana\n";
+            ss << "# TYPE mmo_dummy_blink_char gauge\n";
+            for (const auto& b : _stats.blinkChars)
+            {
+                const std::string who = std::to_string(b.first);
+                ss << "mmo_dummy_blink_char{character=\"" << who << "\",field=\"ok\"} " << b.second.ok << "\n";
+                ss << "mmo_dummy_blink_char{character=\"" << who << "\",field=\"x\"} " << b.second.x << "\n";
+                ss << "mmo_dummy_blink_char{character=\"" << who << "\",field=\"y\"} " << b.second.y << "\n";
+                ss << "mmo_dummy_blink_char{character=\"" << who << "\",field=\"mp\"} " << b.second.mp << "\n";
+            }
+            ss << "\n";
+        }
+
         // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼 · 사냥꾼이 아는 자기 칸. 내보낸 뒤 DB 줄과 하나씩 견준다(넷을 안 켜면 사람 수 0 · 줄 없음) ──
         {
             std::lock_guard<std::mutex> lock(_stats.viewLock);

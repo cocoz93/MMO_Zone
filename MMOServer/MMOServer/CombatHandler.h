@@ -135,6 +135,8 @@ private:
 
     // 되살려라 (ISkillEvents) — 존의 몬스터 관리자에 요청만 넘긴다(RequestRevive — 깔기는 다음 틱 리젠 · 등장 알림은 OnMonsterSpawn 그대로).
     void OnRevive(CZone* zone, CCharacter* caster, int32_t monsterId) override;
+    // 옮겨라 (ISkillEvents · 12-16) — 바라볼 쪽을 적고 배치의 「존 안에서 자리만 옮기기」(MoveWithinZone — 운영자 /goto 와 같은 길)로 넘긴 뒤 옮긴 수를 센다
+    void OnSkillMove(CZone* zone, CCharacter* caster, const SkillDef& def, float x, float y, Direction face) override;
     void OnSkillEffect(CZone* zone, CCharacter* caster, const SkillDef& def, CCharacter* target) override;
     void OnHealed(CCharacter* target) override;
 #endif

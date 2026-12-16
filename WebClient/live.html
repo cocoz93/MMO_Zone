@@ -402,7 +402,45 @@ const SKILL_FAIL_TEXT = {
   BAD_SKILL:'없는 스킬입니다', DEAD:'쓰러진 동안에는 쓸 수 없습니다', COOLDOWN:'아직 쓸 수 없습니다 — 잠시 뒤에 다시',
   LOW_HP:'체력이 모자랍니다 — 스킬로는 쓰러지지 않습니다', NO_TARGET:'앞에 맞을 몬스터가 없습니다',
   LOW_MP:'마력이 부족합니다', OUT_OF_RANGE:'대상이 너무 멉니다', CASTING:'주문을 외우는 중입니다',
+  BLOCKED:'갈 자리가 막혀 있습니다',   // 이동 스킬(effect move · 12-16) — 대상 뒤가 맵 밖 · 막힌 칸 · 벽 너머
 };
+// 이동 스킬(effect move · 12-16 배후 이동) — SkillFxTable 에 줄이 없으면 이 기본 모양을 그린다: 떠난 자리에 옅은 잔상 원 · 떠난 자리에서 지금 자리까지 곧은 선 · 지금 자리에 고리.
+//   시전 방송(SKILL_CAST — 옛 자리 주변)과 새 자리 소식(본인 SYNC_POSITION · 주변 SECTOR_UPDATES)은 차례가 바뀌어 올 수 있다(본인 SYNC 는 바로, 방송은 틱 끝 묶음).
+//   그래서 위치 소식이 크게 튀면 적어 두고(notePos — a.jump) 시전 방송이 BLINK_PAIR_MS 안에 오면 그 둘을 한 번으로 묶는다. 방송이 먼저면 다음 위치 소식에서 그리는 자리를 바로 옮긴다
+//   (안 옮기면 frame 의 rx 추종이 미끄러지듯 걸어가는 모양으로 그린다)
+//   표 castMs 가 있으면(외우는 이동기) 방송은 외우기 시작 때 오고 옮기기는 다 외운 뒤다 — 그때까지 기다렸다가(blinkWait) 튄 위치 소식에서 그린다. 끊기면(SKILL_CANCEL) 기다림을 버린다
+const BLINK_LIFE = 0.3;                                                 // 초 — 자기 시전 고리(CAST_LIFE)와 같은 길이
+const BLINK_JUMP_MIN = 0.75;                                            // 위치 소식이 이 칸 넘게 튀면 순간 이동 후보 — 걷기 보정은 한 틱 0.24칸 안팎(속도 6 × 0.04)
+const BLINK_PAIR_MS = 500;                                              // 시전 방송과 튄 위치 소식을 한 번으로 묶는 틈
+const blinkState = { played:0, from:null, to:null };                    // 헤드리스 검증용 — 그린 횟수 · 마지막 떠난 자리 · 내려선 자리(아직 모르면 null)
+const r2 = v => Math.round(v*100)/100;
+function blinkChanged(){ document.documentElement.setAttribute('data-blink', JSON.stringify(blinkState)); }
+blinkChanged();   // 처음부터 속성이 있게 — 시험이 「못 읽음」과 「0 번」을 가른다
+// 위치 소식을 반영하기 "전"에 부른다(a.x 가 아직 옛 값) — 튀었으면 적고, 순간 이동 그림이 새 자리를 기다리는 중이면 그리는 자리를 바로 옮긴다
+function notePos(a, x, y){
+  if(!a) return;
+  const now=performance.now();
+  if(Math.hypot(x-a.x, y-a.y) > BLINK_JUMP_MIN){
+    a.jump={ from:{x:a.rx, y:a.ry}, to:{x, y}, at:now };
+    if(a.blinkWait && now<=a.blinkWait){ a.blinkWait=0; beginBlink(a, a.jump.from, a.jump.to); a.jump=null; return; }
+  }
+  if(a.blinkT>0 && !a.blinkTo){ a.rx=x; a.ry=y; a.blinkTo={x, y}; blinkState.to=[r2(x), r2(y)]; blinkChanged(); }
+}
+// 그리기 시작 — to 를 알면 그리는 자리를 바로 거기로(미끄러지지 않게), 모르면 다음 위치 소식(notePos)이 채운다
+function beginBlink(a, from, to){
+  a.blinkFrom=from; a.blinkTo=to; a.blinkT=BLINK_LIFE;
+  if(to){ a.rx=to.x; a.ry=to.y; }
+  blinkState.played++; blinkState.from=[r2(from.x), r2(from.y)]; blinkState.to=to ? [r2(to.x), r2(to.y)] : null;
+  blinkChanged();
+}
+// 이동 스킬의 시전 방송을 받았다 — 외우는 줄이면 다 외울 때까지 기다리고, 아니면 튄 위치 소식이 이미 왔으면 그것과 묶고, 아니면 지금 자리를 떠난 자리로 적고 새 자리를 기다린다
+function startBlink(a, castMs){
+  const j=a.jump, now=performance.now();
+  a.jump=null;
+  if(castMs>0){ a.blinkWait=now+castMs+BLINK_PAIR_MS; return; }
+  if(j && now-j.at<=BLINK_PAIR_MS) beginBlink(a, j.from, j.to);
+  else beginBlink(a, {x:a.rx, y:a.ry}, null);
+}
 // 내 주문이 끊긴 까닭(P.SKILL_CANCEL 이름) → [System] 문구(12-09). 끊기면 마력·쿨타임을 안 뗐다(서버는 다 외운 뒤에만 뗀다).
 //   DEAD · END_CHECK 는 문구가 없다 — 쓰러짐은 그림이 말하고, END_CHECK 는 바로 뒤에 오는 SKILL_FAIL 이 까닭(마력 부족 · 대상 없음 …)을 말한다
 const SKILL_CANCEL_TEXT = { MOVE:'움직여서 주문이 끊겼습니다', ATTACK:'평타를 눌러 주문이 끊겼습니다' };
@@ -973,7 +1011,8 @@ const DISCARD_FAIL_TEXT = {
 //   castAround — 주변(target=around) 시전의 반경(칸) · castT 동안 원을 깐다. 0 = 없음
 //   atkT — 베는 동작의 남은 시간(초). 공격·앞/범위 스킬 시전 때 slashLen() 으로 채운다(그리기는 charPose)
 //   dieT — 쓰러지는 동작 + 옅어짐의 남은 시간(초). DEATH 때 dieLen() 으로 채운다 · 0 인 시체(이미 쓰러졌음)는 엎어진 마지막 장
-const COMBAT_INIT = () => ({ hp:null, maxHp:null, mp:null, maxMp:null, hitT:0, hitDmg:0, swingT:0, atkT:0, dieT:0, spawnT:0, castSkill:0, skillHitT:0, castT:0, castCells:null, castSelf:false, castAround:0, buffs:null, dead:false });
+const COMBAT_INIT = () => ({ hp:null, maxHp:null, mp:null, maxMp:null, hitT:0, hitDmg:0, swingT:0, atkT:0, dieT:0, spawnT:0, castSkill:0, skillHitT:0, castT:0, castCells:null, castSelf:false, castAround:0, buffs:null, dead:false,
+  blinkT:0, blinkFrom:null, blinkTo:null, blinkWait:0, jump:null });   // 이동 스킬 기본 모양(12-16 — startBlink · notePos)
 // 죽은 채로 지워진 상대 — 그리기만 한다. id -> others 에 있던 그 객체 + fadeT.
 //   서버는 몬스터가 죽는 순간 지우고 DEATH 바로 뒤에 DELETE 를 보낸다(10-09) — 시체는 이 연출뿐이다.
 //   DELETE 에 사유 칸이 없어 「죽어 있었나(dead)」로 가른다. 살아 있던 사람(시야 밖으로 나감·퇴장)은 바로 지운다.
@@ -1222,14 +1261,14 @@ function onPacket(p){
     case P.MSG.S2C_DELETE_PLAYER_BATCH: bump('LEAVE', p.count); p.entries.forEach(e=>removeOther(e.playerId)); break;
     case P.MSG.S2C_SECTOR_UPDATES:
       p.entries.forEach(e=>{
-        if(self && e.playerId===self.id){ self.x=e.x; self.y=e.y; self.dir=e.direction; self.moveState=e.moveState; }
-        else { const o=others.get(e.playerId); if(o){ o.x=e.x; o.y=e.y; o.dir=e.direction; o.moveState=e.moveState; } }
+        if(self && e.playerId===self.id){ notePos(self,e.x,e.y); self.x=e.x; self.y=e.y; self.dir=e.direction; self.moveState=e.moveState; }
+        else { const o=others.get(e.playerId); if(o){ notePos(o,e.x,e.y); o.x=e.x; o.y=e.y; o.dir=e.direction; o.moveState=e.moveState; } }
       }); break;
     case P.MSG.S2C_MOVE_START: case P.MSG.S2C_MOVE_STOP: {
-      const o=others.get(p.playerId); if(o){ o.x=p.x; o.y=p.y; o.dir=p.direction; o.moveState=(p.type===P.MSG.S2C_MOVE_START?1:0); } break; }
+      const o=others.get(p.playerId); if(o){ notePos(o,p.x,p.y); o.x=p.x; o.y=p.y; o.dir=p.direction; o.moveState=(p.type===P.MSG.S2C_MOVE_START?1:0); } break; }
     case P.MSG.S2C_SYNC_POSITION:
-      if(self && p.playerId===self.id){ self.x=p.x; self.y=p.y; self.rx=p.x; self.ry=p.y; }
-      else { const o=others.get(p.playerId); if(o){ o.x=p.x; o.y=p.y; } } break;
+      if(self && p.playerId===self.id){ notePos(self,p.x,p.y); self.x=p.x; self.y=p.y; self.rx=p.x; self.ry=p.y; }
+      else { const o=others.get(p.playerId); if(o){ notePos(o,p.x,p.y); o.x=p.x; o.y=p.y; } } break;
     case P.MSG.S2C_CHAT: {
       if(self && p.playerId===self.id) break;   // 내 채팅은 로컬 에코로 표시
       const who = others.get(p.playerId);
@@ -1331,8 +1370,12 @@ function onPacket(p){
       const s=SKILLS.get(p.skillId);
       if(a){
         const selfCast = !!(s && s.target==='self');
-        const harmless = !!(s && (s.effect==='heal' || s.effect==='buff'));   // 회복·버프 — 베는 동작이 없다 · DAMAGE 도 안 온다(대상은 S2C_SKILL_EFFECT)
-        a.dir=p.direction; a.castSkill=(selfCast || harmless) ? 0 : p.skillId;
+        const moveSkill = !!(s && s.effect==='move');   // 이동 스킬(12-16) — 베는 동작 · 뒤따르는 DAMAGE 가 없다. 그림은 기본 모양(startBlink)
+        const harmless = !!(s && (s.effect==='heal' || s.effect==='buff')) || moveSkill;   // 회복·버프·옮기기 — 베는 동작이 없다 · DAMAGE 도 안 온다(대상은 S2C_SKILL_EFFECT)
+        // 방향 — 이동 스킬은 안 고친다: 이 장의 방향은 옮기기 전이고, 내려선 뒤 바라볼 쪽은 위치 소식(SECTOR_UPDATES)이 싣는다 — 그 소식이 먼저 왔으면 덮어쓰게 된다
+        if(!moveSkill) a.dir=p.direction;
+        a.castSkill=(selfCast || harmless) ? 0 : p.skillId;
+        if(moveSkill && !SKILL_FX.get(p.skillId)) startBlink(a, s.castMs||0);
         a.castCells=null; a.castSelf=false; a.castAround=0;
         const castLen=rigCastLen(a,s);   // 주문 그림이 있는 벌(도사) — 스킬은 무엇이든(회복·버프·자기 시전 포함) 베는 동작 대신 주문을 한 번 돈다(12-08 「주문동작은 주문할때 나오면되지」)
         //   표 castMs 가 있으면(대치유) 그만큼 — 서버는 이 장을 외우기 시작할 때 보내고, 효과(SKILL_EFFECT)는 다 외운 뒤에 온다(12-09). castAnimLen = 장 고르기의 전체 길이
@@ -1368,7 +1411,7 @@ function onPacket(p){
     // 외우던 주문이 끊겼다(12-09 · 걷기 · 평타 · 쓰러짐 · 끝 검사 거절) — 주변 모두에게 온다(본인 포함). 서버는 마력·쿨타임을 안 뗐다.
     //   그 시전자의 주문 그림을 멈추고, 나면 쿨타임 덮개(SKILL_CAST 때 미리 건 것)를 지우고 까닭을 한 줄(SKILL_CANCEL_TEXT)
     case P.MSG.S2C_SKILL_CANCEL: {
-      const a=actorOf(p.casterId); if(a) a.castAnimT=0;
+      const a=actorOf(p.casterId); if(a){ a.castAnimT=0; a.blinkWait=0; }   // 외우던 이동기면 옮기지 않는다 — 기다리던 순간 이동 그림도 버린다(startBlink)
       if(self && p.casterId===self.id){
         skillReadyAt.delete(p.skillId); myChant=null;
         const s=SKILLS.get(p.skillId), t=SKILL_CANCEL_TEXT[p.reasonName];
@@ -1822,10 +1865,12 @@ function sendSkill(id){
   ws.send(P.enc.useSkill(id));
 }
 // 두 번 클릭이 쓰는 기술 — 마지막으로 쓴 대상 지정 기술(아직 막대에 있으면), 없으면 막대의 첫 대상 지정 기술. 없으면 0(전사·도적은 아무 일 없음)
+//   이동 스킬(effect move · 12-16)은 고르지 않는다 — 두 번 클릭은 「때리기」 뜻으로 써 왔고, 이동기가 잘못 나가면 자리가 바뀐다. 이동기는 막대 키로만
+const isDblClickSkill = id => isTargetSkill(id) && SKILLS.get(id).effect!=='move';
 function dblClickSkill(){
   const bar=skillLoadout().slots;
-  if(lastTargetSkill && bar.includes(lastTargetSkill)) return lastTargetSkill;
-  return bar.find(isTargetSkill) || 0;
+  if(lastTargetSkill && bar.includes(lastTargetSkill) && isDblClickSkill(lastTargetSkill)) return lastTargetSkill;
+  return bar.find(isDblClickSkill) || 0;
 }
 // Tab — 다음 대상. 화면 안 살아 있는 몬스터를 가까운 순으로 돈다(플레이어가 움직이면 순서도 바뀐다 — 가까운 것부터 잡히는 것이 쓸모가 크다)
 function cycleTarget(){
@@ -2811,6 +2856,28 @@ function drawAroundCast(o){
   ctx.fillStyle='rgba(255,200,70,'+(0.22*k)+')'; ctx.fill();
   ctx.strokeStyle='rgba(255,220,120,'+k+')'; ctx.lineWidth=2.5; ctx.stroke();
   ctx.restore();
+}
+// 이동 스킬(effect move · 12-16) 기본 모양 — SkillFxTable 에 줄이 없을 때. 떠난 자리 옅은 잔상 원 · 떠난 자리 → 지금 자리 곧은 선 · 지금 자리 고리, BLINK_LIFE 동안 옅어진다.
+//   색은 자기 시전 고리(drawSelfCast)와 같은 푸른 계열 — 남을 때리는 기술이 아니라는 표시. 땅 층(나무·캐릭터 아래)
+function drawBlink(o){
+  const k=o.blinkT/BLINK_LIFE;                     // 1 → 0
+  const f=o.blinkFrom, fx=sx(f.x), fy=sy(f.y), px=sx(o.rx), py=sy(o.ry);
+  const r=(castRadius(o)+0.6)*ZOOM;
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(fx,fy,r,r*0.45,0,0,7);                          // 떠난 자리 잔상
+  ctx.fillStyle='rgba(80,160,255,'+(0.25*k)+')'; ctx.fill();
+  ctx.strokeStyle='rgba(140,200,255,'+(0.5*k)+')'; ctx.lineWidth=1.5; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(fx,fy); ctx.lineTo(px,py);                        // 지나간 길
+  ctx.strokeStyle='rgba(140,200,255,'+(0.8*k)+')'; ctx.lineWidth=3; ctx.stroke();
+  const r2px=(castRadius(o)+0.6+0.3*(1-k))*ZOOM;                                // 내려선 자리 고리 — 0.6칸 → 0.9칸으로 퍼진다
+  ctx.beginPath(); ctx.ellipse(px,py,r2px,r2px*0.45,0,0,7);
+  ctx.fillStyle='rgba(80,160,255,'+(0.45*k)+')'; ctx.fill();
+  ctx.strokeStyle='rgba(140,200,255,'+k+')'; ctx.lineWidth=2.5; ctx.stroke();
+  ctx.restore();
+}
+function drawBlinks(near){
+  others.forEach(o=>{ if(o.blinkT>0 && o.blinkFrom && near(o)) drawBlink(o); });
+  if(self && self.blinkT>0 && self.blinkFrom) drawBlink(self);
 }
 function drawSkillCastAny(o){ if(o.castCells) drawSkillCast(o); else if(o.castAround) drawAroundCast(o); else if(o.castSelf) drawSelfCast(o); }
 function drawSkillCasts(near){
@@ -4860,6 +4927,7 @@ function decayCombat(o,dt){
   if(o.spawnT>0) o.spawnT=Math.max(0,o.spawnT-dt);
   if(o.skillHitT>0) o.skillHitT=Math.max(0,o.skillHitT-dt);
   if(o.castT>0)  o.castT =Math.max(0,o.castT-dt);
+  if(o.blinkT>0) o.blinkT=Math.max(0,o.blinkT-dt);
   if(o.castAnimT>0) o.castAnimT=Math.max(0,o.castAnimT-dt);
   // 피해 숫자(조각 13) — 줄이고, 다 된 것(맨 앞 = 가장 오래된 것)부터 뺀다. 자리(lift)는 뒤에 온 숫자 수 × DMG_STEP 으로 따라간다(초당 18배 — 0.15초에 95%: 새 숫자가 생기자마자 비켜야 겹쳐 보이는 때가 짧다)
   if(o.dmgs && o.dmgs.length){
@@ -4897,6 +4965,7 @@ function render(t){
   const hw=VW/2/ZOOM+5, hh=VH/2/ZOOM+5;
   const near=o=>Math.abs(o.rx-cam.x)<=hw && Math.abs(o.ry-cam.y)<=hh;
   drawSkillCasts(near);   // 범위 스킬 시전 칸 — 땅에 깔린다(땅의 아이템 위, 고리·나무·캐릭터 아래)
+  drawBlinks(near);       // 이동 스킬 기본 모양(12-16) — 땅에 깔린다
   drawSkillHits(near);    // 스킬에 맞은 상대 발밑 고리 — 땅에 깔린다(땅의 아이템 위, 나무·캐릭터 아래)
   pruneFx();
   drawFxLayer('under',near);   // 이펙트 뒤 층 — 땅 갈라짐·그림자처럼 몹 뒤에 깔리는 것
