@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { EXIT, config } = require('./paths');
+const { listFiles } = require('./srchash');
 
 const LABEL = { ok: '후보 있음', fewSamples: '표본 부족', mismatch: '계측 불일치', unreadable: '못 읽음', cannotAttach: '표본 도구가 못 붙음', noCandidate: '고칠 수 있는 후보 없음' };
 function exitOfFind(kind) {
@@ -30,16 +31,11 @@ const shortOf = f => (f.includes('!') ? f.slice(f.indexOf('!') + 1) : f);
 const lastName = f => shortOf(f).split('::').pop().replace(/<.*$/, '');
 
 // 소스 폴더의 파일 이름 → 상대 경로들(표본의 스택은 파일 이름만 싣는다). 같은 이름이 둘 이상이면 어느 쪽인지 못 가린다
+//   목록은 listFiles — 소스 폴더가 git 작업 폴더면 git 목록(빌드 폴더 · .git 을 안 걷는다) · 아니면 다 걷되 .git 은 뺀다
 function fileIndex(srcRoot) {
   const idx = new Map();
-  const walk = d => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
-      const p = path.join(d, e.name);
-      if (e.isDirectory()) walk(p);
-      else { const k = e.name.toLowerCase(); idx.set(k, [...(idx.get(k) || []), path.relative(srcRoot, p).split(path.sep).join('/')]); }
-    }
-  };
-  if (srcRoot && fs.existsSync(srcRoot)) walk(srcRoot);
+  if (!srcRoot || !fs.existsSync(srcRoot)) return idx;
+  for (const r of listFiles(srcRoot).files) { const k = r.split('/').pop().toLowerCase(); idx.set(k, [...(idx.get(k) || []), r]); }
   return idx;
 }
 // 그 파일이 어디인가 — allow · deny · other(소스 폴더 안이지만 어느 쪽도 아님) · outside(소스 폴더 밖) · ambiguous · unknown(줄 정보 없음)
@@ -92,8 +88,11 @@ function analyze(sample, target, clock, opts = {}) {
   const minShare = (opts.minSharePct !== undefined ? opts.minSharePct : cfg.stop.minSharePct) / 100;
   const res = (kind, why, extra = {}) => Object.assign({ kind, label: LABEL[kind], why }, extra);
   if (!sample || !Array.isArray(sample.threads)) return res('unreadable', '표본 JSON 에 threads 가 없음');
+  // 볼 스레드 — tid · 이름 · 함수(스레드 이름이 없는 대상: 일한 스택에 그 함수가 든 스레드 가운데 일한 표본이 가장 많은 것)
   const want = (target && target.thread) || {};
-  const th = sample.threads.find(t => (want.tid !== undefined ? t.tid === want.tid : t.name === want.name));
+  const hasFunc = t => (t.stacks || []).some(s => String(s.stack).split(';').some(x => { const f = parseFrame(x).func; return shortOf(f) === want.func; }));
+  const th = want.func !== undefined ? sample.threads.filter(hasFunc).sort((a, b) => (b.worked || 0) - (a.worked || 0))[0]
+    : sample.threads.find(t => (want.tid !== undefined ? t.tid === want.tid : t.name === want.name));
   if (!th) return res('unreadable', `볼 스레드(${JSON.stringify(want)})가 표본에 없음 — 있는 것: ${sample.threads.map(t => t.name || t.tid).join(' · ')}`);
   const counts = { looks: th.looks, worked: th.worked, waited: th.waited, waited_idle: th.waited_idle, waited_in_call: th.waited_in_call, failed: th.failed, walk_failed: th.walk_failed };
   if (!(th.worked >= minWorked)) return res('fewSamples', `일한 표본 ${th.worked} < ${minWorked}`, { counts });
@@ -159,10 +158,16 @@ function analyze(sample, target, clock, opts = {}) {
     compare = { clock_unit: clock.unit, clock: clock.shares, sampled, clock_top: first(clock.shares), sampled_top: first(sampled) };
     compare.ok = compare.clock_top === compare.sampled_top;
   } else notes.push('서버 자기 시계 대조 없음 — 시계 값이나 구간 · 함수 대응이 없음');
-  const base = { counts, stack_coverage: +(covered / W).toFixed(4), unfixable_share: +(unfixable / W).toFixed(4), candidates, pick, compare, notes, line_info: anyLine };
+  const base = { thread: { tid: th.tid, name: th.name || null }, counts, stack_coverage: +(covered / W).toFixed(4), unfixable_share: +(unfixable / W).toFixed(4), candidates, pick, compare, notes, line_info: anyLine };
   if (compare && !compare.ok) return res('mismatch', `서버 시계 1위 구간 ${compare.clock_top}(${(100 * compare.clock[compare.clock_top]).toFixed(1)}%) · 표본 1위 구간 ${compare.sampled_top}(${(100 * compare.sampled[compare.sampled_top]).toFixed(1)}%)`, base);
   if (!pick) return res('noCandidate', candidates.length ? `남은 후보가 모두 ${minShare * 100}% 미만이거나 건너뜀` : '고칠 수 있는 경로의 함수가 표본에 없음', base);
   return res('ok', null, base);
+}
+
+// 표본을 붙이는 때 — attachDelayMs 와 장면의 준비 시간 가운데 긴 쪽(부하가 다 붙기 전 표본을 후보에 안 섞는다 · 표적 장면은 준비 0 이라 그대로)
+function attachDelay(adapter, sceneName) {
+  const sc = ((adapter && adapter.scenes) || []).find(x => x.name === sceneName);
+  return Math.max(config().find.attachDelayMs, sc ? (sc.warmup || 0) * 1000 : 0);
 }
 
 // 표본 도구 띄우기 — pid 에 seconds 초 붙어 out 에 JSON. 끝 코드 3 = 못 붙음(OpenProcess 거부 — 8.1 ⑴)
@@ -248,7 +253,7 @@ async function findCore({ opt, root, runRoot, adapterOf, log = () => {}, warn = 
         h.done.then(() => { endedAt = Date.now(); });
         const t = a.sampleTarget(h);
         sampleFile = path.join(dir, 'sample.json');
-        sp = new Promise(res => setTimeout(res, cfg.find.attachDelayMs)).then(() => runSampler(sampler, t.pid, seconds, sampleFile, cfg.find.sampleTop));
+        sp = new Promise(res => setTimeout(res, attachDelay(a, o.scene))).then(() => runSampler(sampler, t.pid, seconds, sampleFile, cfg.find.sampleTop));
       } });
     const s = sp ? await sp : null;
     const extra = { scene: o.scene, bundle: { hash: bundle.hash, source: bundle.source || null, dir: bundle.dir }, run_dir: r.runDir, run_outcome: r.outcome, set: o.set, seconds, sampler: s && { code: s.code, err: s.err } };
@@ -264,4 +269,4 @@ async function findCore({ opt, root, runRoot, adapterOf, log = () => {}, warn = 
   }
 }
 
-module.exports = { analyze, runSampler, findCore, exitOfFind, parseFrame, bodyRange, LABEL };
+module.exports = { analyze, runSampler, findCore, exitOfFind, parseFrame, bodyRange, attachDelay, LABEL };

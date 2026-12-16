@@ -8,7 +8,7 @@
 //     AI 가 안 서면(인증 · 네트워크 · 실행 파일 · 샌드박스) 그 칸만 「미검증」 + 정확한 오류 문구. 보통은 `--live --only 진짜` 로 그것만
 //   리포 뿌리는 lib/paths.js 의 repoRoot() 하나 — 사본(build-vs/perf-runs/mutate/<번호>/)에서 돌면 PERF_REPO_ROOT 가 뿌리
 //   끝줄 = 「== perf_answer_test n/n」 · 안 맞는 칸이 있으면 종료 1
-//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12 · 13) · 반복(조각 13 — 8.2 멈출 조건) · 진짜 AI(조각 15 T13 — --live 일 때만)
+//   묶음: 측정기(조각 4) · 지연(묶음 2 수리) · 대본 연결부(조각 19) · 관문(조각 5) · 교대 비교 · T15(조각 7) · MMO 연결부(조각 16) · 결과 같음(조각 8) · 원인 찾기 T1(조각 9) · 한 바퀴 T2 · T3 · T4 · T5 · T6 · T7 · T8 · T9 · T11 · T12 · T16 · 한 바퀴 대본 T16 · T18(조각 11 · 12 · 13) · 반복(조각 13 — 8.2 멈출 조건) · 진짜 AI(조각 15 T13 — --live 일 때만)
 //   끝줄 「· 미검증 k」 = 환경 예외 칸(TSAN 환경 · 진짜 AI)이 환경이 안 서서 통과 · 실패로 안 센 수(정확한 오류 문구는 그 칸 줄에)
 //   PC 잠금은 TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일을 안 건드린다(잠금 자리가 os.tmpdir())
 //   결과물 폴더는 최근 runs.keep 벌만 남긴다(lib/runs.js — 지금 판 · 도는 중인 판 · .perf-keep 고정은 안 지움) · 시작 전 디스크 여유가 runs.minFreeMB 아래면 종료 2
@@ -374,6 +374,63 @@ section('T15', async () => {
   const h = perf(['compare', '--adapter', SCRIPTED, '--scene', 'a', '--old', B.old, '--new', B['new-good'], '--run-root', path.join(R, 'insufficient'), '--noise', empty, '--fake-pc', good]);
   const hj = readJson(resultOf(h) || '') || {};
   check(h.status === EXIT.cannotStart && hj.final && hj.final.kind === 'insufficient' && ((hj.fixed || {}).batches || []).length === 0, '흔들림 표본이 없으면 판 없이 「근거 부족」 종료 2', `${h.status} · ${hj.final && hj.final.label}`);
+});
+
+// ── MMO 연결부(조각 16) — adapters/mmo-zone.js 를 가짜 프로세스(test/mmo-zone-fake.js — 환경 변수 PERF_MMO_FAKE)로. 서버 · 더미 · Prometheus 자리에 node 가짜를 띄운다
+//   판 하나가 report.json 까지(판정 · 보조 · 통제 · 필수 조건 넷) · 손실이 있으면 필수 조건 어김 · 서버가 먼저 죽음 · 판정 지표가 비면 못 읽음 · 명령만 찍어 보기 ·
+//   리포 Run/bin/*.ini 는 앞뒤 sha256 같음. 묶음은 시험 안에서 꾸민다(실행 파일 자리는 가짜 바이트 · 설정은 Run/bin 의 사본 · 암호 파일은 가짜 값) — 진짜 서버 · DB 를 안 건드린다
+section('MMO 연결부', async () => {
+  const { writeBundle } = require('./lib/measure');
+  const { fileSha } = require('./lib/srchash');
+  const R = path.join(OUT, 'mmo');
+  const bin = path.join(repoRoot(), 'Run', 'bin');
+  const iniSha = () => Object.fromEntries(fs.readdirSync(bin).filter(n => /\.ini$/i.test(n) && n !== 'DbPassword.local.ini').map(n => [n, fileSha(path.join(bin, n))]));
+  const ini0 = iniSha();
+  const B = path.join(R, 'bundle');
+  fs.mkdirSync(B, { recursive: true });
+  for (const n of ['MMOServer.exe', 'MMOServer.pdb', 'MMOStressClient.exe']) fs.writeFileSync(path.join(B, n), `fake ${n}\n`);
+  for (const n of ['MMOServerConfig.ini', 'MMOStressConfig.ini']) fs.copyFileSync(path.join(bin, n), path.join(B, n));
+  fs.writeFileSync(path.join(B, 'DbPassword.local.ini'), 'Password=fake-not-secret\r\n');
+  writeBundle(B, ['MMOServer.exe', 'MMOServer.pdb', 'MMOStressClient.exe']);
+  const good = path.join(R, 'fake-pc-good.json');
+  fs.writeFileSync(good, '{}');
+  const FAKE = { PERF_MMO_FAKE: path.join(TOOL, 'test', 'mmo-zone-fake.js'), PERF_MMO_FAKE_SEC: '3' };
+  const ad = perf(['adapter', '--adapter', 'mmo-zone']);
+  check(ad.status === EXIT.ok && /약속 검사 통과: mmo-zone — 장면 commit-load · 결과 같음 invariants · 관문 enforce/.test(ad.stdout), 'MMO 연결부 약속 검사 통과(장면 commit-load · 결과 같음 invariants · 관문 enforce)', `${ad.status} · ${lastLine(ad.stdout + ad.stderr)}`);
+  const M = (name, env = {}) => {
+    const rr = path.join(R, name);
+    const r = perf(['measure', '--adapter', 'mmo-zone', '--scene', 'commit-load', '--bundle', B, '--run-root', rr, '--gate', 'record', '--fake-pc', good], Object.assign({}, FAKE, env));
+    const dir = path.join(rr, 'runs', 'commit-load-1');
+    return { r, dir, env: readJson(path.join(dir, 'env.json')) || {}, rep: readJson(path.join(dir, 'report.json')) || {}, chk: readJson(path.join(dir, 'out', 'checks.json')) || {} };
+  };
+  const a = M('ok');
+  const rq = a.rep.required || {};
+  check(a.r.status === EXIT.ok && lastLine(a.r.stdout) === `결과 파일: ${path.join(a.dir, 'report.json')}`, 'MMO 가짜 판 → 종료 0 · 끝줄 report.json', `${a.r.status} · ${lastLine(a.r.stderr) || lastLine(a.r.stdout)}`);
+  check(a.rep.primary && a.rep.primary.name === 'gameloop_cpu' && a.rep.primary.value === 0.42 && a.rep.secondary.name === 'system_cpu_total' && a.rep.secondary.value === 2.1
+    && a.rep.control.session_count === 5599 && a.rep.control.dummy_send_pps === 21000, 'report.json — 판정 gameloop_cpu · 보조 system_cpu_total · 통제 session_count · dummy_send_pps(queries.json 식으로 물은 값)', JSON.stringify([a.rep.primary, a.rep.secondary, a.rep.control]));
+  check(['throughput', 'ticks', 'loss', 'latency'].every(k => rq[k] && rq[k].ok === true && 'limit' in rq[k]) && rq.throughput.metric === 'send_pps' && rq.ticks.limit === 6750 && rq.loss.parts.dropped === 0
+    && rq.latency.value.over40 === 4 && rq.latency.limit.over40 === 7 && rq.latency.limit.over200 === 0, 'report.json — 필수 조건 넷 값 · 한계(틱 6750 = 300초 ÷ 40ms × 0.9 · 40ms 넘은 틱 ≤ 0.1% · 손실 넷 0)', JSON.stringify(rq).slice(0, 300));
+  const req = a.env.requested || {}, app = a.env.applied || {};
+  check(req['server.DB.Database'] === 'gamedb_test' && req['server.DB.SavePeriodSec'] === '300' && req['server.Zone.UseServerLink'] === '0' && Number(req['server.Server.Port']) === (a.chk.ports || {}).zone
+    && Number(req['stress.Connection.Port']) === (a.chk.ports || {}).zone && Object.keys(req).every(k => String(app[k]) === String(req[k])), 'env.json — 사본 설정(시험 DB · 저장 주기 300 그대로 · 혼자 뜨는 존 · 포트 맞춤)을 넘긴 값 = 다시 읽은 값', JSON.stringify(req));
+  check(a.env.launched && a.env.launched.matches_bundle === true && a.env.command[0] === path.join(B, 'MMOServer.exe') && a.env.command.includes('--config') && a.env.command.includes('MMOServerConfig.ini'),
+    'env.json — 명령줄 = 묶음의 MMOServer.exe --config MMOServerConfig.ini(묶음 지문과 같음)', (a.env.command || []).join(' '));
+  check(a.chk.port && a.chk.port.ok === true && a.chk.port.pid === a.env.pid && a.chk.db && a.chk.db.checked === false, '적용 확인 — 존 포트가 띄운 pid 로 열림 · 가짜 판은 MySQL 확인을 「안 봄」으로 적음', JSON.stringify([a.chk.port, a.chk.db]));
+  const loss = M('loss', { MMO_FAKE_VALUES: JSON.stringify({ mmo_send_queue_overflow_total: 3 }) });
+  check(loss.r.status === EXIT.stopped && loss.env.outcome === 'requiredFail' && /loss/.test(loss.env.why || '') && !/throughput|ticks|latency/.test(loss.env.why || ''), '송신 큐 넘침이 있음 → 「손실」 하나만 어겨 requiredFail 종료 5', `${loss.r.status} · ${loss.env.outcome} · ${loss.env.why}`);
+  const die = M('die', { MMO_FAKE_DIE_AFTER: '2', PERF_MMO_FAKE_SEC: '5' });   // 포트 확인(0.5초 간격 netstat)이 끝난 뒤 · 지표를 묻기 전에 죽는다
+  check(die.r.status === EXIT.stopped && die.env.outcome === 'died' && /끝 코드 3/.test(die.env.why || ''), '서버가 먼저 죽음(끝 코드 3) → died 종료 5', `${die.r.status} · ${die.env.outcome} · ${die.env.why}`);
+  const unr = M('unreadable', { MMO_FAKE_VALUES: JSON.stringify({ 'thread="gameloop"': null }) });
+  check(unr.r.status === EXIT.unreadable && unr.env.outcome === 'unreadable' && /gameloop_cpu/.test(unr.env.why || ''), '판정 지표가 비면 → 0 으로 안 읽고 「못 읽음」 종료 4', `${unr.r.status} · ${unr.env.outcome} · ${unr.env.why}`);
+  // 명령만 찍어 보기 — 아무것도 안 띄우고 명령줄 셋 · 사본 값 · 리포 ini sha256 앞뒤
+  const pr = spawnSync(process.execPath, [path.join(TOOL, 'adapters', 'mmo-zone.js'), '--print'], { encoding: 'utf8', env: ENV, windowsHide: true, timeout: 120000 });
+  check(pr.status === EXIT.ok && /명령 server: .*MMOServer\.exe --config MMOServerConfig\.ini --log-dir/.test(pr.stdout) && /명령 prom: .*prometheus\.exe/.test(pr.stdout) && /사본 server\.DB\.Database = gamedb_test/.test(pr.stdout)
+    && /사본 server\.DB\.SavePeriodSec = 300/.test(pr.stdout) && /== mmo_zone_print 참 · 리포 ini \d+개 sha256 앞뒤 같음/.test(lastLine(pr.stdout)) && !/fake-not-secret|Password=/.test(pr.stdout),
+    'mmo-zone.js --print — 명령줄 셋 · 사본 값(시험 DB · 저장 주기 300) · 리포 ini 앞뒤 같음 · 암호는 안 찍음', `${pr.status} · ${lastLine(pr.stdout + pr.stderr)}`);
+  const ini1 = iniSha();
+  check(Object.keys(ini0).length >= 3 && Object.keys(ini0).every(n => ini0[n] === ini1[n]), '리포 Run/bin/*.ini — 판 넷 · 찍어 보기 앞뒤 sha256 같음', `${Object.keys(ini0).length}개`);
+  const left = spawnSync('powershell', ['-NoProfile', '-Command', "@(Get-CimInstance Win32_Process -Filter \"Name='node.exe'\" | Where-Object { $_.CommandLine -like '*mmo-zone-fake.js*' }).Count"], { encoding: 'utf8', windowsHide: true });
+  check(String(left.stdout).trim() === '0', '가짜 서버 · 더미 · Prometheus 가 판마다 다 꺼짐(남은 가짜 프로세스 0)', String(left.stdout).trim());
 });
 
 // ── 결과 같음(조각 8) — 표적. 느린 빌드 대 같은 빌드 · F1(결과 같음) · F4a~F4d(결과를 바꾸는 수정)을 손으로 넣은 빌드 → perf.js same. 대본 연결부로 실행 파일 지문 어긋남

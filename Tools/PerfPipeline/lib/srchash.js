@@ -75,7 +75,7 @@ function dirHash(dir, { skip = [] } = {}) {
   const walk = rel => {
     for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
       const r = rel ? rel + '/' + e.name : e.name;
-      if (skip.some(s => r === s || r.startsWith(s + '/'))) continue;
+      if (e.name === '.git' || skip.some(s => r === s || r.startsWith(s + '/'))) continue;   // .git = git 내부(작업 폴더가 git 폴더 · 워크트리여도 안 걷는다)
       if (e.isDirectory()) walk(r); else if (e.isFile()) files.push(r);
     }
   };
@@ -91,9 +91,36 @@ function dirHash(dir, { skip = [] } = {}) {
   return { ok: true, hash: h.digest('hex').slice(0, 12), files: files.length };
 }
 
+// 작업 폴더의 파일 목록(「/」 로 쓴 상대 경로) — 바로 아래에 .git 이 있으면(주 작업 폴더면 폴더 · 워크트리면 파일) git 에 묻는다:
+//   추적 파일(서브모듈 안 포함) + 추적 안 하고 무시도 안 하는 새 파일(뿌리 · 서브모듈마다). 지워진 추적 파일은 뺀다(디스크에 없는 것)
+//   작업 폴더가 리포 뿌리인 연결부(빌드 폴더가 GB 단위 · .git · 판 묶음이 그 안)에서 다 걷지 않으려는 것이다 — git 이 무시하는 자리에 생긴 파일은 안 보인다
+//   아니면(git 이 무시하는 판 묶음 안의 사본 등) 다 걷되 .git 은 건너뛴다. 돌려주는 꼴 = { mode: 'git' | 'walk', files }
+function listFiles(dir) {
+  if (fs.existsSync(path.join(dir, '.git'))) {
+    const need = (r, what) => { if (!r.ok) throw new Error(`파일 목록을 못 읽음(${what}) — ${r.why}`); return r.files; };
+    const set = new Set(need(gitList(dir, ['ls-files', '-z', '--cached', '--recurse-submodules']), '추적'));
+    for (const f of need(gitList(dir, ['ls-files', '-z', '--others', '--exclude-standard']), '새 파일')) set.add(f);
+    for (const l of need(gitList(dir, ['ls-files', '-z', '--stage']), '서브모듈')) {
+      const m = /^160000 \S+ \d\t(.+)$/.exec(l);
+      if (m && fs.existsSync(path.join(dir, m[1], '.git'))) for (const f of need(gitList(path.join(dir, m[1]), ['ls-files', '-z', '--others', '--exclude-standard']), `서브모듈 ${m[1]} 새 파일`)) set.add(m[1] + '/' + f);
+    }
+    return { mode: 'git', files: [...set].filter(f => { try { return fs.lstatSync(path.join(dir, f)).isFile(); } catch { return false; } }).sort() };
+  }
+  const files = [];
+  const walk = rel => {
+    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
+      if (e.name === '.git') continue;
+      const r = rel ? rel + '/' + e.name : e.name;
+      if (e.isDirectory()) walk(r); else if (e.isFile()) files.push(r);
+    }
+  };
+  walk('');
+  return { mode: 'walk', files: files.sort() };
+}
+
 // 파일 하나의 sha256 — 실행 묶음 지문 등. 못 읽으면 null
 function fileSha(file) {
   try { return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch (e) { return null; }
 }
 
-module.exports = { sourceHash, perfHash, dirHash, fileSha, cutBefore };
+module.exports = { sourceHash, perfHash, dirHash, fileSha, cutBefore, listFiles };

@@ -5,11 +5,14 @@
 //   뿌리는 리포 뿌리로 넘긴다 — guard 의 차단 시험 「안쪽」 자리가 <뿌리>/build-vs 로 박혀 있다(guard.js:44)
 //   지시문은 표준 입력으로(Tools/Pipeline/server.js:190-197 과 같게). 바뀐 파일 목록은 AI 의 말이 아니라 앞뒤 바이트를 견줘 만든다(플랜 2.1)
 //   되돌리기는 AI 를 부르기 전에 떠 둔 작업 폴더 사본(<기록 폴더>/before/)으로 — 되돌린 뒤 파일마다 sha256 이 앞과 같은지 다시 본다
+//   작업 폴더가 git 작업 폴더(바로 아래 .git)면 파일 목록 · 사본 · 되돌리기를 git 목록으로만 한다(lib/srchash.js listFiles — 연결부 작업 폴더가 리포 뿌리일 때
+//   빌드 폴더 · .git · 판 묶음까지 사본으로 뜨거나 걷지 않게). 빈 폴더 정리도 그때는 AI 가 만든 파일의 부모 폴더만 본다
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { pipelineDir, config } = require('./paths');
+const { listFiles } = require('./srchash');
 
 const LABEL = {
   changed: '고침', noChange: '수정 없음', failed: 'AI 실패', outOfScope: '범위 밖 — 막힘', noGuard: '폴더 밖 쓰기 차단을 못 켬',
@@ -27,18 +30,21 @@ function exitOfFix(kind) {
   }
 }
 
-// 폴더 안 파일마다 sha256 — 열쇠는 「/」 로 쓴 상대 경로
+// 폴더 안 파일마다 sha256 — 열쇠는 「/」 로 쓴 상대 경로. 목록은 listFiles(git 작업 폴더면 git 목록 · 아니면 다 걷되 .git 은 빼고)
 function fileMap(dir) {
   const m = new Map();
-  const walk = rel => {
-    for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) {
-      const r = rel ? rel + '/' + e.name : e.name;
-      if (e.isDirectory()) walk(r);
-      else if (e.isFile()) m.set(r, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, r))).digest('hex'));
-    }
-  };
-  walk('');
+  for (const r of listFiles(dir).files) m.set(r, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, r))).digest('hex'));
   return m;
+}
+// 사본 뜨기 — 목록에 든 파일만(바이트 그대로). git 작업 폴더면 빌드 폴더 · .git 을 안 옮긴다
+function copyListed(dir, to, files) {
+  for (const f of files) { const d = path.join(to, f); fs.mkdirSync(path.dirname(d), { recursive: true }); fs.copyFileSync(path.join(dir, f), d); }
+}
+// AI 를 부르기 전 — 파일마다 지문을 뜨고 그 목록만 사본으로. 돌려주는 지문표가 되돌리기의 기준이다(runFix 가 이것만 부른다)
+function backupWork(workDir, backupDir) {
+  const before = fileMap(workDir);
+  copyListed(workDir, backupDir, [...before.keys()]);
+  return before;
 }
 // 앞뒤 견주기 — [{ file, change: 바뀜 | 새로 생김 | 지워짐 }]
 function diffFiles(a, b) {
@@ -65,10 +71,13 @@ function restoreDir(workDir, backupDir, before) {
   const now = fileMap(workDir);
   for (const f of now.keys()) if (!before.has(f)) fs.unlinkSync(path.join(workDir, f));
   for (const [f, h] of before) if (now.get(f) !== h) { fs.mkdirSync(path.dirname(path.join(workDir, f)), { recursive: true }); fs.copyFileSync(path.join(backupDir, f), path.join(workDir, f)); }
-  // AI 가 만든 빈 폴더 — 앞에 없던 것만, 깊은 것부터(비어 있지 않으면 그대로)
+  // AI 가 만든 빈 폴더 — 앞에 없던 것만, 깊은 것부터(비어 있지 않으면 그대로). git 작업 폴더면 지운 새 파일의 부모 폴더만(빌드 폴더 · .git 을 안 걷는다)
   const dirsBefore = new Set([...before.keys()].flatMap(f => f.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))));
-  const walkDirs = rel => fs.readdirSync(path.join(workDir, rel), { withFileTypes: true }).filter(e => e.isDirectory()).flatMap(e => { const r = rel ? rel + '/' + e.name : e.name; return [...walkDirs(r), r]; });
-  for (const d of walkDirs('')) if (!dirsBefore.has(d)) { try { fs.rmdirSync(path.join(workDir, d)); } catch { /* 비어 있지 않음 */ } }
+  const walkDirs = rel => fs.readdirSync(path.join(workDir, rel), { withFileTypes: true }).filter(e => e.isDirectory() && e.name !== '.git').flatMap(e => { const r = rel ? rel + '/' + e.name : e.name; return [...walkDirs(r), r]; });
+  const parentsOf = fs_ => [...new Set(fs_.flatMap(f => f.split('/').slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join('/'))))].sort((x, y) => y.split('/').length - x.split('/').length);
+  const gone = [...now.keys()].filter(f => !before.has(f));
+  const dirs = fs.existsSync(path.join(workDir, '.git')) ? parentsOf(gone) : walkDirs('');
+  for (const d of dirs) if (!dirsBefore.has(d)) { try { fs.rmdirSync(path.join(workDir, d)); } catch { /* 비어 있지 않음 · 없음 */ } }
   const left = diffFiles(before, fileMap(workDir));
   return { ok: left.length === 0, left };
 }
@@ -149,8 +158,7 @@ async function runFix({ root, adapter, workDir, candidate, candidates, recordDir
   // 앞 — 작업 폴더 사본과 파일마다 지문, 폴더 밖 감사의 앞 모습
   const backupDir = path.join(recordDir, 'before');
   fs.mkdirSync(recordDir, { recursive: true });
-  fs.cpSync(workDir, backupDir, { recursive: true });
-  const before = fileMap(workDir);
+  const before = backupWork(workDir, backupDir);
   out.before = { dir: backupDir, files: before.size };
   const prompt = promptOf({ candidate, candidates, workDir, adapter });
   out.prompt = prompt;
@@ -211,4 +219,4 @@ async function fixCore({ root, a, runRoot, findFile, rank, workDir, log = () => 
   return { code: exitOfFix(r.kind), file, result: r };
 }
 
-module.exports = { runFix, fixCore, promptOf, scopeProblem, restoreDir, fileMap, diffFiles, classOf, exitOfFix, LABEL };
+module.exports = { runFix, fixCore, promptOf, scopeProblem, restoreDir, fileMap, copyListed, backupWork, diffFiles, classOf, exitOfFix, LABEL };

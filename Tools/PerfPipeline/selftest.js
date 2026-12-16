@@ -876,6 +876,83 @@ section('MMO 준비', () => {
   check(READY.configureArgs(root).includes(`-DCMAKE_CXX_FLAGS_RELEASE=${READY.CXX_FLAGS_RELEASE}`) && /\/Zi\b/.test(READY.CXX_FLAGS_RELEASE), '구성 인자 — Release 컴파일 옵션에 /Zi');
 });
 
+// ── 작업 폴더가 git 폴더(조각 16) — 연결부 mmo-zone 의 작업 폴더는 리포 뿌리다. 목록 · 사본 · 되돌리기가 빌드 폴더 · .git 을 걷거나 옮기지 않는가
+section('작업 폴더가 git 폴더', () => {
+  const { listFiles, dirHash } = require('./lib/srchash');
+  const { backupWork, restoreDir } = require('./lib/fix');
+  const g = path.join(TMP, 'gitwork');
+  const noGlobal = path.join(TMP, 'gitwork-empty-excludes');
+  put(noGlobal, '');
+  put(path.join(g, '.gitignore'), 'build-x/\n');
+  put(path.join(g, 'src', 'a.cpp'), 'int a;\n');
+  put(path.join(g, 'src', 'gone.cpp'), 'int g;\n');
+  for (const a of [['init', '-q'], ['config', 'core.excludesFile', noGlobal], ['add', '-A'], [...GIT_ID, 'commit', '-qm', 't']]) spawnSync('git', a, { cwd: g });
+  put(path.join(g, 'build-x', 'big.obj'), 'x');
+  put(path.join(g, 'src', 'new.h'), 'int n;\n');
+  fs.unlinkSync(path.join(g, 'src', 'gone.cpp'));
+  const L = listFiles(g);
+  check(L.mode === 'git' && JSON.stringify(L.files) === JSON.stringify(['.gitignore', 'src/a.cpp', 'src/new.h']), 'git 작업 폴더 목록 — 추적 + 무시 안 된 새 파일 · 무시된 빌드 폴더 · .git · 지운 추적 파일은 빠짐', JSON.stringify(L));
+  // git 이 아닌 폴더 — 다 걷되 안쪽 .git 은 뺀다(지문도 같이)
+  const w = path.join(TMP, 'walkwork');
+  put(path.join(w, 'sub', 'a.txt'), 'a');
+  put(path.join(w, 'sub', '.git', 'HEAD'), 'ref: x');
+  const W = listFiles(w), h1 = dirHash(w);
+  put(path.join(w, 'sub', '.git', 'index'), 'changed');
+  const h2 = dirHash(w);
+  check(W.mode === 'walk' && JSON.stringify(W.files) === JSON.stringify(['sub/a.txt']) && h1.ok && h1.hash === h2.hash, 'git 아닌 폴더 — 다 걷되 .git 은 목록 · 지문에서 빠짐(.git 안이 바뀌어도 지문 같음)', JSON.stringify([W, h1.hash === h2.hash]));
+  // 사본 · 되돌리기 — AI 가 한 일 흉내(고침 · 새 폴더의 새 파일 · 무시된 자리에 쓰기)
+  const bk = path.join(TMP, 'gitwork-backup');
+  const before = backupWork(g, bk);   // runFix 가 AI 앞에 부르는 그 함수
+  check(before.size === 3 && !fs.existsSync(path.join(bk, 'build-x')) && !fs.existsSync(path.join(bk, '.git')) && fs.readFileSync(path.join(bk, 'src', 'new.h'), 'utf8') === 'int n;\n', '사본 — 목록 파일만 바이트 그대로(빌드 폴더 · .git 은 안 옮김)');
+  fs.writeFileSync(path.join(g, 'src', 'a.cpp'), 'int a2;\n');
+  put(path.join(g, 'src', 'deep', 'more', 'x.cpp'), 'x');
+  put(path.join(g, 'build-x', 'other.obj'), 'y');
+  const r = restoreDir(g, bk, before);
+  check(r.ok && fs.readFileSync(path.join(g, 'src', 'a.cpp'), 'utf8') === 'int a;\n' && !fs.existsSync(path.join(g, 'src', 'deep')) && fs.existsSync(path.join(g, 'build-x', 'other.obj')) && fs.existsSync(path.join(g, '.git', 'HEAD')),
+    '되돌리기 — 고친 파일은 원래 바이트 · 새 파일과 그 새 폴더는 지움 · 무시된 자리 · .git 은 그대로', JSON.stringify(r));
+});
+
+// ── MMO 표본 스레드(조각 16) — 존 서버의 게임 스레드는 이름이 없다(SetThreadDescription 을 안 부름) → 일한 스택에 그 함수가 든 스레드 가운데 일한 표본이 가장 많은 것
+section('MMO 표본 스레드', () => {
+  const { analyze, attachDelay } = require('./lib/find');
+  const fn = 'CGameServer::GameLoopThread';
+  const T = (tid, worked, stack) => ({ tid, name: '', looks: worked, worked, waited: 0, stacks: [{ stack, samples: worked }] });
+  const sample = { threads: [
+    T(11, 900, 'MMOServer!CIocpWorker::Run@Worker.cpp:10;MMOServer!Busy@b.cpp:5'),
+    T(12, 120, `MMOServer!${fn}@GameServer.cpp:250;MMOServer!CGameServer::Tick@GameServer.cpp:300`),
+    T(13, 40, `MMOServer!${fn}@GameServer.cpp:250;MMOServer!Other@o.cpp:7`),
+  ] };
+  const r = analyze(sample, { thread: { func: fn }, module: 'MMOServer' }, null, { minWorked: 1, minSharePct: 0 });
+  check(r.thread && r.thread.tid === 12 && r.counts.worked === 120, '함수로 고르기 — 그 함수가 든 스레드 둘 가운데 일한 표본이 많은 쪽(일을 더 한 다른 스레드는 안 고름)', JSON.stringify([r.kind, r.thread, r.counts && r.counts.worked]));
+  const none = analyze(sample, { thread: { func: 'NoSuch::Func' }, module: 'MMOServer' }, null, { minWorked: 1 });
+  check(none.kind === 'unreadable' && /NoSuch::Func/.test(none.why), '그 함수가 든 스레드가 없으면 「못 읽음」(아무 스레드로 넘어가지 않음)', none.why);
+  const byName = analyze({ threads: [Object.assign(T(21, 50, 'a!f@f.cpp:1'), { name: 'S1' })] }, { thread: { name: 'S1' } }, null, { minWorked: 1, minSharePct: 0 });
+  check(byName.thread && byName.thread.tid === 21, '이름으로 고르기는 그대로(표적 연결부)', JSON.stringify(byName.thread));
+  // 붙는 때 — 표적 장면(준비 0)은 attachDelayMs 그대로 · MMO 장면은 준비 300초 뒤
+  const base = require('./lib/paths').config().find.attachDelayMs;
+  check(attachDelay({ scenes: [{ name: 'dense', warmup: 0 }] }, 'dense') === base && attachDelay({ scenes: [{ name: 'commit-load', warmup: 300 }] }, 'commit-load') === Math.max(base, 300000),
+    `표본 붙는 때 — 준비 0 장면 ${base}ms · 준비 300초 장면 300000ms`);
+});
+
+// ── MMO 설정 사본(조각 16) — adapters/mmo-zone.js 의 INI 바이트 고치기. CP949 본문 · 무BOM · CRLF 를 그대로 두고 [절] 안의 ASCII 열쇠 줄 값만
+section('MMO 설정 사본', () => {
+  const { setIni, getIni } = require('./adapters/mmo-zone');
+  const ko = Buffer.from([0xb0, 0xa1, 0xb3, 0xaa]).toString('latin1');   // CP949 「가나」 바이트
+  const src = `[Other]\r\nPort=1\r\n[Server]\r\n; ${ko} 주석\r\nPort=6000\r\nMonitorPort = 9090\r\n[DB]\r\nDatabase=gamedb\r\nSavePeriodSec=300\r\n`;   // 같은 열쇠(Port)가 앞 절에 먼저 있다
+  let t = setIni(src, 'Server', 'Port', '44400');
+  t = setIni(t, 'Server', 'MonitorPort', '44401');
+  t = setIni(t, 'DB', 'Database', 'gamedb_test');
+  const want = src.replace('Port=6000', 'Port=44400').replace('MonitorPort = 9090', 'MonitorPort = 44401').replace('Database=gamedb\r', 'Database=gamedb_test\r');
+  check(t === want && Buffer.from(t, 'latin1').includes(Buffer.from([0xb0, 0xa1, 0xb3, 0xaa])), '열쇠 셋만 바뀜 — 앞 절의 같은 열쇠(Port) · CP949 주석 바이트 · CRLF 그대로', JSON.stringify(t.slice(0, 80)));
+  check(getIni(t, 'Server', 'Port') === '44400' && getIni(t, 'Other', 'Port') === '1' && getIni(t, 'DB', 'SavePeriodSec') === '300', '다시 읽기 — 절마다 제 값 · 저장 주기 그대로');
+  let threw = '';
+  try { setIni(src, 'DB', 'NoSuchKey', '1'); } catch (e) { threw = e.message; }
+  check(/설정 열쇠를 못 찾음: \[DB\] NoSuchKey/.test(threw), '없는 열쇠 → 예외(조용히 기본값으로 떨어지지 않게)', threw);
+  threw = '';
+  try { setIni(src, 'Server', 'Port', '가'); } catch (e) { threw = e.message; }
+  check(/ASCII/.test(threw), 'ASCII 가 아닌 값 → 예외', threw);
+});
+
 section('결과 폴더', () => {
   const FR = path.join(TMP, 'runs-root');
   const keep = 3;
