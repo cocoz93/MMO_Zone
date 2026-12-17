@@ -37,6 +37,8 @@ WIRE(EquipFail, COOLDOWN, 4);
 WIRE(EquipFail, TAB_FULL, 5);
 WIRE(EquipFail, IN_TRADE, 6);
 WIRE(EquipFail, ITEM_CHANGED, 7);
+WIRE(EquipFail, WRONG_JOB, 8);       // 12-17 보호구 · 장신구 — 끼울 때 직업 · 레벨
+WIRE(EquipFail, LEVEL_TOO_LOW, 9);
 
 // SkillFail — proto.js SKILL_FAIL
 WIRE(SkillFail, BAD_SKILL, 0);

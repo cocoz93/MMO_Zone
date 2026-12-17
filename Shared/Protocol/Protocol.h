@@ -914,16 +914,22 @@ static_assert(InvTabRangesAreValid(), "탭 구간이 겹치거나 칸 수의 합
 // 착용 칸 (USE_EQUIP) — 가방 탭과 따로 센다. 칸 번호 = EQUIP_SLOT_FIRST + EquipSlot 이고, 가방과 같은 DB 테이블에 같은 열쇠(캐릭터, 칸)로 들어간다.
 //   ★ 탭(InvTab)으로 넣지 않는 이유 — InvTab 은 "아이템이 어느 가방 탭에 들어가나"라 아이템 표의 글자(equip·use·etc)와 묶여 있다.
 //     착용 칸을 탭으로 넣으면 아이템 표가 "착용" 탭을 받게 된다.
-//   부위는 지금 무기 하나 — 장비 아이템은 전부 무기 칸에 간다. 둘째 부위가 생기는 날 아이템 표의 부위 칸과 여기 enum 을 같이 늘린다.
+//   부위 다섯(12-17 보호구 · 장신구) — 장비 아이템은 아이템 표 slot 칸(weapon · head · body · feet · acc)의 부위 칸으로 간다.
+//     ★ 순서 = 칸 번호 900~904 = DB 열쇠라 바꾸지 않는다. 아이템 표 slot 글자 순서(ItemTable.cpp PART_NAMES)와 같다. 새 부위는 COUNT 앞에만 붙인다.
 //   ★ WebClient/proto.js 에 같은 값을 옮겨 둔다.
 enum class EquipSlot : uint8_t
 {
-    WEAPON,
+    WEAPON,   // 900
+    HEAD,     // 901
+    BODY,     // 902
+    FEET,     // 903
+    ACC,      // 904 장신구
     COUNT
 };
 constexpr uint16_t EQUIP_SLOT_FIRST     = 900;
 constexpr int      INVENTORY_WORN_SLOTS = static_cast<int>(EquipSlot::COUNT);
 constexpr int      INVENTORY_ALL_SLOTS  = INVENTORY_TOTAL_SLOTS + INVENTORY_WORN_SLOTS;   // 가방 + 착용 — 전체 목록 패킷의 최대 칸 수
+static_assert(INVENTORY_WORN_SLOTS == 5, "proto.js EQUIP_SLOT 와 맞출 것");
 
 static_assert(EQUIP_SLOT_FIRST >= INV_TAB_RANGES[static_cast<unsigned>(InvTab::COUNT) - 1].firstSlot +
                                   INV_TAB_RANGES[static_cast<unsigned>(InvTab::COUNT) - 1].slotCount,
@@ -1107,7 +1113,7 @@ static_assert(sizeof(MSG_S2C_PICKUP_FAIL)        == 9,  "PICKUP_FAIL 은 9B (pro
 //==================================================
 
 // S2C: 내 최종 공격력·방어력 — 본인에게만. 입장·레벨업·끼우기·빼기 때 보낸다(존 이동 때는 값이 안 바뀌어 안 보낸다).
-//   "최종" = 레벨 표 + 착용 장비. 클라는 합을 계산하지 않는다 — 무기가 얼마를 보태는지는 아이템 표로 보여 주기만 한다.
+//   "최종" = 레벨 표 + 착용 칸 mods 합(+ 무기 칸 강화 몫) + 버프. 클라는 합을 계산하지 않는다 — 장비가 얼마를 보태는지는 아이템 표로 보여 주기만 한다.
 //   ★ 부하 더미도 입장 때 반드시 한 장 받는다 — 더미가 이 타입을 몰라서는 안 된다.
 struct MSG_S2C_MY_STATS
 {
@@ -1132,10 +1138,12 @@ enum class EquipFail : uint8_t
     TAB_FULL,         // 빼기: 장비 탭에 빈 칸이 없다 — 아무것도 안 바뀐다
     IN_TRADE,         // 끼우기: 거래창에 올린 칸 — ★ 끝에 붙였지만 서버는 EMPTY 바로 뒤에 본다(서버 EquipReject 순서 · ItemSystem.h)
     ITEM_CHANGED,     // 끼우기: 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 EMPTY 바로 뒤 · IN_TRADE 앞에 본다
+    WRONG_JOB,        // 끼우기: 그 직업 전용 장비다(직업을 아직 안 고른 사람 포함) — ★ 끝에 붙였지만 서버는 NOT_EQUIPPABLE 바로 뒤에 본다
+    LEVEL_TOO_LOW,    // 끼우기: 레벨이 아이템 표 reqLevel 보다 낮다 — ★ 끝에 붙였지만 서버는 WRONG_JOB 바로 뒤에 본다
     COUNT
 };
 
-// C2S: 이 가방 칸의 장비를 끼운다
+// C2S: 이 가방 칸의 장비를 끼운다 — 그 아이템 부위(아이템 표 slot)의 착용 칸과 맞바꾼다
 struct MSG_C2S_EQUIP
 {
     static constexpr MsgType TYPE = MsgType::C2S_EQUIP;
@@ -1149,7 +1157,7 @@ struct MSG_C2S_UNEQUIP
 {
     static constexpr MsgType TYPE = MsgType::C2S_UNEQUIP;
     MsgHeader header;
-    uint16_t  slot;   // 착용 칸 번호 (EQUIP_SLOT_FIRST~)
+    uint16_t  slot;   // 착용 칸 번호 (900~904 · EQUIP_SLOT_FIRST + EquipSlot)
 };
 
 // S2C: 끼우기·빼기 거절 — 성공은 따로 안 알린다(칸 갱신 둘과 S2C_MY_STATS 가 곧 결과다)
@@ -2622,7 +2630,7 @@ enum class EnhanceResult : uint8_t
     BAD_SLOT         = 6,  // 가방 칸 · 착용 칸이 아니다(범위 밖 · 창고 칸 500~) · 빈 칸
     ITEM_CHANGED     = 7,  // 그 칸 아이템 ≠ 요청 itemId
     LEVEL_CHANGED    = 8,  // 그 칸 단계 ≠ 요청 level(화면이 옛것 · 두 번 누름) — 돈을 안 뗀다
-    NOT_EQUIP        = 9,  // 장비가 아니다(물약 칸 등)
+    NOT_EQUIP        = 9,  // 무기가 아니다(물약 칸 · 보호구 · 장신구 등 — 12-17 뜻을 넓힘 · 값 그대로)
     IN_TRADE         = 10, // 거래창에 올린 칸
     MAX_LEVEL        = 11, // 이미 표의 마지막 단계(또는 그 위)
     NOT_ENOUGH_MONEY = 12, // 비용 > 쓸 수 있는 돈(가진 돈 − 거래창에 잠근 돈)

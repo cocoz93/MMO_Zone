@@ -140,10 +140,12 @@
   // 가방 탭 구간 — Protocol.h INV_TAB_RANGES 사본(InvTab 순서: 장비·소비·기타). 칸 번호가 곧 DB 열쇠라
   //   한쪽만 고치면 웹이 엉뚱한 탭에 그린다 — Protocol.h 와 나란히 볼 것.
   const INV_TAB_RANGES = [ { first:0, n:20 }, { first:100, n:20 }, { first:200, n:20 } ];
-  // 착용 칸 — Protocol.h EQUIP_SLOT_FIRST + EquipSlot 사본(지금은 무기 하나). 가방 탭과 따로 세고, 가방과 같은 칸 목록(S2C_INVENTORY)에 실려 온다
-  const EQUIP_SLOT = { WEAPON: 900 };
+  // 착용 칸 — Protocol.h EQUIP_SLOT_FIRST + EquipSlot 사본(12-17 부위 다섯). 가방 탭과 따로 세고, 가방과 같은 칸 목록(S2C_INVENTORY)에 실려 온다
+  const EQUIP_SLOT = { WEAPON:900, HEAD:901, BODY:902, FEET:903, ACC:904 };
+  // 부위 글자 — 아이템 표 slot 칸 · EquipSlot 순서(색인 i = 칸 900+i) · 서버 지표 라벨 part 와 같은 글자
+  const EQUIP_PARTS = ['weapon','head','body','feet','acc'];
   // 끼우기·빼기 거절 사유 — Protocol.h EquipFail 순서 그대로(값이 와이어에 실린다)
-  const EQUIP_FAIL = ['BAD_SLOT','EMPTY','NOT_EQUIPPABLE','DEAD','COOLDOWN','TAB_FULL','IN_TRADE','ITEM_CHANGED'];
+  const EQUIP_FAIL = ['BAD_SLOT','EMPTY','NOT_EQUIPPABLE','DEAD','COOLDOWN','TAB_FULL','IN_TRADE','ITEM_CHANGED','WRONG_JOB','LEVEL_TOO_LOW'];
   // 스킬 거절 사유 — Protocol.h SkillFail 순서 그대로(값이 와이어에 실린다). 거절이면 체력·마력·쿨타임이 그대로다
   const SKILL_FAIL = ['BAD_SKILL','DEAD','COOLDOWN','LOW_HP','NO_TARGET','LOW_MP','OUT_OF_RANGE','CASTING','BLOCKED'];
   // 주문이 끊긴 까닭 — Protocol.h SkillCancel 순서 그대로(12-09). 맞는 것으로는 안 끊긴다
@@ -613,7 +615,7 @@
     pickup(){ return hdr(4, MSG.C2S_PICKUP).b; },
     // C2S_EQUIP: header(4) + slot u16 + itemId i32 = 10B — 가방 칸(장비 탭)
     equip(slot, itemId){ const {b,d}=hdr(10,MSG.C2S_EQUIP); d.setUint16(4, slot, true); d.setInt32(6, itemId, true); return b; },
-    // C2S_UNEQUIP: header(4) + slot u16 = 6B — 착용 칸(EQUIP_SLOT). 번호를 안 싣는다(칸이 하나뿐 · 정리가 안 건드린다)
+    // C2S_UNEQUIP: header(4) + slot u16 = 6B — 착용 칸(EQUIP_SLOT 900~904). 번호를 안 싣는다(칸 번호가 곧 부위 · 정리가 안 건드린다)
     unequip(slot){ const {b,d}=hdr(6,MSG.C2S_UNEQUIP); d.setUint16(4, slot, true); return b; },
     // C2S_USE_SKILL: header(4) + targetActorId i32 + skillId u16 = 10B — 대상 지정 기술만 고른 몬스터 번호, 나머지는 0(서버가 안 본다). 판정은 서버
     // C2S_CHOOSE_JOB: header(4) + jobId u16 = 6B — 답은 언제나 S2C_MY_JOB(거절이면 지금 값 그대로)
@@ -695,7 +697,7 @@
     }
   };
 
-  const API = { MSG, NAME, DIR, MOVE, INV_TAB_RANGES, EQUIP_SLOT, USE_FAIL, EQUIP_FAIL, SKILL_FAIL, SKILL_CANCEL, ZONE_FAIL, GROUND_APPEAR, GROUND_GONE, PICKUP_FAIL,
+  const API = { MSG, NAME, DIR, MOVE, INV_TAB_RANGES, EQUIP_SLOT, EQUIP_PARTS, USE_FAIL, EQUIP_FAIL, SKILL_FAIL, SKILL_CANCEL, ZONE_FAIL, GROUND_APPEAR, GROUND_GONE, PICKUP_FAIL,
                 PARTY_ASK_KIND, PARTY_NOTICE, PARTY_MAX_MEMBERS, DISPLAY_MONSTER, DISPLAY_NPC, CREATE_ENTRY_BYTES, SHOP_FAIL,
                 TRADE_FAIL, TRADE_END, TRADE_MAX_ITEMS,
                 MAIL_TAB, MAIL_ACTION, MAIL_RESULT, MAIL_COUNT_KIND, MAIL_MAX_ITEMS, MAIL_TITLE_MAX, MAIL_BODY_MAX, MAIL_LINE_READ, MAIL_LINE_CLAIMING,
