@@ -22,10 +22,11 @@ let total = 0, bad = 0;
 const check = (ok, text, note) => { total++; if (!ok) bad++; console.log((ok ? '[ok]   ' : '[FAIL] ') + text + (note ? ` (${note})` : '')); };
 
 copy(BOT_FROM, 'Tests/BotTest', ['run-bot-tests.js', 'bot-tool-common.js', 'required-tests.json']);
-copy(PIPE_FROM, 'Tools/Pipeline', ['server.js', 'guard.js', 'pipeline.json', 'index.html', 'record-check.js']);
-{ // AI 시간 상한 칸을 빨리 보려고 가짜 리포에서만 재현 상한을 0.1분(6초)으로 — 다른 단계는 진짜 값 그대로
+copy(PIPE_FROM, 'Tools/Pipeline', ['server.js', 'guard.js', 'eol.js', 'pipeline.json', 'index.html', 'record-check.js']);
+{ // AI 시간 상한 칸을 빨리 보려고 가짜 리포에서만 재현 상한을 0.1분(6초)으로 — 다른 단계는 진짜 값 그대로. 남은 프로세스 기다림 상한(⑤)도 0.1분
   const pj = path.join(ROOT, 'Tools/Pipeline/pipeline.json'), d = JSON.parse(fs.readFileSync(pj, 'utf8'));
   d.stages.reproduce.aiLimitMin = 0.1;
+  d.leftoverWaitMin = 0.1;
   fs.writeFileSync(pj, JSON.stringify(d, null, 2));
 }
 // 샌드박스 · AI 는 실행 파일 경로로 찾는다(guard.js) — 가짜 리포의 bin 을 PATH 맨 앞에 두고 빈 파일로 찾게 한다(부르는 것은 selftest-fake.js 가 가로챈다)
@@ -38,7 +39,7 @@ put('WebClient/proto.js', '// a\n');
 put('msbuild.exe', '');
 // 기준 DB 뜨기(4-C) 가짜 — 불렸다는 표시만 남긴다(진짜는 mysqldump 로 시험 DB 를 뜬다)
 put('Tests/BotTest/db-fixture.js', "require('fs').writeFileSync('tmp/fixture-called', String(Date.now())); console.log('가짜 기준 DB');\n");
-put('.gitignore', 'build-vs/\ntmp/\nplan.json*\nmsbuild.exe\nbin/\nhome/\n');
+put('.gitignore', 'build-vs/\ntmp/\nplan.json*\nmsbuild.exe\n/bin/\nhome/\nRun/bin/*.exe\nRun/bin/*.pdb\n');   // 가짜 AI 폴더는 뿌리의 bin 만(Run/bin 의 INI 는 진짜 리포처럼 git 안) · Run/bin 의 exe · pdb 는 git 밖
 fs.mkdirSync(path.join(ROOT, 'tmp'));
 // 원격 = 가짜 리포 안의 빈 저장소(감사가 git ls-remote 로 본다)
 const GIT_ID = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false'];
@@ -260,6 +261,31 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   }
   put('Shared/Protocol/Protocol.h', 'enum class MsgType : uint16_t\r\n{\r\n    A = 1000,\r\n    B\r\n};\r\n');   // 뒤 칸들은 겹침 없는 꼴로
 
+  // ── 줄 끝 · BOM(⑨) — 시험을 돌리는 단계는 시험 직전에 HEAD 꼴로 맞추고 기록한다. 점검만(--fix 없이)은 안 고치고 끝 코드 1
+  {
+    const G = (...a) => spawnSync('git', a, { cwd: ROOT });
+    const bytes = f => fs.readFileSync(path.join(ROOT, f)).toString('latin1');
+    const u8 = s => Buffer.from(s, 'utf8').toString('latin1');
+    put('Tests/BotTest/eol-crlf.txt', 'a\r\nb\r\n');   // HEAD 에 CRLF 로 든 파일(CMakeLists 꼴 — autocrlf 를 끄고 넣는다)
+    put('MMOServer/bom.cpp', '\ufeffint B;\r\n');      // HEAD 에 BOM 있음
+    put('Run/bin/eol.ini', '[S]\r\nK=1\r\n');          // HEAD 에 BOM 없음(런타임 INI — BOM 이 생기면 첫 섹션이 사라진다)
+    G('-c', 'core.autocrlf=false', 'add', 'Tests/BotTest/eol-crlf.txt', 'MMOServer/bom.cpp', 'Run/bin/eol.ini');
+    G(...GIT_ID, 'commit', '-qm', 'eol');
+    f = await upTo('implement');
+    put('Tests/BotTest/eol-crlf.txt', 'a\nb\r\nc\n');   // LF 섞임
+    put('MMOServer/bom.cpp', 'int B2;\r\n');             // BOM 빠짐
+    put('Run/bin/eol.ini', '\ufeff[S]\r\nK=2\r\n');      // BOM 생김
+    put('Tests/BotTest/EolNew.cpp', 'int N;\n');         // 새 소스 — BOM · CRLF 없음
+    const dry = spawnSync(process.execPath, [path.join(ROOT, 'Tools', 'Pipeline', 'eol.js')], { cwd: ROOT, encoding: 'utf8' });
+    check(dry.status === 1 && /문제 4 · 고침 0 · 남음 4/.test(dry.stdout) && bytes('Tests/BotTest/EolNew.cpp') === 'int N;\n', '줄 끝 · BOM 점검만 → 네 파일을 짚고 안 고침 · 끝 코드 1', (dry.stdout.match(/줄 끝 · BOM 점검[^\n]*/) || [dry.stdout.slice(-200)])[0]);
+    await f.run('implement', PASS_CELL);
+    const want = { 'Tests/BotTest/eol-crlf.txt': 'a\r\nb\r\nc\r\n', 'MMOServer/bom.cpp': u8('\ufeffint B2;\r\n'), 'Run/bin/eol.ini': '[S]\r\nK=2\r\n', 'Tests/BotTest/EolNew.cpp': u8('\ufeffint N;\r\n') };
+    const wrong = Object.entries(want).filter(([k, v]) => bytes(k) !== v).map(([k]) => k);
+    const line = (f.st('implement').log.match(/줄 끝 · BOM 점검[^\n]*/) || ['기록 없음'])[0];
+    check(!wrong.length && /고침 4 · 남음 0/.test(line) && f.st('implement').status === 'pass' && f.st('implement').result.sourceHash === require(path.join(REPO, 'Tests', 'BotTest', 'bot-tool-common.js')).sourceHash(ROOT),'구현 단계 → 시험 직전에 네 파일을 HEAD 꼴로(CRLF · BOM 넣음 · BOM 뺌 · 새 소스 BOM+CRLF) · 시험은 고친 소스로', (wrong.join(' · ') || line));
+    fs.unlinkSync(path.join(ROOT, 'Tests', 'BotTest', 'EolNew.cpp'));
+  }
+
   // ── 필수 검사 넷
   f = await Flow.make();
   await f.name('bot_mail', CELL);
@@ -303,6 +329,29 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   c = await f.approve('implement');
   check(!!w.file && c.ok, '웹 왕복 · 성공한 기록 → 승인', why(f, 'implement', c));
 
+  // 기능 끈 빌드(⑥) — 명령이 Run/bin 의 exe 를 덮어도 기록 도구가 내용 · 수정 시각을 되돌린다. 사본을 못 읽으면(지워짐) 통과로 안 남긴다
+  {
+    const EXE = path.join(ROOT, 'Run', 'bin', 'MMOServer.exe'), old = new Date('2026-01-02T03:04:05Z');
+    const overwrite = `require('fs').writeFileSync('Run/bin/MMOServer.exe','끈 빌드')`;
+    put('Run/bin/MMOServer.exe', '원래 서버');
+    fs.utimesSync(EXE, old, old);
+    await new Promise(z => setTimeout(z, 1100));   // 파일 이름이 초 단위
+    w = record('featureOff', '--', process.execPath, '-e', overwrite);
+    let x = w.file ? JSON.parse(fs.readFileSync(path.join(ROOT, w.file), 'utf8')) : {};
+    const back = fs.readFileSync(EXE, 'utf8') === '원래 서버' && fs.statSync(EXE).mtimeMs === old.getTime();
+    const bakLeft = fs.readdirSync(path.join(ROOT, 'build-vs', 'pipeline-checks')).filter(n => n.startsWith('runbin-')).length;
+    check(w.exit === 0 && x.ok && back && x.runBin && x.runBin.changed.join() === 'MMOServer.exe' && x.runBin.restored && !bakLeft,
+      '기능 끈 빌드 · 명령이 Run/bin exe 를 덮음 → 내용 · 수정 시각 되돌림 · 사본 지움 · 통과로 남김', `끝 ${w.exit} · ok ${x.ok} · 되돌림 ${back} · 남은 사본 ${bakLeft} · ${JSON.stringify(x.runBin)}`);
+    await new Promise(z => setTimeout(z, 1100));
+    w = record('featureOff', '--', process.execPath, '-e', `${overwrite};for(const d of require('fs').readdirSync('build-vs/pipeline-checks'))if(d.startsWith('runbin-'))for(const f of require('fs').readdirSync('build-vs/pipeline-checks/'+d))require('fs').unlinkSync('build-vs/pipeline-checks/'+d+'/'+f)`);
+    x = w.file ? JSON.parse(fs.readFileSync(path.join(ROOT, w.file), 'utf8')) : {};
+    await f.checks(Object.assign({}, NONE, { featureOff: { need: true, why: '', file: w.file } }));
+    c = await f.approve('implement');
+    check(!x.ok && x.runBin && !x.runBin.restored && !c.ok && /Run\/bin 을 못 되돌림/.test(c.body.error), '기능 끈 빌드 · 사본이 사라져 못 되돌림 → 통과로 안 남김 · 승인 못 함', why(f, 'implement', c));
+    fs.unlinkSync(EXE);
+    for (const d of fs.readdirSync(path.join(ROOT, 'build-vs', 'pipeline-checks')).filter(n => n.startsWith('runbin-'))) fs.rmdirSync(path.join(ROOT, 'build-vs', 'pipeline-checks', d));
+  }
+
   // ── 승인한 설계가 다음 단계로
   f = await upTo('test');
   await f.run('test', FAIL_CELL);
@@ -311,8 +360,18 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   await f.run('design', { claudeOut: 'AI 가 쓴 설계 라마바' }, true);
   check(f.st('design').plan === 'AI 가 쓴 설계 라마바', 'AI 가 낸 설계가 그대로 저장됨', f.st('design').status);
   check(!f.st('design').log.includes('돌려보냈다'), '그냥 실행 → 지시에 돌려보낸 글이 없음');
+  { const s = f.st('design'), u = s.usage || {};   // ⑧ — 가짜 AI 가 JSON 으로 낸 쓴 양(입력 100 · 캐시 쓰기 20 · 캐시 읽기 300 · 출력 40 · 3턴 · $0.0125)
+    check(u.input === 100 && u.cacheWrite === 20 && u.cacheRead === 300 && u.output === 40 && u.turns === 3 && u.costUsd === 0.0125 && /AI 쓴 양 — 토큰 입력 100 · 캐시 쓰기 20 · 캐시 읽기 300 · 출력 40 · 3턴 · \$0\.0125/.test(s.log) && !s.log.includes('"usage"'),
+      'AI 쓴 양 · JSON 답 → 토큰 네 갈래 · 턴 · 비용을 단계에 남김 · 기록엔 JSON 덩어리 대신 풀어 쓴 줄', JSON.stringify(s.usage)); }
   await f.run('design', { claudeOut: '고친 설계 바사아' }, true, '칸 번호 말고 아이템 번호도');
   check(['AI 가 쓴 설계 라마바', '칸 번호 말고 아이템 번호도'].every(t => f.st('design').log.includes(t)) && f.st('design').plan === '고친 설계 바사아', '돌려보냄 → 지난 답과 고칠 것이 AI 에 넘어가고 새 답으로 바뀜', f.st('design').plan);
+  { const t = f.st('design').usageTotal || {};
+    check(t.calls === 2 && t.input === 200 && t.output === 80 && Math.abs(t.costUsd - 0.025) < 1e-9 && f.st('design').usage.input === 100, 'AI 쓴 양 · 두 번 돌림 → 단계 합은 쌓이고 이번 실행 값은 한 번 몫', JSON.stringify(t)); }
+  f = await Flow.make();
+  await f.run('design', { claudeOut: '글 그대로 낸 설계', claudeRaw: true }, true);
+  check(f.st('design').status === 'pass' && f.st('design').plan === '글 그대로 낸 설계' && f.st('design').usage === null && f.st('design').log.includes('AI 쓴 양 — 모름'), 'AI 쓴 양 · JSON 이 아닌 답 → 글 그대로 설계로 · 쓴 양 「모름」', `${f.st('design').status} · ${f.st('design').plan}`);
+  await f.run('design', { claudeOut: '반쯤 쓴 설계', claudeError: true }, true);
+  check(f.st('design').status === 'fail' && /AI 가 오류로 끝남\(error_during_execution\)/.test(f.st('design').log) && f.st('design').usageTotal.calls === 1, 'AI 쓴 양 · is_error 답(끝 코드 0) → 단계 실패 · 쓴 양은 셈', f.st('design').status);
   // 긴 설계 — 명령줄 상한(32,767자)보다 길어도 앞뒤가 안 잘리고 한글이 안 깨진 채 저장되고, AI 가 그대로 받는다
   const LONG = '첫 줄 ' + '가방 정리 '.repeat(8000) + '끝 줄';
   f = await Flow.make();
@@ -378,8 +437,8 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   c = await f.approve('design', { plan: 'x' });
   check(!c.ok && /원격 broken\(\.\) 못 읽음/.test(f.st('design').log), '감사 · 원격 하나를 못 읽음 → 승인 못 함', why(f, 'design', c));
   spawnSync('git', ['remote', 'remove', 'broken'], { cwd: ROOT });
-  // 자동 승인 단계도 감사에 걸리면 멈춘다
-  f = await Flow.make('main', 'default');
+  // 자동 승인 단계도 감사에 걸리면 멈춘다(구현 기본값은 12-17 부터 사람 — 자동으로 둔 실행으로 본다)
+  f = await Flow.make('main', { implement: 'auto' });
   await f.name('bot_mail', CELL);
   await f.checks(NONE);
   await f.run('design'); await f.approve('design', { plan: 'x' });
@@ -394,7 +453,7 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   const gatesOf = f => f.r.stages.map(s => `${s.key}=${f.r.gates[s.key]}`).join(' ');
   const by = f => f.r.stages.map(s => `${s.key}:${s.status}${s.approved ? '/' + s.approvedBy : ''}`).join(' ');
   f = await Flow.make('main', 'default');
-  check(gatesOf(f) === 'design=human test=human implement=auto qa=auto regression=auto critical=human', '기본 승인 방식 — 설계 · 테스트 · 주요만 사람', gatesOf(f));
+  check(gatesOf(f) === 'design=human test=human implement=human qa=auto regression=auto critical=human', '기본 승인 방식 — 설계 · 테스트 · 구현 · 주요가 사람(12-17 ③)', gatesOf(f));
   c = await f.gates({ design: 'auto' });
   check(!c.ok, '설계를 자동 승인으로 바꾸려 함 → 거절', c.body.error);
   c = await call('runs', { line: 'bug', request: '버그', gates: { reproduce: 'auto' } });
@@ -410,8 +469,14 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   check(f.st('implement').status === 'ready' && !f.st('implement').attempts, '미리보기 실행 · 테스트 승인 → 구현(AI)은 저절로 안 돎', by(f));
   await f.run('implement', ALL);
   await f.settle();
-  check(['implement', 'qa', 'regression'].every(k => f.st(k).approved && f.st(k).approvedBy === 'auto') && f.st('critical').status === 'pass' && !f.st('critical').approved,
-    '구현 통과 → 구현 · QA · 회귀가 스스로 승인하며 이어 돌고 주요(사람)에서 멈춤', by(f));
+  check(f.st('implement').status === 'pass' && !f.st('implement').approved && f.st('qa').status === 'waiting' && !f.st('qa').attempts, '구현 통과 → 사람이 볼 때까지 멈춤 · QA 안 돎(12-17 ③)', by(f));
+  { const L = f.st('implement').log;   // ② — 구현 지시는 implRules 를 펴서 받는다(칸 더하기만 · 작업 메모 · 검사는 마지막) · ① 미리보기 테스트는 보고가 없다고 적힌다
+    const want = ['기존 칸과 기대값은 바꾸지 않는다', '「[Tn] 덧칸」', 'build-vs/impl-notes-bot_mail.md', '같은 소스 지문으로 뜬다', 'eol.js --fix', '- 구현 변이: 해당 없음(자체 시험)', '테스트 단계 보고:\n(테스트 단계 보고 없음'];
+    check(want.every(t => L.includes(t)) && !/\{(implRules|checks|testReport|testName)\}/.test(L), '구현 지시 · 공통 규칙(칸 더하기만 · 작업 메모 · 검사는 마지막 · 줄 끝)과 이 요청의 필수 검사가 채워짐 · 미리보기 테스트는 「보고 없음」', want.filter(t => !L.includes(t)).join(' / ') || '자리 글자가 남음'); }
+  await f.approve('implement');
+  await f.settle();
+  check(f.st('implement').approvedBy === 'human' && ['qa', 'regression'].every(k => f.st(k).approved && f.st(k).approvedBy === 'auto') && f.st('critical').status === 'pass' && !f.st('critical').approved,
+    '구현을 사람이 승인 → QA · 회귀가 스스로 승인하며 이어 돌고 주요(사람)에서 멈춤', by(f));
   check(f.st('test').approvedBy === 'human', '사람이 누른 승인은 human 으로 남음', f.st('test').approvedBy);
   c = await f.gates({ qa: 'human' });
   check(!c.ok, '이미 승인된 단계의 승인 방식을 바꾸려 함 → 거절', c.body.error);
@@ -423,14 +488,19 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   await f.name('bot_mail', CELL);
   await f.checks(NONE);
   await f.run('design'); await f.approve('design', { plan: 'x' });
-  await f.run('test', Object.assign({ claudeOut: 'x' }, FAIL_CELL), true);
+  await f.run('test', Object.assign({ claudeOut: '시험 보고 — TEST_NO 23 · 패킷 1180 · 더미 끝자리 4' }, FAIL_CELL), true);
   plan(Object.assign({ claudeOut: 'x' }, ALL));
   await f.approve('test');
   await f.settle();
-  check(f.st('implement').attempts === 1 && f.st('implement').log.includes('[AI 에 보낸 글') && f.st('regression').approvedBy === 'auto' && f.st('critical').status === 'pass' && !f.st('critical').approved,
-    'AI 실제 호출 · 테스트 승인 → 구현 AI 를 부르고 주요까지 이어 돎', by(f));
-  // 자동 단계라도 승인 규칙은 그대로 — 필수 검사 결과가 없으면 멈춘다
-  f = await Flow.make('main', 'default');
+  check(f.st('implement').attempts === 1 && f.st('implement').log.includes('[AI 에 보낸 글') && f.st('implement').status === 'pass' && !f.st('implement').approved && f.st('qa').status === 'waiting',
+    'AI 실제 호출 · 테스트 승인 → 구현 AI 는 바로 부르고(autoStart) 통과하면 사람 승인에서 멈춤', by(f));
+  check(f.st('test').report === '시험 보고 — TEST_NO 23 · 패킷 1180 · 더미 끝자리 4' && f.st('implement').log.includes('테스트 단계 보고:\n시험 보고 — TEST_NO 23 · 패킷 1180 · 더미 끝자리 4'),
+    'AI 실제 호출 · 테스트 AI 의 답 → 테스트 단계에 남고 구현 지시에 그대로 실림(①)', JSON.stringify(f.st('test').report));
+  await f.approve('implement');
+  await f.settle();
+  check(f.st('regression').approvedBy === 'auto' && f.st('critical').status === 'pass' && !f.st('critical').approved, 'AI 실제 호출 · 구현 승인 → QA · 회귀가 이어 돌고 주요에서 멈춤', by(f));
+  // 자동 단계라도 승인 규칙은 그대로 — 필수 검사 결과가 없으면 멈춘다(구현을 자동으로 둔 실행)
+  f = await Flow.make('main', { implement: 'auto' });
   await f.name('bot_mail', CELL);
   await f.checks(need('mutation', ''));
   await f.run('design'); await f.approve('design', { plan: 'x' });
@@ -454,6 +524,28 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   await f.run('design', { claudeOut: 'x' }, true); await f.approve('design', { plan: 'x' });
   await f.settle();
   check(f.st('test').status === 'ready' && f.st('test').log.includes('자동 시작 못 함'), 'AI 실제 호출 · 시험 이름 없이 설계 승인 → 테스트를 시작 못 하고 까닭 남김', by(f) + ' · ' + f.st('test').log.slice(0, 80));
+
+  // ── 남은 프로세스(⑤) — 리포 안 실행 파일(Run/bin)로 뜬 것이 있으면 시험 단계가 끝날 때까지 기다리고, 상한(가짜 리포 6초)을 넘기면 pid 를 남기고 실패
+  {
+    const PING = path.join(ROOT, 'Run', 'bin', 'ping.exe');
+    fs.copyFileSync(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'PING.EXE'), PING);   // 시스템 실행 파일을 리포 안에 복사해 「리포 안 실행 파일로 뜬 프로세스」를 만든다
+    const started = [], ping = n => { const c = spawn(PING, ['-n', String(n), '127.0.0.1'], { stdio: 'ignore' }); c.done = new Promise(z => c.once('exit', z)); started.push(c); return c; };   // 띄운 것은 전부 끝까지 거둔다(고장 낸 사본으로 돌 때 첫 것이 남아 파일을 못 지웠다)
+    f = await upTo('qa');
+    let p = ping(4);   // 약 3초
+    const t0 = Date.now();
+    await f.run('qa', QA);
+    let L = f.st('qa').log;
+    check(f.st('qa').status === 'pass' && L.includes(`pid ${p.pid} ping.exe`) && /남은 프로세스 끝남/.test(L) && Date.now() - t0 >= 2000, '남은 프로세스 · 시험 단계 시작 때 리포 안 exe 가 떠 있음 → 끝날 때까지 기다린 뒤 돎', (L.match(/남은 프로세스[^\n]*/g) || ['기록 없음']).join(' / '));
+    p = ping(40);
+    await f.run('qa', QA);
+    L = f.st('qa').log;
+    let alive = true; try { process.kill(p.pid, 0); } catch (e) { alive = false; }
+    check(f.st('qa').status === 'fail' && /남은 프로세스가 상한 6초 안에 안 끝남: pid \d+ ping\.exe/.test(L) && alive && !f.st('qa').result, '남은 프로세스 · 상한까지 안 끝남 → 시험을 안 돌리고 실패 · pid 를 남김 · 끄지 않음', (L.match(/남은 프로세스가[^\n]*/) || ['기록 없음'])[0]);
+    for (const c of started) { if (c.exitCode === null && c.signalCode === null) c.kill(); await c.done; }
+    fs.unlinkSync(PING);
+    await f.run('qa', QA);
+    check(f.st('qa').status === 'pass' && /남은 프로세스 — 리포 안 실행 파일 0종 · 떠 있는 것 0/.test(f.st('qa').log), '남은 프로세스 · 리포 안 exe 가 없음 → 바로 돎(본 이름 수를 남김)', (f.st('qa').log.match(/남은 프로세스[^\n]*/) || ['기록 없음'])[0]);
+  }
 
   // ── 버그 가지 · 잠금 · 서버가 꺼졌다 켜짐
   f = await Flow.make('bug');
@@ -484,7 +576,11 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   fs.writeFileSync(oldRec, JSON.stringify(oldSaved));
   await up();
   await f.refresh();
-  check(f.st('implement').approved && f.st('regression').status === 'fail', '도는 중에 꺼졌다 켜짐 → 승인은 남고 그 단계는 실패로', f.st('regression').status);
+  check(f.st('implement').approved && f.st('regression').status === 'stopped' && f.st('regression').log.includes('판정 실패가 아님'), '도는 중에 꺼졌다 켜짐 → 승인은 남고 그 단계는 「중단」(실패와 가름 · ④)', f.st('regression').status);
+  c = await f.approve('regression');
+  check(!c.ok, '「중단」 단계 → 승인 못 함', why(f, 'regression', c));
+  await f.run('regression', AROUND);
+  check(f.st('regression').status === 'pass', '「중단」 단계를 다시 → 돎', f.st('regression').status);
   await old.refresh();
   check(Object.values(old.r.gates || {}).length === 6 && Object.values(old.r.gates).every(v => v === 'human'), '승인 방식이 없는 옛 기록 → 전부 사람으로 읽음', gatesOf(old));
 

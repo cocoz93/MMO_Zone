@@ -25,7 +25,7 @@
   .who { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #e3e7ec; }
   .who.ai { background: #efe3fb; } .who.machine { background: #e1f1e6; }
   .st-waiting { border-color: #d6dadf; color: #999; } .st-ready { border-color: #2f6fde; }
-  .st-running { border-color: #e0a000; background: #fff8e6; } .st-pass { border-color: #2e9d58; } .st-manual { border-color: #8e6bd6; border-style: dashed; } .st-fail { border-color: #d23c3c; background: #fdeeee; }
+  .st-running { border-color: #e0a000; background: #fff8e6; } .st-pass { border-color: #2e9d58; } .st-manual { border-color: #8e6bd6; border-style: dashed; } .st-fail { border-color: #d23c3c; background: #fdeeee; } .st-stopped { border-color: #888; border-style: dotted; background: #f2f2f2; }
   .card .btns { margin-top: 6px; display: flex; gap: 4px; }
   .approved { color: #2e9d58; font-weight: bold; }
   pre { background: #1e232a; color: #d7dde4; padding: 10px; border-radius: 4px; max-height: 360px; overflow: auto; font-size: 12px; white-space: pre-wrap; }
@@ -89,7 +89,8 @@ async function act(url, body) {
 }
 const sec = ms => (ms / 1000).toFixed(1) + '초';
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const STATUS = { waiting: '대기', ready: '할 차례', running: '도는 중', pass: '통과', fail: '실패', manual: '사람이 직접' };
+const STATUS = { waiting: '대기', ready: '할 차례', running: '도는 중', pass: '통과', fail: '실패', manual: '사람이 직접', stopped: '중단' };
+const cost = u => (u && u.calls ? ` · $${u.costUsd.toFixed(2)}` : '');   // AI 쓴 양(⑧) — 단계마다 지금까지의 합
 const WHO = { ai: 'AI', machine: '기계' };
 
 async function boot() {
@@ -129,14 +130,15 @@ function render() {
   const total = r.stages.reduce((a, s) => a + s.totalMs, 0);
   const laps = r.stages.reduce((a, s) => a + s.attempts, 0);
   const passed = r.stages.filter(s => s.approved).length;
-  $('summary').textContent = `승인까지 끝난 단계 ${passed}/${r.stages.length} · 걸린 시간 합 ${sec(total)} · 단계 실행 ${laps}번 · 시험 ${r.testName ? `${r.testName} 「${r.cell}」` : '(아직 안 적음)'}`;
+  const spent = r.stages.reduce((a, s) => a + (s.usageTotal ? s.usageTotal.costUsd : 0), 0), tok = r.stages.reduce((a, s) => a + (s.usageTotal ? s.usageTotal.input + s.usageTotal.cacheWrite + s.usageTotal.cacheRead + s.usageTotal.output : 0), 0);
+  $('summary').textContent = `승인까지 끝난 단계 ${passed}/${r.stages.length} · 걸린 시간 합 ${sec(total)} · 단계 실행 ${laps}번 · AI 토큰 ${tok.toLocaleString()} · $${spent.toFixed(2)} · 시험 ${r.testName ? `${r.testName} 「${r.cell}」` : '(아직 안 적음)'}`;
   $('flow').innerHTML = r.stages.map((s, i) => {
     const d = DEF.stages[s.key];
     return (i ? '<span class="arrow">▶</span>' : '') +
       `<div class="card st-${s.status} ${i === selected ? 'sel' : ''}" data-i="${i}">
         <b>${esc(d.title)}</b><span class="who ${d.who}">${WHO[d.who]}</span>
         <div>${STATUS[s.status]}${s.approved ? ` · <span class="approved">${s.approvedBy === 'auto' ? '자동 승인' : '승인'}</span>` : ''}</div>
-        <div class="muted">${s.attempts ? `${s.attempts}번 · ${sec(s.totalMs)}` : ''}</div>
+        <div class="muted">${s.attempts ? `${s.attempts}번 · ${sec(s.totalMs)}${cost(s.usageTotal)}` : ''}</div>
         <label class="muted"><input type="checkbox" data-gate="${s.key}" style="width:auto" ${r.gates[s.key] === 'human' ? 'checked' : ''} ${d.fixed || s.approved ? 'disabled' : ''}> 사람이 본다</label>
         <div class="btns"><button data-run="${i}" ${s.status === 'waiting' || s.status === 'running' ? 'disabled' : ''}>${s.attempts ? '다시' : '실행'}</button>
         <button data-ok="${i}" ${(s.status === 'pass' || s.status === 'manual') && !s.approved ? '' : 'disabled'}>승인</button></div></div>`;

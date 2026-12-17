@@ -124,6 +124,14 @@ const same = root => fs.readFileSync(path.join(root, ZONE), 'utf8') === ZONE_TEX
   check(r.exit !== 0, '변이 · 심을 자리 0 → 미검증' + show(r));
   r = mutate({ dirtyRuns: [FAIL_RUN, OK_RUN] });
   check(r.exit === 1, '변이 · 하나를 못 잡음 → 실패' + show(r));
+  { // --base 는 커밋 안 한 새 서버 파일도 줄 전부를 후보로(12-17 공정 구멍 ⑥ — git diff 가 추적 안 하는 파일을 안 보여 줘 구현 단계가 만든 새 파일이 빠졌다). 서버 밖 새 파일은 안 넣는다
+    const root = repo();
+    fs.writeFileSync(path.join(root, 'MMOServer', 'Fresh.cpp'), 'inline bool F(int x) { return x == 4; }\r\n');
+    fs.mkdirSync(path.join(root, 'Tests', 'Bot2'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Tests', 'Bot2', 'Skip.cpp'), 'inline bool S(int x) { return x == 5; }\r\n');
+    r = mutate({ dirtyRuns: [OK_RUN] }, ['--base', 'HEAD', '--list'], root);
+    check(r.exit === 0 && /커밋 안 한 새 서버 파일 1개/.test(r.text) && /MMOServer\/Fresh\.cpp:1 /.test(r.text) && !/Skip\.cpp/.test(r.text), '변이 · --base 에 커밋 안 한 새 서버 파일 → 줄 전부를 후보로 · 서버 밖 새 파일은 뺌' + show(r) + ' ' + ((r.text.match(/커밋 안 한[^\n]*/) || [''])[0]));
+  }
 
   // 공용 코드에 심은 결함이 다음 차례에 다른 서버 exe 로 남지 않나 — 시험할 때마다 서버 넷이 지어진 소스를 본다
   let sawShared = false, stale = 0;
