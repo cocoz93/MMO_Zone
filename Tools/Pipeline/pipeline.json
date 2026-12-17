@@ -48,8 +48,8 @@
       "check": "pass", "repeat": 3
     },
     "qa": {
-      "title": "QA (더미)", "who": "machine", "approve": "auto",
-      "pass": "더미 300명 · 120초 · 모든 칸 통과 + 필요하면 QA 변이 결과 있음 + 설계가 「아이템 · 돈이 오감: 예」면 [개수 시험이름] 칸 있음",
+      "title": "QA (더미)", "who": "machine", "approve": "auto", "repeat": 3,
+      "pass": "더미 300명 · 120초 · 세 판 모두 모든 칸 통과(판마다 다르면 흔들림) + 필요하면 QA 변이 결과 있음 + 설계가 「아이템 · 돈이 오감: 예」면 [개수 시험이름] 칸 있음",
       "cmd": ["node", "Tests/BotTest/run-bot-tests.js", "--only", "qa", "--no-clients"]
     },
     "regression": {
@@ -58,8 +58,8 @@
       "cmd": ["node", "Tests/BotTest/run-bot-tests.js", "--except", "critical"]
     },
     "critical": {
-      "title": "주요 테스트", "who": "machine", "approve": "human",
-      "pass": "required-tests.json 의 critical 전부 통과 — 빠짐 · 건너뛰기 없음",
+      "title": "주요 테스트", "who": "machine", "approve": "human", "repeat": 3,
+      "pass": "required-tests.json 의 critical 전부 세 판 모두 통과 — 빠짐 · 건너뛰기 · 흔들림 없음",
       "cmd": ["node", "Tests/BotTest/run-bot-tests.js", "--only", "critical", "--no-clients"]
     }
   }

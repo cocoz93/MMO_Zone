@@ -326,7 +326,9 @@ async function runStage(r, i, liveAi, feedback = '') {
         for (const n of numberChecks(st)) st.log += n.line + '\n';
       }
     } else {
-      bad = await runTests(def.cmd, st, r, {});
+      // QA · 주요는 묶음을 여러 판(12-17 조각 9 — 한 판이라 뱀 건의 흔들리는 QA 칸 · bot_trade 「2 전제」를 못 봤다). 결과의 판 수도 대조한다(옛 실행기는 묶음 반복을 거절)
+      bad = await runTests(def.repeat ? [...def.cmd, '--repeat', String(def.repeat)] : def.cmd, st, r, def.repeat ? { repeat: def.repeat } : {});
+      if (def.repeat && st.result && (st.result.rounds || []).length !== def.repeat) bad.push(`결과의 판이 ${(st.result.rounds || []).length}개 (기대 ${def.repeat})`);
       const b = baseOf(r);
       if (st.result && b && st.result.sourceHash !== b.sourceHash) bad.push(`구현 단계와 소스가 다름(${b.sourceHash} → ${st.result.sourceHash}) — 구현 단계부터 다시`);
       if (st.key === 'qa' && st.result) st.log += '\n' + countLine(r, st) + '\n';
@@ -414,7 +416,12 @@ function movesGoods(r) {
   const m = ((d && d.plan) || '').match(/아이템\s*·\s*돈이\s*오감\s*\**\s*[:：]\s*\**\s*(예|아니오)/);
   return m ? m[1] === '예' : null;
 }
-const countCells = (r, st) => ((st.result && st.result.cases) || []).flatMap(c => [...(c.oks || []), ...(c.fails || [])]).filter(l => l.includes(`[개수 ${r.testName}]`)).length;
+// 여러 판이면 판마다 센다(12-17 조각 9 — 판을 합치면 같은 칸이 판 수만큼 세어진다). 돌려주는 값 = 가장 적은 판의 칸 수(한 판이라도 0 이면 0)
+const countCells = (r, st) => {
+  const by = new Map();
+  for (const c of (st.result && st.result.cases) || []) by.set(c.round || 1, (by.get(c.round || 1) || 0) + [...(c.oks || []), ...(c.fails || [])].filter(l => l.includes(`[개수 ${r.testName}]`)).length);
+  return by.size ? Math.min(...by.values()) : 0;
+};
 function countLine(r, st) {
   const g = movesGoods(r);
   return g === null ? 'QA 개수 대조 — 설계에 「아이템 · 돈이 오감」 줄이 없어 건너뜀(이 규칙 전의 옛 설계)'

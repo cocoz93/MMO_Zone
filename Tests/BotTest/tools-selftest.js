@@ -103,8 +103,20 @@ const runner = (plan, argv = ['--only', 'critical', '--no-clients']) => runTool(
   check(r.exit !== 0 && r.text.includes('흔들림'), '반복 · 구현 뒤 실패 · 통과 · 통과 → 「흔들림」으로 실패' + show(r));
   r = reps([X, X, P], F);
   check(r.exit !== 0 && r.text.includes('흔들림'), '반복 · 구현 전 실패 · 실패 · 통과(적어 둔 칸이 셋째에 [ok]) → 「흔들림」으로 실패' + show(r));
-  r = runner({ cases: allOk }, ['--only', 'critical', '--no-clients', '--repeat', '3']);
-  check(r.exit === 2, '반복 · --test 없이 → 시작 안 함' + show(r));
+
+  // 묶음 반복(12-17 조각 9 — 공정의 QA · 주요 단계) — 흔들림은 시험마다 센다
+  const crit = runs => runner({ caseRuns: runs }, ['--only', 'critical', '--no-clients', '--repeat', '3']);
+  const failOne = n => allOk.map(c => (c.name === n ? { name: n, fail: true, out: `[FAIL] 칸\n== ${n} 2/3` } : c));
+  r = crit([allOk, allOk, allOk]);
+  check(r.exit === 0 && r.state.runs === 3, `묶음 반복 · 주요 세 판 다 통과 → 통과 · ctest ${r.state && r.state.runs}번` + show(r));
+  r = crit([allOk, failOne(CRIT[3]), allOk]);
+  check(r.exit !== 0 && r.text.includes(`흔들림 — ${CRIT[3]} 3번 중 통과 2번 · 실패 1번`), '묶음 반복 · 한 시험만 둘째 판에 실패 → 그 시험 이름으로 「흔들림」' + show(r));
+  r = crit([failOne(CRIT[0]), failOne(CRIT[1]), failOne(CRIT[2])]);
+  check(r.exit !== 0 && [0, 1, 2].every(i => r.text.includes(`흔들림 — ${CRIT[i]} 3번 중 통과 2번`)), '묶음 반복 · 판마다 다른 시험이 실패(이긴 판 0) → 셋 다 이름으로 「흔들림」' + show(r));
+  r = crit([failOne(CRIT[0]), failOne(CRIT[0]), failOne(CRIT[0])]);
+  check(r.exit !== 0 && !r.text.includes('흔들림'), '묶음 반복 · 같은 시험이 세 판 다 실패 → 실패(흔들림 아님)' + show(r));
+  r = runner({ cases: allOk }, ['--only', 'critical', '--no-clients', '--repeat', '11']);
+  check(r.exit === 2, '반복 · 판 수가 상한(10) 넘음 → 시작 안 함' + show(r));
 }
 // ── 변이 도구
 const FAIL_RUN = { exit: 8, out: '[FAIL] 칸 하나' }, OK_RUN = { exit: 0 };

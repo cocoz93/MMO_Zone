@@ -193,6 +193,11 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   f = await upTo('qa');
   check(['test', 'implement'].every(k => f.st(k).result && f.st(k).result.repeat === 3 && (f.st(k).result.rounds || []).length === 3 && f.st(k).log.includes('--repeat 3')),
     '테스트 · 구현 단계 → 실행기를 --repeat 3 으로 부르고 세 판 결과를 받음', ['test', 'implement'].map(k => `${k} ${f.st(k).result && f.st(k).result.repeat}판`).join(' · '));
+  // QA · 주요도 세 판(12-17 조각 9) · 회귀는 한 판 그대로
+  f = await upTo('끝');
+  check(['qa', 'critical'].every(k => f.st(k).result && f.st(k).result.repeat === 3 && (f.st(k).result.rounds || []).length === 3 && f.st(k).log.includes('--repeat 3'))
+    && f.st('regression').result && f.st('regression').result.repeat === 1,
+    'QA · 주요 단계 → 실행기를 --repeat 3 으로 부르고 세 판 결과를 받음 · 회귀는 한 판', ['qa', 'regression', 'critical'].map(k => `${k} ${f.st(k).result && f.st(k).result.repeat}판`).join(' · '));
 
   // ── 설계의 시험 목록 ↔ 시험 칸 대조(4-A) — 번호는 줄 맨 앞(목록 기호 · 굵게 · 표 칸), 본문 속 「T9 는 다음 판」은 번호로 안 센다(세면 4개가 되어 첫 칸이 빨간불)
   const NUMBERED = '시험 목록\nT1. 창고에 넣기 — 가장 피해가 큼\n- **T2** 꺼내기\n| T3 | 가득 찬 창고 |\n가득 찬 우편함(T9)은 다음 판';
