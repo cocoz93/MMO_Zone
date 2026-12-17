@@ -49,9 +49,10 @@ EnhanceReject CEnhanceSystem::Check(const CPlayer* player, const CCharacter* npc
     if (inv.At(outIndex).enhance != level)
         return EnhanceReject::LEVEL_CHANGED;
 
-    // ⑤ 장비인가 — 가방 칸의 아이템은 표에 있다(불러오기가 표에 없는 번호를 거른다). 표에서 사라진 번호도 장비가 아닌 것으로
+    // ⑤ 무기인가 — 가방 칸의 아이템은 표에 있다(불러오기가 표에 없는 번호를 거른다). 표에서 사라진 번호도 장비가 아닌 것으로.
+    //   무기 칸 아이템만 강화된다(사용자 결정 12-17) — 보호구 · 장신구도 NOT_EQUIP(뜻을 「무기가 아니다」로 넓혔다 · 와이어 값 그대로)
     const ItemDef* def = _tables.Item().Find(inv.At(outIndex).itemId);
-    if (def == nullptr || def->tab != InvTab::EQUIP)
+    if (def == nullptr || def->tab != InvTab::EQUIP || def->equipSlot != EquipSlot::WEAPON)
         return EnhanceReject::NOT_EQUIP;
 
     // ⑥ 거래창에 올린 칸 — 단계가 바뀌면 상대가 본 것과 받는 것이 달라진다

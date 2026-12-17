@@ -133,12 +133,21 @@ EquipReject CItemSystem::CheckEquip(const CPlayer* player, uint16_t slot, int32_
         return EquipReject::IN_TRADE;
 
     // NOT_EQUIPPABLE — 끼우기만. 물약 칸을 보내도 여기서 걸린다(가방 칸이면 탭을 안 가린다 — 선언 주석)
-    //   표에서 사라진 번호도 여기로 떨어진다. 무기 칸의 것은 불러오기가 이미 장비만 들였다.
+    //   표에서 사라진 번호도 여기로 떨어진다. 착용 칸의 것은 불러오기가 이미 그 부위 장비만 들였다.
+    const ItemDef* def = nullptr;
     if (!unequip)
     {
-        const ItemDef* def = _tables.Item().Find(s.itemId);
+        def = _tables.Item().Find(s.itemId);
         if (def == nullptr || def->tab != InvTab::EQUIP)
             return EquipReject::NOT_EQUIPPABLE;
+
+        // WRONG_JOB — 0 = 공용. 직업을 아직 안 고른 사람(_job 0)은 직업 전용 장비를 못 끼운다(설계 3절 5)
+        if (def->job != 0 && def->job != player->_job)
+            return EquipReject::WRONG_JOB;
+
+        // LEVEL_TOO_LOW — 끼울 때만 본다(레벨은 안 내려간다 · 예외인 운영자 /level 도 벗기지 않는다)
+        if (player->_level < def->reqLevel)
+            return EquipReject::LEVEL_TOO_LOW;
     }
 
     if (player->_health.IsDead())
@@ -147,10 +156,10 @@ EquipReject CItemSystem::CheckEquip(const CPlayer* player, uint16_t slot, int32_
     if (frame < player->_equipReadyFrame)
         return EquipReject::COOLDOWN;
 
-    // 맞바꿀 상대 — 끼우기는 무기 칸(비었든 찼든), 빼기는 장비 탭의 첫 빈 칸
+    // 맞바꿀 상대 — 끼우기는 그 아이템 부위의 착용 칸(비었든 찼든 · 찼으면 맞바꾼다), 빼기는 장비 탭의 첫 빈 칸
     if (!unequip)
     {
-        outTo = WornIndexOf(EquipSlot::WEAPON);   // 부위가 무기 하나뿐 — 둘째 부위가 생기면 아이템 표의 부위 칸으로 고른다
+        outTo = WornIndexOf(def->equipSlot);   // 장비 줄의 부위는 표 읽기가 다섯 중 하나로 못박았다(ItemTable.cpp ⑻-4)
         return EquipReject::COUNT;
     }
     outTo = inv.FirstEmptyInTab(InvTab::EQUIP);
@@ -174,8 +183,10 @@ EquipReject CItemSystem::Equip(CPlayer* player, uint16_t slot, int32_t itemId, b
     player->_equipReadyFrame = frame + EQUIP_COOLDOWN_FRAMES;
     if (unequip) _gameMonitor._equip._unequipped.Inc();
     else         _gameMonitor._equip._equipped.Inc();
+    // 부위별 — 끼우기는 들어간 칸(to), 빼기는 비운 칸(from). 둘 다 착용 칸이라 부위 = 색인 − WORN_BASE_INDEX
+    _gameMonitor._equip._byPart[unequip ? 1 : 0][(unequip ? from : to) - WORN_BASE_INDEX].Inc();
 
-    // 무기가 바뀌었으니 공격력을 다시 세운다 — 체력·마력은 그대로다(refill=false, 무기는 공격력만 바꾼다).
+    // 장비가 바뀌었으니 능력치를 다시 세운다 — 체력·마력은 그대로다(refill=false — 최대치만 맞춘다. 최대 체력 장비를 끼워도 채우지 않는다).
     //   ★ 여기서 세우는 이유 — 「끼우면 공격력이 다시 선다」는 장착 규칙이라, 다른 길이 장착을 불러도 빠뜨릴 수 없게.
     //     보내지는 않으므로 와이어 순서(칸 패킷 → S2C_MY_STATS)는 부르는 쪽이 그대로 지킨다.
     _statSystem.RecalcStats(player, false);

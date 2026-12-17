@@ -1451,6 +1451,7 @@ namespace
         {
         case InvLoadResult::WRONG_TAB: return InvLoadSkip::WRONG_TAB;
         case InvLoadResult::BAD_COUNT: return InvLoadSkip::BAD_COUNT;
+        case InvLoadResult::WRONG_PART: return InvLoadSkip::WRONG_PART;   // 처리는 WRONG_TAB 과 같다 — 세고 건너뛰고 로그 한 줄 · DB 줄은 안 지운다
         case InvLoadResult::OK:        break;
         }
         assert(false && "거절이 아닌 결과를 건너뛴 줄로 세려 했다");

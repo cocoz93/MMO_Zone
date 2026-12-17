@@ -506,12 +506,13 @@ enum class InvLoadSkip : uint8_t
     TOO_MANY_ROWS,   // 결과에 다 못 실은 줄(DB_INV_MAX_ROWS 초과)
     BAD_MONEY,       // 캐릭터 행의 돈이 범위 밖(음수 · MONEY_MAX 초과) — 안 넣고 0 으로 시작(원래 값은 로그 · npc-shop-plan.md 따라 나온 것 7)
     BAD_ENHANCE,     // 칸 줄의 강화 단계가 그 아이템에 안 맞음(음수 · 20 초과 · 장비 아닌 줄에 1 이상) — ★ 아이템은 넣고 단계만 0 으로 시작(돈과 같은 규칙 · 원래 값은 로그)
+    WRONG_PART,      // 착용 칸에 든 장비의 부위(아이템 표 slot)가 그 칸과 다르다 — WRONG_TAB 과 같은 처리(세고 건너뜀 · DB 줄은 안 지움 · 12-17)
     COUNT
 };
 
 inline const char* InvLoadSkipName(InvLoadSkip r)
 {
-    static_assert(static_cast<int>(InvLoadSkip::COUNT) == 7, "InvLoadSkip 을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(InvLoadSkip::COUNT) == 8, "InvLoadSkip 을 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case InvLoadSkip::BAD_SLOT:      return "bad_slot";
@@ -521,6 +522,7 @@ inline const char* InvLoadSkipName(InvLoadSkip r)
     case InvLoadSkip::TOO_MANY_ROWS: return "too_many_rows";
     case InvLoadSkip::BAD_MONEY:     return "bad_money";
     case InvLoadSkip::BAD_ENHANCE:   return "bad_enhance";
+    case InvLoadSkip::WRONG_PART:    return "wrong_part";
     case InvLoadSkip::COUNT:         break;
     }
     return "?";
@@ -584,7 +586,7 @@ inline const char* UseItemRejectName(UseItemReject r)
 
 inline const char* EquipRejectName(EquipReject r)
 {
-    static_assert(static_cast<int>(EquipReject::COUNT) == 8, "EquipReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(EquipReject::COUNT) == 10, "EquipReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case EquipReject::BAD_SLOT:       return "bad_slot";
@@ -592,6 +594,8 @@ inline const char* EquipRejectName(EquipReject r)
     case EquipReject::ITEM_CHANGED:   return "item_changed";
     case EquipReject::IN_TRADE:       return "in_trade";
     case EquipReject::NOT_EQUIPPABLE: return "not_equippable";
+    case EquipReject::WRONG_JOB:      return "wrong_job";
+    case EquipReject::LEVEL_TOO_LOW:  return "level_too_low";
     case EquipReject::DEAD:           return "dead";
     case EquipReject::COOLDOWN:       return "cooldown";
     case EquipReject::TAB_FULL:       return "tab_full";
@@ -1039,6 +1043,7 @@ public:
         Counter _equipped;                                          // 끼우기 성공
         Counter _unequipped;                                        // 빼기 성공
         Counter _rejected[static_cast<int>(EquipReject::COUNT)];    // 거절, 사유별
+        Counter _byPart[2][INVENTORY_WORN_SLOTS];                   // 성공, [0 끼우기 · 1 빼기][부위] — Σ부위 = 위 방향 칸(12-17 보호구 · 장신구)
     } _equip;
 #endif
 

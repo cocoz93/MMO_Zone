@@ -381,6 +381,9 @@ InvLoadResult CInventory::LoadSlot(int index, const ItemDef& def, int32_t count,
     // 창고 칸은 탭을 안 본다 — 돈 줄만 거른다(헤더 [창고]). TabOfIndex 는 창고 색인을 모른다(가방 · 착용 칸의 탭만)
     if (storage ? def.store != ItemStore::SLOT : def.tab != TabOfIndex(index))
         return InvLoadResult::WRONG_TAB;   // 무기 칸에 물약·재료가 든 줄도 여기서 걸린다
+    // 착용 칸은 부위까지 — 탭이 맞아도(장비) 머리 칸에 신발이 든 줄은 못 들인다. 패치로 아이템 부위를 바꾼 줄도 여기서 걸린다(12-17)
+    if (IsWornIndex(index) && def.equipSlot != static_cast<EquipSlot>(index - WORN_BASE_INDEX))
+        return InvLoadResult::WRONG_PART;
     if (count <= 0 || count > def.maxStack)
         return InvLoadResult::BAD_COUNT;
 

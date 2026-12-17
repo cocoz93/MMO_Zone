@@ -43,7 +43,7 @@ enum class EnhanceReject : uint8_t
     BAD_SLOT,           // 가방 칸 · 착용 칸이 아니다(범위 밖 · 창고 칸 500~ — FindInvSlot 이 모른다) · 빈 칸
     ITEM_CHANGED,       // 그 칸의 아이템이 요청의 itemId 와 다르다(화면이 옛것)
     LEVEL_CHANGED,      // 그 칸의 단계가 요청의 level 과 다르다(화면이 옛것 · 두 번 누름) — 돈을 안 뗀다
-    NOT_EQUIP,          // 장비가 아니다(물약 칸 등)
+    NOT_EQUIP,          // 무기가 아니다(물약 칸 · 보호구 · 장신구 등 — 12-17 뜻을 넓힘 · 지표 라벨 not_equip 은 그대로)
     IN_TRADE,           // 거래창에 올린 칸(가방이 잠갔다) — 올린 것이 바뀌면 거래가 깨진다
     MAX_LEVEL,          // 이미 표의 마지막 단계(또는 그 위 — 표를 줄인 패치)
     NOT_ENOUGH_MONEY,   // 비용 > 쓸 수 있는 돈(가진 돈 − 거래창에 잠근 돈)

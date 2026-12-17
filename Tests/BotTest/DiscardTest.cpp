@@ -72,8 +72,9 @@ namespace
     constexpr const char* QUEUED_SQL = "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT';";
     constexpr int R5_LOCK_SEC = 3;                 // R5 가 두 번 이어 쥐는 시간 — 한 번 안에 조회 · 줍기 몇 번이 끝난다
 
-    const std::string HIDE_ROW = "3,뱀 가죽,etc,99,0,136,0,0,40,1,";
-    const std::string HIDE_ROW_NO_TRADE = "3,뱀 가죽,etc,99,0,136,0,0,40,0,";
+    // 12-17 보호구 · 장신구 착용 칸 — 아이템 표의 attack 칸(7번째)을 지워 뒤 칸이 한 자리씩 당겨졌다. 끝에 붙은 slot · job · reqLevel · mods 빈칸은 앞머리 찾기라 안 적는다
+    const std::string HIDE_ROW = "3,뱀 가죽,etc,99,0,136,0,40,1,";
+    const std::string HIDE_ROW_NO_TRADE = "3,뱀 가죽,etc,99,0,136,0,40,0,";
 
     std::string g_a, g_b, g_c, g_d, g_e, g_f;
 

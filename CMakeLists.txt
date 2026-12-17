@@ -604,6 +604,9 @@ if(WIN32)
     #   T16(옛 DB 올리기)이 리포의 schema.sql 을 읽는다 — 리포 뿌리를 넣어 준다
     add_bot_test(bot_item_enhance ItemEnhanceTest.cpp "critical")
     target_compile_definitions(bot_item_enhance PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 보호구 · 장신구 착용 칸 — 끼우기 · 빼기가 가방 칸과 착용 칸 다섯 사이에서 아이템을 옮기고, 다섯 칸이 저장 · 다시 접속을 지나간다. 틀리면 아이템이 두 벌이 되거나
+    #   사라지고(맞바꾸기 · 불러오기 부위 불일치) 다시 접속하면 끼운 것이 빠진다(버리기 · 창고와 같은 까닭) — 주요로 (12-17 보호구 · 장신구 착용 칸 설계 5절)
+    add_bot_test(bot_equip_parts EquipPartsTest.cpp "critical")
     # 주변 회귀 — 이름표 bot 만(공정의 주변 회귀 단계가 --except critical 로 돈다)
     add_bot_test(bot_zone_move ZoneMoveTest.cpp "")
     add_bot_test(bot_room_reward RoomRewardTest.cpp "")

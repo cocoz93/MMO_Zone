@@ -26,6 +26,7 @@
 #include <Monitoring/MetricsText.h>
 #include "MonitorManager.h"
 #include "GameMonitor.h"   // 게임 컨텐츠 지표 — 저장소는 둘이고, 노출만 여기서 한 벌로 합친다
+#include "ItemTable.h"     // EquipSlotFileName — 장착 부위 라벨(mmo_equip_part_total{part})
 
 class CMonitorServer
 {
@@ -650,6 +651,18 @@ private:
         ss << "# TYPE mmo_equip_total counter\n";
         ss << "mmo_equip_total{op=\"equip\"} "   << eq._equipped   << "\n";
         ss << "mmo_equip_total{op=\"unequip\"} " << eq._unequipped << "\n\n";
+        // 부위별 — 기존 mmo_equip_total 은 그대로 둔다(라벨을 바꾸면 그 이름을 읽는 쪽이 깨진다). Σpart = 같은 op 의 mmo_equip_total
+        ss << "# HELP mmo_equip_part_total Equip / unequip requests that succeeded, split by worn slot\n";
+        ss << "# TYPE mmo_equip_part_total counter\n";
+        for (int op = 0; op < 2; ++op)
+        {
+            for (int w = 0; w < INVENTORY_WORN_SLOTS; ++w)
+            {
+                ss << "mmo_equip_part_total{op=\"" << (op == 0 ? "equip" : "unequip") << "\",part=\""
+                   << EquipSlotFileName(static_cast<EquipSlot>(w)) << "\"} " << eq._byPart[op][w] << "\n";
+            }
+        }
+        ss << "\n";
         ss << "# HELP mmo_equip_rejected_total Equip / unequip requests refused, split by reason\n";
         ss << "# TYPE mmo_equip_rejected_total counter\n";
         for (int i = 0; i < static_cast<int>(EquipReject::COUNT); ++i)

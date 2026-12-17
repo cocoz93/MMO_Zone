@@ -452,7 +452,8 @@ int main()
     }
 
     // ── 아이템 표 — 거래 칸 0·1 밖 · 효과 없는 소비 아이템 · 쌓이는 장비
-    ExpectRefusal(sb, set, zone, "ItemTable.csv", Set(CellIs(2, "use"), 9, "2"),
+    //   trade 칸 = 열 8 — 12-17 보호구 · 장신구 착용 칸에서 attack 칸(열 6)을 지워 한 칸 당겨졌다(전 열 9)
+    ExpectRefusal(sb, set, zone, "ItemTable.csv", Set(CellIs(2, "use"), 8, "2"),
                   { "[ItemTable] {L}줄: trade 2 는 0 또는 1" }, "trade 2");
     ExpectRefusal(sb, set, zone, "ItemTable.csv", Set(CellIs(2, "use"), 4, "0"),
                   { "[ItemTable] {L}줄: 소비 아이템인데 쓸 효과가 없습니다" }, "소비 아이템 healHp 0 · healMp 0");

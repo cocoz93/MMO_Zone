@@ -26,7 +26,7 @@ bool CGameDataFiles::LoadAll(const std::string& dir)
         return false;
 #endif
 #if USE_INVENTORY
-    if (!_item.Load(dir + "ItemTable.csv"))
+    if (!_item.Load(dir + "ItemTable.csv", _job))   // ★ 직업 표 "뒤" — 장비 줄의 job 칸을 대조한다
         return false;
 #endif
 #if USE_ENHANCE
