@@ -647,6 +647,10 @@ if(WIN32)
     #   크롬 판 스크립트(WebClient/tools/check-duel-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
     add_bot_test(bot_web_duel WebDuelTest.cpp "")
     target_compile_definitions(bot_web_duel PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 보호구 · 장신구 착용 칸 웹 화면 · 진짜 서버 판 — 진짜 키 I · C · 진짜 마우스로 끼우기(가방 칸 두 번) · 빼기(상태창 칸 두 번) · 설명 올리기 · 거절 둘을 하고,
+    #   나간 요청 · 서버 지표 · DB · 화면을 본다(12-17 착용 칸 설계 6절). 크롬 판 스크립트(WebClient/tools/check-equip-parts-live.js)를 리포에서 띄운다
+    add_bot_test(bot_web_equip_parts WebEquipPartsTest.cpp "")
+    target_compile_definitions(bot_web_equip_parts PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
 endif()

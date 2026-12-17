@@ -342,6 +342,7 @@ function fmtMoney(n){ return n===null ? '—' : Number(n).toLocaleString('ko-KR'
 const bag = { slots:new Map(), open:false, fold:false, tab:1, hover:null, sorts:0,   // sorts = 보낸 정리 요청 수
   pickups:new Map(), lastPickup:null, hintUntil:0 };
 let bagTip = null;   // 이번 프레임에 그릴 가방 칸 설명 — drawBag 이 정하고 창들을 다 그린 뒤 그린다
+let statusTip = null;   // 이번 프레임에 그릴 착용 칸 설명 — drawStatus 가 정한다(가방 칸 설명이 없을 때만 그린다 · 12-17)
 const INV_TAB_NAMES = ['장비','소비','기타'];                           // P.INV_TAB_RANGES 순서
 const INV_TAB_FILE  = new Map([['equip',0],['use',1],['etc',2]]);       // 아이템 표의 tab 글자 → 탭 번호
 // 아이템 표 — 서버와 같은 파일(Run/bin/ItemTable.csv)을 serve.js 의 /data/ItemTable.csv 로 받는다(두 벌로 적지 않는다).
@@ -578,14 +579,14 @@ const ENHANCE_RESULT_TEXT = {
   DEAD:'쓰러진 동안에는 강화할 수 없습니다', NO_NPC:'강화해 줄 사람이 없습니다', NOT_IN_REACH:'대장장이에게 더 가까이 가세요',
   NOT_SMITH:'강화를 하지 않는 사람입니다', BAD_SLOT:'강화할 장비가 없는 칸입니다',
   ITEM_CHANGED:'장비가 바뀌었습니다 — 다시 골라 주세요', LEVEL_CHANGED:'장비가 바뀌었습니다 — 다시 골라 주세요',
-  NOT_EQUIP:'장비만 강화할 수 있습니다', IN_TRADE:'거래창에 올린 장비는 강화할 수 없습니다',
+  NOT_EQUIP:'무기만 강화할 수 있습니다', IN_TRADE:'거래창에 올린 장비는 강화할 수 없습니다',
   MAX_LEVEL:'더 강화할 수 없습니다 (최고 단계)', NOT_ENOUGH_MONEY:'돈이 모자랍니다',
 };
-// 칸 고르기 — 가방 장비 탭 칸이나 착용 칸(상태창 무기)만. 장비가 아니면 [System] 한 줄(보내지 않는다 — 판정은 어차피 서버)
+// 칸 고르기 — 가방 장비 탭 칸이나 무기 칸(상태창 900)의 무기 부위 아이템만(12-17 — 보호구 · 장신구는 강화가 막힌다). 그 밖은 [System] 한 줄(보내지 않는다 — 판정은 어차피 서버)
 function enhanceSelect(slot){
   const e=bag.slots.get(slot); if(!e) return;
   const it=ITEMS.get(e.id);
-  if(!(slot===P.EQUIP_SLOT.WEAPON || isEquipTabSlot(slot)) || (it && it.tab!==INV_TAB_FILE.get('equip'))){ sysMsg(ENHANCE_RESULT_TEXT.NOT_EQUIP); return; }
+  if(!(slot===P.EQUIP_SLOT.WEAPON || isEquipTabSlot(slot)) || (it && (it.tab!==INV_TAB_FILE.get('equip') || it.slot!==0))){ sysMsg(ENHANCE_RESULT_TEXT.NOT_EQUIP); return; }
   enh.slot=slot; shop.hover=null; shopChanged();
 }
 // 「강화」 단추 — 고른 칸 · 그 칸의 아이템 · 지금 단계를 싣는다(서버가 셋 다 다시 본다 — 화면이 옛것이면 ITEM_CHANGED · LEVEL_CHANGED 로 돈을 안 뗀다)
@@ -1007,11 +1008,13 @@ function bagChanged(){
   statsChanged();   // 무기 칸이 바뀌면 상태창 요약도 바뀐다
 }
 // 상태창 (USE_COMBAT · USE_EQUIP) — C 키로 열고 닫는다. 값은 me(레벨·공격·방어) · self(체력·마력) · bag.slots 900(무기 칸).
-const stw = { open:false, fold:false, hover:false };   // fold = 가방과 같다
+const stw = { open:false, fold:false, hover:null };   // fold = 가방과 같다 · hover = 마우스가 올라간 착용 칸 번호(900~904) · 없으면 null
 // 헤드리스 검증용 — 상태창 요약(data-bag 과 같은 자리). 마력은 내 액터(self)에 있다 — S2C_ACTOR_MP 가 번호로 찾아 담는다
 function statsChanged(){
   const w=bag.slots.get(P.EQUIP_SLOT.WEAPON);
-  document.documentElement.setAttribute('data-stats', JSON.stringify({ open:stw.open, fold:stw.fold, attack:me.attack, defense:me.defense, weapon:w?w.id:0,
+  // worn = 착용 칸 다섯 [칸, 아이템(빈 칸 0), 강화 단계] — 헤드리스 확인용(12-17). weapon 은 옛 확인 스크립트가 읽어 둔다
+  const worn=P.EQUIP_PARTS.map((_,i)=>{ const s=P.EQUIP_SLOT.WEAPON+i, e=bag.slots.get(s); return [s, e?e.id:0, e?(e.e||0):0]; });
+  document.documentElement.setAttribute('data-stats', JSON.stringify({ open:stw.open, fold:stw.fold, attack:me.attack, defense:me.defense, weapon:w?w.id:0, worn,
     mp:self?self.mp:null, maxMp:self?self.maxMp:null }));
 }
 // 아이템 쓰기 거절 사유(P.USE_FAIL 이름) → 채팅 칸 [System] 문구
@@ -1025,6 +1028,7 @@ const EQUIP_FAIL_TEXT = {
   BAD_SLOT:'없는 칸입니다', EMPTY:'빈 칸입니다', NOT_EQUIPPABLE:'장비가 아닙니다',
   DEAD:'쓰러진 동안에는 바꿀 수 없습니다', COOLDOWN:'아직 바꿀 수 없습니다 — 잠시 뒤에 다시', TAB_FULL:'장비 가방이 가득 차 벗을 수 없습니다',
   IN_TRADE:'거래창에 올린 장비는 끼울 수 없습니다', ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
+  WRONG_JOB:'이 직업은 끼울 수 없는 장비입니다', LEVEL_TOO_LOW:'레벨이 모자라 끼울 수 없습니다',
 };
 // 파티 (USE_PARTY) — 서버가 보낸 것만 담는다. 누가 무엇을 할 수 있나(초대·신청·추천 가르기, 파티장만, 인원)는 서버가 정한다.
 //   info = S2C_PARTY_INFO 그대로(파티 없으면 null) — {partyId, leaderId(캐릭터 번호 문자열), members:[{characterId, actorId, displayChar, colorIndex, level, name, hp, maxHp, mapId, visibleChannel, online}]}(가입 순서)
@@ -2334,7 +2338,7 @@ if(!SNAP && !WARRIOR_STUDY){
     //   e.key 가 아니라 e.code 로 본다 — 한글 입력 상태에서는 e.key 가 'ㅑ' 가 된다
     if(e.code==='KeyI' && !e.repeat){ bag.open=!bag.open; bag.fold=false; bag.hover=null; bagChanged(); e.preventDefault(); return; }
     // C = 상태창 열고 닫기 (I 와 같은 까닭으로 e.code)
-    if(e.code==='KeyC' && !e.repeat){ stw.open=!stw.open; stw.fold=false; stw.hover=false; statsChanged(); e.preventDefault(); return; }
+    if(e.code==='KeyC' && !e.repeat){ stw.open=!stw.open; stw.fold=false; stw.hover=null; statsChanged(); e.preventDefault(); return; }
     // Z = 줍기 — 고르는 건 서버(2칸 안에서 주울 수 있는 가장 가까운 것 하나). 누르고 있어도 한 번(e.repeat 무시)
     if(e.code==='KeyZ'){ if(!e.repeat) sendPickup(); e.preventDefault(); return; }
     // F = 상호작용 — 손이 닿는 가장 가까운 포털·NPC 하나(interact). I·C 와 같은 까닭으로 e.code — 누르고 있어도 한 번
@@ -2371,7 +2375,7 @@ if(!SNAP && !WARRIOR_STUDY){
     if(duel.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) duelAnswer(e.code==='KeyY'); e.preventDefault(); return; }
     if(k==='escape' && mail.open && mail.confirm){ mail.confirm=false; mailChanged(); return; }   // 보내기 확인창이 떠 있으면 그것만 닫는다(쓰던 글은 남는다)
     if(k==='escape' && (bag.open || stw.open || party.open || party.menu || shop.mode || mail.open || quest.open)){   // 창을 다 닫는다(받은 요청 창은 답해야 닫힌다 — N 이 거절)
-      bag.open=false; bag.hover=null; stw.open=false; stw.hover=false; party.open=false; party.menu=null; party.hover=null; closeShop(); closeMail(); closeQuestWin(); bagChanged(); partyChanged(); return; }
+      bag.open=false; bag.hover=null; stw.open=false; stw.hover=null; party.open=false; party.menu=null; party.hover=null; closeShop(); closeMail(); closeQuestWin(); bagChanged(); partyChanged(); return; }
     if(['arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ if(!keys.has(k)){ walkDrop('key'); keys.add(k); sendMove();} e.preventDefault(); }});   // 방향키 = 찍어 이동을 손으로 잡는다(조각 13)
   addEventListener('keyup',e=>{ if(typing())return; const k=e.key.toLowerCase(); if(keys.delete(k)) sendMove(); });
   // Enter=채팅 열기, 채팅창 내 Enter=전송/Esc=취소
@@ -2407,7 +2411,7 @@ if(!SNAP && !WARRIOR_STUDY){
     const cell=skillCellAt(x,y);
     skillTipId=cell && !overWindow(x,y) ? cell.id || null : null;
     const s=stw.open ? statusHit(ex(e),ey(e)) : null;
-    bag.hover = h && h.slot!==undefined ? h.slot : null; stw.hover = s==='weapon';
+    bag.hover = h && h.slot!==undefined ? h.slot : null; stw.hover = wornHitSlot(s);
     const pu=partyUiHit(ex(e),ey(e));   // 파티 단추 위면 그 단추를 밝힌다
     party.hover = pu && pu.btn ? pu : null;
     const su=shopUiHit(ex(e),ey(e));    // 상점 창 단추도 같은 꼴
@@ -2423,7 +2427,7 @@ if(!SNAP && !WARRIOR_STUDY){
     foldHover = foldHit(ex(e),ey(e));   // 접기 단추도
     jobHover = jobPicking() ? jobHit(ex(e),ey(e)) : null;   // 직업 고르는 창 단추도
     cv.style.cursor = (h || s || pu || su || tu || du || mu || qu || jobHover) ? 'default' : ''; });
-  cv.addEventListener('mouseleave',()=>{ skillTipId=null; bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; duel.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
+  cv.addEventListener('mouseleave',()=>{ skillTipId=null; bag.hover=null; stw.hover=null; party.hover=null; shop.hover=null; trade.hover=null; duel.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
   // 누르기 — 위에 그려진 것부터: 받은 파티 요청 창 > 상점 창 > 캐릭터 메뉴·파티 창 > 가방(팔기 모드면 그 칸을 판다)·상태창 > 게임 화면.
   //   게임 화면을 누르면 그 자리의 NPC(말 걸기) 또는 사람 캐릭터(나·몬스터 빼고 — 파티 메뉴)를 고른다 — 10-17 전엔 창 밖 클릭이 아무 일도 안 했다(위 가방 주석).
   cv.addEventListener('mousedown',e=>{ if(e.button!==0) return;
@@ -2454,7 +2458,7 @@ if(!SNAP && !WARRIOR_STUDY){
              else if(shop.mode==='sell' && h.slot!==undefined && bag.slots.has(h.slot)) shopSell(h.slot, e.shiftKey);
              else if(shop.mode==='storage' && h.slot!==undefined && bag.slots.has(h.slot)) storagePut(h.slot, e.shiftKey);   // 창고 모드면 맡기기
              else if(shop.mode==='enhance' && h.slot!==undefined && bag.slots.has(h.slot)) enhanceSelect(h.slot); return; } }   // 강화 모드면 고르기
-    if(stw.open){ const sh=statusHit(x,y); if(sh){ if(sh==='weapon' && shop.mode==='enhance' && bag.slots.has(P.EQUIP_SLOT.WEAPON)) enhanceSelect(P.EQUIP_SLOT.WEAPON); return; } }   // 강화 모드 — 무기 칸 누르기가 고르기
+    if(stw.open){ const sh=statusHit(x,y); if(sh){ const ws_=wornHitSlot(sh); if(ws_!==null && shop.mode==='enhance' && bag.slots.has(ws_)) enhanceSelect(ws_); return; } }   // 강화 모드 — 착용 칸 누르기가 고르기(무기만 받는다 · 나머지는 안내 글)
     if(skillLoadout().catalog.length && inRect(x,y,skillDock)){
       const cell=skillCellAt(x,y);
       if(cell?.id) sendSkill(cell.id);
@@ -2476,8 +2480,9 @@ if(!SNAP && !WARRIOR_STUDY){
     // 몬스터 두 번 클릭 = 그 대상에게 시전(한 번째 클릭이 네모를 옮겨 놨다). 창 위면 창이 먼저다(아래 가방·상태창)
     if(!overWindow(ex(e),ey(e)) && !(skillLoadout().catalog.length && inRect(ex(e),ey(e),skillDock))){ const mid=monsterAt(ex(e),ey(e));
       if(mid){ targetId=mid; targetChanged(); const sid=dblClickSkill(); if(sid) sendSkill(sid); return; } }
-    if(stw.open && statusHit(ex(e),ey(e))==='weapon'){
-      if(bag.slots.has(P.EQUIP_SLOT.WEAPON) && shop.mode!=='enhance') ws.send(P.enc.unequip(P.EQUIP_SLOT.WEAPON));   // 강화 모드에선 무기 칸 누르기가 고르기 — 두 번 눌러도 안 벗긴다
+    const wornSlot = stw.open ? wornHitSlot(statusHit(ex(e),ey(e))) : null;
+    if(wornSlot!==null){
+      if(bag.slots.has(wornSlot) && shop.mode!=='enhance') ws.send(P.enc.unequip(wornSlot));   // 그 칸만 벗긴다 · 강화 모드에선 칸 누르기가 고르기 — 두 번 눌러도 안 벗긴다
       return; }
     if(!bag.open || shop.mode==='sell' || shop.mode==='storage' || shop.mode==='enhance' || trade.win || (mail.open && mail.mode==='send')) return;   // 팔기 모드·거래창·우편 보내기에선 칸 누르기가 팔기·올리기·첨부다 — 두 번 누르기로 물약을 써 버리지 않게 (창고 모드 = 맡기기도 같다)
     const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
@@ -3413,7 +3418,7 @@ function foldHit(x,y){
 function toggleFold(k){
   switch(k){
     case 'bag':   bag.fold=!bag.fold; bag.hover=null; bagChanged(); break;
-    case 'stw':   stw.fold=!stw.fold; stw.hover=false; statsChanged(); break;
+    case 'stw':   stw.fold=!stw.fold; stw.hover=null; statsChanged(); break;
     case 'party': party.fold=!party.fold; party.hover=null; partyChanged(); break;
   }
 }
@@ -3628,6 +3633,9 @@ function drawHUD(){
   drawMail();               // 우편 창 — 거래 창 뒤(거래창이 열리면 우편을 닫는다 · 상점과는 서로 닫는다)
   drawQuestWin();           // 퀘스트 창(Q) — 상점 · 우편과 같은 자리(서로 닫는다 · 거래 중엔 안 열린다)
   if(bagTip){ drawItemTip(bagTip.px, bagTip.y, bagTip.e, bagTip.at, bagTip.storage); bagTip=null; }   // 가방 칸 설명 — 창들 위. 가방 안에서 그리면 우편 창(폭 636)이 덮었다(11-11 사진 w1_send)
+  else if(statusTip) drawItemTip(statusTip.px, statusTip.y, statusTip.e, null, false, statusTip.worn);   // 착용 칸 설명 — 같은 상자 · 같은 자리 규칙(창 왼쪽)
+  else setTipAttr(null);
+  statusTip=null;
   drawChannelList();        // 맵 이름 줄을 눌러 연 채널 목록
   drawPartyMenu();          // 캐릭터를 눌러 연 메뉴와 받은 요청 창은 모든 창 위에 — 답을 기다리는 것이라 가리면 안 된다
   drawPartyAsk();
@@ -3976,17 +3984,40 @@ function drawBag(){
 }
 // 마우스를 올린 칸의 설명 — 창 왼쪽(게임 화면 쪽)에 띄운다. 창 위에 띄우면 옆 칸을 가린다.
 //   "두 번 눌러 사용" 은 효과가 있는 아이템(물약)에만, "두 번 눌러 장착" 은 장비에만 — 재료에 적으면 안 되는 동작을 안내하게 된다.
-function drawItemTip(winX, y, e, at, inStorage){   // at = {x,y} 이면 그 자리(왼쪽 위)에 — 우편 보내기 중엔 가방 아래(drawBag) · inStorage = 창고 칸의 설명
+// 장비 설명에 쓰는 이름 — 부위(P.EQUIP_PARTS 순서 · 상태창 빈 칸 글자도 이것) · 능력치(아이템 표 mods 의 stat 글자)
+const WORN_NAMES = ['무기','머리','몸통','발','장신구'];
+const STAT_LABEL = { attack:'공격력', defense:'방어력', max_hp:'최대 체력', max_mp:'최대 마력', move_speed:'이동 속도' };
+const TIP_RED = '#ff8a7a';   // 내게 안 맞는 줄(직업 · 레벨) — 끼우면 서버가 거절한다
+// 헤드리스 확인용 — 이번 프레임에 그린 설명 {id, lines:[[글, 붉음?]]}. 바뀔 때만 쓴다(매 프레임 DOM 을 안 건드리게)
+let tipAttrText = '';
+function setTipAttr(v){ const t=JSON.stringify(v); if(t!==tipAttrText){ tipAttrText=t; document.documentElement.setAttribute('data-tip', t); } }
+function drawItemTip(winX, y, e, at, inStorage, worn){   // at = {x,y} 이면 그 자리(왼쪽 위)에 — 우편 보내기 중엔 가방 아래(drawBag) · inStorage = 창고 칸의 설명 · worn = 착용 칸 번호(상태창 — 12-17)
   const it=ITEMS.get(e.id);
   const name = (it ? it.name : '#'+e.id) + (e.e>0 ? ' +'+e.e : '');
   const equip = !!it && it.tab===INV_TAB_FILE.get('equip');
-  const lines=[];
+  const weapon = equip && it.slot===0;   // 강화는 무기 부위만(12-17)
+  const lines=[];   // [글, 색, 붉음?]
   if(it && it.healHp>0) lines.push(['체력 '+it.healHp+' 회복', '#bfe8c0']);
   if(it && it.healMp>0) lines.push(['마력 '+it.healMp+' 회복', '#9ec8ff']);
-  const bonus = equip ? enhAttackAt(e.e||0) : 0;   // 강화 몫 — 끼웠을 때 더해진다(가방에 든 장비는 안 더한다 · 서버 StatSystem)
-  if(equip && (it.attack>0 || bonus>0)) lines.push(['공격력 +'+(it.attack+bonus)+(bonus>0 ? ' (강화 +'+bonus+')' : ''), '#bfe8c0']);
+  if(equip){
+    // 직업 · 요구 레벨 — 내게 안 맞으면 붉게(끼울 때 서버가 WRONG_JOB · LEVEL_TOO_LOW 로 거절한다). 직업 이름은 직업 표 그대로
+    const jobBad = it.job!==0 && myJob!==null && myJob!==it.job;   // 직업을 아직 안 고른 0 도 직업 전용은 못 끼운다(서버와 같은 규칙)
+    lines.push([it.job===0 ? '모든 직업' : ((JOBS.get(it.job)||('직업 '+it.job))+' 전용'), jobBad ? TIP_RED : 'rgba(228,222,206,.8)', jobBad]);
+    const lvBad = me.level!==null && me.level<it.reqLevel;
+    if(it.reqLevel>0) lines.push(['레벨 '+it.reqLevel+' 이상', lvBad ? TIP_RED : 'rgba(228,222,206,.8)', lvBad]);
+    // 능력치 — mods 마다 한 줄. 강화 몫은 무기만 공격력 줄에 붙인다(끼웠을 때 더해진다 · 가방에 든 장비는 안 더한다 · 서버 StatSystem)
+    const bonus = weapon ? enhAttackAt(e.e||0) : 0;
+    const mods = (bonus>0 && !it.mods.some(m=>m.stat==='attack')) ? it.mods.concat([{stat:'attack', how:'add', value:0}]) : it.mods;
+    for(const m of mods){
+      const v = m.value + (m.stat==='attack' ? bonus : 0);
+      lines.push([(STAT_LABEL[m.stat]||m.stat)+' '+(v<0 ? '−'+(-v) : '+'+v)+(m.stat==='attack' && bonus>0 ? ' (강화 +'+bonus+')' : ''), '#bfe8c0']);
+    }
+  }
   lines.push([it ? (e.c+' / '+it.maxStack+'개') : (e.c+'개'), 'rgba(228,222,206,.8)']);
-  if(trade.win){   // 거래창이 열렸다 — 누르면 올리기(같은 칸은 한 번만)
+  if(worn!==undefined){   // 착용 칸 — 벗기 · 강화 모드면 고르기(무기만)
+    if(shop.mode==='enhance') lines.push([weapon ? '눌러 고르기' : '무기만 강화됩니다', weapon ? 'rgba(255,233,138,.9)' : 'rgba(200,180,170,.8)']);
+    else lines.push(['두 번 눌러 벗기', 'rgba(255,233,138,.9)']);
+  } else if(trade.win){   // 거래창이 열렸다 — 누르면 올리기(같은 칸은 한 번만)
     if(tradeOffered(bag.hover)) lines.push(['거래창에 올림', 'rgba(158,200,255,.95)']);
     else if(it && it.trade===0) lines.push(['거래할 수 없는 물건', 'rgba(200,180,170,.8)']);
     else { lines.push(['눌러 전부 올리기', 'rgba(158,200,255,.95)']); lines.push(['Shift 누른 채면 1개', 'rgba(158,200,255,.8)']); }
@@ -3995,7 +4026,7 @@ function drawItemTip(winX, y, e, at, inStorage){   // at = {x,y} 이면 그 자�
     else if(it && it.trade===0) lines.push(['보낼 수 없는 물건', 'rgba(200,180,170,.8)']);
     else { lines.push(['눌러 전부 올리기', 'rgba(255,233,138,.95)']); lines.push(['Shift 누른 채면 1개', 'rgba(255,233,138,.8)']); }
   } else if(shop.mode==='enhance' && !inStorage){   // 강화 모드 — 누르면 고르기(두 번 누르기 끼우기 · 오른쪽 클릭 버리기는 꺼진다)
-    lines.push([equip ? '눌러 고르기' : '장비만 강화됩니다', equip ? 'rgba(255,233,138,.9)' : 'rgba(200,180,170,.8)']);
+    lines.push([weapon ? '눌러 고르기' : '무기만 강화됩니다', weapon ? 'rgba(255,233,138,.9)' : 'rgba(200,180,170,.8)']);
   } else if(shop.mode==='storage'){   // 창고 모드 — 누르면 옮기기(두 번 누르기 쓰기 · 오른쪽 클릭 버리기는 꺼진다). 들어갈 자리는 서버가 본다(STORAGE_FULL · BAG_FULL)
     lines.push([inStorage ? '눌러 1개 찾기' : '눌러 1개 맡기기', 'rgba(255,233,138,.9)']); lines.push(['Shift 누른 채면 전부', 'rgba(255,233,138,.75)']);
   } else if(shop.mode==='sell'){   // 팔기 모드 — 받을 값(한 개)을 보여 주기만. 정본은 서버(S2C_MONEY)
@@ -4013,9 +4044,11 @@ function drawItemTip(winX, y, e, at, inStorage){   // at = {x,y} 이면 그 자�
   ctx.fillStyle='rgba(0,0,0,.35)'; rrq(tx+10,ty+10,36,36,5); ctx.fill();
   drawItemIcon(tx+10,ty+10,36,e.id);
   ctx.textAlign='left'; ctx.fillStyle='#f4f1e8'; ctx.font=uiFont(13,600); ctx.fillText(fitText(name, tw-66), tx+56, ty+25);
-  ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(it ? (it.money ? '돈' : INV_TAB_NAMES[it.tab]) : '', tx+56, ty+41);
+  const sub = it ? (it.money ? '돈' : INV_TAB_NAMES[it.tab] + (equip && WORN_NAMES[it.slot] ? ' · '+WORN_NAMES[it.slot] : '')) : '';   // 장비는 「장비 · 머리」
+  ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(sub, tx+56, ty+41);
   ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(tx+10,ty+54); ctx.lineTo(tx+tw-10,ty+54); ctx.stroke();
   lines.forEach((l,i)=>{ ctx.fillStyle=l[1]; ctx.font=uiFont(12); ctx.fillText(l[0], tx+12, ty+72+i*17); });
+  setTipAttr({ id:e.id, lines:[[name,false],[sub,false]].concat(lines.map(l=>[l[0], !!l[2]])) });
 }
 // 장비 탭 칸인가 — 두 번 누르기가 끼우기(C2S_EQUIP)냐 쓰기(C2S_USE_ITEM)냐를 칸 번호 구간으로만 가른다(판정은 서버)
 function isEquipTabSlot(slot){ const r=P.INV_TAB_RANGES[INV_TAB_FILE.get('equip')]; return slot>=r.first && slot<r.first+r.n; }
@@ -4026,7 +4059,7 @@ function isEquipTabSlot(slot){ const r=P.INV_TAB_RANGES[INV_TAB_FILE.get('equip'
 //   가방이 닫혀 있으면 가방 자리 · 열려 있으면 가방 바로 아래 12px · 아래가 레이더에 닿으면(창이 낮거나 서버 정보 창을 켜 가방이 내려감) 가방 왼쪽 12px.
 //   ★ 가방 높이는 탭마다 같다(탭 셋 다 20칸) — 아래 자리가 탭을 바꿔도 안 움직인다. 모양은 다른 HUD 와 같은 panel().
 //   ★ 크기 190×178(10-29 줄임 — 220×264 였다) — 레벨·체력·마력 줄은 왼쪽 위 이름표에 이미 있어 뺐다. 접으면(fold) 제목 줄(FOLD_H)만.
-const ST_W=190, ST_ROW=20, ST_TOP=30, ST_CELL=36, ST_ROWS=3;   // 줄 = 공격력 · 방어력 · 돈
+const ST_W=190, ST_ROW=20, ST_TOP=30, ST_CELL=30, ST_GAP=3, ST_ROWS=3;   // 줄 = 공격력 · 방어력 · 돈 · 아래 착용 칸 다섯(한 줄 · 30px · 사이 3px = 162 — 폭 190 그대로 · 12-17)
 function statusLayout(){
   const B=bagLayout(), pw=ST_W, ph=stw.fold ? FOLD_H : ST_TOP+10+ST_ROWS*ST_ROW+10+ST_CELL+10+22;
   let px=W-14-pw, py=B.py;                                       // 가방이 닫혀 있다 — 가방 자리(오른쪽 맞춤)
@@ -4036,17 +4069,22 @@ function statusLayout(){
     else px=Math.max(14, B.px-12-pw);                            // 안 들어가면 가방 왼쪽(위 끝은 가방과 같은 줄)
   }
   const cy=py+ST_TOP+10+ST_ROWS*ST_ROW+10;
-  const cell = stw.fold ? { x:-1e4, y:-1e4, w:0, h:0 } : { x:px+14, y:cy, w:ST_CELL, h:ST_CELL };   // 접힘 — 무기 칸이 없다(누를 수 없게 화면 밖)
-  return { px, py, pw, ph, cell };
+  // 착용 칸 다섯 — 무기 · 머리 · 몸통 · 발 · 장신구(칸 번호 900+i · P.EQUIP_PARTS 순서). 접힘 — 칸이 없다(누를 수 없게 화면 밖)
+  const cells = P.EQUIP_PARTS.map((_,i)=>({ slot:P.EQUIP_SLOT.WEAPON+i,
+    ...(stw.fold ? { x:-1e4, y:-1e4, w:0, h:0 } : { x:px+14+i*(ST_CELL+ST_GAP), y:cy, w:ST_CELL, h:ST_CELL }) }));
+  return { px, py, pw, ph, cells };
 }
-// 마우스가 상태창 위면 'weapon'(무기 칸) · 'panel'(창 안 빈 곳), 밖이면 null
+// 마우스가 상태창 위면 'worn:<칸 번호>'(착용 칸) · 'panel'(창 안 빈 곳), 밖이면 null
 function statusHit(x,y){
-  const L=statusLayout(), c=L.cell;
+  const L=statusLayout();
   if(x<L.px || x>L.px+L.pw || y<L.py || y>L.py+L.ph) return null;
-  return (x>=c.x && x<=c.x+c.w && y>=c.y && y<=c.y+c.h) ? 'weapon' : 'panel';
+  const c=L.cells.find(c=>x>=c.x && x<=c.x+c.w && y>=c.y && y<=c.y+c.h);
+  return c ? 'worn:'+c.slot : 'panel';
 }
+// statusHit 의 답 → 착용 칸 번호 · 칸이 아니면 null
+function wornHitSlot(s){ return (typeof s==='string' && s.startsWith('worn:')) ? Number(s.slice(5)) : null; }
 function drawStatus(){
-  const L=statusLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph, c=L.cell;
+  const L=statusLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph;
   panel(px,py,pw,ph,{solid:true});   // 게임 위에 뜨는 창 — 밑의 이름표가 비치지 않게(바람 플레이 메모 #4)
   h2Title('상태', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,stw.fold,'stw');
@@ -4065,30 +4103,31 @@ function drawStatus(){
     ctx.textAlign='right'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13,600,true); ctx.fillText(v, px+pw-14, y);
     y+=ST_ROW;
   }
-  // 무기 칸 — 그림 + 이름 + 아이템 표의 공격력(보여 주기만 — 위 공격력 줄이 이미 서버가 더한 값이다)
-  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(px+12,c.y-7); ctx.lineTo(px+pw-12,c.y-7); ctx.stroke();
-  h2Slot(c.x,c.y,c.w,c.h,stw.hover);
-  const w=bag.slots.get(P.EQUIP_SLOT.WEAPON), it=w ? ITEMS.get(w.id) : null;
-  ctx.textAlign='left';
-  if(w){
-    drawItemIcon(c.x,c.y,c.w,w.id);
-    if(shop.mode==='enhance' && enh.slot===P.EQUIP_SLOT.WEAPON){ ctx.strokeStyle='rgba(255,210,110,.95)'; ctx.lineWidth=2; rrq(c.x+1,c.y+1,c.w-2,c.h-2,3); ctx.stroke(); ctx.lineWidth=1; }   // 강화로 고른 칸
-    drawEnhanceTag(c.x,c.y,c.w,w.e);
-    const wb=enhAttackAt(w.e||0);   // 강화 몫 — 위 공격력 줄은 이미 서버가 더한 값이다
-    ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText(fitText((it ? it.name : '#'+w.id)+(w.e>0 ? ' +'+w.e : ''), pw-c.w-40), c.x+c.w+10, c.y+16);
-    ctx.fillStyle='#8fd6a0'; ctx.font=uiFont(11); ctx.fillText(it && (it.attack>0 || wb>0) ? '공격력 +'+(it.attack+wb)+(wb>0 ? ' (강화 +'+wb+')' : '') : '', c.x+c.w+10, c.y+32);
-  } else {
-    ctx.fillStyle='rgba(222,212,184,.45)'; ctx.font=uiFont(12); ctx.fillText('무기 없음', c.x+c.w+10, c.y+25);
+  // 착용 칸 다섯 — 그림 + 강화 표시(무기만). 이름 · 능력치는 마우스를 올리면 가방과 같은 설명 상자로(위 공격력 · 방어력 줄이 이미 서버가 더한 값이다)
+  const c0=L.cells[0];
+  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(px+12,c0.y-7); ctx.lineTo(px+pw-12,c0.y-7); ctx.stroke();
+  let anyWorn=false;
+  for(const c of L.cells){
+    h2Slot(c.x,c.y,c.w,c.h,stw.hover===c.slot);
+    const w=bag.slots.get(c.slot);
+    if(w){
+      anyWorn=true;
+      drawItemIcon(c.x,c.y,c.w,w.id);
+      if(c.slot===P.EQUIP_SLOT.WEAPON){
+        if(shop.mode==='enhance' && enh.slot===c.slot){ ctx.strokeStyle='rgba(255,210,110,.95)'; ctx.lineWidth=2; rrq(c.x+1,c.y+1,c.w-2,c.h-2,3); ctx.stroke(); ctx.lineWidth=1; }   // 강화로 고른 칸
+        drawEnhanceTag(c.x,c.y,c.w,w.e);
+      }
+    } else {   // 빈 칸 — 흐린 부위 글자
+      const label=WORN_NAMES[c.slot-P.EQUIP_SLOT.WEAPON];
+      ctx.textAlign='center'; ctx.fillStyle='rgba(222,212,184,.34)'; ctx.font=uiFont(label.length>2 ? 9 : 10);   // 「장신구」 세 글자는 10px 이면 30px 칸 테두리에 닿는다(12-17 헤드리스 그림)
+      ctx.fillText(label, c.x+c.w/2, c.y+c.h/2+4); ctx.textAlign='left';
+    }
   }
-  ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11);
-  ctx.fillText(fitText(w ? '무기 칸 두 번 누르면 벗기' : '가방 장비를 두 번 누르면 끼우기', pw-28), px+14, py+ph-10);
-  // 무기 칸 설명 — 창 왼쪽(게임 화면 쪽)에 띄운다. 가방 창 설명이 창 왼쪽(게임 화면 쪽)에 뜨는 것과 같은 규칙 · 오른쪽은 가방 창 자리다
-  if(stw.hover && w){
-    const tw=150, th=44, tx=px-tw-8, ty=c.y-4;
-    panel(tx,ty,tw,th,{solid:true, orn:false});
-    ctx.fillStyle='#f4f1e8'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+w.id, tw-20), tx+10, ty+17);
-    ctx.fillStyle='rgba(255,233,138,.9)'; ctx.font=uiFont(11); ctx.fillText('두 번 눌러 벗기', tx+10, ty+34);
-  }
+  ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11);
+  ctx.fillText(fitText(anyWorn ? '칸 두 번 누르면 벗기' : '가방 장비를 두 번 누르면 끼우기', pw-28), px+14, py+ph-10);
+  // 착용 칸 설명 — 가방 칸과 같은 상자(drawItemTip)를 창 왼쪽(게임 화면 쪽)에. 창들을 다 그린 뒤 그린다(drawHUD — 가방 칸 설명이 없을 때)
+  const hw = stw.hover!==null ? bag.slots.get(stw.hover) : null;
+  statusTip = hw ? { px, y:c0.y-4, e:hw, worn:stw.hover } : null;
 }
 
 // ---- 파티 (USE_PARTY) — 그리기와 마우스 판정이 같은 자리 계산(…Layout)을 쓴다(가방·상태창과 같은 꼴) ----
@@ -4348,7 +4387,7 @@ function shopClick(h, shift){
       shop.mode='enhance'; enh.slot=null; enh.pending=null;
       if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; }
       bag.tab=INV_TAB_FILE.get('equip'); bagChanged();
-      if(!stw.open || stw.fold){ stw.open=true; stw.fold=false; stw.hover=false; statsChanged(); }
+      if(!stw.open || stw.fold){ stw.open=true; stw.fold=false; stw.hover=null; statsChanged(); }
       break;
     case 'enh': enhanceSend(); return;   // 「강화」 단추 — 최고 단계 · 안 고름 · 답 기다림이면 안 보낸다(흐린 단추)
     case 'back':  shop.mode='menu'; break;
@@ -5436,13 +5475,17 @@ function parseItemTable(text){
     // 탭 칸 값 money = 돈 줄(칸이 아니라 숫자에 더해진다 — 서버 ItemDef::store). 탭 번호는 -1(어느 칸 구간도 아니다) — 땅의 돈 그림·이름에 쓴다
     const money = c[2]==='money', tab = money ? -1 : INV_TAB_FILE.get(c[2]);
     if(c.length<6 || tab===undefined) continue;
-    // attack(7번째 칸) = 끼우면 더하는 공격력 — 보여 주기만 한다(무기 줄의 「공격력 +5」). 합은 서버가 계산한다
-    // healMp(8번째 칸) = 마력 회복량(10-11) — 툴팁에만 쓴다. 쓸 수 있는지는 서버가 정한다(스킬을 끈 서버면 NOT_USABLE)
-    // price(9번째 칸) = 상점 값(전 · 10-21) — 사기 창 값 · 팔기 툴팁(절반 내림)에 보여 주기만. 받고 내는 돈은 서버가 정한다
-    // trade(10번째 칸) = 거래창에 올릴 수 있나(1 · 0 — 10-26) — 거래 중 툴팁에만. 막는 것은 서버(NOT_TRADABLE)
-    // look(11번째 칸) = 손에 든 모습의 그림 이름(10-30 — 단검 dagger · 빈 칸 = 안 그림). 서버는 안 읽는다(icon 과 같은 꼴)
-    ITEMS.set(Number(c[0]), { name:c[1], tab, money, maxStack:Number(c[3]), healHp:Number(c[4]), icon:Number(c[5]), attack:Number(c[6]||0), healMp:Number(c[7]||0), price:Number(c[8]||0),
-      trade: c[9]===undefined ? 1 : Number(c[9]), look: c[10]||'' });
+    // 칸 = itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,mods (서버 ItemTable.cpp 와 같은 순서 · 12-17 attack 칸을 지우고 끝에 넷)
+    // healMp(c[6]) = 마력 회복량(10-11) — 툴팁에만 쓴다. 쓸 수 있는지는 서버가 정한다(스킬을 끈 서버면 NOT_USABLE)
+    // price(c[7]) = 상점 값(전 · 10-21) — 사기 창 값 · 팔기 툴팁(절반 내림)에 보여 주기만. 받고 내는 돈은 서버가 정한다
+    // trade(c[8]) = 거래창에 올릴 수 있나(1 · 0 — 10-26) — 거래 중 툴팁에만. 막는 것은 서버(NOT_TRADABLE)
+    // look(c[9]) = 손에 든 모습의 그림 이름(10-30 — 단검 dagger · 빈 칸 = 안 그림). 서버는 안 읽는다(icon 과 같은 꼴)
+    // slot · job · reqLevel · mods(c[10~13]) = 장비의 부위(P.EQUIP_PARTS 색인 · 장비가 아니면 -1) · 직업(0 공용) · 요구 레벨 · 능력치 — 설명에 보여 주기만. 막는 것은 서버(WRONG_JOB · LEVEL_TOO_LOW)
+    //   attack = mods 의 attack add 합 — 예전 attack 칸을 읽던 자리(설명의 「공격력 +5」)와 맞춘다. 합은 서버가 계산한다
+    const mods=parseStatMods(c[13]||'');
+    ITEMS.set(Number(c[0]), { name:c[1], tab, money, maxStack:Number(c[3]), healHp:Number(c[4]), icon:Number(c[5]), healMp:Number(c[6]||0), price:Number(c[7]||0),
+      trade: c[8]===undefined ? 1 : Number(c[8]), look: c[9]||'', slot: P.EQUIP_PARTS.indexOf(c[10]||''), job:Number(c[11]||0), reqLevel:Number(c[12]||0), mods,
+      attack: mods.reduce((a,m)=>a+(m.stat==='attack' && m.how==='add' ? m.value : 0), 0) });
   }
 }
 // 스킬 표(serve.js 의 /data/SkillTable.csv) — 못 받아도 멈추지 않는다(막대만 안 그린다). 없다는 사실은 콘솔 경고와 data-skill 에 남는다.
@@ -5519,10 +5562,11 @@ function parseBuffTable(text){
     if(!line || line[0]==='#' || !/^\d/.test(line)) continue;
     const c=line.split(',').map(s=>s.trim());
     if(c.length<4) continue;
-    const mods=c[3].split(';').filter(Boolean).map(item=>{ const m=item.split(':'); return { stat:m[0], how:m[1], value:Number(m[2]) }; });
-    BUFFS.set(Number(c[0]), { name:c[1], durationMs:Number(c[2]), mods });
+    BUFFS.set(Number(c[0]), { name:c[1], durationMs:Number(c[2]), mods:parseStatMods(c[3]) });
   }
 }
+// mods 칸 풀이 — 「스탯:방식:값」 을 ';' 로 이은 것 → [{stat, how, value}]. 버프 표 · 아이템 표(장비 mods · 12-17)가 같이 쓴다(서버 ParseStatMods 와 같은 꼴)
+function parseStatMods(text){ return String(text||'').split(';').filter(Boolean).map(item=>{ const m=item.split(':'); return { stat:m[0], how:m[1], value:Number(m[2]) }; }); }
 // 칸 위치로 읽는다 — skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job (서버 SkillTable.cpp 와 같은 순서).
 //   걸러내는 규칙은 아이템 표와 같다(빈 줄 · '#' 주석 · 첫 칸이 숫자가 아닌 헤더). 값 검사는 서버가 기동 때 이미 했다.
 //   area(아홉째)는 대상 종류마다 뜻이 다르다 — shape = 「앞:옆」 을 ';' 로 이은 칸 목록 · around = 반경(칸) · target = 사거리(칸) · front·self 는 비어 있거나 칸 자체가 없다.
