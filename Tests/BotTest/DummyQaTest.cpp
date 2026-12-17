@@ -51,6 +51,11 @@
 //     도전자가 가끔 열린 결투에서 스스로 끊는다 → 창 끝 15초 전에 새 신청을 멈추고 열린 결투만 바닥까지 → 대조: DU0 심기 · DU1 전제 · DU2 신청 · 답 더미 = 존 ·
 //     DU3 끝 더미 = 존 · DU4 타격 더미 = 존 · DU5 쓰러짐 · 이상 0 · DU6 지나간 양 · DU7 더미를 내보낸 뒤 DB 그대로(레벨 · 경험치 · 돈 · 가방 · 자리).
 //     아이템 · 돈이 안 오가 개수 꼬리표는 없다(설계 맨 앞 줄 「아니오」). 설계의 자리(N × 3 / 4 — 끝자리 7)는 강화꾼이 먼저 써서 끝자리 3 으로 옮겼다
+//   보호구 · 장신구 착용 칸(12-17 · 착용 칸 설계 7절): 더미 열에 하나 꼴(번호 % EQUIP_EVERY_N == 4 — 끝자리 4 · 300명이면 서른)이 「장착꾼」이다. 맵 0 의 떨어진 자리 다섯에
+//     A형(차례 짝수 — 직업 1 · 10레벨) · B형(홀수 — 직업 2 · 5레벨)으로 같은 가방(시험 투구 · 갑옷 · 신발 · 목걸이 · 단검 둘 · 금창약 3 · 끼운 독니검)을 심는다.
+//     장착꾼은 끼우고(60) · 빼고(30) · 일부러 틀린다(10 — 빈 착용 칸 빼기 · 아이템 번호 +1 · 소비 칸 · 가방 칸 0 을 빼기로). B형에게는 직업 · 레벨 거절이 자연히 난다 →
+//     창 끝 15초 전에 멈춘 뒤 대조: Q0 심기 · Q1 전제 · Q2 보냄 = 답 · Q3 더미 = 존 · Q4 지나간 양 · Q5 능력치 끝값 · Q6 불러오기 · Q7 칸 장부 · Q8 아이템
+//     (Q7 · Q8 = 개수 대조 [개수 bot_equip_parts]). 장착꾼은 칸 장부(C1)를 안 낸다 — C1 의 뜻이 바뀐다. 자기 지표(mmo_dummy_equip_*)로 따로 견준다
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -222,6 +227,24 @@ namespace
     const char* const DUEL_REASONS[DUEL_REASON_COUNT] = { "no_target", "self", "dead", "target_dead", "self_busy", "target_busy", "no_request" };   // 와이어 DuelFail 0~6 순서 · 존과 같은 이름
     constexpr bool DUEL_MIXED[DUEL_REASON_COUNT] = { true, true, false, false, false, false, false };   // 도전자가 일부러 섞는 둘(0번 · 나) — 나머지는 0 이어야 한다
     const char* const DUEL_ENDS[5] = { "defeated", "declined", "expired", "left", "dead" };              // 와이어 DuelEnd 0~4 순서 · 존과 같은 이름
+    // 보호구 · 장신구 착용 칸(12-17 · 착용 칸 설계 7절) — 300명이면 장착꾼 서른(번호 % N == 4 · 끝자리 4 — 위 일꾼 0 · 5 · 2 · 37 · 9 · 8 · 7 · 6 · 3 과 안 겹친다).
+    //   몫 10% 는 다른 일꾼과 같다
+    constexpr int EQUIP_EVERY_N = 10;
+    constexpr int EQUIP_PROB = 10;
+    //   맵 0 에서 둘레 한 칸까지 안 막혔고 다른 일꾼 · 짝 · NPC 자리에서 9칸 넘게 떨어진 곳 — 계산값(build-vs/equip-spots.js · 커밋 안 함 · 12-17 구현 단계가 다시 돌려 같은 다섯).
+    //   장착꾼은 서로 아무것도 안 주고받아 한 자리에 여럿 서도 된다. (27,61) 은 포털 1(27,60 · 반경 2) 안이지만 포털은 C2S_PORTAL_USE 를 보내야 탄다 — 장착꾼은 안 보낸다
+    constexpr int EQUIP_SPOTS[][2] = { { 27, 61 }, { 64, 62 }, { 44, 66 }, { 72, 67 }, { 82, 67 } };
+    constexpr int EQUIP_SPOT_COUNT = static_cast<int>(sizeof(EQUIP_SPOTS) / sizeof(EQUIP_SPOTS[0]));
+    //   시험 투구 9001 · 갑옷 9002 · 신발 9003 · 목걸이 9004 · 낡은 단검 4 · 엄니 단검 30 · 금창약 3(소비 칸 100 — 일부러 틀리기) · 끼운 독니검 31
+    const std::vector<SeedRow> EQUIP_BAG = { { 0, 9001, 1 }, { 1, 9002, 1 }, { 2, 9003, 1 }, { 3, 9004, 1 }, { 4, 4, 1 }, { 5, 30, 1 }, { 100, POTION, 3 }, { 900, 31, 1 } };
+    //   A형 = 다 끼울 수 있다 · B형 = 9001(직업 1 전용) · 9002(요구 레벨 10)를 못 끼운다 — WRONG_JOB · LEVEL_TOO_LOW 가 자연히 난다. 경험치는 사본 레벨 표의 그 레벨 시작값
+    constexpr int EQUIP_JOB_A = 1, EQUIP_LEVEL_A = 10, EQUIP_JOB_B = 2, EQUIP_LEVEL_B = 5;
+    constexpr int EQUIP_PART_COUNT = 5;
+    const char* const EQUIP_PART_NAMES[EQUIP_PART_COUNT] = { "weapon", "head", "body", "feet", "acc" };   // 착용 칸 900~904 · 존 part 라벨 · 아이템 표 slot 글자
+    constexpr int EQUIP_REASON_COUNT = 10;
+    const char* const EQUIP_REASONS[EQUIP_REASON_COUNT] = { "bad_slot", "empty", "not_equippable", "dead", "cooldown", "tab_full", "in_trade", "item_changed",
+                                                            "wrong_job", "level_too_low" };   // 와이어 EquipFail 0~9 순서 · 존과 같은 이름
+    constexpr bool EQUIP_MIXED[EQUIP_REASON_COUNT] = { true, true, true, false, false, false, false, true, true, true };   // 섞이는 여섯(> 0) · 안 나와야 할 넷(죽음 · 대기 · 가득 · 거래 — 0)
 
     // 격리 사본 INI 에 키 줄이 없으면 [section] 머리 바로 밑에 「key=0」 을 더한다 — sb.Ini 는 있는 키만 고친다(못 찾으면 오류로 쌓는다).
     //   강화꾼 키(12-16)는 Run/bin/MMOStressConfig.ini(CP949)에 안 넣는다(설계 10절 — 기본값은 더미 코드의 0) — 그래서 시험이 사본에만 줄을 만든다. 더하는 것은 ASCII 한 줄이라 CP949 를 안 깬다
@@ -492,6 +515,102 @@ namespace
         return -1;
     }
 
+    // 레벨 표 사본의 (직업, 레벨) 줄 — 시작 경험치 · 바탕 최대 체력 · 공격력 · 방어력(칸 = level,requiredExp,maxHp,attackPower,defense,maxMp,job).
+    //   그 직업 줄이 없으면 직업 1 줄(LevelTable.csv 머리 주석 · 서버 CLevelTable 과 같은 규칙) · 못 찾으면 exp -1
+    struct LevelBase
+    {
+        long long exp = -1;
+        int maxHp = 0, attack = 0, defense = 0;
+    };
+    LevelBase ReadLevelBase(const std::string& table, int level, int job)
+    {
+        LevelBase fallback;
+        for (const auto& c : CsvRows(table))
+        {
+            if (c.size() < 5 || c[0] != std::to_string(level))
+                continue;
+            const int rowJob = (c.size() >= 7 && !c[6].empty()) ? std::atoi(c[6].c_str()) : 1;
+            const LevelBase b{ std::atoll(c[1].c_str()), std::atoi(c[2].c_str()), std::atoi(c[3].c_str()), std::atoi(c[4].c_str()) };
+            if (rowJob == job)
+                return b;
+            if (rowJob == 1)
+                fallback = b;
+        }
+        return fallback;
+    }
+
+    // 아이템 표 사본의 장비 줄 — 부위(0~4) · mods 의 add 합(공격력 · 방어력 · 최대 체력). 그 밖의 능력치 · add 아닌 항목이 끼면 other(더미 능력치 대조가 덜 보므로 Q1 전제 실패)
+    //   칸 = itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,mods
+    struct EquipMods
+    {
+        int part = -1;
+        int attack = 0, defense = 0, maxHp = 0;
+        bool other = false;
+    };
+    std::map<int32_t, EquipMods> ReadEquipMods(const std::string& table)
+    {
+        std::map<int32_t, EquipMods> out;
+        for (const auto& c : CsvRows(table))
+        {
+            if (c.size() < 14 || c[2] != "equip")
+                continue;
+            EquipMods m;
+            for (int p = 0; p < EQUIP_PART_COUNT; ++p)
+                if (c[10] == EQUIP_PART_NAMES[p])
+                    m.part = p;
+            const std::string& t = c[13];
+            size_t b = 0;
+            while (b <= t.size())
+            {
+                const size_t e = t.find(';', b);
+                const std::string item = t.substr(b, e == std::string::npos ? std::string::npos : e - b);
+                const size_t a1 = item.find(':'), a2 = a1 == std::string::npos ? std::string::npos : item.find(':', a1 + 1);
+                const std::string stat = item.substr(0, a1);
+                const int v = a2 == std::string::npos ? 0 : std::atoi(item.c_str() + a2 + 1);
+                if (a2 == std::string::npos || item.substr(a1 + 1, a2 - a1 - 1) != "add")
+                    m.other = true;
+                else if (stat == "attack")
+                    m.attack += v;
+                else if (stat == "defense")
+                    m.defense += v;
+                else if (stat == "max_hp")
+                    m.maxHp += v;
+                else
+                    m.other = true;
+                if (e == std::string::npos)
+                    break;
+                b = e + 1;
+            }
+            out[std::atoi(c[0].c_str())] = m;
+        }
+        return out;
+    }
+
+    // 장착꾼 — 맵 0 의 자리 다섯을 돌려 쓴다 · 차례 짝수 = A형(직업 1 · 10레벨) · 홀수 = B형(직업 2 · 5레벨) · 체력 · 마력 가득(-1) · 돈 0 · 쿨타임 · 버프 비움
+    //   (지난 실행이 이 번호에 남긴 버프가 있으면 능력치 대조가 배수로 흔들린다). 가방 · 착용 줄은 EQUIP_BAG 만 — 사냥꾼 심기 꼴
+    bool SeedEquippers(const Db& db, const std::vector<long long>& ids, long long expA, long long expB, std::string& err)
+    {
+        if (ids.empty())
+            return true;
+        std::string chars, inv;
+        for (size_t k = 0; k < ids.size(); ++k)
+        {
+            const int* spot = EQUIP_SPOTS[k % EQUIP_SPOT_COUNT];
+            const bool a = (k % 2) == 0;
+            chars += (k ? "," : "") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(spot[0]) + "," + std::to_string(spot[1]) + ",0," +
+                     std::to_string(a ? EQUIP_LEVEL_A : EQUIP_LEVEL_B) + "," + std::to_string(a ? expA : expB) + "," + std::to_string(a ? EQUIP_JOB_A : EQUIP_JOB_B) +
+                     ",-1,-1,0,'','')";
+            for (const SeedRow& r : EQUIP_BAG)
+                inv += (inv.empty() ? "" : ",") + std::string("(") + std::to_string(ids[k]) + "," + std::to_string(r.slot) + "," + std::to_string(r.item) + "," + std::to_string(r.count) + ")";
+        }
+        const std::string sql =
+            "DELETE FROM inventory WHERE character_id IN (" + IdList(ids) + ");\n"
+            "INSERT INTO characters (character_id,x,y,map_id,level,exp,job,hp,mp,money,skill_cooldowns,buffs) VALUES " + chars +
+            " ON DUPLICATE KEY UPDATE x=VALUES(x),y=VALUES(y),map_id=0,level=VALUES(level),exp=VALUES(exp),job=VALUES(job),hp=-1,mp=-1,money=0,skill_cooldowns='',buffs='';\n"
+            "INSERT INTO inventory (character_id,slot,item_id,count) VALUES " + inv + ";\n";
+        return db.Exec(GAME_DB, sql, &err);
+    }
+
     // 배후꾼 k 번째의 자리 — 출현 구역 여섯 × 다섯 자리를 돌려 쓴다(서른 명 넘으면 겹쳐 선다 — 몬스터 뒤로 옮기면 곧 흩어진다)
     std::pair<double, double> BlinkSpot(size_t k)
     {
@@ -717,6 +836,12 @@ int main()
     AddIniKey(sb, "MMOStressConfig.ini", "Test", "DuelForSec");
     sb.Ini("MMOStressConfig.ini", "Scenario", "DuelEveryN", DUEL_EVERY_N);
     sb.Ini("MMOStressConfig.ini", "Scenario", "DuelProbability", DUEL_PROB);
+    AddIniKey(sb, "MMOStressConfig.ini", "Scenario", "EquipEveryN");   // 강화꾼 · 친구꾼 · 결투꾼 키와 같은 까닭(Run/bin 의 INI 는 CP949 라 안 넣는다 · 기본값은 더미 코드의 0)
+    AddIniKey(sb, "MMOStressConfig.ini", "Scenario", "EquipProbability");
+    AddIniKey(sb, "MMOStressConfig.ini", "Test", "EquipForSec");
+    sb.Ini("MMOStressConfig.ini", "Scenario", "EquipEveryN", EQUIP_EVERY_N);
+    sb.Ini("MMOStressConfig.ini", "Scenario", "EquipProbability", EQUIP_PROB);
+    sb.Ini("MMOStressConfig.ini", "Test", "EquipForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 새 요청을 멈추고 기다리던 답만 받는다(대조를 읽을 때 길 위에 하나도 없게)
     sb.Ini("MMOStressConfig.ini", "Test", "DuelForSec", whisperSec);   // 같은 값 — 창 끝 15초 전에 새 신청 · 일부러 끊기를 멈추고 열린 결투만 바닥까지 친다(대조를 읽을 때 열린 결투 · 신청 0)
     for (const auto& e : sb.Errors())
         std::printf("  %s\n", e.c_str());
@@ -891,6 +1016,34 @@ int main()
           S(static_cast<double>(duSeedA)) + " (기대 " + std::to_string(duelPairs) + " · " + std::to_string(duelPairs) + ") · 금창약 셋 줄 " + S(static_cast<double>(duSeedPot)) +
           " · 가방 줄 " + S(static_cast<double>(duSeedRows)) + " (기대 " + std::to_string(duelers) + " · " + std::to_string(duelers) + ")" +
           (duelPairs >= 1 ? "" : " · 더미 수를 14 이상으로") + " " + duelErr);
+
+    // 장착꾼 = 더미 번호 4 · N + 4 … — 더미 매니저와 같은 규칙(위 일꾼 갈래 어느 것과도 안 겹쳐 빼는 번호가 없다 · DummyManager.cpp). 차례 짝수 = A형
+    std::vector<long long> equipIds, equipAIds, equipBIds;
+    for (int i = 4; i < clients; i += EQUIP_EVERY_N)
+        equipIds.push_back(DEV_BASE + i);
+    for (size_t k = 0; k < equipIds.size(); ++k)
+        (k % 2 == 0 ? equipAIds : equipBIds).push_back(equipIds[k]);
+    const int equippers = static_cast<int>(equipIds.size());
+    const std::string equipList = equippers > 0 ? IdList(equipIds) : std::string("0");
+    const LevelBase eqBaseA = ReadLevelBase(sb.ReadTable("LevelTable.csv"), EQUIP_LEVEL_A, EQUIP_JOB_A);
+    const LevelBase eqBaseB = ReadLevelBase(sb.ReadTable("LevelTable.csv"), EQUIP_LEVEL_B, EQUIP_JOB_B);
+    std::string equipErr;
+    const bool equipSeeded = equippers >= 1 && eqBaseA.exp >= 0 && eqBaseB.exp >= 0 && SeedEquippers(db, equipIds, eqBaseA.exp, eqBaseB.exp, equipErr);
+    const std::string eqAList = equipAIds.empty() ? std::string("0") : IdList(equipAIds), eqBList = equipBIds.empty() ? std::string("0") : IdList(equipBIds);
+    const auto equipSeedRow = equipSeeded ? db.Row(GAME_DB,
+        "SELECT (SELECT COUNT(*) FROM inventory WHERE character_id IN (" + equipList + ") AND item_id<>0 AND count>0),"
+        "(SELECT COUNT(*) FROM characters WHERE character_id IN (" + eqAList + ") AND job=" + std::to_string(EQUIP_JOB_A) + " AND level=" + std::to_string(EQUIP_LEVEL_A) + " AND map_id=0),"
+        "(SELECT COUNT(*) FROM characters WHERE character_id IN (" + eqBList + ") AND job=" + std::to_string(EQUIP_JOB_B) + " AND level=" + std::to_string(EQUIP_LEVEL_B) + " AND map_id=0);")
+        : std::vector<std::string>{};
+    const int64_t qSeedRows = equipSeedRow.size() == 3 ? std::atoll(equipSeedRow[0].c_str()) : -1;
+    const int64_t qSeedA = equipSeedRow.size() == 3 ? std::atoll(equipSeedRow[1].c_str()) : -1;
+    const int64_t qSeedB = equipSeedRow.size() == 3 ? std::atoll(equipSeedRow[2].c_str()) : -1;
+    const int64_t qRowsWant = static_cast<int64_t>(equippers) * static_cast<int64_t>(EQUIP_BAG.size());
+    Check(equipSeeded && qSeedRows == qRowsWant && qSeedA == static_cast<int64_t>(equipAIds.size()) && qSeedB == static_cast<int64_t>(equipBIds.size()),
+          "Q0 장착꾼 " + std::to_string(equippers) + "명 심기 — 가방 · 착용 줄 " + S(static_cast<double>(qSeedRows)) + " (기대 " + S(static_cast<double>(qRowsWant)) + " = 장착꾼 × " +
+          std::to_string(EQUIP_BAG.size()) + ") · A형(직업 1 · 10레벨) " + S(static_cast<double>(qSeedA)) + " · B형(직업 2 · 5레벨) " + S(static_cast<double>(qSeedB)) + " (기대 " +
+          std::to_string(equipAIds.size()) + " · " + std::to_string(equipBIds.size()) + ") · 사본 레벨 표 시작 경험치 " + S(static_cast<double>(eqBaseA.exp)) + " · " +
+          S(static_cast<double>(eqBaseB.exp)) + (equippers >= 1 ? "" : " · 더미 수를 5 이상으로") + " " + equipErr);
 
     ServerSet set(sb);
     const int mon = sb.P().zoneMon;
@@ -1735,6 +1888,124 @@ int main()
               " · 휘두름 " + S(dAtk) + " ≥ 넣은 타격 " + S(dDealt));
     }
 
+    // ── 보호구 · 장신구 착용 칸 대조(12-17 · 착용 칸 설계 7절) — 장착꾼은 입장 뒤 whisperSec 초에 새 요청을 멈추고 기다리던 답만 받았다(창 끝 15초 전) ──
+    //   이 서버에서 끼우고 빼는 손님은 장착꾼과 강화꾼(끼우기만 · 무기만)뿐이라 존 지표의 기준값을 안 뺀다. -1 = 못 읽음 — 칸마다 「다 읽혔나」를 같이 본다
+    const std::map<int32_t, EquipMods> eqMods = ReadEquipMods(sb.ReadTable("ItemTable.csv"));
+    std::map<long long, std::map<std::string, double>> eqStatOf;          // 장착꾼 → 마지막 attack · defense · max_hp (Q5 가 DB 와 견준다) — 더미를 내보내기 전 지표
+    std::map<std::pair<long long, int>, std::pair<int, int>> eqCellOf;    // (장착꾼, 칸) → (아이템, 개수) (Q7)
+    for (const auto& [k, v] : dummyLast)
+    {
+        long long who = 0;
+        int slot = 0, item = 0;
+        char stat[16] = {};
+        if (::sscanf_s(k.c_str(), "mmo_dummy_equip_stat{character=\"%lld\",stat=\"%15[a-z_]\"}", &who, stat, static_cast<unsigned>(sizeof(stat))) == 2)
+            eqStatOf[who][stat] = v;
+        else if (::sscanf_s(k.c_str(), "mmo_dummy_equip_cell{character=\"%lld\",slot=\"%d\",item=\"%d\"}", &who, &slot, &item) == 3)
+            eqCellOf[{ who, slot }] = { item, static_cast<int>(v) };
+    }
+    {
+        bool read = true;
+        const auto D = [&](const std::string& k) { const double v = set.Metric(dmon, k); read = read && v >= 0; return v; };
+        const auto Z = [&](const std::string& k) { const double v = set.Metric(mon, k); read = read && v >= 0; return v; };
+        // Q1 전제 — 더미가 센 장착꾼 · 읽은 장비 줄이 시험이 센 것과 같고, 심은 장비 일곱이 표에 있고 mods 가 공격력 · 방어력 · 최대 체력뿐 · 다 들어와 능력치 셋을 받음
+        const double dWorkers = D("mmo_dummy_equip_workers"), dRows = D("mmo_dummy_equip_table_rows");
+        int seedKnown = 0, seedWant = 0;
+        for (const SeedRow& r : EQUIP_BAG)
+        {
+            if (r.item == POTION)
+                continue;
+            ++seedWant;
+            const auto it = eqMods.find(r.item);
+            seedKnown += (it != eqMods.end() && !it->second.other && it->second.part >= 0) ? 1 : 0;
+        }
+        int statLines = 0;
+        for (const auto& [who, m] : eqStatOf)
+            statLines += static_cast<int>(m.size());
+        Check(read && equippers >= 1 && dWorkers == equippers && dRows == static_cast<double>(eqMods.size()) && !eqMods.empty() && seedKnown == seedWant &&
+                  statLines == equippers * 3,
+              "Q1 전제 — 더미가 센 장착꾼 " + S(dWorkers) + " (기대 " + std::to_string(equippers) + ") · 더미가 읽은 장비 줄 " + S(dRows) + " = 사본 표 장비 줄 " +
+              std::to_string(eqMods.size()) + " · 표에 있고 mods 가 공격력 · 방어력 · 최대 체력 add 뿐인 심은 장비 " + std::to_string(seedKnown) + "/" + std::to_string(seedWant) +
+              " · 능력치 줄 " + std::to_string(statLines) + " (기대 장착꾼 × 3 = " + std::to_string(equippers * 3) + ")");
+
+        // Q2 더미 보냄 = 답 — 요청마다 성공(칸 패킷 둘) 하나나 기대한 거절 하나 · 답 없음 · 예상 밖 · 능력치 틀림 · 아이템 묶음 다름 0
+        const char* const OPS[2] = { "equip", "unequip" };
+        double sent = 0, ok = 0, rej = 0, okP[2][EQUIP_PART_COUNT] = {}, rejR[EQUIP_REASON_COUNT] = {};
+        for (int op = 0; op < 2; ++op)
+        {
+            sent += D(std::string("mmo_dummy_equip_sent_total{op=\"") + OPS[op] + "\"}");
+            for (int p = 0; p < EQUIP_PART_COUNT; ++p)
+            {
+                okP[op][p] = D(std::string("mmo_dummy_equip_ok_total{op=\"") + OPS[op] + "\",part=\"" + EQUIP_PART_NAMES[p] + "\"}");
+                ok += okP[op][p];
+            }
+        }
+        for (int r = 0; r < EQUIP_REASON_COUNT; ++r)
+        {
+            rejR[r] = D(std::string("mmo_dummy_equip_rejected_total{reason=\"") + EQUIP_REASONS[r] + "\"}");
+            rej += rejR[r];
+        }
+        const double noAns = D("mmo_dummy_equip_no_answer_total"), odd = D("mmo_dummy_equip_unexpected_total");
+        const double statsOk = D("mmo_dummy_equip_stats_ok_total"), statsWrong = D("mmo_dummy_equip_stats_wrong_total");
+        const double checks = D("mmo_dummy_equip_ledger_checks_total"), mismatch = D("mmo_dummy_equip_ledger_mismatch_total");
+        Check(read && sent == ok + rej && noAns == 0 && odd == 0 && statsWrong == 0 && mismatch == 0 && checks > 0,
+              "Q2 더미 보냄 = 답 — 보냄 " + S(sent) + " = 성공 " + S(ok) + " + 거절 " + S(rej) + " · 답 없음 " + S(noAns) + " · 예상 밖 " + S(odd) + " · 능력치 틀림 " + S(statsWrong) +
+              " · 아이템 묶음 다름 " + S(mismatch) + " (기대 같음 · 0 · 0 · 0 · 0) · 묶음 대조 " + S(checks) + " (기대 > 0)");
+
+        // Q3 더미 = 존 — 끼우기는 강화꾼 끼우기(무기만)를 더한다. 부위별 · 사유별 열 칸 모두
+        const double enhEquip = D("mmo_dummy_enhance_equip_total");
+        const double zEq = Z("mmo_equip_total{op=\"equip\"}"), zUn = Z("mmo_equip_total{op=\"unequip\"}");
+        double okEq = 0, okUn = 0;
+        int partDiff = 0, rejDiff = 0;
+        std::string partNote, rejNote;
+        double zRej[EQUIP_REASON_COUNT] = {};
+        for (int p = 0; p < EQUIP_PART_COUNT; ++p)
+        {
+            okEq += okP[0][p];
+            okUn += okP[1][p];
+            for (int op = 0; op < 2; ++op)
+            {
+                const double zp = Z(std::string("mmo_equip_part_total{op=\"") + OPS[op] + "\",part=\"" + EQUIP_PART_NAMES[p] + "\"}");
+                const double want = okP[op][p] + (op == 0 && p == 0 ? enhEquip : 0);
+                if (zp != want && ++partDiff <= 3)
+                    partNote += std::string(" · ") + OPS[op] + "/" + EQUIP_PART_NAMES[p] + " 존 " + S(zp) + " ≠ 더미 " + S(want);
+            }
+        }
+        for (int r = 0; r < EQUIP_REASON_COUNT; ++r)
+        {
+            zRej[r] = Z(std::string("mmo_equip_rejected_total{reason=\"") + EQUIP_REASONS[r] + "\"}");
+            if (zRej[r] != rejR[r] && ++rejDiff <= 3)
+                rejNote += std::string(" · ") + EQUIP_REASONS[r] + " 존 " + S(zRej[r]) + " ≠ 더미 " + S(rejR[r]);
+        }
+        Check(read && zEq == okEq + enhEquip && zUn == okUn && partDiff == 0 && rejDiff == 0,
+              "Q3 더미 = 존 — 끼우기 존 " + S(zEq) + " = 장착꾼 " + S(okEq) + " + 강화꾼 " + S(enhEquip) + " · 빼기 존 " + S(zUn) + " = 장착꾼 " + S(okUn) +
+              " · 부위별 다른 칸 " + std::to_string(partDiff) + " · 사유별 다른 칸 " + std::to_string(rejDiff) + " (기대 0 · 0)" + partNote + rejNote);
+
+        // Q4 지나간 양 — 부위 다섯 모두 끼우기 · 빼기 성공 > 0 · 섞는 사유 여섯 > 0 · 안 나와야 할 넷 더미 · 존 0 · 능력치 맞음 > 0
+        bool allParts = true, mixedSeen = true, otherZero = true;
+        std::string partsNote, mixedNote, otherNote;
+        for (int p = 0; p < EQUIP_PART_COUNT; ++p)
+        {
+            allParts = allParts && okP[0][p] > 0 && okP[1][p] > 0;
+            partsNote += std::string(p ? " · " : "") + EQUIP_PART_NAMES[p] + " " + S(okP[0][p]) + "/" + S(okP[1][p]);
+        }
+        for (int r = 0; r < EQUIP_REASON_COUNT; ++r)
+        {
+            if (EQUIP_MIXED[r])
+            {
+                mixedSeen = mixedSeen && rejR[r] > 0;
+                mixedNote += std::string(mixedNote.empty() ? "" : " · ") + EQUIP_REASONS[r] + " " + S(rejR[r]);
+            }
+            else
+            {
+                otherZero = otherZero && rejR[r] == 0 && zRej[r] == 0;
+                otherNote += std::string(otherNote.empty() ? "" : " · ") + EQUIP_REASONS[r] + " " + S(rejR[r]) + "/" + S(zRej[r]);
+            }
+        }
+        Check(read && sent >= equippers && allParts && mixedSeen && otherZero && statsOk > 0,
+              "Q4 지나간 양 — 보냄 " + S(sent) + " (기대 " + std::to_string(equippers) + " 이상) · 부위별 끼우기/빼기 성공 " + partsNote + " (기대 모두 > 0) · 섞은 사유 " + mixedNote +
+              " (기대 > 0) · 안 나와야 할 사유 더미/존 " + otherNote + " (기대 0) · 능력치 맞음 " + S(statsOk) + " (기대 > 0)");
+    }
+
     // ── 창고 S5 · S6 — 더미를 내보낸다(나갈 때 저장) → 존이 비고 남은 저장이 0 이 된 뒤 DB 를 읽는다. 위 칸은 전부 더미 지표를 다 읽은 뒤다 ──
     {
         const bool killed = set.Kill(DUMMY);
@@ -2089,6 +2360,97 @@ int main()
                   std::to_string(sameC) + " · 응수자 " + std::to_string(sameA) + " (기대 " + std::to_string(duelPairs) + ") · 금창약 셋 줄 " + std::to_string(pots) +
                   " · 가방 줄 " + std::to_string(bagRows) + " · 제자리 " + std::to_string(atSpot) + " (기대 " + std::to_string(duelers) + ") · hp 0 으로 저장 " +
                   std::to_string(deadSaved) + " (기대 0) · hp 1 로 저장된 응수자 " + std::to_string(atOne) + " (기대 1 이상)");
+        }
+
+        // 장착꾼 Q5 ~ Q8 — 더미를 내보낸 뒤(나갈 때 저장이 끝난 뒤) DB 가방 · 착용 줄을 읽어 더미가 직접 센 것과 견준다
+        {
+            std::map<std::pair<long long, int>, std::pair<int, int>> dbEq;   // (캐릭터, 칸) → (아이템, 개수)
+            bool eqRead = false;
+            const std::string etext = db.Run(GAME_DB, "SELECT character_id, slot, item_id, count FROM inventory WHERE character_id IN (" + equipList +
+                                                          ") AND item_id<>0 AND count>0;", eqRead);
+            size_t pos = 0;
+            while (eqRead && pos < etext.size())
+            {
+                size_t end = etext.find('\n', pos);
+                if (end == std::string::npos)
+                    end = etext.size();
+                long long who = 0;
+                int slot = 0, item = 0, count = 0;
+                if (::sscanf_s(etext.substr(pos, end - pos).c_str(), "%lld\t%d\t%d\t%d", &who, &slot, &item, &count) == 4)
+                    dbEq[{ who, slot }] = { item, count };
+                pos = end + 1;
+            }
+
+            // Q5 능력치 끝값 — 더미의 마지막 공격력 · 방어력 · 최대 체력 = 사본 레벨 표(직업, 레벨) 바탕 + DB 착용 줄의 mods 합(장착꾼은 강화 · 버프가 없다)
+            int statSame = 0;
+            std::string statNote;
+            for (size_t k = 0; k < equipIds.size(); ++k)
+            {
+                const long long id = equipIds[k];
+                const LevelBase& base = (k % 2 == 0) ? eqBaseA : eqBaseB;
+                long long atk = base.attack, def = base.defense, hp = base.maxHp;
+                for (int w = 0; w < EQUIP_PART_COUNT; ++w)
+                {
+                    const auto cell = dbEq.find({ id, 900 + w });
+                    if (cell == dbEq.end())
+                        continue;
+                    const auto m = eqMods.find(cell->second.first);
+                    if (m == eqMods.end())
+                        continue;
+                    atk += m->second.attack;
+                    def += m->second.defense;
+                    hp += m->second.maxHp;
+                }
+                const auto s = eqStatOf.find(id);
+                const auto get = [&](const char* n) { if (s == eqStatOf.end()) return -1.0; const auto it = s->second.find(n); return it == s->second.end() ? -1.0 : it->second; };
+                const double da = get("attack"), dd = get("defense"), dh = get("max_hp");
+                if (da == atk && dd == def && dh == hp)
+                    ++statSame;
+                else if (statNote.size() < 300)
+                    statNote += " · " + std::to_string(id) + " 더미 " + S(da) + "/" + S(dd) + "/" + S(dh) + " ≠ 표 " + std::to_string(atk) + "/" + std::to_string(def) + "/" + std::to_string(hp);
+            }
+            Check(settled && eqRead && equippers >= 1 && statSame == equippers,
+                  "Q5 능력치 끝값 — 더미의 마지막 공격력/방어력/최대 체력 = 레벨 표 바탕 + DB 착용 줄 mods 합인 장착꾼 " + std::to_string(statSame) + "/" + std::to_string(equippers) + statNote);
+
+            // Q6 불러오기 — 부위가 칸과 다른 줄 0(시험 · 더미가 그런 줄을 안 만든다) · 지나간 양: 장착꾼 가방을 다 읽었다
+            const double wrongPart = set.Metric(mon, "mmo_inv_load_skipped_total{reason=\"wrong_part\"}", -1), loadedSlots = set.Metric(mon, "mmo_inv_loaded_slots_total", -1);
+            Check(wrongPart == 0 && loadedSlots >= static_cast<double>(qRowsWant),
+                  "Q6 불러오기 — 존 wrong_part 건너뜀 " + S(wrongPart) + " (기대 0) · 불러온 칸 " + S(loadedSlots) + " (기대 장착꾼 × 8 = " + S(static_cast<double>(qRowsWant)) + " 이상)");
+
+            // Q7 칸 장부 — DB (캐릭터, 칸, 아이템, 개수) 줄이 더미가 아는 칸과 하나씩 같다 · 줄 수 = 장착꾼 × 8(끼우기 · 빼기는 옮기기만 — 줄이 늘거나 줄지 않는다)
+            std::map<std::pair<long long, int>, std::pair<int, int>> keys = dbEq;
+            keys.insert(eqCellOf.begin(), eqCellOf.end());
+            int cellDiff = 0;
+            std::string cellNote;
+            for (const auto& [key, ignored] : keys)
+            {
+                const auto a = eqCellOf.find(key), b = dbEq.find(key);
+                if (a != eqCellOf.end() && b != dbEq.end() && a->second == b->second)
+                    continue;
+                if (++cellDiff <= 3)
+                    cellNote += " · " + std::to_string(key.first) + " 칸 " + std::to_string(key.second) + " 더미 " +
+                                (a == eqCellOf.end() ? std::string("없음") : std::to_string(a->second.first) + "x" + std::to_string(a->second.second)) + " / DB " +
+                                (b == dbEq.end() ? std::string("없음") : std::to_string(b->second.first) + "x" + std::to_string(b->second.second));
+            }
+            Check(settled && eqRead && cellDiff == 0 && static_cast<int64_t>(dbEq.size()) == qRowsWant && !eqCellOf.empty(),
+                  "[개수 bot_equip_parts] Q7 칸 장부 — DB (캐릭터, 칸, 아이템, 개수) 줄 " + std::to_string(dbEq.size()) + " (기대 " + S(static_cast<double>(qRowsWant)) +
+                  " = 장착꾼 × 8) · 더미가 아는 칸 " + std::to_string(eqCellOf.size()) + " · 다른 칸 " + std::to_string(cellDiff) + " (기대 0)" + cellNote);
+
+            // Q8 아이템 — 장착꾼마다 아이템별 개수가 심은 그대로 · DB 착용 줄의 아이템 부위 = 그 칸 · B형 머리 칸에 시험 투구 · 몸통 칸에 시험 갑옷이 없다(직업 · 레벨 거절이 지켜짐)
+            const int64_t eqWhole = DbInt(db, WholeBagSql(equipList, EQUIP_BAG));
+            int partBad = 0, bForbidden = 0;
+            for (const auto& [key, cell] : dbEq)
+            {
+                if (key.second < 900 || key.second >= 900 + EQUIP_PART_COUNT)
+                    continue;
+                const auto m = eqMods.find(cell.first);
+                partBad += (m == eqMods.end() || m->second.part != key.second - 900) ? 1 : 0;
+                const bool isB = std::find(equipBIds.begin(), equipBIds.end(), key.first) != equipBIds.end();
+                bForbidden += (isB && ((key.second == 901 && cell.first == 9001) || (key.second == 902 && cell.first == 9002))) ? 1 : 0;
+            }
+            Check(settled && eqRead && eqWhole == equippers && partBad == 0 && bForbidden == 0,
+                  "[개수 bot_equip_parts] Q8 아이템 — 아이템별 개수가 심은 그대로인 장착꾼 " + S(static_cast<double>(eqWhole)) + "/" + std::to_string(equippers) +
+                  " · 부위가 칸과 다른 착용 줄 " + std::to_string(partBad) + " · B형 901 = 9001 · 902 = 9002 줄 " + std::to_string(bForbidden) + " (기대 0 · 0)");
         }
 
         // C1 — 사람 · 칸 · 아이템 · 개수를 하나씩

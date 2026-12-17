@@ -30,6 +30,25 @@ struct EnhanceTableView
     }
 };
 
+// 장비 표 한 벌(ItemTable.csv 의 equip 줄 — 서버와 같은 파일 · Run/bin) — 장착꾼이 부위 · 직업 · 요구 레벨 · 능력치를 안다(12-17 보호구 · 장신구).
+//   매니저가 한 번 읽어 장착꾼에게 주소를 준다(강화 표와 같은 꼴). 값 검사는 서버가 기동 때 했다 — 여기는 읽을 수 있는 줄만 받는다
+struct EquipTableView
+{
+    struct Row
+    {
+        int     part     = -1;   // 0~4 = 착용 칸 900~904(weapon · head · body · feet · acc)
+        int32_t job      = 0;    // 0 = 공용
+        int32_t reqLevel = 0;
+        int32_t attack   = 0;    // mods 의 add 합 — 능력치마다(장비는 add 만 · 서버 표 읽기가 막는다)
+        int32_t defense  = 0;
+        int32_t maxHp    = 0;
+        int32_t maxMp    = 0;
+        int32_t speed    = 0;
+    };
+    std::map<int32_t, Row> rows;   // 아이템 번호 → 줄
+    const Row* Find(int32_t itemId) const { const auto it = rows.find(itemId); return it == rows.end() ? nullptr : &it->second; }
+};
+
 enum class ClientState { DISCONNECTED, CONNECTING, CONNECTED };
 
 // 포털 한 줄(PortalTable.csv portalId,mapId,x,y,radius,targetMapId,targetX,targetY) — 포털꾼이 오갈 둘을 매니저가 한 번 읽는다
@@ -97,6 +116,9 @@ public:
     // 매니저가 만들 때 한 번 — 강화꾼(더미 QA · 12-16). 대장장이 앞에서 장비를 강화하고 가끔 정리 · 끼우기 · 일부러 틀린다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다(귓속말 굴림은 그대로)
     //   table = 매니저가 가진 강화 표(매니저보다 먼저 사라지지 않는다). nullptr = 강화꾼 아님
     void SetEnhanceWorker(const EnhanceTableView* table) { _enhanceTable = table; }
+    // 매니저가 만들 때 한 번 — 장착꾼(더미 QA · 12-17). 가방 칸과 착용 칸 다섯 사이로 장비를 끼우고 빼고 가끔 일부러 틀린다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다(귓속말 굴림은 그대로)
+    //   table = 매니저가 가진 장비 표(매니저보다 먼저 사라지지 않는다). nullptr = 장착꾼 아님
+    void SetEquipWorker(const EquipTableView* table) { _equipTable = table; }
     // 매니저가 만들 때 한 번 — 친구꾼(더미 QA · 12-16). 이름으로 친구를 추가 · 삭제하고 가끔 일부러 틀리고 다시 접속한다 · 무작위 걷기 · 채팅 · 맵 옮기기 굴림은 안 한다.
     //   귓속말도 안 보내고 받는 대상에서도 빠진다 — 스스로 끊는 사이 길 위의 귓속말이 사라져 귓속말 대조가 흔들린다(설계 13-2 「귓속말 굴림은 그대로」에서 바꿈)
     //   mateA · mateB = 고리 이웃 둘(서로 추가할 수 있다) · stranger = 남(나를 절대 안 추가한다). 셋 다 같은 매니저(스레드 하나)의 더미라 번호를 그냥 읽는다
@@ -279,6 +301,19 @@ private:
     void PublishEnhance(StatsLocal& stats);       // 돈 · 쓴 돈 · 아는 칸을 지표로(시험이 DB 와 견준다)
     static DummyItemView EnhanceSortedBag(const DummyItemView& cells);   // 정리하면 이렇게 돼야 한다(서버와 따로 계산 · 장비는 단계를 갖고 옮겨진다)
     void ClearEnhanceSession();
+
+    // 보호구 · 장신구 착용 칸 — 장착꾼만(12-17). 한 번에 요청 하나 · 답(칸 패킷 둘 · 거절)을 받은 뒤 다음. 기대는 표로 따로 계산한다
+    void HandleEquipInventory(StatsLocal& stats, const char* packet);
+    void HandleEquipSlot(StatsLocal& stats, const char* packet);
+    void HandleEquipFail(StatsLocal& stats, const char* packet);
+    void HandleEquipStats(StatsLocal& stats, const char* packet);        // S2C_MY_STATS — 공격력 · 방어력
+    void HandleEquipActorStats(StatsLocal& stats, const char* packet);   // S2C_ACTOR_STATS — 내 것이면 최대 체력
+    void EquipTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);
+    bool SendEquip(StatsLocal& stats, int op, uint16_t slot, int32_t itemId, int64_t nowMs);   // op 0 끼우기 · 1 빼기 — 기대(성공 칸 둘 · 능력치 차 · 거절 사유)를 표로 계산해 담는다
+    void FinishEquip(StatsLocal& stats);
+    void EquipLedgerCheck(StatsLocal& stats);   // 가방 + 착용 칸의 (아이템, 개수) 묶음을 첫 입장 목록과 견준다
+    void PublishEquip(StatsLocal& stats);       // 아는 칸 · 능력치를 지표로(시험이 DB 와 견준다)
+    void ClearEquipSession();
 
     // 친구 목록 — 친구꾼만(12-16). 한 번에 요청 하나 · 답(ADDED · REMOVED · FAIL)을 받은 뒤 다음
     enum class FriendWrong : uint8_t { SELF = 0, NOT_FOUND = 1, ALREADY = 2, NOT_FRIEND = 3, COUNT = 4 };   // 일부러 틀림 넷 — 차례로 돌린다
@@ -543,6 +578,47 @@ private:
         int64_t   equipDoneMs = 0;             // 끼우기 — 칸 패킷 둘을 다 받은 시각
         int64_t   sentMs      = 0;
     } _enPending;
+
+    // 보호구 · 장신구 착용 칸 — 더미 QA 용(12-17). 앞 넷은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearEquipSession)
+    const EquipTableView* _equipTable = nullptr;   // 장착꾼이면 매니저의 표
+    int64_t     _eqUntilMs   = 0;              // 첫 틱에 정한다(0 = 아직) — 이 뒤엔 새 요청을 안 보낸다
+    std::map<int32_t, int64_t> _eqSeed;        // 첫 입장 목록의 (아이템 → 개수) — 끼우기 · 빼기는 옮기기만 하니 끝까지 이 묶음이어야 한다
+    int64_t     _eqLastOkMs  = 0;              // 지난 성공 — 서버 끼우기 대기(1초) 안에는 안 보낸다
+    DummyItemView _eqCells;                    // 가방 칸 · 착용 칸 900~904 — 창고는 없다. 빈 칸은 없다
+    bool        _eqCellsKnown = false;         // 이번 접속의 입장 목록을 받았다
+    int32_t     _eqJob       = -1;             // S2C_MY_JOB — -1 = 이번 접속에서 아직 못 받음
+    int32_t     _eqLevel     = -1;             // S2C_EXP 의 레벨
+    int32_t     _eqAttack    = INT32_MIN;      // 마지막 S2C_MY_STATS
+    int32_t     _eqDefense   = INT32_MIN;
+    int32_t     _eqMaxHp     = -1;             // 입장 등장(CREATE_MY_PLAYER) · 내 S2C_ACTOR_STATS 의 최대 체력
+    struct EquipPending
+    {
+        int       op          = -1;            // -1 = 기다리는 답 없음 · 0 끼우기 · 1 빼기
+        int       expect      = -1;            // -1 = 성공(칸 패킷 둘) 기대 · 0~9 = 그 EquipFail 거절 기대
+        uint16_t  slot        = 0;             // 요청에 실은 칸(거절은 이 번호를 그대로 돌려준다)
+        int       part        = -1;            // 성공 기대 — 부위(0~4 · 지표 칸)
+        uint16_t  toSlot      = 0;             // 성공 기대 — 두 칸과 그 뒤 값(빈 칸 = itemId 0)
+        DummyItemCell toCell;
+        uint16_t  fromSlot    = 0;
+        DummyItemCell fromCell;
+        int32_t   dAttack     = 0;             // 표로 센 능력치 차(새 mods − 옛 mods)
+        int32_t   dDefense    = 0;
+        int32_t   dMaxHp      = 0;
+        int32_t   attackBefore  = INT32_MIN;
+        int32_t   defenseBefore = INT32_MIN;
+        int32_t   maxHpBefore   = -1;
+        int       slotPackets = 0;
+        bool      slotWrong   = false;         // 받은 칸 패킷이 두 칸 · 기대 값이 아니었다
+        bool      gotStats    = false;         // 칸 패킷 뒤 S2C_MY_STATS 를 받았다
+        int32_t   statsAttack = 0;
+        int32_t   statsDefense = 0;
+        bool      gotHp       = false;         // 칸 패킷 뒤 내 S2C_ACTOR_STATS 를 받았다
+        int32_t   hpMax       = 0;
+        int64_t   sentMs      = 0;
+        int64_t   doneMs      = 0;             // 칸 패킷 둘을 다 받은 시각
+        uint8_t   seen        = 0;             // 받은 칸 — bit 1 = 들어간 칸(to) · bit 2 = 비운 칸(from)
+    } _eqPending;
+    int         _eqCut       = 0;              // 답 전에 끊긴 요청 — 다음 틱에 「답 없음」으로 센다
 
     // 친구 목록 — 더미 QA 용(12-16). 앞 다섯은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearFriendSession)
     bool               _friendWorker   = false;

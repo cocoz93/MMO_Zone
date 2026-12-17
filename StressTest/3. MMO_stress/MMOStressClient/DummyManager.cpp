@@ -114,6 +114,82 @@ namespace
         }
         return table;
     }
+
+    // 장착꾼이 아는 장비 표 — 실행 파일 옆 ItemTable.csv(서버와 같은 파일 · Run/bin). 줄 거르기는 위 포털 · 강화 표와 같다.
+    //   칸 = itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,mods — tab == equip 인 줄만 받는다.
+    //   부위(칸 10) → 0~4 · job(빈칸 0) · reqLevel · mods(stat:add:값 을 ; 로 이은 것 → 능력치 다섯 add). 못 읽은 줄은 버린다(지표 mmo_dummy_equip_table_rows 로 시험 Q1 이 표의 장비 줄 수와 견준다)
+    EquipTableView LoadEquipTable()
+    {
+        EquipTableView table;
+        wchar_t exePath[MAX_PATH];
+        GetModuleFileNameW(NULL, exePath, MAX_PATH);
+        std::wstring path(exePath);
+        path = path.substr(0, path.find_last_of(L"\\/") + 1) + L"ItemTable.csv";
+
+        std::ifstream file(path);
+        if (!file)
+            return table;
+        static constexpr const char* PARTS[] = { "weapon", "head", "body", "feet", "acc" };   // 서버 ItemTable.cpp PART_NAMES 순서
+        static_assert(sizeof(PARTS) / sizeof(PARTS[0]) == INVENTORY_WORN_SLOTS, "착용 칸을 늘렸으면 부위 글자도");
+        const auto toInt = [](const std::string& s, long long& out) {
+            if (s.empty())
+                return false;
+            char* end = nullptr;
+            out = std::strtoll(s.c_str(), &end, 10);
+            return end == s.c_str() + s.size();
+        };
+        std::string line;
+        while (std::getline(file, line))
+        {
+            if (line.size() >= 3 && static_cast<unsigned char>(line[0]) == 0xEF)   // UTF-8 BOM
+                line = line.substr(3);
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (line.empty() || line[0] < '0' || line[0] > '9')
+                continue;
+            std::vector<std::string> c;
+            std::stringstream ss(line);
+            std::string cell;
+            while (std::getline(ss, cell, ','))
+                c.push_back(cell);
+            while (c.size() < 14)
+                c.push_back(std::string());
+            if (c[2] != "equip")
+                continue;
+            long long id = 0, job = 0, req = 0;
+            if (!toInt(c[0], id) || (!c[11].empty() && !toInt(c[11], job)) || !toInt(c[12], req))
+                continue;
+            EquipTableView::Row r;
+            for (int p = 0; p < INVENTORY_WORN_SLOTS; ++p)
+                if (c[10] == PARTS[p])
+                    r.part = p;
+            r.job      = static_cast<int32_t>(job);
+            r.reqLevel = static_cast<int32_t>(req);
+            bool ok = r.part >= 0 && !c[13].empty();
+            std::stringstream ms(c[13]);
+            std::string item;
+            while (ok && std::getline(ms, item, ';'))
+            {
+                const size_t a = item.find(':'), b = (a == std::string::npos) ? std::string::npos : item.find(':', a + 1);
+                long long v = 0;
+                if (b == std::string::npos || item.substr(a + 1, b - a - 1) != "add" || !toInt(item.substr(b + 1), v))
+                {
+                    ok = false;
+                    break;
+                }
+                const std::string stat = item.substr(0, a);
+                if (stat == "attack")          r.attack  += static_cast<int32_t>(v);
+                else if (stat == "defense")    r.defense += static_cast<int32_t>(v);
+                else if (stat == "max_hp")     r.maxHp   += static_cast<int32_t>(v);
+                else if (stat == "max_mp")     r.maxMp   += static_cast<int32_t>(v);
+                else if (stat == "move_speed") r.speed   += static_cast<int32_t>(v);
+                else ok = false;
+            }
+            if (ok)
+                table.rows[static_cast<int32_t>(id)] = r;
+        }
+        return table;
+    }
 }
 
 DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int clientCount)
@@ -137,6 +213,12 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
     {
         _enhanceTable = LoadEnhanceTable();
         _stats.enhanceTableRows.store(_enhanceTable.MaxLevel(), std::memory_order_relaxed);
+    }
+    // 장착꾼이 있을 때만 표를 읽는다 — 받은 장비 줄 수를 지표로(못 읽으면 0)
+    if (config.equipEveryN > 4)
+    {
+        _equipTable = LoadEquipTable();
+        _stats.equipTableRows.store(static_cast<int64_t>(_equipTable.rows.size()), std::memory_order_relaxed);
     }
     DummyClient* sorterAlone = nullptr;   // 짝을 기다리는 정리꾼
     DummyClient* duelAlone   = nullptr;   // 짝을 기다리는 결투꾼
@@ -227,6 +309,14 @@ DummyManager::DummyManager(const MMOStressConfig& config, MMOStats& stats, int c
                 duelAlone = nullptr;
                 _hasDuelers = true;
             }
+        }
+        // 장착꾼 — 같은 시험이 같은 규칙(번호 % N == 4)으로 서로 떨어진 자리 다섯에 심는다(12-17 보호구 · 장신구). N = 10 이면 끝자리 4 라
+        //   창고 0 · 버리기 5 · 정리 2 · 사냥 37 · 포털 9 · 배후 8 · 강화 7 · 친구 6 · 결투 3 과 안 겹친다(남은 끝자리 1 · 4 중 4).
+        //   서로 아무것도 안 주고받아 한 자리에 여럿 서도 된다. N 이 4 이하면 끝자리 4 가 없어 장착꾼이 없다
+        else if (config.equipEveryN > 4 && i % config.equipEveryN == 4)
+        {
+            _clients.back()->SetEquipWorker(&_equipTable);
+            _stats.equipWorkers.fetch_add(1, std::memory_order_relaxed);
         }
     }
     // 친구꾼 고리 — 차례 k 의 후보 = 이웃 k−1 · k+1(서로 추가할 수 있다) · 남 k+2(그의 후보는 k+1 · k+3 · k+4 라 k 를 절대 추가하지 않는다).

@@ -35,6 +35,16 @@ struct EnhanceCharView
     DummyItemView cells;
 };
 
+// 장착꾼 한 사람의 장부(12-17 보호구 · 장신구) — 아는 가방 · 착용 칸 · 마지막 공격력 · 방어력(S2C_MY_STATS) · 최대 체력(내 S2C_ACTOR_STATS · 입장 등장).
+//   더미 QA 가 내보낸 뒤 DB 줄 · 레벨 표 + 착용 칸 mods 합과 견준다(Q5 · Q7). 못 받은 값은 INT32_MIN · -1
+struct EquipCharView
+{
+    DummyItemView cells;
+    int32_t       attack  = INT32_MIN;
+    int32_t       defense = INT32_MIN;
+    int32_t       maxHp   = -1;
+};
+
 struct MMOStats
 {
     // ── 접속 상태 ───────────────────────────────────────────────
@@ -235,6 +245,22 @@ struct MMOStats
     std::atomic<int64_t> duelUnexpected       {0};   // 이 판에서 나올 일이 없는 패킷 · 기대와 다른 거절 사유
     std::atomic<int64_t> duelWrong            {0};   // 상대 · 진 사람 · 휘두름이 날아간 대상 번호가 짝이 아님
 
+    // ── 보호구 · 장신구 착용 칸 (누적 · 12-17) — 더미 QA 가 존 mmo_equip_total · mmo_equip_part_total · mmo_equip_rejected_total 과 대조한다: 보냄 = 성공 + 거절 ──
+    static constexpr int EQUIP_OPS   = 2;    // 0 equip · 1 unequip — 존 op 라벨 순서
+    static constexpr int EQUIP_PARTS = 5;    // 착용 칸 900~904(무기 · 머리 · 몸통 · 발 · 장신구) — 존 part 라벨 순서 · DummyClient.cpp 가 INVENTORY_WORN_SLOTS 와 맞는지 본다
+    static constexpr int EQUIP_FAILS = 10;   // 와이어 EquipFail 0~9 — 존 reason 라벨과 같은 이름(StressMonitorServer) · DummyClient.cpp 가 EquipFail::COUNT 와 맞는지 본다
+    std::atomic<int64_t> equipWorkers         {0};   // 장착꾼 수 — 매니저가 만들 때 더한다(게이지)
+    std::atomic<int64_t> equipTableRows       {0};   // 매니저가 읽은 장비 줄 수(ItemTable.csv 의 equip 줄 · 게이지) — 0 = 못 읽음(장착꾼이 아무것도 안 한다)
+    std::atomic<int64_t> equipSent[EQUIP_OPS] = {};  // 보낸 끼우기 · 빼기(일부러 틀린 것 포함)
+    std::atomic<int64_t> equipOk[EQUIP_OPS][EQUIP_PARTS] = {};   // 성공(칸 패킷 둘) — [op][부위] · 끼우기는 들어간 칸 · 빼기는 비운 칸
+    std::atomic<int64_t> equipRejected[EQUIP_FAILS] = {};        // 기대한 사유로 온 거절, 와이어 값별
+    std::atomic<int64_t> equipNoAnswer        {0};   // 2초 안에 답이 없었거나 답 전에 끊긴 요청
+    std::atomic<int64_t> equipUnexpected      {0};   // 기대와 다른 답 · 기다리지 않던 칸 패킷 · 칸 패킷 둘이 예상과 다름
+    std::atomic<int64_t> equipStatsOk         {0};   // 성공 뒤 500ms 의 공격력 · 방어력(MY_STATS) · 최대 체력(내 ACTOR_STATS)이 표로 따로 센 차와 같음(안 바뀌면 안 옴)
+    std::atomic<int64_t> equipStatsWrong      {0};   // 다름 · 와야 할 것이 안 옴 · 안 와야 할 것이 옴
+    std::atomic<int64_t> equipLedgerChecks    {0};   // 답마다 가방 + 착용 칸의 (아이템, 개수) 묶음을 첫 입장 목록과 견준 횟수
+    std::atomic<int64_t> equipLedgerMismatch  {0};   // 그때 묶음이 달랐다 — 끼우기 · 빼기가 아이템을 만들거나 없앴다
+
     // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
     //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
@@ -244,6 +270,7 @@ struct MMOStats
     std::map<int64_t, BlinkCharView> blinkChars;     // 배후꾼 캐릭터 번호 → 성공 수 · 마지막으로 안 자기 자리 · 마력(다시 붙어도 이어진다) — 같은 자물쇠. 더미 QA 가 DB 마력 · 자리와 견준다
     std::map<int64_t, EnhanceCharView> enhanceChars; // 강화꾼 캐릭터 번호 → 돈 · 쓴 돈 · 아는 칸(views 에 안 넣는다 — 넣으면 칸 장부 C1 이 강화꾼 줄까지 본다) — 같은 자물쇠
     std::map<int64_t, std::set<int64_t>> friendRows; // 친구꾼 캐릭터 번호 → 그가 아는 자기 친구들(장부) — 같은 자물쇠. 더미 QA 가 DB character_friend 줄과 견준다(F9)
+    std::map<int64_t, EquipCharView> equipChars;     // 장착꾼 캐릭터 번호 → 아는 칸 · 공격력 · 방어력 · 최대 체력(views 에 안 넣는다 — 칸 장부 C1 의 뜻이 바뀐다) — 같은 자물쇠
 
     // ── 수신 오버플로 진단 ──────────────────────────────────────
     // 끊김 원인이 "서버가 한 번에 몰아 보냄"인지 "클라가 오래 안 읽음"인지 가른다.
@@ -433,6 +460,15 @@ struct StatsLocal
     int64_t duelNoAnswer         = 0;
     int64_t duelUnexpected       = 0;
     int64_t duelWrong            = 0;
+    int64_t equipSent[MMOStats::EQUIP_OPS] = {};
+    int64_t equipOk[MMOStats::EQUIP_OPS][MMOStats::EQUIP_PARTS] = {};
+    int64_t equipRejected[MMOStats::EQUIP_FAILS] = {};
+    int64_t equipNoAnswer        = 0;
+    int64_t equipUnexpected      = 0;
+    int64_t equipStatsOk         = 0;
+    int64_t equipStatsWrong      = 0;
+    int64_t equipLedgerChecks    = 0;
+    int64_t equipLedgerMismatch  = 0;
 
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
@@ -441,6 +477,7 @@ struct StatsLocal
     std::map<int64_t, BlinkCharView> blinkChars;   // 배후꾼 — 이번 바퀴에 바뀐 사람의 장부(누적값을 그대로)
     std::map<int64_t, EnhanceCharView> enhanceChars;   // 강화꾼 — 이번 바퀴에 바뀐 사람의 장부(누적값 · 지금 칸을 그대로)
     std::map<int64_t, std::set<int64_t>> friendRows;   // 친구꾼 — 이번 바퀴에 바뀐 사람의 친구 장부(지금 것을 그대로)
+    std::map<int64_t, EquipCharView> equipChars;       // 장착꾼 — 이번 바퀴에 바뀐 사람의 장부(지금 칸 · 값을 그대로)
 
     // 수신 오버플로 진단
     int64_t ovfGapMsSum         = 0;
@@ -666,7 +703,21 @@ struct StatsLocal
         if (duelNoAnswer != 0)    g.duelNoAnswer.fetch_add(duelNoAnswer, std::memory_order_relaxed);
         if (duelUnexpected != 0)  g.duelUnexpected.fetch_add(duelUnexpected, std::memory_order_relaxed);
         if (duelWrong != 0)       g.duelWrong.fetch_add(duelWrong, std::memory_order_relaxed);
-        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty() || !blinkChars.empty() || !enhanceChars.empty() || !friendRows.empty())
+        for (int op = 0; op < MMOStats::EQUIP_OPS; ++op)
+        {
+            if (equipSent[op] != 0) g.equipSent[op].fetch_add(equipSent[op], std::memory_order_relaxed);
+            for (int part = 0; part < MMOStats::EQUIP_PARTS; ++part)
+                if (equipOk[op][part] != 0) g.equipOk[op][part].fetch_add(equipOk[op][part], std::memory_order_relaxed);
+        }
+        for (int i = 0; i < MMOStats::EQUIP_FAILS; ++i)
+            if (equipRejected[i] != 0) g.equipRejected[i].fetch_add(equipRejected[i], std::memory_order_relaxed);
+        if (equipNoAnswer != 0)       g.equipNoAnswer.fetch_add(equipNoAnswer, std::memory_order_relaxed);
+        if (equipUnexpected != 0)     g.equipUnexpected.fetch_add(equipUnexpected, std::memory_order_relaxed);
+        if (equipStatsOk != 0)        g.equipStatsOk.fetch_add(equipStatsOk, std::memory_order_relaxed);
+        if (equipStatsWrong != 0)     g.equipStatsWrong.fetch_add(equipStatsWrong, std::memory_order_relaxed);
+        if (equipLedgerChecks != 0)   g.equipLedgerChecks.fetch_add(equipLedgerChecks, std::memory_order_relaxed);
+        if (equipLedgerMismatch != 0) g.equipLedgerMismatch.fetch_add(equipLedgerMismatch, std::memory_order_relaxed);
+        if (!views.empty() || !huntPicked.empty() || !huntPiles.empty() || !blinkChars.empty() || !enhanceChars.empty() || !friendRows.empty() || !equipChars.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
             for (auto& v : views)
@@ -681,6 +732,8 @@ struct StatsLocal
                 g.enhanceChars[e.first] = std::move(e.second);
             for (auto& f : friendRows)
                 g.friendRows[f.first] = std::move(f.second);
+            for (auto& e : equipChars)
+                g.equipChars[e.first] = std::move(e.second);
         }
 
         if (rttSumMs != 0)    g.rttSumMs.fetch_add(rttSumMs, std::memory_order_relaxed);
@@ -865,12 +918,22 @@ struct StatsLocal
         duelNoAnswer = 0;
         duelUnexpected = 0;
         duelWrong = 0;
+        std::memset(equipSent, 0, sizeof(equipSent));
+        std::memset(equipOk, 0, sizeof(equipOk));
+        std::memset(equipRejected, 0, sizeof(equipRejected));
+        equipNoAnswer = 0;
+        equipUnexpected = 0;
+        equipStatsOk = 0;
+        equipStatsWrong = 0;
+        equipLedgerChecks = 0;
+        equipLedgerMismatch = 0;
         views.clear();
         huntPicked.clear();
         huntPiles.clear();
         blinkChars.clear();
         enhanceChars.clear();
         friendRows.clear();
+        equipChars.clear();
         rttSumMs = 0;
         rttSamples = 0;
         rttMaxMs = 0;

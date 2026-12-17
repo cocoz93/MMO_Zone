@@ -426,6 +426,58 @@ private:
             ss << "\n";
         }
 
+        // ── 보호구 · 장신구 착용 칸(12-17) — 존 mmo_equip_total · mmo_equip_part_total · mmo_equip_rejected_total 과 대조하는 더미 쪽 장부(장착꾼만 센다) ──
+        {
+            static constexpr const char* OPS[MMOStats::EQUIP_OPS] = { "equip", "unequip" };                       // 존 op 라벨과 같은 이름
+            static constexpr const char* PARTS[MMOStats::EQUIP_PARTS] = { "weapon", "head", "body", "feet", "acc" };   // 존 part 라벨 · 아이템 표 slot 글자
+            static constexpr const char* REASONS[MMOStats::EQUIP_FAILS] = { "bad_slot", "empty", "not_equippable", "dead", "cooldown", "tab_full",
+                                                                            "in_trade", "item_changed", "wrong_job", "level_too_low" };   // 와이어 EquipFail 0~9 순서 · 존과 같은 이름
+            ss << "# HELP mmo_dummy_equip_workers Dummies acting as equip workers\n";
+            ss << "# TYPE mmo_dummy_equip_workers gauge\n";
+            ss << "mmo_dummy_equip_workers " << _stats.equipWorkers.load(std::memory_order_relaxed) << "\n\n";
+            ss << "# HELP mmo_dummy_equip_table_rows Equip rows of ItemTable.csv the dummies read (0 = not read - equip workers do nothing)\n";
+            ss << "# TYPE mmo_dummy_equip_table_rows gauge\n";
+            ss << "mmo_dummy_equip_table_rows " << _stats.equipTableRows.load(std::memory_order_relaxed) << "\n\n";
+            ss << "# HELP mmo_dummy_equip_sent_total Equip / unequip requests sent (on-purpose wrong ones included)\n";
+            ss << "# TYPE mmo_dummy_equip_sent_total counter\n";
+            for (int op = 0; op < MMOStats::EQUIP_OPS; ++op)
+                ss << "mmo_dummy_equip_sent_total{op=\"" << OPS[op] << "\"} " << _stats.equipSent[op].load(std::memory_order_relaxed) << "\n";
+            ss << "\n# HELP mmo_dummy_equip_ok_total Equip / unequip requests answered by two slot packets, by worn slot\n";
+            ss << "# TYPE mmo_dummy_equip_ok_total counter\n";
+            for (int op = 0; op < MMOStats::EQUIP_OPS; ++op)
+                for (int part = 0; part < MMOStats::EQUIP_PARTS; ++part)
+                    ss << "mmo_dummy_equip_ok_total{op=\"" << OPS[op] << "\",part=\"" << PARTS[part] << "\"} " << _stats.equipOk[op][part].load(std::memory_order_relaxed) << "\n";
+            ss << "\n# HELP mmo_dummy_equip_rejected_total Equip rejections received with the expected reason, by wire reason\n";
+            ss << "# TYPE mmo_dummy_equip_rejected_total counter\n";
+            for (int i = 0; i < MMOStats::EQUIP_FAILS; ++i)
+                ss << "mmo_dummy_equip_rejected_total{reason=\"" << REASONS[i] << "\"} " << _stats.equipRejected[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_dummy_equip_no_answer_total", "Equip / unequip requests with no answer in 2 s or cut by a disconnect", _stats.equipNoAnswer);
+            WriteCounter(ss, "mmo_dummy_equip_unexpected_total", "Equip answers other than expected, slot packets nobody waited for, slot pairs other than the expected swap", _stats.equipUnexpected);
+            WriteCounter(ss, "mmo_dummy_equip_stats_ok_total", "Equip successes whose attack, defense and max HP changed by the table step (and only then)", _stats.equipStatsOk);
+            WriteCounter(ss, "mmo_dummy_equip_stats_wrong_total", "Equip successes with a missing, extra or wrong MY_STATS / ACTOR_STATS", _stats.equipStatsWrong);
+            WriteCounter(ss, "mmo_dummy_equip_ledger_checks_total", "Times an equip worker compared its (item, count) ledger with its first item list", _stats.equipLedgerChecks);
+            WriteCounter(ss, "mmo_dummy_equip_ledger_mismatch_total", "Ledger checks that differed - an item appeared or vanished", _stats.equipLedgerMismatch);
+            std::lock_guard<std::mutex> lock(_stats.viewLock);
+            ss << "# HELP mmo_dummy_equip_cell One equip worker's known cell - the value is the count\n";
+            ss << "# TYPE mmo_dummy_equip_cell gauge\n";
+            for (const auto& e : _stats.equipChars)
+                for (const auto& c : e.second.cells)
+                    ss << "mmo_dummy_equip_cell{character=\"" << e.first << "\",slot=\"" << c.first << "\",item=\"" << c.second.itemId << "\"} " << c.second.count << "\n";
+            ss << "\n# HELP mmo_dummy_equip_stat One equip worker's last attack, defense (MY_STATS) and max HP (own ACTOR_STATS) - only once all three arrived\n";
+            ss << "# TYPE mmo_dummy_equip_stat gauge\n";
+            for (const auto& e : _stats.equipChars)
+            {
+                const EquipCharView& v = e.second;
+                if (v.attack == INT32_MIN || v.defense == INT32_MIN || v.maxHp < 0)
+                    continue;
+                ss << "mmo_dummy_equip_stat{character=\"" << e.first << "\",stat=\"attack\"} " << v.attack << "\n";
+                ss << "mmo_dummy_equip_stat{character=\"" << e.first << "\",stat=\"defense\"} " << v.defense << "\n";
+                ss << "mmo_dummy_equip_stat{character=\"" << e.first << "\",stat=\"max_hp\"} " << v.maxHp << "\n";
+            }
+            ss << "\n";
+        }
+
         // ── 친구 목록(12-16) — 존 mmo_friend_* · 월드 mmo_world_friend_* 와 대조하는 더미 쪽 장부(친구꾼만 센다 · 목록 받음은 모든 더미) ──
         {
             static constexpr const char* OPS[MMOStats::FRIEND_OPS] = { "add", "remove" };   // 존 op 라벨과 같은 이름

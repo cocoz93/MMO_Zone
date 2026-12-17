@@ -58,6 +58,9 @@ struct MMOStressConfig
     int         duelEveryN              = 0;   // 더미 번호 % N == 3 이 결투꾼(둘씩 짝 · 앞 사람이 신청하는 도전자 · 원거리 평타로 짝만 때림 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16).
                                                //   4 미만이면 결투꾼이 없다(끝자리 3 이 없다). 설계는 N × 3 / 4 였으나 그 자리(끝자리 7)는 강화꾼이 먼저 썼다
     int         duelProbability         = 0;   // 도전자가 결투 · 신청이 없을 때 틱마다 다음 신청을 굴리는 몫(%)
+    int         equipEveryN             = 0;   // 더미 번호 % N == 4 가 장착꾼(가방 칸과 착용 칸 다섯 사이로 장비를 끼우고 빼고 가끔 일부러 틀린다 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-17 보호구 · 장신구).
+                                               //   5 이하면 장착꾼이 없다(끝자리 4 가 다른 일꾼과 안 겹치게 N > 4 만 받는다)
+    int         equipProbability        = 0;   // 장착꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -76,6 +79,7 @@ struct MMOStressConfig
     int         enhanceForSec       = 0;   // 입장 뒤 이 초 동안만 새 요청을 보낸다(0 = 끝없이) — 그 뒤엔 기다리던 답만 받는다(대조를 읽을 때 길 위에 하나도 없게)
     int         friendForSec        = 0;   // 입장 뒤 이 초 동안만 친구 요청 · 다시 접속(0 = 끝없이) — 귓속말과 같은 까닭 · 멈춘 뒤 8초에 매니저가 끝 상태를 한 번 견준다
     int         duelForSec          = 0;   // 입장 뒤 이 초 동안만 결투 신청 · 일부러 끊기(0 = 끝없이) — 열린 결투는 바닥까지 마저 친다. 대조를 읽을 때 열린 결투 · 신청이 0 이 되게
+    int         equipForSec         = 0;   // 입장 뒤 이 초 동안만 끼우기 · 빼기 요청(0 = 끝없이) — 그 뒤엔 기다리던 답만 받는다(대조를 읽을 때 길 위에 하나도 없게)
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -165,6 +169,8 @@ struct MMOStressConfig
         friendProbability       = GetPrivateProfileIntW(L"Scenario", L"FriendProbability", friendProbability, path);
         duelEveryN              = GetPrivateProfileIntW(L"Scenario", L"DuelEveryN", duelEveryN, path);
         duelProbability         = GetPrivateProfileIntW(L"Scenario", L"DuelProbability", duelProbability, path);
+        equipEveryN             = GetPrivateProfileIntW(L"Scenario", L"EquipEveryN", equipEveryN, path);
+        equipProbability        = GetPrivateProfileIntW(L"Scenario", L"EquipProbability", equipProbability, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -186,6 +192,7 @@ struct MMOStressConfig
         enhanceForSec       = GetPrivateProfileIntW(L"Test", L"EnhanceForSec", enhanceForSec, path);
         friendForSec        = GetPrivateProfileIntW(L"Test", L"FriendForSec", friendForSec, path);
         duelForSec          = GetPrivateProfileIntW(L"Test", L"DuelForSec", duelForSec, path);
+        equipForSec         = GetPrivateProfileIntW(L"Test", L"EquipForSec", equipForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -256,6 +263,8 @@ private:
         wprintf(L"  FriendProbab      : %d\n", friendProbability);
         wprintf(L"  DuelEveryN        : %d\n", duelEveryN);
         wprintf(L"  DuelProbab        : %d\n", duelProbability);
+        wprintf(L"  EquipEveryN       : %d\n", equipEveryN);
+        wprintf(L"  EquipProbab       : %d\n", equipProbability);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -272,5 +281,6 @@ private:
         wprintf(L"  EnhanceForSec     : %d\n", enhanceForSec);
         wprintf(L"  FriendForSec      : %d\n", friendForSec);
         wprintf(L"  DuelForSec        : %d\n", duelForSec);
+        wprintf(L"  EquipForSec       : %d\n", equipForSec);
     }
 };

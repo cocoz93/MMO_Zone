@@ -27,6 +27,7 @@ private:
     const int          _clientCount;
     PortalRoute        _portalRoute;   // 포털꾼이 오갈 두 포털(PortalGo · PortalBack) — 만들 때 한 번 읽고 포털꾼에게 주소를 준다
     EnhanceTableView   _enhanceTable;  // 강화꾼이 아는 강화 표(EnhanceTable.csv) — 만들 때 한 번 읽고 강화꾼에게 주소를 준다(12-16)
+    EquipTableView     _equipTable;    // 장착꾼이 아는 장비 표(ItemTable.csv 의 equip 줄) — 만들 때 한 번 읽고 장착꾼에게 주소를 준다(12-17)
 
     std::vector<std::unique_ptr<DummyClient>> _clients;
     std::vector<DummyClient*> _friendRing;   // 친구꾼 차례대로(고리) — 5명 미만이면 비운다(12-16)

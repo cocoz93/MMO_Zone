@@ -119,6 +119,7 @@ void DummyClient::ResetState()
     ClearPortalSession();
     ClearBlinkSession();
     ClearEnhanceSession();
+    ClearEquipSession();
     ClearFriendSession();
     ClearDuelSession();
 }
@@ -501,6 +502,11 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             if (_ready && !wasReady) stats.readyDelta += 1;
             if (_blinkWorker)
                 PublishBlinkChar(stats);   // 배후꾼 — 들어온 자리부터 장부에(한 번도 못 옮긴 사람도 B7 이 DB 와 견준다)
+            if (_equipTable != nullptr)
+            {
+                _eqMaxHp = reinterpret_cast<const MSG_S2C_CREATE_MY_PLAYER*>(packet)->snap.maxHp;   // 장착꾼 — 최대 체력 기준값(그 뒤는 내 ACTOR_STATS)
+                PublishEquip(stats);
+            }
             break;
         }
         case MsgType::S2C_MOVE_START:
@@ -616,6 +622,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_EXP:
             if (_huntWorker)
                 HandleHuntExp(stats, packet);
+            if (_equipTable != nullptr)
+                _eqLevel = reinterpret_cast<const MSG_S2C_EXP*>(packet)->level;   // 장착꾼 — 요구 레벨 대조(입장 때 한 장)
             break;
         case MsgType::S2C_ZONE_CHANGE_OK:
             HandleZoneChangeOk(packet);
@@ -641,6 +649,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleInventory(stats, packet);
             if (_enhanceTable != nullptr)
                 HandleEnhanceInventory(stats, packet);   // 강화꾼 — 가방 · 착용 칸 · 단계 장부(칸 장부 C1 에는 안 낸다)
+            if (_equipTable != nullptr)
+                HandleEquipInventory(stats, packet);     // 장착꾼 — 가방 · 착용 칸 다섯 · 아이템 묶음(칸 장부 C1 에는 안 낸다)
             _sortDirty = _sortWorker;   // 심은 가방은 흩어져 있다 — 첫 일은 정리
             if (_portalRoute != nullptr)
             {
@@ -660,6 +670,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleHuntSlot(stats, config, packet);
             else if (_enhanceTable != nullptr)
                 HandleEnhanceSlot(stats, packet);
+            else if (_equipTable != nullptr)
+                HandleEquipSlot(stats, packet);
             else if (_portalRoute != nullptr)
                 stats.portalBagChanges += 1;   // 포털꾼은 아이템을 안 쓴다 — 칸이 바뀌었다면 포털이 바꾼 것
             break;
@@ -729,10 +741,23 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_MY_STATS:
             if (_enhanceTable != nullptr)
                 HandleEnhanceStats(stats, packet);
+            if (_equipTable != nullptr)
+                HandleEquipStats(stats, packet);
             break;
         case MsgType::S2C_EQUIP_FAIL:
             if (_enhanceTable != nullptr)
                 HandleEnhanceEquipFail(stats);
+            else if (_equipTable != nullptr)
+                HandleEquipFail(stats, packet);
+            break;
+        // 보호구 · 장신구 — 최대 체력 · 직업은 장착꾼만 읽는다(나머지 더미는 예전처럼 버린다 · 12-17)
+        case MsgType::S2C_ACTOR_STATS:
+            if (_equipTable != nullptr)
+                HandleEquipActorStats(stats, packet);
+            break;
+        case MsgType::S2C_MY_JOB:
+            if (_equipTable != nullptr)
+                _eqJob = reinterpret_cast<const MSG_S2C_MY_JOB*>(packet)->jobId;   // 장착꾼 — 직업 전용 장비 대조(입장 때 한 장)
             break;
         case MsgType::S2C_STORAGE_LIST:        HandleStorageList(stats, packet); break;
         case MsgType::S2C_STORAGE_FAIL:        HandleStorageFail(stats, packet); break;
@@ -3209,6 +3234,382 @@ namespace
     }
 }
 
+// ─────────────────────────────────────────────────────────────────
+// 보호구 · 장신구 착용 칸 — 장착꾼(더미 QA · 12-17). 가방 칸과 착용 칸 다섯 사이로 끼우고 빼고 가끔 일부러 틀린다.
+//   기대(칸 둘 · 능력치 차 · 거절 사유)는 서버를 안 보고 표(EquipTableView)와 서버 확인 순서(ItemSystem.h EquipReject)로 따로 계산한다
+// ─────────────────────────────────────────────────────────────────
+namespace
+{
+    constexpr int64_t  EQUIP_ANSWER_MS = 2000;   // 칸 패킷 둘 · 거절 한 장을 이만큼 못 받으면 「답 없음」(마을 한 곳 왕복은 수 ms)
+    constexpr int64_t  EQUIP_STATS_MS  = 500;    // 칸 패킷 둘 뒤 능력치 알림(틱 끝 CStatSync — MY_STATS · 내 ACTOR_STATS)을 모으는 시간 · 틱 40ms 의 열두 배
+    constexpr int64_t  EQUIP_GAP_MS    = 1200;   // 성공 사이 — 서버 끼우기 대기 1초(ItemSystem.h EQUIP_COOLDOWN_FRAMES) + 틈. 거절은 대기를 안 건다
+    constexpr int      EQUIP_PUT_PCT   = 60;     // 끼우기 몫(%) · 다음 30 = 빼기 · 나머지 10 = 일부러 틀리기(설계 7절)
+    constexpr int      EQUIP_TAKE_PCT  = 30;
+    constexpr uint16_t EQUIP_TAB_END   = 20;     // 장비 탭 칸 0~19(Protocol.h INV_TAB_RANGES[0])
+    constexpr uint16_t EQUIP_USE_SLOT  = 100;    // 소비 탭 첫 칸 — 일부러 틀리기(NOT_EQUIPPABLE)에 쓴다(시험이 금창약을 심는다)
+    constexpr int EQ_REJ_BAD_SLOT = 0, EQ_REJ_EMPTY = 1, EQ_REJ_NOT_EQUIPPABLE = 2, EQ_REJ_TAB_FULL = 5, EQ_REJ_ITEM_CHANGED = 7,
+                  EQ_REJ_WRONG_JOB = 8, EQ_REJ_LEVEL_TOO_LOW = 9;
+    static_assert(EQ_REJ_BAD_SLOT == static_cast<int>(EquipFail::BAD_SLOT) && EQ_REJ_EMPTY == static_cast<int>(EquipFail::EMPTY) &&
+                  EQ_REJ_NOT_EQUIPPABLE == static_cast<int>(EquipFail::NOT_EQUIPPABLE) && EQ_REJ_TAB_FULL == static_cast<int>(EquipFail::TAB_FULL) &&
+                  EQ_REJ_ITEM_CHANGED == static_cast<int>(EquipFail::ITEM_CHANGED), "장착꾼의 거절 기대 값은 와이어 EquipFail 과 같아야 한다");
+    static_assert(static_cast<int>(EquipFail::WRONG_JOB) == 8 && static_cast<int>(EquipFail::LEVEL_TOO_LOW) == 9,
+                  "EquipFail 끝 두 값(12-17) - proto.js EQUIP_FAIL 과 더미 지표 이름(StressMonitorServer)을 같이 고칠 것");
+    static_assert(EQ_REJ_WRONG_JOB == static_cast<int>(EquipFail::WRONG_JOB) && EQ_REJ_LEVEL_TOO_LOW == static_cast<int>(EquipFail::LEVEL_TOO_LOW), "");
+    static_assert(MMOStats::EQUIP_FAILS == static_cast<int>(EquipFail::COUNT) && MMOStats::EQUIP_PARTS == INVENTORY_WORN_SLOTS,
+                  "끼우기 거절 사유 · 착용 칸을 늘렸으면 더미 지표 칸(MMOStats) · 이름(StressMonitorServer) · 시험도");
+
+    // (아이템 → 개수) 묶음 — 가방 + 착용 칸. 끼우기 · 빼기는 옮기기만 하니 늘 첫 입장 목록과 같아야 한다
+    std::map<int32_t, int64_t> EquipItemCounts(const DummyItemView& cells)
+    {
+        std::map<int32_t, int64_t> out;
+        for (const auto& c : cells)
+            out[c.second.itemId] += c.second.count;
+        return out;
+    }
+
+    // 가방 칸 번호인가 — 탭 구간(Protocol.h INV_TAB_RANGES)을 돈다. 착용 칸 · 창고 칸 · 없는 번호는 아니다(서버 FindInvSlot + IsWornIndex)
+    bool IsEquipBagSlot(uint16_t slot)
+    {
+        for (const InvTabRange& r : INV_TAB_RANGES)
+            if (slot >= r.firstSlot && slot < r.firstSlot + r.slotCount)
+                return true;
+        return false;
+    }
+}
+
+void DummyClient::ClearEquipSession()
+{
+    if (_eqPending.op >= 0)
+        _eqCut += 1;   // 답 전에 끊겼다 — 다음 틱에 「답 없음」으로 센다(여기는 stats 를 모른다)
+    _eqCells.clear();
+    _eqCellsKnown = false;
+    _eqJob        = -1;
+    _eqLevel      = -1;
+    _eqAttack     = INT32_MIN;
+    _eqDefense    = INT32_MIN;
+    _eqMaxHp      = -1;
+    _eqPending    = EquipPending{};
+}
+
+void DummyClient::PublishEquip(StatsLocal& stats)
+{
+    EquipCharView& v = stats.equipChars[_devCharacterId];
+    v.cells   = _eqCells;
+    v.attack  = _eqAttack;
+    v.defense = _eqDefense;
+    v.maxHp   = _eqMaxHp;
+}
+
+// 가방 전체(입장 때 한 장) — 가방 칸 · 착용 칸을 담는다. 첫 접속의 묶음이 끝까지의 기준이다(다시 붙어도 DB 가 같은 묶음을 돌려줘야 한다)
+void DummyClient::HandleEquipInventory(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>((msg->header.size - offsetof(MSG_S2C_INVENTORY, entries)) / sizeof(InventoryEntry));
+    if (count > avail)
+        count = avail;
+    _eqCells.clear();
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        const InventoryEntry& e = msg->entries[i];
+        if (e.itemId != 0 && e.count > 0 && (e.slot < STORAGE_SLOT_FIRST || e.slot >= EQUIP_SLOT_FIRST))
+            _eqCells[e.slot] = { e.itemId, e.count, e.enhance };
+    }
+    _eqCellsKnown = true;
+    if (_eqSeed.empty())
+        _eqSeed = EquipItemCounts(_eqCells);
+    PublishEquip(stats);
+}
+
+void DummyClient::HandleEquipSlot(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_INVENTORY_SLOT*>(packet);
+    if (msg->slot >= STORAGE_SLOT_FIRST && msg->slot < EQUIP_SLOT_FIRST)
+    {
+        stats.equipUnexpected += 1;   // 창고 칸 — 장착꾼은 창고를 안 쓴다
+        return;
+    }
+    const DummyItemCell cell = (msg->itemId == 0 || msg->count <= 0) ? DummyItemCell{} : DummyItemCell{ msg->itemId, msg->count, msg->enhance };
+    if (cell.itemId == 0)
+        _eqCells.erase(msg->slot);
+    else
+        _eqCells[msg->slot] = cell;
+    EquipPending& p = _eqPending;
+    if (p.op < 0 || p.expect != -1 || p.slotPackets >= 2)
+    {
+        stats.equipUnexpected += 1;   // 기다리지 않던 칸 패킷(거절 기대 · 셋째 장 · 요청 없음)
+    }
+    else
+    {
+        if (msg->slot == p.toSlot && cell == p.toCell)
+            p.seen |= 1;
+        else if (msg->slot == p.fromSlot && cell == p.fromCell)
+            p.seen |= 2;
+        else
+            p.slotWrong = true;
+        if (++p.slotPackets == 2)
+            p.doneMs = NowMs();
+    }
+    PublishEquip(stats);
+}
+
+void DummyClient::HandleEquipFail(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_EQUIP_FAIL*>(packet);
+    EquipPending& p = _eqPending;
+    if (p.op >= 0 && p.expect >= 0 && msg->reason == p.expect && msg->slot == p.slot && msg->reason < MMOStats::EQUIP_FAILS)
+    {
+        stats.equipRejected[msg->reason] += 1;
+        _eqPending = EquipPending{};
+        EquipLedgerCheck(stats);
+        return;
+    }
+    stats.equipUnexpected += 1;   // 성공 기대에 거절 · 다른 사유 · 다른 칸 · 요청 없음
+    if (p.op >= 0)
+        _eqPending = EquipPending{};
+}
+
+void DummyClient::HandleEquipStats(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_MY_STATS*>(packet);
+    EquipPending& p = _eqPending;
+    if (p.op >= 0 && p.expect == -1)
+    {
+        p.gotStats     = true;
+        p.statsAttack  = msg->attack;
+        p.statsDefense = msg->defense;
+    }
+    _eqAttack  = msg->attack;
+    _eqDefense = msg->defense;
+    PublishEquip(stats);
+}
+
+void DummyClient::HandleEquipActorStats(StatsLocal& stats, const char* packet)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_ACTOR_STATS*>(packet);
+    if (msg->actorId != _playerId)
+        return;   // 남의 체력 — 곁의 장착꾼이 목걸이를 끼워도 온다
+    EquipPending& p = _eqPending;
+    if (p.op >= 0 && p.expect == -1)
+    {
+        p.gotHp = true;
+        p.hpMax = msg->maxHp;
+    }
+    _eqMaxHp = msg->maxHp;
+    PublishEquip(stats);
+}
+
+void DummyClient::EquipLedgerCheck(StatsLocal& stats)
+{
+    stats.equipLedgerChecks += 1;
+    if (EquipItemCounts(_eqCells) != _eqSeed)
+        stats.equipLedgerMismatch += 1;
+}
+
+// 보내기 — 기대를 표로 계산해 담는다. 서버 확인 순서(EquipReject): BAD_SLOT → EMPTY → ITEM_CHANGED → (IN_TRADE) → NOT_EQUIPPABLE → WRONG_JOB → LEVEL_TOO_LOW → (DEAD · COOLDOWN) → TAB_FULL.
+//   거래 · 죽음 · 대기는 장착꾼에게 없다(거래를 안 하고 · 안 싸우고 · 성공 사이를 EQUIP_GAP_MS 띄운다)
+bool DummyClient::SendEquip(StatsLocal& stats, int op, uint16_t slot, int32_t itemId, int64_t nowMs)
+{
+    const auto cellAt = [this](uint16_t s) { const auto it = _eqCells.find(s); return it == _eqCells.end() ? DummyItemCell{} : it->second; };
+    const auto rowOf = [this](int32_t id) { return id != 0 ? _equipTable->Find(id) : nullptr; };
+    EquipPending p;
+    p.op            = op;
+    p.slot          = slot;
+    p.sentMs        = nowMs;
+    p.attackBefore  = _eqAttack;
+    p.defenseBefore = _eqDefense;
+    p.maxHpBefore   = _eqMaxHp;
+    const DummyItemCell here = cellAt(slot);
+    if (op == 0)
+    {
+        const EquipTableView::Row* row = rowOf(here.itemId);
+        if (!IsEquipBagSlot(slot))                          p.expect = EQ_REJ_BAD_SLOT;
+        else if (here.itemId == 0)                          p.expect = EQ_REJ_EMPTY;
+        else if (here.itemId != itemId)                     p.expect = EQ_REJ_ITEM_CHANGED;
+        else if (row == nullptr)                            p.expect = EQ_REJ_NOT_EQUIPPABLE;   // 표의 장비 줄이 아니다(금창약 칸 등)
+        else if (row->job != 0 && row->job != _eqJob)       p.expect = EQ_REJ_WRONG_JOB;
+        else if (_eqLevel < row->reqLevel)                  p.expect = EQ_REJ_LEVEL_TOO_LOW;
+        else
+        {
+            // 성공 — 그 부위 착용 칸과 맞바꾼다(비었으면 가방 칸이 빈다)
+            p.part     = row->part;
+            p.toSlot   = static_cast<uint16_t>(EQUIP_SLOT_FIRST + row->part);
+            p.toCell   = here;
+            p.fromSlot = slot;
+            p.fromCell = cellAt(p.toSlot);
+            const EquipTableView::Row* old = rowOf(p.fromCell.itemId);
+            p.dAttack  = row->attack - (old ? old->attack : 0);
+            p.dDefense = row->defense - (old ? old->defense : 0);
+            p.dMaxHp   = row->maxHp - (old ? old->maxHp : 0);
+        }
+    }
+    else
+    {
+        const bool worn = slot >= EQUIP_SLOT_FIRST && slot < EQUIP_SLOT_FIRST + INVENTORY_WORN_SLOTS;
+        if (!worn)                  p.expect = EQ_REJ_BAD_SLOT;
+        else if (here.itemId == 0)  p.expect = EQ_REJ_EMPTY;
+        else
+        {
+            // 성공 — 장비 탭의 가장 낮은 빈 칸으로(서버 FirstEmptyInTab)
+            int to = -1;
+            for (uint16_t s = 0; s < EQUIP_TAB_END && to < 0; ++s)
+                if (_eqCells.count(s) == 0)
+                    to = s;
+            if (to < 0)
+            {
+                p.expect = EQ_REJ_TAB_FULL;
+            }
+            else
+            {
+                const EquipTableView::Row* row = rowOf(here.itemId);
+                p.part     = slot - EQUIP_SLOT_FIRST;
+                p.toSlot   = static_cast<uint16_t>(to);
+                p.toCell   = here;
+                p.fromSlot = slot;
+                p.fromCell = DummyItemCell{};
+                p.dAttack  = row ? -row->attack : 0;
+                p.dDefense = row ? -row->defense : 0;
+                p.dMaxHp   = row ? -row->maxHp : 0;
+            }
+        }
+    }
+
+    if (op == 0)
+    {
+        MSG_C2S_EQUIP msg{};   // ★ 생성자가 없는 구조체 — 머리(크기 · 번호)를 직접 채운다(강화꾼 끼우기와 같은 함정)
+        msg.header = MsgHeader{ static_cast<uint16_t>(sizeof(MSG_C2S_EQUIP)), MSG_C2S_EQUIP::TYPE };
+        msg.slot   = slot;
+        msg.itemId = itemId;
+        if (!Queue(stats, &msg, sizeof(msg)))
+            return false;
+    }
+    else
+    {
+        MSG_C2S_UNEQUIP msg{};
+        msg.header = MsgHeader{ static_cast<uint16_t>(sizeof(MSG_C2S_UNEQUIP)), MSG_C2S_UNEQUIP::TYPE };
+        msg.slot   = slot;
+        if (!Queue(stats, &msg, sizeof(msg)))
+            return false;
+    }
+    stats.equipSent[op] += 1;
+    _eqPending = p;
+    return true;
+}
+
+// 성공 하나를 닫는다 — 칸 둘 · 능력치 차(바뀐 것만 와야 한다) · 아이템 묶음
+void DummyClient::FinishEquip(StatsLocal& stats)
+{
+    const EquipPending& p = _eqPending;
+    if (p.slotPackets != 2 || p.slotWrong || p.seen != 3)
+        stats.equipUnexpected += 1;   // 두 칸이 기대대로 맞바뀌지 않았다
+    else
+        stats.equipOk[p.op][p.part] += 1;
+    bool ok = (p.dAttack != 0 || p.dDefense != 0)
+                  ? (p.gotStats && p.statsAttack == p.attackBefore + p.dAttack && p.statsDefense == p.defenseBefore + p.dDefense)
+                  : !p.gotStats;   // 공격력 · 방어력이 그대로면 MY_STATS 가 안 온다(서버 DiffStats)
+    ok = ok && ((p.dMaxHp != 0) ? (p.gotHp && p.hpMax == p.maxHpBefore + p.dMaxHp) : !p.gotHp);
+    (ok ? stats.equipStatsOk : stats.equipStatsWrong) += 1;
+    _eqLastOkMs = NowMs();
+    _eqPending  = EquipPending{};
+    EquipLedgerCheck(stats);
+}
+
+void DummyClient::EquipTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    if (_eqCut > 0)
+    {
+        stats.equipNoAnswer += _eqCut;
+        _eqCut = 0;
+    }
+    if (_eqUntilMs == 0)
+        _eqUntilMs = config.equipForSec > 0 ? nowMs + static_cast<int64_t>(config.equipForSec) * 1000 : INT64_MAX;
+
+    EquipPending& p = _eqPending;
+    if (p.op >= 0)
+    {
+        if (p.expect == -1 && p.slotPackets >= 2)
+        {
+            if (nowMs - p.doneMs >= EQUIP_STATS_MS)
+                FinishEquip(stats);
+            return;
+        }
+        if (nowMs - p.sentMs > EQUIP_ANSWER_MS)
+        {
+            stats.equipNoAnswer += 1;
+            _eqPending = EquipPending{};
+        }
+        return;
+    }
+
+    // 준비 — 칸 · 직업 · 레벨 · 능력치를 다 받아야 기대를 계산할 수 있다
+    if (_equipTable == nullptr || _equipTable->rows.empty() || !_eqCellsKnown || _eqJob < 0 || _eqLevel < 1 ||
+        _eqAttack == INT32_MIN || _eqDefense == INT32_MIN || _eqMaxHp < 0)
+        return;
+    if (nowMs >= _eqUntilMs || config.equipProbability <= 0 || nowMs - _eqLastOkMs < EQUIP_GAP_MS)
+        return;
+    std::uniform_int_distribution<int> roll(1, 100);
+    if (roll(_rng) > config.equipProbability)
+        return;
+
+    std::vector<uint16_t> bag, wornFilled, wornEmpty;
+    for (uint16_t s = 0; s < EQUIP_TAB_END; ++s)
+        if (_eqCells.count(s) != 0)
+            bag.push_back(s);
+    for (int w = 0; w < INVENTORY_WORN_SLOTS; ++w)
+    {
+        const uint16_t s = static_cast<uint16_t>(EQUIP_SLOT_FIRST + w);
+        (_eqCells.count(s) != 0 ? wornFilled : wornEmpty).push_back(s);
+    }
+    const auto pickOf = [this](const std::vector<uint16_t>& v) {
+        std::uniform_int_distribution<size_t> d(0, v.size() - 1);
+        return v[d(_rng)];
+    };
+    const auto itemAt = [this](uint16_t s) { const auto it = _eqCells.find(s); return it == _eqCells.end() ? 0 : it->second.itemId; };
+
+    const int r = roll(_rng);
+    if (r <= EQUIP_PUT_PCT + EQUIP_TAKE_PCT)
+    {
+        // 끼우기 60 · 빼기 30 — 한쪽이 비면 다른 쪽(찬 착용 칸이 없으면 끼우기 · 장비 탭이 비면 빼기)
+        const bool put = !bag.empty() && (r <= EQUIP_PUT_PCT || wornFilled.empty());
+        if (put)
+        {
+            const uint16_t s = pickOf(bag);
+            SendEquip(stats, 0, s, itemAt(s), nowMs);
+        }
+        else if (!wornFilled.empty())
+        {
+            SendEquip(stats, 1, pickOf(wornFilled), 0, nowMs);
+        }
+        return;
+    }
+    // 일부러 틀리기 10 — 넷을 고루: 빈 착용 칸 빼기(1 EMPTY) · 아이템 번호 +1 끼우기(7 ITEM_CHANGED) · 소비 칸 끼우기(2 NOT_EQUIPPABLE) · 가방 칸 0 을 빼기로(0 BAD_SLOT)
+    std::uniform_int_distribution<int> kind(0, 3);
+    switch (kind(_rng))
+    {
+    case 0:
+        if (!wornEmpty.empty())
+        {
+            SendEquip(stats, 1, pickOf(wornEmpty), 0, nowMs);
+            return;
+        }
+        break;   // 착용 칸이 다 찼다 — 아래 BAD_SLOT 으로
+    case 1:
+        if (!bag.empty())
+        {
+            const uint16_t s = pickOf(bag);
+            SendEquip(stats, 0, s, itemAt(s) + 1, nowMs);
+            return;
+        }
+        break;
+    case 2:
+        SendEquip(stats, 0, EQUIP_USE_SLOT, itemAt(EQUIP_USE_SLOT), nowMs);   // 빈 칸이면 기대가 EMPTY 가 된다(계산은 SendEquip)
+        return;
+    default:
+        break;
+    }
+    SendEquip(stats, 1, 0, 0, nowMs);
+}
+
 void DummyClient::ClearEnhanceSession()
 {
     _smithId       = 0;
@@ -3695,6 +4096,12 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
     if (_enhanceTable != nullptr)
     {
         EnhanceTick(stats, config, nowMs);
+        return;
+    }
+    // 장착꾼 — 걷거나 맵을 옮길 일이 없다(끼우기는 어디서나 된다). 시험이 심은 자리(다른 일꾼과 떨어진 곳)에 머문다
+    if (_equipTable != nullptr)
+    {
+        EquipTick(stats, config, nowMs);
         return;
     }
     // 친구꾼 — 걷거나 맵을 옮길 일이 없다(친구는 어디서나 된다). 무작위 굴림을 안 해 요청 차례가 흐트러지지 않게 같다
