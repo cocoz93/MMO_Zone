@@ -87,8 +87,10 @@ namespace
         return e;
     }
 
-    // A 가 B 에게 신청 → B 수락 → 둘 다 거래창을 받는다
-    bool Open(Bot& a, Bot& b, int32_t bActor)
+    // A 가 B 에게 신청 → B 수락 → 둘 다 새 거래창을 받는다. 새 거래 번호를 돌려준다(못 열면 0)
+    //   거래 번호로 가른다 — 앞 거래의 거래창이 아직 안 읽힌 채 남아 있어, 아무 거래창이나 받으면 B 의 수락이 서버에 닿기 전에
+    //   돌아와 A 의 올리기가 NOT_IN_TRADE 로 거절됐다(12-17 — 160번 중 8번 「2 전제」 실패, 8번 모두 A 가 그 거절을 받음)
+    uint32_t Open(Bot& a, Bot& b, int32_t bActor, uint32_t prevTradeId)
     {
         MSG_C2S_TRADE_REQUEST req{};
         req.targetId = bActor;
@@ -100,7 +102,10 @@ namespace
         ans.requestId = ask->requestId;
         ans.accept = 1;
         b.Send(ans);
-        return a.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS).has_value() && b.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS).has_value();
+        const auto fresh = [prevTradeId](const MSG_S2C_TRADE_STATE& m) { return m.tradeId != prevTradeId; };
+        const auto sa = a.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS, fresh);
+        const auto sb = b.WaitFor<MSG_S2C_TRADE_STATE>(WAIT_MS, fresh);
+        return sa && sb && sa->tradeId == sb->tradeId ? sa->tradeId : 0;
     }
 
     std::string S(int64_t v) { return std::to_string(v); }
@@ -160,7 +165,8 @@ int main()
         Check(inA->potions == A_POTIONS && inB->money == B_MONEY, "입장 때 A 금창약 " + S(inA->potions) + " · B 돈 " + S(inB->money) + " (DB 에 심은 값)");
 
         // ── 1 맞바꾸기 ──
-        Check(Open(a, b, inB->me.playerId), "1 A 신청 → B 수락 → 둘 다 거래창");
+        const uint32_t trade1 = Open(a, b, inB->me.playerId, 0);
+        Check(trade1 != 0, "1 A 신청 → B 수락 → 둘 다 거래창");
         MSG_C2S_TRADE_OFFER offer{};
         offer.slot = USE_FIRST_SLOT;
         offer.count = GIVE_POTIONS;
@@ -199,7 +205,8 @@ int main()
         Check(pa + pb == A_POTIONS && ma + mb == B_MONEY, "1 DB 합 — 금창약 " + S(pa + pb) + " · 돈 " + S(ma + mb) + " (기대 5 · 500, 생기거나 사라진 것 없음)");
 
         // ── 2 그만두기 ──
-        Check(Open(a, b, inB->me.playerId), "2 다시 열기");
+        const uint32_t trade2 = Open(a, b, inB->me.playerId, trade1);
+        Check(trade2 != 0, "2 다시 열기 — 새 거래창 (거래 번호 " + S(trade1) + " → " + S(trade2) + ")");
         MSG_C2S_TRADE_OFFER one{};
         one.slot = USE_FIRST_SLOT;
         one.count = 1;
