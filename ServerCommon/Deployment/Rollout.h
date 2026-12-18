@@ -51,6 +51,8 @@ namespace Rollout
     ReleaseResult RecordRelease(void* connection, int64_t id, uint64_t seq, int64_t wave);
     // 쓰기를 모두 마친 뒤 COMMIT 바로 앞에서 부른다.
     bool CanWrite(void* connection, int64_t account = 0);
+    // 저장 묶음은 잠금을 기다리지 않고 실패하면 저장소에서 다시 보낸다.
+    bool CanSave(void* connection);
     bool CanDeliver(void* connection, int64_t recipient);
     bool CompleteLoad(void* connection, int64_t id);
     enum class LoadReceipt { Retry, Confirmed, Unknown };

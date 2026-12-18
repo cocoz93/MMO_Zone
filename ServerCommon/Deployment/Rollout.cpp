@@ -654,14 +654,14 @@ bool CanDeliver(void* connection, int64_t recipient)
     if (!primary.fleet) return true;
     auto* db=static_cast<MYSQL*>(connection);
     const auto account=Query(db,"SELECT account_id FROM character_roster WHERE deleted_at IS NULL AND character_id="
-        +to_string(recipient)+" FOR SHARE");
+        +to_string(recipient)+" FOR SHARE NOWAIT");
     if (account.size()!=1) return false;
     const auto phase=Query(db,"SELECT r.phase FROM zone_fleet_group g JOIN zone_rollout r ON r.id=g.deployment WHERE g.fleet="
-        +to_string(primary.fleet)+" AND g.slot="+to_string(SlotFor(Number(account,0)))+" FOR SHARE");
+        +to_string(primary.fleet)+" AND g.slot="+to_string(SlotFor(Number(account,0)))+" FOR SHARE NOWAIT");
     return phase.size()==1 && Number(phase,0)!=Emergency && Number(phase,0)!=Isolated;
 }
 
-bool CanWrite(void* connection, int64_t account)
+static bool CheckWrite(void* connection, int64_t account, bool canWait)
 {
     if (!Enabled()) return true;
     if (Halted() || !connection) return false;
@@ -669,8 +669,11 @@ bool CanWrite(void* connection, int64_t account)
     auto* db=static_cast<MYSQL*>(connection);
     // DB 소켓 시한에 걸리기 전에 잠금 경합을 구분한다. 대기로 실패한 거래는 호출자가
     // 전부 되돌린다. 공유 잠금을 얻은 뒤에는 COMMIT까지 유지한다.
-    const auto allowed=[db](const std::string& sql,bool fleet) {
-        for (unsigned wait=1;;wait*=2)
+    // 입장·로비 요청은 일시적인 운영 명령과 겹쳐도 한 요청 전체에서 최대 400ms만 기다린다.
+    // 저장·우편 발송은 캐릭터 행을 잡고 대기하지 않는다.
+    const auto deadline=canWait ? MonotonicMs()+400 : 0;
+    const auto allowed=[db,deadline](const std::string& sql,bool fleet) {
+        for (int64_t wait=1;;wait=(std::min)(wait*2,int64_t{32}))
         {
             const auto row=Query(db,sql);
             if (row.size()==1)
@@ -682,8 +685,10 @@ bool CanWrite(void* connection, int64_t account)
             const auto err=mysql_errno(db);
             if (err==1205 || err==1213) return false;
             if (err!=3572) { Trip(); return false; } // ER_LOCK_NOWAIT
-            if (wait>16 || Halted()) return false;
-            std::this_thread::sleep_for(std::chrono::milliseconds(wait));
+            if (!deadline || Halted()) return false;
+            const auto left=deadline-MonotonicMs();
+            if (left<=0) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds((std::min)(left,wait)));
         }
     };
     if (primary.fleet && !allowed(globalCheck,true)) return false;
@@ -698,6 +703,9 @@ bool CanWrite(void* connection, int64_t account)
     else if (!allowed(group.writeCheck,false)) return false;
     return !Halted();
 }
+
+bool CanWrite(void* connection, int64_t account) { return CheckWrite(connection,account,true); }
+bool CanSave(void* connection) { return CheckWrite(connection,0,false); }
 
 WriteTransaction::WriteTransaction(CDbConnection& db)
     : _db(db), _ready(!Enabled() || (!Halted() && db.Exec("START TRANSACTION"))),

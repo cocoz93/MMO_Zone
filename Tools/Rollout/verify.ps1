@@ -82,7 +82,7 @@ try{
     $handoffs=@('beforeclaim','afterclaim','expired','retryarrival','lostcomplete','lostnotice')
     $failed=@()
     foreach($case in $Cases){
-        if($case -notin $resilience -and $case -notin $review -and $case -notin $injections -and $case -notin $tamper -and $case -notin $handoffs -and $case -notin 'balance','lastclear','latehit','pausedroom','mailbox','webroom','webquit','webfreeze','webcomplete','webreload','duration','durationcheck','switch','web','relay','emergency','boundary','room','clear','field','respawn','trade','load','adaptive','fleet','expand','webnext','control','fixed','paced','pressure','repeat','forward','partycap','burst','reservelock','reservestall','fleetlock','settle','prespawn'){throw '시험 이름 확인 필요'}
+        if($case -notin $resilience -and $case -notin $review -and $case -notin $injections -and $case -notin $tamper -and $case -notin $handoffs -and $case -notin 'balance','lastclear','latehit','pausedroom','mailbox','webroom','webquit','webfreeze','webcomplete','webreload','duration','durationcheck','switch','web','relay','emergency','boundary','room','clear','field','respawn','trade','load','adaptive','fleet','expand','webnext','control','fixed','paced','pressure','repeat','forward','partycap','burst','reservelock','reservestall','fleetlock','settle','prespawn','shortlock','maillock'){throw '시험 이름 확인 필요'}
         $test=$case
         $env:BREAK_RELAY=$null
         $env:ROLL_GRACE_MS=$null
@@ -104,7 +104,7 @@ try{
         if($case -in $injections){$test='save'}
         if($case -in $tamper){$test='tamper'}
         if($case -in 'loadcommit','loadrollback','loadarrival'){$test='loadcommit'}
-        if($case -in 'reservelock','reservestall','fleetlock'){$test='ledgerlock'}
+        if($case -in 'reservelock','reservestall','fleetlock','shortlock','maillock'){$test='ledgerlock'}
         if($case -in $handoffs){$test='handoff'}
         if($case -in $review){$test='review'}
         if($case -in $resilience){$test='resilience'}

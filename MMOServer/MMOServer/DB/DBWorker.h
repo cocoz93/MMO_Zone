@@ -143,13 +143,14 @@ struct DBSaveBundle
     int32_t   questCount;  // 진행 줄 수(0 ~ 손댄 퀘스트 수). 칸 문장 뒤 · 우편 문장 앞에 실행한다
 };
 
-// 저장 묶음의 결말 — 셋을 가른다. FENCED 는 실패와 다르다: 실패는 다시 실으면 되지만, FENCED 는 이 캐릭터의 주인이 다른 존 서버로
+// 저장 묶음의 결말 — 잠금 경합은 되돌림이 확인된 경우에만 빠르게 다시 보낸다. FENCED 는 실패와 다르다: 실패는 다시 실으면 되지만, FENCED 는 이 캐릭터의 주인이 다른 존 서버로
 //   옮겨 갔다는 사실이라 다시 실으면 안 된다(받는 쪽이 끊는다 · CCharacterStore::OnSaveReply).
 enum class DBSaveResult : uint8_t
 {
     OK,
     FAILED,
     FENCED,
+    CONTENDED,
     COUNT
 };
 
@@ -612,7 +613,7 @@ private:
     // 저장 묶음 — 불러오기와 같은 재연결 규칙(없으면 그 자리 재연결 · 도중에 끊기면 재연결 뒤 묶음째 한 번 더).
     //   반환 = 결말(성공 · 실패 · 펜스). 회신은 부르는 쪽(WorkerThread)이 곧바로 넣는다.
     //   heads·rows = 머리 n 개(1 = 혼자 · 2 = 짝 묶음)와 그 칸 줄 — n 개를 트랜잭션 하나로 쓴다.
-    enum class SaveOutcome : uint8_t { OK, QUERY_ERROR, CONNECTION_LOST, FENCED };
+    enum class SaveOutcome : uint8_t { OK, QUERY_ERROR, CONNECTION_LOST, FENCED, CONTENDED };
     static constexpr int MAX_BUNDLE_HEADS = 2;
     //   mails = 머리마다의 우편 문장(그 머리의 mailCount 가 0 이면 그 자리 값은 안 본다) · quests = 머리마다의 진행 줄(rows 와 같은 꼴)
     DBSaveResult ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const* heads, const DBInvRow* const* rows,

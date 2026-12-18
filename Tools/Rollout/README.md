@@ -95,8 +95,9 @@ $fixes = 'holdread','holderase','holdroster','holdaccount','crashstage','crashdo
 node Tools/Rollout/report.cjs $lab .\build-rollout\fixed --fixed
 ~~~
 
-- 추가 회귀 시험은 `verify.ps1`의 `-Cases prespawn,settle`으로 실행한다. 기존 51건의 집계와 별개다. 새 표를 포함해 최신 `rolling_update.sql`을 사용한다.
+- 추가 회귀 시험은 `verify.ps1`의 `-Cases prespawn,settle,shortlock,fleetlock,maillock`으로 실행한다. 기존 51건의 집계와 별개다. 새 표를 포함해 최신 `rolling_update.sql`을 사용한다.
 - `prespawn`은 인수 후 맵에 배치되기 전에 접속을 끊고 일반 퇴장 저장 없이 취소 기록만 생기는지 확인한다. 다른 소유 순번과 정산 중복을 거부하고, 당사자 복귀 없이 교체를 마친 후 재입장을 확인한다. 기본 실행은 시험 DB 기록의 시각을 조정하며, `ROLL_REAL_GRACE=1`이면 실제 180초 유예가 지나기를 기다린다.
+- `shortlock`과 `fleetlock`은 각각 약 165ms와 20초 이상 공용 행을 잠근다. 짧은 잠금에서는 로그인 성공, 긴 잠금에서는 실패를 확인한다. 둘 다 잠금 중 쓰기를 금지하고 해제 후 퇴장 저장을 대조한다. `maillock`은 수신자 묶음 잠금 중 DB 작업자 대기와 재연결 없이 발송이 한 번만 확정되는지 확인한다.
 - holdread, holderase, holdroster, holdaccount는 편지 읽음·삭제, 캐릭터 삭제와 로그인 시각 갱신을 각각 대기시킨다. 긴급점검이 확정된 후 잠금을 풀어 기존 값이 보존되는지 확인한다.
 - crashstage와 crashdone은 각각 준비 중인 구버전, 교체가 끝난 신버전의 프로세스를 종료한다. 전체 긴급점검 전환, 재기동과 재개 거절, 기존 소유권 기록 보존을 확인한다.
 - reauth는 저장 완료 후와 인수 후에 연결을 끊는다. 새 로그인과 캐릭터 선택을 거쳐 이전을 마치고, 다른 계정과 중복 입장을 거절하는지 확인한다. webreload는 웹에서 도착 직전 새로고침하고 다시 입장해 도착 채널, 좌표와 이전 완료 기록을 검사한다.

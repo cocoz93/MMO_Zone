@@ -642,6 +642,7 @@ bool CCharacterStore::SendPair(PairLink& link, SaveTrigger trigger)
         link.bundleNo[s] = head[s].bundleNo;
         link.replied[s]  = false;
     }
+    link.lockRetry = false;
     link.ok       = true;
     link.fenced   = false;
     link.inFlight = true;
@@ -664,6 +665,8 @@ void CCharacterStore::OnPairReply(const DBSaveReply& reply)
     {
         // 실패 — 쪽마다 회신 길이 이미 되살렸다(살아 있는 사람 AbortBundle · 떠난 기록 inFlight=false). 고리를 두고 다음 주기에 짝째로.
         link->inFlight = false;
+        link->lockRetry = reply.result == DBSaveResult::CONTENDED;
+        if (link->lockRetry) _lockRetryPending = true;
         return;
     }
 
@@ -854,6 +857,8 @@ void CCharacterStore::AbortBundle(CPlayer* player)
 void CCharacterStore::CommitBundle(CPlayer* player, const DBSaveBundle& head, SaveTrigger trigger)
 {
     CPlayer::DbFlight& f = player->_dbFlight;
+    // 다른 저장 계기가 먼저 와도 재시도 목록을 비울 때까지 lockRetry를 보존한다.
+    // 여기서 해제하면 retryListed가 일반 주기까지 남아 이전을 막는다.
     f.bundleNo = head.bundleNo;
     f.again    = false;
     if (f.handoffWanted)
@@ -973,9 +978,12 @@ void CCharacterStore::TickPeriodSaves()
 void CCharacterStore::TickRetrySaves()
 {
     // ② 재시도 — 주기에서 뗐다. 주기가 5분이라 그대로 두면 실패한 저장이 5분을 기다린다. RetrySec 마다 한 번이라 죽은 DB 를 틱마다 두드리지 않는다
-    if (++_dbRetryFrameCounter < _dbRetryFrames)
+    // DB가 취소를 확정한 배포 잠금 경합만 초 단위로 다시 보낸다. 일반 실패의 주기는 유지한다.
+    const bool regular = ++_dbRetryFrameCounter >= _dbRetryFrames;
+    if (!regular && (!_lockRetryPending || _dbRetryFrameCounter % FRAME_PER_SEC != 0))
         return;
-    _dbRetryFrameCounter = 0;
+    if (regular) _dbRetryFrameCounter = 0;
+    _lockRetryPending = false;
     Counter& retried = _gameMonitor._save._retry;
 
     // 되살린 묶음 — 세션 번호로 찾는다(나간 사람은 떠난 기록이 칸을 실었다). 다시 거절되면 SendBundle 이 새 목록에 올린다
@@ -986,7 +994,13 @@ void CCharacterStore::TickRetrySaves()
         CPlayer* player = _sessionHub.FindPlayer(sessionId);
         if (player == nullptr)
             continue;
-        player->_dbFlight.retryListed = false;
+        auto& flight = player->_dbFlight;
+        if (!regular && !flight.lockRetry)
+        {
+            _retrySessions.push_back(sessionId);
+            continue;
+        }
+        flight.retryListed = flight.lockRetry = false;
         if (ShouldSave(player) && SendBundle(player, SaveTrigger::PERIOD))
             retried.Inc();
     }
@@ -995,7 +1009,7 @@ void CCharacterStore::TickRetrySaves()
     //   붙잡힌 기록(짝 고리)은 혼자 안 낸다 — 아래 짝 묶음의 한쪽으로 간다.
     for (auto& kv : _leaveRecords)
     {
-        if (!kv.second.inFlight && !kv.second.paired)
+        if (!kv.second.inFlight && !kv.second.paired && (regular || kv.second.lockRetry))
         {
             SendLeaveRecord(kv.second, SaveTrigger::LEAVE);
             retried.Inc();
@@ -1005,8 +1019,9 @@ void CCharacterStore::TickRetrySaves()
     // 실패·거절된 짝 다시 싣기 — 짝째로만(두 사람의 지금 값 · 나간 쪽은 붙잡힌 떠난 기록)
     for (PairLink& link : _pairs)
     {
-        if (!link.inFlight)
+        if (!link.inFlight && (regular || link.lockRetry))
         {
+            link.lockRetry = false;
             SendPair(link, SaveTrigger::TRADE);
             retried.Inc();
         }
@@ -1193,6 +1208,7 @@ void CCharacterStore::PutLeaveRecord(DBSaveBundle head, std::vector<DBInvRow>&& 
 
 void CCharacterStore::SendLeaveRecord(LeaveRecord& rec, SaveTrigger trigger)
 {
+    rec.lockRetry = false;
     // 실을 때마다 새 번호 — 늦게 온 옛 시도의 회신이 새 시도를 확정하지 않게
     if (++_leaveSeq == 0)
         _leaveSeq = 1;
@@ -1231,7 +1247,7 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
         const bool handoffReply = f.handoffBundleNo != 0 && f.handoffBundleNo == reply.bundleNo;
         if (handoffReply)
             f.handoffBundleNo = 0;
-        static_assert(static_cast<int>(DBSaveResult::COUNT) == 3, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
+        static_assert(static_cast<int>(DBSaveResult::COUNT) == 4, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
         switch (reply.result)
         {
         case DBSaveResult::OK:
@@ -1258,7 +1274,10 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
             if (_saveConfirmed)
                 _saveConfirmed(player, reply.bundleNo);   // 버리기 잠금 — 이 번호가 덮는 땅 아이템을 남도 줍게. 실패 · 펜스는 안 부른다(안 풀린다)
             break;
+        case DBSaveResult::CONTENDED:
         case DBSaveResult::FAILED:
+            f.lockRetry = reply.result == DBSaveResult::CONTENDED;
+            if (f.lockRetry) _lockRetryPending = true;
             AbortBundle(player);   // 되살림 — 곧바로 다시 안 보낸다(다음 계기에 · 죽은 DB 를 틱마다 두드리지 않게)
             MarkRetry(player);
             f.again = false;
@@ -1314,7 +1333,10 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
         _leaveRecords.erase(it);
         counters._reply[static_cast<int>(SaveReplyResult::OK)].Inc();
         break;
+    case DBSaveResult::CONTENDED:
     case DBSaveResult::FAILED:
+        it->second.lockRetry = reply.result == DBSaveResult::CONTENDED;
+        if (it->second.lockRetry) _lockRetryPending = true;
         it->second.inFlight = false;   // 다음 주기 · 같은 캐릭터 불러오기 앞에 다시 싣는다
         counters._reply[static_cast<int>(SaveReplyResult::FAILED)].Inc();
         break;

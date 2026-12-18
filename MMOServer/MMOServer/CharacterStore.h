@@ -196,6 +196,7 @@ private:
         DBSaveBundle            head{};
         std::vector<DBInvRow>   rows;
         std::vector<DBQuestRow> quests;            // 진행 줄(최종값) — 칸 줄과 같은 꼴. 퀘스트를 끈 빌드는 늘 비어 있다
+        bool                  lockRetry = false;
         bool                  inFlight = false;
         bool                  paired   = false;   // 짝 고리에 걸려 붙잡힘 — 혼자 안 낸다(짝 묶음의 한쪽으로만 · 고리가 풀리면 혼자)
         std::unique_ptr<DBMailStmt> mail;          // 함께 실을 우편 문장(비행 중이던 것 · 준비된 대기 문장 — mail-plan.md 5절). 없으면 nullptr
@@ -213,6 +214,7 @@ private:
         bool     replied[2]  = {};
         bool     ok          = true;    // 받은 회신이 다 성공인가(트랜잭션 하나라 둘은 같다)
         bool     fenced      = false;   // 받은 회신에 펜스가 있나 — 있으면 다시 싣지 않고 고리를 푼다
+        bool     lockRetry   = false;
         bool     inFlight    = false;
     };
     PairLink* FindPair(CharacterId characterId, int* outSide = nullptr);
@@ -248,6 +250,7 @@ private:
     int _dbSaveFrameCounter  = 0;    // 이번 틱의 칸 차례(0 ~ 주기 틱 수 - 1)
     int _dbRetryFrames = 0;          // RetrySec × FRAME_PER_SEC (InitDB에서 설정)
     int _dbRetryFrameCounter = 0;
+    bool _lockRetryPending = false;  // 게임 스레드 전용. 배포 행 경합이 없으면 추가 순회를 건너뛴다.
 
     // 회신 큐에서 통째로 꺼내 받는 로컬 버퍼 (멤버 재사용 — 워커 쪽 벡터와 맞바꾸므로 양쪽 용량이 보존된다.
     //   _localEvents 와 같은 방식). 접근은 게임 스레드 단독.

@@ -424,7 +424,7 @@ void CDBWorker::WorkerThread(int idx)
                     mails[h] = (heads[h]->mailCount > 0) ? &localMails[heads[h]->mailBegin] : nullptr;
                 }
                 const DBSaveResult result = ExecBundle(slot, heads, rows, quests, mails, n, reconnectFailedThisBatch);
-                static_assert(static_cast<int>(DBSaveResult::COUNT) == 3, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
+                static_assert(static_cast<int>(DBSaveResult::COUNT) == 4, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
                 for (int h = 0; h < n; ++h)
                 {
                     const DBSaveBundle& b = *heads[h];
@@ -438,6 +438,7 @@ void CDBWorker::WorkerThread(int idx)
                         if (b.parts & SAVE_PART_CHAR_ROW)
                             _counters._saveCharRows.Inc();
                         break;
+                    case DBSaveResult::CONTENDED:
                     case DBSaveResult::FAILED:
                         _counters._failedJobs.Inc();
                         break;
@@ -1840,6 +1841,16 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
         return SaveOutcome::QUERY_ERROR;
     };
 
+    // 배포 장부의 NOWAIT 거절만 별도 재시도한다. 결과 불명·소유권 오류는 기존 경로를 따른다.
+    const auto denied = [&](const char* step, const char* reason) {
+        const auto err=mysql_errno(m);
+        if (err!=3572 || Rollout::Halted()) return fail(err,step,reason);
+        if (!mysql_rollback(m)) return SaveOutcome::CONTENDED;
+        SLOG_ERROR("[DB] rollback after {} lock failed (character={})",step,b.row.characterId);
+        DropConnection(slot);
+        return SaveOutcome::QUERY_ERROR;
+    };
+
 #if USE_DB_FAULT_INJECT
     // k 번째 문장 뒤 — 오류면 위 실패 가르기를 그대로 타고(ROLLBACK), 끊김이면 커넥션을 버린다(진짜 끊김과 같은 뒤처리)
     auto injectAfter = [&](int stmtNo, SaveOutcome& out) -> bool
@@ -1994,7 +2005,7 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
         {
             assert(hb.mailCount == 1 && mails != nullptr && mails[h] != nullptr);
             if (mails[h]->kind==DBMailStmtKind::SEND_INSERT && !Rollout::CanDeliver(m,mails[h]->characterId))
-                return fail(mysql_errno(m), "mail receiver", "deployment stopped");
+                return denied("mail receiver", "deployment stopped");
             const int mi = MailStmtIndex(mails[h]->kind);
             if (mi < 0)
                 return fail(0, "mail stmt", "bad mail stmt kind");
@@ -2024,7 +2035,7 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
             if (!Rollout::Save(m, head.row.characterId, head.ownerSeq, head.transferWave, head.sessionId == NO_OWNER_SESSION))
                 return fail(mysql_errno(m), "lease", mysql_error(m));
         }
-        if (!Rollout::CanWrite(m)) return fail(mysql_errno(m), "maintenance", "write stopped");
+        if (!Rollout::CanSave(m)) return denied("maintenance", "write stopped");
     }
     if (mysql_commit(m) != 0)
         return fail(mysql_errno(m), "commit", mysql_error(m));
@@ -2102,6 +2113,7 @@ DBSaveResult CDBWorker::ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const
     {
     case SaveOutcome::OK:     return DBSaveResult::OK;
     case SaveOutcome::FENCED: return DBSaveResult::FENCED;   // 실패가 아니다 — 로그는 RunBundleOnce 가 남겼다
+    case SaveOutcome::CONTENDED: return DBSaveResult::CONTENDED;
     case SaveOutcome::QUERY_ERROR:
     case SaveOutcome::CONNECTION_LOST:
         break;
