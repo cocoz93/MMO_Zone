@@ -47,7 +47,10 @@ async function ledger(sql,id){
         EXISTS(SELECT 1 FROM zone_release x WHERE x.deployment=r.id AND x.char_id=c.char_id
             AND x.boot=r.source_boot AND x.wave=0) AS logout_receipt,
         EXISTS(SELECT 1 FROM zone_release x WHERE x.deployment=r.id AND x.char_id=c.char_id
-            AND x.boot=t.dst_boot AND x.wave=0 AND x.owner_seq=t.owner_seq+1) AS target_logout,l.node,l.boot,l.owner_seq AS held,p.owner_seq AS saved,
+            AND x.boot=t.dst_boot AND x.wave=0 AND x.owner_seq=t.owner_seq+1) AS target_logout,
+        EXISTS(SELECT 1 FROM zone_entry_cancel y WHERE y.deployment=r.id AND y.char_id=c.char_id
+            AND y.wave=t.wave AND y.boot=t.dst_boot AND y.owner_seq=t.owner_seq+1) AS cancelled,
+        l.node,l.boot,l.owner_seq AS held,p.owner_seq AS saved,
         p.owner_zone AS saved_zone,r.source_id,r.target_id,r.source_boot,r.target_boot
         FROM zone_rollout r JOIN zone_cohort c ON c.deployment=r.id AND c.node=r.source_id
         LEFT JOIN zone_transfer t ON t.deployment=r.id AND t.char_id=c.char_id AND t.wave=r.announced AND t.src=c.node
@@ -61,11 +64,12 @@ async function ledger(sql,id){
         if(row.held!=null && (row.held!==row.saved||row.node!==row.saved_zone||
            !(row.node===row.source_id&&row.boot===row.source_boot||row.node===row.target_id&&row.boot===row.target_boot)))
             fail('저장 권한 불일치');
-        const settled=row.stage===5 || row.stage===6;
+        const settled=row.stage===5 || row.stage===6 || row.stage===7;
         if((settled || row.stage>=1 && row.stage<=3) && row.receipt!==1)fail(row.receipt?'출발지 중복 저장':'출발지 저장 누락');
         if((settled || row.stage===3) && (row.cargo!==1 || !row.seal))fail('인계 재화 확인 누락');
         if(row.logged_out && !settled && !row.logout_receipt)fail('퇴장 저장 누락');
-        if(row.stage===6 && !row.target_logout)fail('도착지 퇴장 기록 누락');
+        if(row.stage===6 && (!row.target_logout || row.cancelled))fail('도착지 퇴장 기록 누락 또는 취소 기록 충돌');
+        if(row.stage===7 && (!row.cancelled || row.target_logout))fail('입장 취소 기록 누락 또는 퇴장 기록 충돌');
         if(settled && (row.saved<row.departed || row.saved===row.departed && (row.stage!==5 || row.saved_zone!==row.source_id)
             || row.saved>row.departed && row.saved_zone!==row.target_id))fail('정산 후 저장 권한 불일치');
         if(row.stage===3 && (row.saved_zone!==row.target_id || +row.saved<=+row.departed))fail('도착 후 저장 확인 필요');

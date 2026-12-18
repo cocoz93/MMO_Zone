@@ -24,6 +24,7 @@ async function settle(sql,r,e){
     assert(!src.sessions && !src.tickets && !src.work && !src.transfers && !dst.tickets,'접속·입장·저장 대기 중');
     const leases=await sql('SELECT * FROM zone_lease WHERE account_id=? OR char_id=? FOR UPDATE NOWAIT',[t.account_id,id]);
     const from=stage===1;
+    let terminal=from?5:6;
     if(from){
         const l=leases[0];
         assert(leases.length===1 && l.deployment===r.id && l.char_id===id && l.account_id===t.account_id &&
@@ -33,7 +34,15 @@ async function settle(sql,r,e){
         assert(!leases.length && p.owner_zone===t.dst && p.owner_seq===seq+1,'인수 중 또는 도착지 소유권 불일치');
         const receipt=await sql(`SELECT 1 FROM zone_release WHERE deployment=? AND char_id=? AND boot=?
             AND wave=0 AND owner_seq=? FOR SHARE NOWAIT`,[r.id,id,t.dst_boot,p.owner_seq]);
-        assert.equal(receipt.length,1,'도착지 퇴장 기록 누락');
+        const cancelled=await sql(`SELECT cancelled_at<=NOW(3)-INTERVAL 180 SECOND expired
+            FROM zone_entry_cancel WHERE deployment=? AND wave=? AND char_id=? AND boot=?
+            AND owner_seq=? FOR SHARE NOWAIT`,[r.id,wave,id,t.dst_boot,p.owner_seq]);
+        // 일반 퇴장 기록을 추정하지 않는다. 스폰 전 취소는 별도의 증명이 있어야 한다.
+        assert.equal(receipt.length+cancelled.length,1,'도착지 퇴장 기록 누락 또는 취소 기록 충돌');
+        if(cancelled.length){
+            assert(cancelled[0].expired,'재접속 유예 중');
+            terminal=7;
+        }
     }
     // Rollout.cpp의 Cargo와 같은 DB 표현으로 비교한다. 다른 소유자가 값을 바꿀 수 없도록
     // 인수·저장과 동일하게 characters 행을 먼저 잠근다.
@@ -56,9 +65,9 @@ async function settle(sql,r,e){
         await one('DELETE FROM zone_lease WHERE deployment=? AND char_id=? AND node=? AND boot=? AND owner_seq=?',
             [r.id,id,t.src,t.src_boot,seq]);
     }
-    // 5는 출발지 저장 후 종료, 6은 인수 후 퇴장이다. 어느 쪽도 도착 성공으로 집계하지 않는다.
+    // 5는 출발지 저장 후 종료, 6은 인수 후 퇴장, 7은 스폰 전 입장 취소다. 모두 퇴장으로 집계한다.
     await one('UPDATE zone_transfer SET stage=? WHERE deployment=? AND wave=? AND char_id=? AND stage=?',
-        [from?5:6,r.id,wave,id,stage]);
+        [terminal,r.id,wave,id,stage]);
     await one('UPDATE zone_cohort SET logged_out=1 WHERE deployment=? AND node=? AND char_id=? AND logged_out=0',
         [r.id,t.src,id]);
     await one("UPDATE zone_rollout SET revision=revision+1,result='settled' WHERE id=? AND revision=? AND phase=3",

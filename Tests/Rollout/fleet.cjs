@@ -45,6 +45,7 @@ async function fleet(t){
     t.firstTarget=t.target();launch('z4','MMO',4,2);
     await synced(a);await synced(b);
     const approve=await certify(t,join,cmd,a,b);
+    if(process.argv[2]==='prespawn')return require('./settle.cjs').beforeSpawn(t,{a,join,synced,cmd,one,ttl});
     if(process.argv[2]==='settle')return require('./settle.cjs').settlement(t,{a,make,join,synced,cmd,one});
     const stale=(await a.read()).revision;
     const duplicate=operator('명령 번호 재사용');
@@ -140,4 +141,5 @@ async function fleet(t){
     assert((await capture(t,'halted')).halted);console.log('verified global emergency');
 }
 const cap=process.argv[2]==='partycap';
-lab(fleet,{fleet:true,limit:cap?4:0,ttl:cap?2:process.argv[2]==='settle'?8:null,route:cap}).catch(e=>{console.error(e.stack);process.exitCode=1;});
+const ttl=cap?2:['settle','prespawn'].includes(process.argv[2])?8:null;
+lab(fleet,{fleet:true,limit:cap?4:0,ttl,route:cap}).catch(e=>{console.error(e.stack);process.exitCode=1;});

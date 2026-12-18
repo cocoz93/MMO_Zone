@@ -37,7 +37,7 @@ namespace Rollout
     };
 
     // Start/Stop은 서버 수명과 같다. 게임/로비 스레드가 틱 경계에서만 View 교체.
-    enum Step { Absent = -1, Reserved = 0, Saved, Claimed, Arrived, Cancelled, SettledSource, SettledTarget };
+    enum Step { Absent = -1, Reserved = 0, Saved, Claimed, Arrived, Cancelled, SettledSource, SettledTarget, SettledBeforeSpawn };
     struct Move { int64_t wave = 0; int dst = 0; Step step = Absent; bool recoverable = false; };
     Move Lookup(CharacterId id);
     void Reserve(CharacterId id, AccountId account, uint64_t seq);
@@ -45,7 +45,7 @@ namespace Rollout
     int64_t BossDue(int zone, int region, int monster);
     void Confirm(CharacterId id, int64_t wave, uint64_t seq);
     void Cancel(CharacterId id, int64_t wave);
-    void Orphan(CharacterId id, uint64_t seq);
+    void Orphan(CharacterId id, uint64_t seq, SessionId session, bool arriving);
     // 아래 함수는 DB 작업자의 기존 트랜잭션 안에서만 실행한다.
     enum class ReleaseResult { New, Confirmed, Error };
     ReleaseResult RecordRelease(void* connection, int64_t id, uint64_t seq, int64_t wave);

@@ -82,14 +82,14 @@ try{
     $handoffs=@('beforeclaim','afterclaim','expired','retryarrival','lostcomplete','lostnotice')
     $failed=@()
     foreach($case in $Cases){
-        if($case -notin $resilience -and $case -notin $review -and $case -notin $injections -and $case -notin $tamper -and $case -notin $handoffs -and $case -notin 'balance','lastclear','latehit','pausedroom','mailbox','webroom','webquit','webfreeze','webcomplete','webreload','duration','durationcheck','switch','web','relay','emergency','boundary','room','clear','field','respawn','trade','load','adaptive','fleet','expand','webnext','control','fixed','paced','pressure','repeat','forward','partycap','burst','reservelock','reservestall','fleetlock','settle'){throw '시험 이름 확인 필요'}
+        if($case -notin $resilience -and $case -notin $review -and $case -notin $injections -and $case -notin $tamper -and $case -notin $handoffs -and $case -notin 'balance','lastclear','latehit','pausedroom','mailbox','webroom','webquit','webfreeze','webcomplete','webreload','duration','durationcheck','switch','web','relay','emergency','boundary','room','clear','field','respawn','trade','load','adaptive','fleet','expand','webnext','control','fixed','paced','pressure','repeat','forward','partycap','burst','reservelock','reservestall','fleetlock','settle','prespawn'){throw '시험 이름 확인 필요'}
         $test=$case
         $env:BREAK_RELAY=$null
         $env:ROLL_GRACE_MS=$null
         $env:ROLL_CLEAR=$null
         $env:ROLL_RESPAWN=$null
         if($case -eq 'webnext'){$test='webroom'}
-        if($case -in 'expand','forward','partycap','settle'){$test='fleet'}
+        if($case -in 'expand','forward','partycap','settle','prespawn'){$test='fleet'}
         if($case -in 'control','fixed','paced','pressure'){$test='combat'}
         if($case -eq 'adaptive'){$test='load'}
         if($case -eq 'durationcheck'){$test='duration'; $env:ROLL_GRACE_MS='17500'}

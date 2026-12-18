@@ -234,7 +234,7 @@ void CEntryHandler::OnCharacterLoaded(const DBResult& result, int64_t nowNs)
     PendingEnter pending;
     if (!TakePendingEnter(result.sessionId, pending))
     {
-        if (result.code == DBResultCode::FOUND) Rollout::Orphan(result.characterId, result.ownerSeq);
+        if (result.code == DBResultCode::FOUND) Rollout::Orphan(result.characterId, result.ownerSeq, result.sessionId, result.arriving);
         enter._orphaned.Inc();
         return;
     }
@@ -363,7 +363,7 @@ void CEntryHandler::OnCharacterLoaded(const DBResult& result, int64_t nowNs)
     if (SpawnPlayer(result.sessionId, pending.actorId, pending.characterId, pending.accountId, zone, place) == nullptr)
     {
         // 분기 카운터는 위에서 이미 올랐다. 여기 오는 길은 채널 생성 실패뿐이라 카운터를 따로 두지 않는다(로그만).
-        Rollout::Orphan(result.characterId, result.ownerSeq);
+        Rollout::Orphan(result.characterId, result.ownerSeq, result.sessionId, result.arriving);
         SLOG_ERROR("[DB] spawn failed after load -> disconnect (character={}, session={})", result.characterId, result.sessionId);
         _sessionHub.RequestDisconnect(result.sessionId);
     }

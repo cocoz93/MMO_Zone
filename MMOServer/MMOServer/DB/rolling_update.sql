@@ -51,6 +51,14 @@ CREATE TABLE IF NOT EXISTS zone_release (
   PRIMARY KEY (deployment,boot,char_id,owner_seq)
 ) ENGINE=InnoDB;
 
+-- 인수 뒤 스폰 전에 취소된 입장만 기록한다. 실제 퇴장 저장과 구분한다.
+CREATE TABLE IF NOT EXISTS zone_entry_cancel (
+  deployment BIGINT NOT NULL, wave BIGINT NOT NULL, char_id BIGINT NOT NULL,
+  boot BIGINT NOT NULL, owner_seq BIGINT UNSIGNED NOT NULL,
+  cancelled_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (deployment,wave,char_id,boot,owner_seq)
+) ENGINE=InnoDB;
+
 -- 기존 한 쌍의 장부는 변경하지 않는다. 한 배포의 슬롯과 계정 배정은 기동 후 변경하지 않는다.
 CREATE TABLE IF NOT EXISTS zone_fleet (
   id BIGINT PRIMARY KEY, group_count INT NOT NULL, halted BOOLEAN NOT NULL DEFAULT 0,

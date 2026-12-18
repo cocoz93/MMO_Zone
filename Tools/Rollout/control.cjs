@@ -32,7 +32,8 @@ function summarize(d){
         ++counts.total;
         if(stage===3){labels.set(id,'도착 확인');++counts.arrived;}
         else if(stage>=0 && stage<3){labels.set(id,['예약','저장 확정','인수 완료'][stage]);++counts.moving;}
-        else if((stage===5 || stage===6) && !member.logged_out){labels.set(id,'정산 대조 필요');++counts.unknown;}
+        else if((stage===5 || stage===6 || stage===7) && !member.logged_out){labels.set(id,'정산 대조 필요');++counts.unknown;}
+        else if(stage===7){labels.set(id,owners.get(id)===r.target_id?'입장 취소 후 재접속':'스폰 전 입장 취소');++counts.logout;}
         else if(member.logged_out){labels.set(id,owners.get(id)===r.target_id?'저장 후 재접속':'저장 후 종료');++counts.logout;}
         else if(owners.get(id)===r.source_id){labels.set(id,'출발지 대기');++counts.waiting;}
         else{labels.set(id,'대조 필요');++counts.unknown;}

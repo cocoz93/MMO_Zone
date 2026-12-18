@@ -33,6 +33,11 @@ namespace
     struct Member { int id = 0; unsigned build = 0; int64_t boot = 0; SessionId peer = NO_SESSION; bool synced = false; int count = 0; };
     struct Sample { Status counts; int synced = 0; int64_t revision = 0, at = 0; };
     struct Respawn { int zone, region, monster; int64_t due; };
+    struct Command
+    {
+        std::string sql;
+        std::string cancellation; // 인수 후 스폰 취소일 때만 같은 트랜잭션에 먼저 기록
+    };
     struct State
     {
         int role = 0;
@@ -55,7 +60,7 @@ namespace
         std::shared_ptr<const Respawns> bosses, incoming;
         int64_t bossRevision=0, settlementRevision=0;
         std::vector<CharacterId> settled;
-        std::vector<std::string> commands;
+        std::vector<Command> commands;
         unsigned lockTimeouts=0; // 제어 스레드 전용
         Sample sample;
         std::mutex mutex;
@@ -448,7 +453,7 @@ namespace
             const auto ids=Query(db,"SELECT t.char_id FROM zone_transfer t JOIN zone_cohort c ON "
                 "c.deployment=t.deployment AND c.char_id=t.char_id AND c.node=t.src AND c.logged_out=1 "
                 "WHERE t.deployment="+to_string(v.id)+" AND t.wave="+to_string(v.announced)+
-                " AND t.src="+to_string(v.source)+" AND t.src_boot="+r[8]+" AND t.stage IN(5,6)");
+                " AND t.src="+to_string(v.source)+" AND t.src_boot="+r[8]+" AND t.stage IN(5,6,7)");
             if (mysql_errno(db)) return false;
             for (size_t i=0;i<ids.size();++i) settled.push_back(CharacterId{Number(ids,i)});
             state.settlementRevision=v.revision;
@@ -461,16 +466,39 @@ namespace
         return true;
     }
 
-    void Enqueue(std::string sql)
+    void Enqueue(std::string sql, std::string cancellation={})
     {
         auto& state=primary;
         std::lock_guard<std::mutex> lock(state.mutex);
-        state.commands.push_back(std::move(sql));
+        state.commands.push_back({std::move(sql),std::move(cancellation)});
+    }
+
+    // 일반 명령은 한 문장이다. 인수 뒤 스폰 취소는 증명과 권한 해제가 함께 확정돼야 한다.
+    // 재시도 가능한 오류도 ROLLBACK이 확인된 뒤에만 호출자에게 돌려준다.
+    unsigned ExecuteCommand(MYSQL* db, const Command& command)
+    {
+        if (command.cancellation.empty())
+            return mysql_query(db,command.sql.c_str()) ? mysql_errno(db) : 0;
+        constexpr unsigned failed=1;
+        if (mysql_query(db,"START TRANSACTION")) return failed;
+        const auto abort=[db](unsigned error) {
+            return mysql_rollback(db) ? 1u : error;
+        };
+        if (mysql_query(db,command.cancellation.c_str())) return abort(mysql_errno(db));
+        if (mysql_affected_rows(db)!=1) return abort(failed);
+        if (mysql_query(db,command.sql.c_str())) return abort(mysql_errno(db));
+        if (mysql_affected_rows(db)!=1) return abort(failed);
+        if (!CanWrite(db))
+        {
+            const auto err=mysql_errno(db);
+            return abort(err ? err : failed);
+        }
+        return mysql_commit(db) ? failed : 0;
     }
 
     bool Refresh(State& state, MYSQL* db)
     {
-        std::vector<std::string> jobs;
+        std::vector<Command> jobs;
         {
             std::lock_guard<std::mutex> lock(state.mutex);
             jobs.swap(state.commands);
@@ -478,10 +506,10 @@ namespace
         for (auto it=jobs.begin();it!=jobs.end();++it)
         {
             if (state.frozen || Stopped()) return false;
-            if (!mysql_query(db,it->c_str())) continue;
-            // 자동 커밋 문장이 취소된 경우만 재시도한다. 이미 성공한 앞부분은 다시 보내지 않는다.
-            const auto err=mysql_errno(db);
-            if (err!=1205 && err!=1213) return false;
+            const auto err=ExecuteCommand(db,*it);
+            if (!err) continue;
+            // 취소가 확정된 잠금 경합만 재시도한다. 이미 성공한 앞부분은 다시 보내지 않는다.
+            if (err!=1205 && err!=1213 && err!=3572) return false;
             std::lock_guard<std::mutex> lock(state.mutex);
             state.commands.insert(state.commands.begin(),std::make_move_iterator(it),std::make_move_iterator(jobs.end()));
             ++state.lockTimeouts;
@@ -600,15 +628,25 @@ void Cancel(CharacterId id, int64_t wave)
     Enqueue("UPDATE zone_transfer SET stage=4"+Match(ToInt(id))+" AND stage=0 AND src_boot="+to_string(Boot())
         +" AND wave="+to_string(wave));
 }
-void Orphan(CharacterId id, uint64_t seq)
+void Orphan(CharacterId id, uint64_t seq, SessionId session, bool arriving)
 {
     if (!Enabled()) return;
-    // 입장권을 썼지만 스폰 전에 끊겼다. 같은 기동·소유 순번으로 획득한 권한과
-    // 그 존에서 추가한 명단만 한 번에 걷는다. 목적지 인수 중이면 출발지 명단은 남는다.
-    Enqueue("DELETE l,c FROM zone_lease l LEFT JOIN zone_cohort c ON c.deployment=l.deployment "
-        "AND c.node=l.node AND c.char_id=l.char_id AND c.logged_out=0 WHERE l.deployment="+to_string(Id())
-        +" AND l.node="+to_string(Role())+" AND l.char_id="+to_string(ToInt(id))
-        +" AND l.boot="+to_string(Boot())+" AND l.owner_seq="+to_string(seq));
+    // 입장권을 썼지만 스폰 전에 끊겼다. 같은 기동·세션·소유 순번으로 획득한 권한만 걷는다.
+    const auto guard=" WHERE l.deployment="+to_string(Id())+" AND l.node="+to_string(Role())+
+        " AND l.char_id="+to_string(ToInt(id))+" AND l.boot="+to_string(Boot())+
+        " AND l.owner_seq="+to_string(seq)+" AND l.session_id="+to_string(ToInt(session));
+    if (!arriving)
+    {
+        Enqueue("DELETE l,c FROM zone_lease l LEFT JOIN zone_cohort c ON c.deployment=l.deployment "
+            "AND c.node=l.node AND c.char_id=l.char_id AND c.logged_out=0"+guard);
+        return;
+    }
+    // 목적지 인수 중이면 출발지 명단은 남긴다. 이 기록만으로 도착이나 퇴장을 확정하지 않는다.
+    Enqueue("DELETE l FROM zone_lease l"+guard,
+        "INSERT INTO zone_entry_cancel(deployment,wave,char_id,boot,owner_seq) "
+        "SELECT l.deployment,t.wave,l.char_id,l.boot,l.owner_seq FROM zone_lease l JOIN zone_transfer t "
+        "ON t.deployment=l.deployment AND t.char_id=l.char_id AND t.account_id=l.account_id AND t.stage=2 "
+        "AND t.dst=l.node AND t.dst_boot=l.boot AND t.owner_seq+1=l.owner_seq"+guard+" FOR UPDATE");
 }
 
 bool CanDeliver(void* connection, int64_t recipient)
@@ -900,6 +938,13 @@ static bool OpenGroup(State& state, const DBConfig& config, std::vector<std::uni
     if (role>0)
     {
         if (state.frozen) return false;
+        // 패치 전에 장부를 준비하지 않은 경우 첫 스폰 취소까지 기다리지 않고 기동을 거절한다.
+        Query(db,"SELECT deployment,wave,char_id,boot,owner_seq,cancelled_at FROM zone_entry_cancel LIMIT 0");
+        if (mysql_errno(db))
+        {
+            SLOG_ERROR("[Rollout] missing or incompatible zone_entry_cancel (mysql={})",mysql_errno(db));
+            return false;
+        }
         const auto& view=state.game;
         if (view.phase==Finished && role==view.source) return false;
         if (role==view.active || view.phase!=Staging)

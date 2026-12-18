@@ -11,6 +11,7 @@ const projections={
     mail:['character_mail','CAST(mail_id AS CHAR) id,CAST(money AS CHAR) money,HEX(attach) items,CAST(from_character_id AS CHAR) sender,CAST(from_account_mail_id AS CHAR) origin,HEX(send_key) sent,UNIX_TIMESTAMP(expires_at) expiry,taken_at IS NOT NULL taken,deleted_at IS NOT NULL deleted','mail_id']
 };
 const journals={
+    zone_entry_cancel:['wave,char_id,boot,owner_seq','wave,char_id,boot,owner_seq'],
     zone_release:['boot,char_id,owner_seq,wave','boot,char_id,owner_seq'],
     zone_cargo:['wave,char_id,src_boot,owner_seq,HEX(digest) seal,verified','wave,char_id'],
     zone_cohort:['node,char_id,logged_out','node,char_id'],
@@ -41,9 +42,12 @@ async function snapshot(sql,deployments){
     const missing=await sql('SELECT t.char_id FROM zone_transfer t LEFT JOIN zone_cargo k ON k.deployment=t.deployment '+
         'AND k.char_id=t.char_id AND k.wave=t.wave AND k.src_boot=t.src_boot LEFT JOIN zone_release x '+
         'ON x.deployment=t.deployment AND x.wave=t.wave AND x.char_id=t.char_id AND x.boot=t.src_boot AND x.owner_seq=k.owner_seq '+
-        'WHERE t.deployment IN (?) AND t.stage IN(3,5,6) AND (x.char_id IS NULL OR k.verified<>1 OR k.owner_seq>t.owner_seq '+
-        'OR (t.stage=5 AND k.owner_seq<>t.owner_seq) OR (t.stage=6 AND NOT EXISTS(SELECT 1 FROM zone_release y '+
-        'WHERE y.deployment=t.deployment AND y.char_id=t.char_id AND y.boot=t.dst_boot AND y.wave=0 AND y.owner_seq=t.owner_seq+1)))',[ids]);
+        'LEFT JOIN zone_release y ON y.deployment=t.deployment AND y.char_id=t.char_id AND y.boot=t.dst_boot '+
+        'AND y.wave=0 AND y.owner_seq=t.owner_seq+1 LEFT JOIN zone_entry_cancel z ON z.deployment=t.deployment '+
+        'AND z.wave=t.wave AND z.char_id=t.char_id AND z.boot=t.dst_boot AND z.owner_seq=t.owner_seq+1 '+
+        'WHERE t.deployment IN (?) AND t.stage IN(3,5,6,7) AND (x.char_id IS NULL OR k.verified<>1 OR k.owner_seq>t.owner_seq '+
+        'OR (t.stage=5 AND k.owner_seq<>t.owner_seq) OR (t.stage=6 AND (y.char_id IS NULL OR z.char_id IS NOT NULL)) '+
+        'OR (t.stage=7 AND (z.char_id IS NULL OR y.char_id IS NOT NULL)))',[ids]);
     for(const row of missing)issues.push('최종 저장 미대조 '+row.char_id);
     const unknown=await sql('SELECT l.char_id FROM zone_lease l LEFT JOIN characters c ON l.char_id=c.character_id '+
         'LEFT JOIN character_roster p ON l.char_id=p.character_id JOIN zone_rollout r ON r.id=l.deployment '+

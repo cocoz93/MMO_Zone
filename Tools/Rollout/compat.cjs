@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const assert=require('node:assert/strict');
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const requiredTables=['characters','inventory','character_roster','character_mail','character_quest',
-    'zone_rollout','zone_fleet','zone_fleet_group','zone_pressure','zone_flow','zone_transfer','zone_lease','zone_release',
+    'zone_rollout','zone_fleet','zone_fleet_group','zone_pressure','zone_flow','zone_transfer','zone_lease','zone_release','zone_entry_cancel',
     'zone_member','zone_cohort','zone_compat','zone_operation','zone_boss_respawn','zone_runtime','zone_cycle','zone_affinity','zone_cargo'];
 async function schema(sql){
     const columns=await sql('SELECT table_name tbl,column_name col,column_type typ,is_nullable nullable,column_default def,extra flags '+
