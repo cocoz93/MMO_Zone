@@ -95,6 +95,7 @@ $fixes = 'holdread','holderase','holdroster','holdaccount','crashstage','crashdo
 node Tools/Rollout/report.cjs $lab .\build-rollout\fixed --fixed
 ~~~
 
+- `verify.ps1 -TestRoot $lab -UseExistingBuilds -Cases timerstay,timers`는 같은 존에 남는 경우와 서버를 옮기는 경우에 실제 이중공격을 쓴다. 30초 만료 전후의 피해와 체력, 공격력 복귀, 60초 재사용 대기 전후의 시전 결과를 확인한다. 이전 때는 DB와 도착지 남은 시간도 대조한다. 125ms는 이 로컬 시험의 관측 허용치다.
 - 추가 회귀 시험은 `verify.ps1`의 `-Cases prespawn,settle,shortlock,fleetlock,maillock`으로 실행한다. 기존 51건의 집계와 별개다. 새 표를 포함해 최신 `rolling_update.sql`을 사용한다.
 - `prespawn`은 인수 후 맵에 배치되기 전에 접속을 끊고 일반 퇴장 저장 없이 취소 기록만 생기는지 확인한다. 다른 소유 순번과 정산 중복을 거부하고, 당사자 복귀 없이 교체를 마친 후 재입장을 확인한다. 기본 실행은 시험 DB 기록의 시각을 조정하며, `ROLL_REAL_GRACE=1`이면 실제 180초 유예가 지나기를 기다린다.
 - `shortlock`과 `fleetlock`은 각각 약 165ms와 20초 이상 공용 행을 잠근다. 짧은 잠금에서는 로그인 성공, 긴 잠금에서는 실패를 확인한다. 둘 다 잠금 중 쓰기를 금지하고 해제 후 퇴장 저장을 대조한다. `maillock`은 수신자 묶음 잠금 중 DB 작업자 대기와 재연결 없이 발송이 한 번만 확정되는지 확인한다.

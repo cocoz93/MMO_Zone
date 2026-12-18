@@ -312,7 +312,15 @@ void CGameServer::GameLoopThread()
             break;
         }
 #endif
-        auto frameStart = Clock::now();
+        const auto frameStart = Clock::now();
+#if USE_COMBAT
+        _combatTime.nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(frameStart.time_since_epoch()).count();
+        _combatTime.utcMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        // 만료된 효과가 같은 틱의 공격·이동·스킬 입력에 적용되지 않게 먼저 걷는다.
+        // 존 공통 목록에서 버프가 걸린 캐릭터만 확인한다.
+        _buffSystem.Tick(_combatTime.nowMs);
+#endif
 
         // deltaTime 계산
         float deltaTime = std::chrono::duration<float>(frameStart - prevTime).count();
@@ -357,10 +365,6 @@ void CGameServer::GameLoopThread()
         // 3-2) 부활 대기자 훑기 (게임 로직 페이즈에 계상 — 브로드캐스트를 동반한다)
         //   플레이어만 — 몬스터는 되살리지 않는다(죽는 순간 지우고, 스폰이 새로 채운다 — 1-1).
         _combatHandler.TickRespawn();
-
-        // 3-2b) 지속 효과 만료 — 효과가 걸린 캐릭터 목록만 훑는다(비면 그 자리에서 끝). 풀리면 알림(OnBuffChanged)으로 본인에게 간다.
-        //   존마다 돌지 않는다 — 목록이 게임 서버에 하나라 존을 옮긴 사람도 그대로 따라온다(BuffSystem.h [왜 따로인가]).
-        _buffSystem.Tick(_frameCount);
 #endif
 
 #if USE_PARTY
@@ -423,7 +427,9 @@ void CGameServer::GameLoopThread()
 
         // 구간별 시간 기록 (마이크로초 누적)
         _monitor._gameLoop._phaseNetworkUs.Add(std::chrono::duration_cast<std::chrono::microseconds>(phaseT2 - phaseT1).count());
-        _monitor._gameLoop._phaseGameLogicUs.Add(std::chrono::duration_cast<std::chrono::microseconds>(phaseT3 - phaseT2).count());
+        // 입력 전 만료 처리도 게임 로직 시간에 포함한다.
+        const auto gameLogicTime = (phaseT1 - frameStart) + (phaseT3 - phaseT2);
+        _monitor._gameLoop._phaseGameLogicUs.Add(std::chrono::duration_cast<std::chrono::microseconds>(gameLogicTime).count());
         _monitor._gameLoop._phaseBroadcastSyncUs.Add(std::chrono::duration_cast<std::chrono::microseconds>(phaseT4 - phaseT3).count());
 
         // [계측] 비용종류별 — 틱 내 누적분을 1회씩 원자 반영 후 리셋 (송신은 flush 구간 직접 측정)

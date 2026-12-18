@@ -146,7 +146,7 @@ void CMonsterManager::Think(const MonsterContext& ctx, CMonster* monster, uint64
         if (rules[i].reviveMonsterId != 0)
             vacancy[i] = CountVacant(rules[i].reviveMonsterId);
     }
-    MonsterAI::Decision d = MonsterAI::Think(*monster, target, frame, rules, vacancy);
+    MonsterAI::Decision d = MonsterAI::Think(*monster, target, frame, ctx.skill.NowMs(), rules, vacancy);
 #else
     MonsterAI::Decision d = MonsterAI::Think(*monster, target, frame);
 #endif

@@ -9,11 +9,11 @@
 //    저장 대상 판정과 「마지막으로 실은 값」 사본(_dbSaved)도 여기서 다룬다
 //  - 불러오기 요청 · 회신 꺼내기(ProcessDbResults) — 저장 회신을 먼저 처리하고, 불러오기 결과는 알림(ICharacterLoadEvents)으로 넘긴다
 //    (누가 어떻게 들여보낼지는 모른다 · 그 캐릭터의 떠난 기록이 확정 전이면 실패로 넘긴다)
-//  - 불러온 행을 캐릭터 칸으로 — 쿨타임·버프 묶음 풀기(실제 시각 → 틱) · 가방 줄 넣기(검사하고 안 맞는 줄은 세고 건너뜀)
+//  - 불러온 행을 캐릭터 칸으로 — 쿨타임·버프 묶음 풀기(UTC → 단조 시각) · 가방 줄 넣기(검사하고 안 맞는 줄은 세고 건너뜀)
 //
 // [경계]
 //  게임 중인 플레이어를 도는 것은 세션 허브(CSessionHub::ForEachPlayer)로 한다. 버프 되살리기는 효과 규칙(CBuffSystem::Restore)에 맡긴다.
-//  틱 번호는 빌려서 읽기만 한다 — 「틱 ↔ 실제 시각」 환산의 「지금」이다.
+//  게임 루프가 틱 시작에 읽은 두 시각으로 UTC와 단조 시각을 변환한다.
 //
 // [모르는 것]
 //  입장 절차(대기표 · 어느 존에 들여보낼지 · 스폰) · 패킷. 불러오기 결과를 받는 쪽은 알림 통로 뒤에 있다(CEntryHandler — 게임 서버 나누기 12 단계).
@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "BuildConfig.h"   // USE_DB_WORKER · USE_COMBAT · USE_INVENTORY — 안 읽으면 아래 #if 가 조용히 0 이 된다
+#include "CombatTime.h"
 #include "DB/DBWorker.h"   // CDBWorker · DBConfig · DBCharRow · DBSaveBundle · DBSaveReply · DBInvRow · DBLoadJob · DBResult
 
 #if USE_DB_WORKER
@@ -74,13 +75,13 @@ public:
 class CCharacterStore
 {
 public:
-    // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 것들(세션 허브 · 게임 지표 · 기획 데이터 · 효과 규칙 · 틱 번호)보다 뒤에
+    // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 것들(세션 허브 · 게임 지표 · 기획 데이터 · 효과 규칙 · 전투 시각)보다 뒤에
     //   이것을 선언해야 한다(멤버는 선언 순서로 세워진다). 생성 중엔 쓰지 않는다.
     CCharacterStore(CSessionHub& sessionHub, CGameMonitor& gameMonitor, const CGameDataFiles& gameDataFiles,
 #if USE_COMBAT
                     CBuffSystem& buffSystem,
 #endif
-                    const uint64_t& frameCount, ICharacterLoadEvents& loadEvents
+                    const CombatTime& combatTime, ICharacterLoadEvents& loadEvents
 #if USE_MAIL
                     , IMailStoreEvents& mailEvents
 #endif
@@ -89,7 +90,7 @@ public:
 #if USE_COMBAT
         , _buffSystem(buffSystem)
 #endif
-        , _frameCount(frameCount), _loadEvents(loadEvents)
+        , _combatTime(combatTime), _loadEvents(loadEvents)
 #if USE_MAIL
         , _mailEvents(mailEvents)
 #endif
@@ -133,7 +134,7 @@ public:
     void LoadQuestRows(CPlayer* player, const DBResult& result);
 #endif
 
-    // 입장 — 묶음을 풀어 실제 시각 → 틱으로 칸을 채운다(SpawnPlayer).
+    // 입장 — 묶음을 풀어 UTC → 단조 시각으로 칸을 채운다(SpawnPlayer).
     //   cooldownsAndBuffs = 불러온 행(찾음 분기에서만 — nullptr 이면 되살릴 것 없음) · dropBuffs = 죽은 채 저장된 행이라 버프는 버린다
     //   (전에는 입장 배치 구조체(지금 CEntryHandler::EnterPlacement)를 통째로 받았다 — 저장소가 입장 구조체를 모르게 쓰는 두 칸만 받는다, 4 단계).
     void RestoreCooldownsAndBuffs(CPlayer* player, const DBResult* cooldownsAndBuffs, bool dropBuffs);
@@ -227,9 +228,9 @@ private:
     void FencePairSide(CharacterId characterId, SessionId sessionId);     // 펜스로 풀린 한쪽 — 거래 결과가 든 메모리는 끊고 붙잡힌 기록은 버린다
     void ReleasePairSide(CharacterId characterId, SessionId sessionId);   // 고리가 풀린 한쪽 — 혼자 묶음·붙잡힌 떠난 기록을 다시 흐르게
 
-    // 쿨타임·버프 ↔ DB 묶음(characters.skill_cooldowns · buffs, 형식은 CooldownBuffBlob.h). 게임 안의 시간은 틱이고 DB 는 실제 시각이다.
-    void PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& row) const;      // 저장 — 돌고 있는 칸을 틱 → 실제 시각으로 묶는다(MakeCharRow)
-    static bool CooldownsChanged(const CPlayer* player);                          // 주기 판정 — 쿨타임 칸이 마지막 저장 때 사본(_dbSaved)과 다른가(틱끼리)
+    // 쿨타임·버프 ↔ DB 묶음(characters.skill_cooldowns · buffs, 형식은 CooldownBuffBlob.h). 게임 안은 단조 시각, DB는 UTC다.
+    void PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& row) const;      // 저장 — 돌고 있는 칸을 단조 시각 → UTC으로 묶는다(MakeCharRow)
+    static bool CooldownsChanged(const CPlayer* player);                          // 주기 판정 — 쿨타임 칸이 마지막 저장 때 사본(_dbSaved)과 다른가(단조 시각끼리)
     static void RecordSavedCooldowns(CPlayer* player);                            // 지금 쿨타임 칸을 _dbSaved 사본으로(RecordSaved · 입장)
 
     CSessionHub&          _sessionHub;      // 게임 중인 플레이어 돌기(주기·종료 저장)
@@ -238,7 +239,7 @@ private:
 #if USE_COMBAT
     CBuffSystem&          _buffSystem;      // 버프 되살리기(Restore — 목록·지표는 그쪽이 맡는다)
 #endif
-    const uint64_t&       _frameCount;      // 게임 루프의 틱 번호 — 빌린 것, 읽기만(틱 ↔ 실제 시각 환산의 「지금」)
+    const CombatTime&     _combatTime;      // 틱 시작에 읽은 단조 시각과 UTC
     ICharacterLoadEvents& _loadEvents;      // 불러오기 결과를 받는 쪽
 #if USE_MAIL
     IMailStoreEvents&     _mailEvents;      // 우편 잡 회신 · 우편 문장 확정을 받는 쪽(CMailHandler)

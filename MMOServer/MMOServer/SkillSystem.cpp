@@ -1,4 +1,5 @@
 ﻿#include "SkillSystem.h"
+#include "CombatTime.h"
 
 #if USE_SKILL
 
@@ -28,12 +29,13 @@ namespace
     }
 }
 
-CSkillSystem::CSkillSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor, CCombatSystem& combat, CBuffSystem& buff, ISkillEvents& events)
+CSkillSystem::CSkillSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor, CCombatSystem& combat, CBuffSystem& buff, ISkillEvents& events, const int64_t& nowMs)
     : _tables(tables)
     , _gameMonitor(gameMonitor)
     , _combat(combat)
     , _buff(buff)
     , _events(events)
+    , _nowMs(nowMs)
 {
 }
 
@@ -53,7 +55,7 @@ SkillReject CSkillSystem::UseSkill(CZone* zone, CCharacter* caster, int32_t skil
     const SkillDef* def = nullptr;
     CAttackComponent::SkillBookEntry* entry = nullptr;
     int32_t hpCost = 0;
-    SkillReject reject = CheckCaster(health, attack, skillId, frame, def, entry, hpCost);
+    SkillReject reject = CheckCaster(health, attack, skillId, def, entry, hpCost);
 
     // ── 2) 대상 고르기 — 없으면 NO_TARGET. 아직 아무것도 안 뗐다 ──
     if (reject == SkillReject::COUNT)
@@ -71,7 +73,7 @@ SkillReject CSkillSystem::UseSkill(CZone* zone, CCharacter* caster, int32_t skil
     // ── 4) 떼기 — 여기까지 왔으면 효과가 반드시 난다(모든 검사를 지났다) ──
     health.SpendHp(hpCost);       // 「떼고 1 이상」은 1) 의 LOW_HP 검사가 이미 봤다
     attack.SpendMp(def->costMp);  // 모자라지 않음은 1) 의 LOW_MP 검사가 이미 봤다
-    entry->readyFrame = frame + def->cooldownFrames;   // 성공했을 때만 — 거절은 쿨타임을 안 건다. entry = 1) 이 찾은 기술 목록 항목
+    entry->readyAtMs = _nowMs + CombatTime::DurationMs(def->cooldownFrames);   // 성공했을 때만 — 거절은 쿨타임을 안 건다. entry = 1) 이 찾은 기술 목록 항목
     (byMonster ? counters._monsterCast : counters._cast)[def->index].Inc();
 
     // ── 5) 시전 알림 — 방송과 시전자 체력·마력 알림은 받는 쪽(게임 서버) ──
@@ -83,7 +85,7 @@ SkillReject CSkillSystem::UseSkill(CZone* zone, CCharacter* caster, int32_t skil
 }
 
 SkillReject CSkillSystem::CheckCaster(const CHealthComponent& health, CAttackComponent& attack,
-                                      int32_t skillId, uint64_t frame, const SkillDef*& outDef,
+                                      int32_t skillId, const SkillDef*& outDef,
                                       CAttackComponent::SkillBookEntry*& outEntry, int32_t& outHpCost) const
 {
     // SkillReject 의 순서 그대로 본다 — 여럿이 겹치면 먼저 걸린 하나로 답한다(열거 순서가 곧 확인 순서).
@@ -102,7 +104,7 @@ SkillReject CSkillSystem::CheckCaster(const CHealthComponent& health, CAttackCom
     if (health.IsDead())
         return SkillReject::DEAD;
 
-    if (frame < outEntry->readyFrame)
+    if (_nowMs < outEntry->readyAtMs)
         return SkillReject::COOLDOWN;
 
     // 체력 비용 — 현재 체력 × % 를 내림, 소모가 있는 스킬이면 최소 1
@@ -259,7 +261,7 @@ void CSkillSystem::ApplyEffect(CZone* zone, CCharacter* caster, const SkillDef& 
         //   _hits 는 안 센다 — 「맞힌 수」는 피해 스킬 것이다. 걸린 수는 mmo_buff_applied_total·refreshed 가 센다.
         for (CCharacter* target : _targets)
         {
-            _buff.Apply(target, def.power, frame);
+            _buff.Apply(target, def.power, _nowMs);
             if (def.target != SkillTarget::SELF)   // 자기에게만 거는 것은 시전이 곧 대상이다 — 와이어를 안 늘린다
                 _events.OnSkillEffect(zone, caster, def, target);
         }

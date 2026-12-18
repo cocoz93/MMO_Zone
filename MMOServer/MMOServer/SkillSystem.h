@@ -89,7 +89,10 @@ class CSkillSystem
 {
 public:
     // 표는 게임 서버가 든 것을 참조한다 — 기동 때 LoadGameDataFiles 가 채운 뒤에만 부른다.
-    CSkillSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor, CCombatSystem& combat, CBuffSystem& buff, ISkillEvents& events);
+    CSkillSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor, CCombatSystem& combat, CBuffSystem& buff, ISkillEvents& events, const int64_t& nowMs);
+
+    // 몬스터의 기술 선택과 실제 시전이 같은 시각으로 쿨타임을 판정한다.
+    int64_t NowMs() const { return _nowMs; }
 
     // 스킬 한 번 — 통과면 COUNT(비용을 떼고 효과까지 냈다), 아니면 거절 사유(아무것도 안 바뀌었다).
     //   skillId 는 와이어에서 온 값 그대로 넣어도 된다(표에 없으면 BAD_SKILL). frame = CGameServer::_frameCount.
@@ -102,7 +105,7 @@ private:
     //    뗄 마력은 표 값 그대로(SkillDef::costMp)라 따로 돌려주지 않는다.
     //    시전자의 컴포넌트(체력·공격)은 UseSkill 이 입구에서 한 번 꺼내 넘긴다. 공격 컴포넌트가 const 가 아닌 까닭은 항목을 돌려주려고다(검사는 아무것도 안 바꾼다).
     SkillReject CheckCaster(const CHealthComponent& health, CAttackComponent& attack,
-                            int32_t skillId, uint64_t frame, const SkillDef*& outDef,
+                            int32_t skillId, const SkillDef*& outDef,
                             CAttackComponent::SkillBookEntry*& outEntry, int32_t& outHpCost) const;
 
     // 2) 대상 축 — _targets 를 채운다. 하나도 없으면 NO_TARGET, 있으면 COUNT.
@@ -119,6 +122,7 @@ private:
     CCombatSystem&        _combat;   // 대상 찾기(FindFrontTarget · CollectCandidates)와 맞힌 뒤 처리(ApplyHit)를 일반 공격과 같이 쓴다
     CBuffSystem&          _buff;     // 지속 효과 걸기(Apply) — 효과 축 BUFF_* 가 부른다. 스탯 다시 세우기·알림은 그쪽 몫
     ISkillEvents&         _events;
+    const int64_t&        _nowMs;   // 게임 루프의 단조 시각
 
     // 대상 버퍼 — 다 고른 뒤 하나씩 적용한다(섹터 목록을 도는 중에 맞히면 죽은 몬스터가 목록에서 빠져 순회가 깨진다).
     //   멤버로 두고 재사용한다(시전마다 할당하지 않게). 적용 뒤 비운다 — 해제된 몬스터를 가리키는 칸을 남기지 않는다.

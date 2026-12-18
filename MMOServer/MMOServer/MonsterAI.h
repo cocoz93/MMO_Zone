@@ -109,7 +109,7 @@ namespace MonsterAI
 
     // 다음에 무엇을 할까.
     //   target == nullptr 이면 "시야 안에 아무도 없다"는 뜻이다(대상을 놓친 경우 포함).
-    //   frame 은 CGameServer::_frameCount — 쿨타임 판정에 쓴다.
+    //   frame 은 이동·일반 공격의 틱 번호다. 스킬 쿨타임은 단조 시각 nowMs로 판정한다.
 #if USE_SKILL
     //   rules = 이 몬스터가 쓰는 스킬 규칙(줄 순서 = 우선순위 — MonsterSkillTable.h). 없는 몬스터(뱀)는 빈 목록이고 그러면 스킬을 안 고른다.
     //   쫓는 중(CHASE)·사거리 안(ATTACK) 둘에서만 본다 — 대상이 있고 시야 안일 때다.
@@ -117,7 +117,7 @@ namespace MonsterAI
     //   되살릴 게 없는데 쓰면 헛시전이 쿨타임마다 나고 그 판단의 행동(격노·평타)을 먹는다. 세는 쪽은 몬스터 관리자다(이 모듈은 존·구역을 모른다)
     using SkillRules  = std::vector<MonsterSkillRule>;
     using RuleVacancy = std::array<int32_t, CMonsterSkillTable::MAX_RULES_PER_MONSTER>;
-    Decision Think(const CMonster& monster, const CCharacter* target, uint64_t frame, const SkillRules& rules, const RuleVacancy& vacancy);
+    Decision Think(const CMonster& monster, const CCharacter* target, uint64_t frame, int64_t nowMs, const SkillRules& rules, const RuleVacancy& vacancy);
 #else
     Decision Think(const CMonster& monster, const CCharacter* target, uint64_t frame);
 #endif

@@ -78,22 +78,6 @@ bool CCharacterStore::Init(const DBConfig& dbConfig, int savePeriodSec, int retr
     return true;
 }
 
-#if USE_SKILL || USE_COMBAT   // 쿨타임·버프가 하나도 없는 빌드는 아래 셋을 안 쓴다(쓰지 않는 static 함수 경고)
-// 실제 시각(UTC 밀리초) — 쿨타임·버프를 DB 에 남기고 되살릴 때만 쓴다. 접속하지 않은 동안에도 흘러야 해서 틱으로는 못 센다.
-//   게임 안의 시간은 여전히 틱(_frameCount)이다 — 이 값은 「틱 ↔ 실제 시각」을 바꾸는 기준점일 뿐이다.
-static int64_t WallNowMs()
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
-
-// 틱 ↔ ms — 명목 틱(FRAME_INTERVAL_MS)으로 바꾼다. 접속 중 쿨타임·버프는 틱으로 흐르므로 틱 기준과 맞춘다
-//   (실측 틱이 명목보다 조금 길어도 그 몇 %는 무해 — 저장 사이에 끝 시각이 조금 밀릴 뿐이다).
-//   ms → 틱은 올림이다(쿨타임 표 읽기와 같은 까닭 — 짧아지지 않게).
-static int64_t FramesToMs(uint64_t frames) { return static_cast<int64_t>(frames) * FRAME_INTERVAL_MS; }
-static uint64_t MsToFramesCeil(int64_t ms) { return static_cast<uint64_t>((ms + FRAME_INTERVAL_MS - 1) / FRAME_INTERVAL_MS); }
-#endif
-
 // 형식의 최대 길이가 DB 쪽 버퍼에 들어가야 한다 — 기술 목록·버프 표 상한을 늘리면 여기서 막힌다(DBWorker.h 의 숫자를 올릴 것)
 #if USE_SKILL
 static_assert(CooldownBuffBlob::CooldownsMaxBytes(MAX_SKILL_BOOK) <= DB_SKILL_COOLDOWNS_BYTES, "기술 목록 상한을 늘렸으면 DBWorker.h 의 DB_SKILL_COOLDOWNS_BYTES 를 올릴 것");
@@ -195,49 +179,44 @@ void CCharacterStore::RecordSaved(CPlayer* player, const DBCharRow& row)
     player->_dbSaved.mp      = row.mp;
     player->_dbSaved.money   = row.money;
     player->_dbSaved.job     = row.job;
-    // 쿨타임은 잡의 바이트가 아니라 칸(틱)을 사본으로 남긴다 — 같은 틱에 만든 잡이라 내용은 같다(까닭은 CooldownsAndBuffsChanged)
+    // 쿨타임은 단조 시각으로 비교한다(CooldownsChanged).
     RecordSavedCooldowns(player);
 }
 
 // ── 쿨타임·버프 ↔ DB 묶음 ─────────────────────────────────────────────────
-//   칸은 틱으로 들고(공격 컴포넌트의 기술 목록 _skillBook · 효과 컴포넌트 _slots), DB 엔 실제 시각으로 묶어 넣는다(CooldownBuffBlob.h).
-//   저장 = 돌고 있는 칸만 「끝나는 실제 시각」으로 · 입장 = 지난 것은 버리고 남은 몫을 틱으로.
+//   저장은 만료 전인 칸만 UTC로, 입장 때는 남은 시간을 올림 없이 단조 시각으로 옮긴다.
 
 void CCharacterStore::PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& row) const
 {
     row.skillCooldowns.len = 0;
     row.buffs.len          = 0;
-#if USE_SKILL || USE_COMBAT
-    const int64_t nowMs = WallNowMs();
-#endif
-
 #if USE_SKILL
-    // 다시 쓸 수 있는 틱이 지금보다 뒤인 항목만 — 0(한 번도 안 씀)·지난 항목은 돌고 있지 않다(CSkillSystem 의 판정 frame < ready 와 같은 경계)
+    // 새로 쓸 수 있는 시각이 지금보다 뒤인 항목만 싣는다(CSkillSystem과 같은 경계).
     //   [불변식] 목록 길이 ≤ MAX_SKILL_BOOK — 사람 목록은 공용 줄 + 내 직업 줄이고, 표 읽기가 직업마다 그 수를 막았다(SkillTable.cpp ⑼)
     assert(player->_attack._skillBook.size() <= static_cast<size_t>(MAX_SKILL_BOOK));
     CooldownBuffBlob::Cooldown cooldowns[MAX_SKILL_BOOK];
     int nCooldown = 0;
     for (const CAttackComponent::SkillBookEntry& e : player->_attack._skillBook)
     {
-        if (e.readyFrame <= _frameCount || nCooldown >= MAX_SKILL_BOOK)
+        if (e.readyAtMs <= _combatTime.nowMs || nCooldown >= MAX_SKILL_BOOK)
             continue;
-        cooldowns[nCooldown++] = { static_cast<uint16_t>(e.skillId), nowMs + FramesToMs(e.readyFrame - _frameCount) };
+        cooldowns[nCooldown++] = { static_cast<uint16_t>(e.skillId), _combatTime.ToUtc(e.readyAtMs) };
     }
     row.skillCooldowns.len = static_cast<unsigned long>(
         CooldownBuffBlob::PackCooldowns(cooldowns, nCooldown, row.skillCooldowns.data, sizeof(row.skillCooldowns.data)));
 #endif
 
 #if USE_COMBAT
-    // 끝나는 틱이 지금보다 뒤인 것만 — 이번 틱의 만료 훑기(CBuffSystem::Tick) 전에 이미 끝난 것은 뺀다(Tick 의 경계 frame >= expire)
+    // 틱 시작에 아직 유효한 버프만 싣는다.
     //   [불변식] 목록 길이 ≤ MAX_BUFF_ROWS — 표에 있는 번호만 하나씩 걸린다(Buff.h)
     assert(player->_buffs._activeBuffs.size() <= static_cast<size_t>(MAX_BUFF_ROWS));
     CooldownBuffBlob::Buff buffs[MAX_BUFF_ROWS];
     int nBuff = 0;
     for (const ActiveBuff& active : player->_buffs._activeBuffs)
     {
-        if (active.expireFrame <= _frameCount || nBuff >= MAX_BUFF_ROWS)
+        if (active.expireAtMs <= _combatTime.nowMs || nBuff >= MAX_BUFF_ROWS)
             continue;
-        buffs[nBuff++] = { static_cast<uint16_t>(active.buffId), nowMs + FramesToMs(active.expireFrame - _frameCount) };
+        buffs[nBuff++] = { static_cast<uint16_t>(active.buffId), _combatTime.ToUtc(active.expireAtMs) };
     }
     row.buffs.len = static_cast<unsigned long>(
         CooldownBuffBlob::PackBuffs(buffs, nBuff, row.buffs.data, sizeof(row.buffs.data)));
@@ -246,11 +225,8 @@ void CCharacterStore::PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& ro
     (void)player;
 }
 
-// 쿨타임이 마지막 저장 때 사본(_dbSaved)과 다른가 — 틱 값끼리 견준다.
-//   묶은 바이트(실제 시각)로 견주지 않는 까닭 — 같은 칸이어도 저장할 때마다 환산값이 흔들린다(명목 40ms × 남은 틱 vs 실제로 흐른 시간).
-//   실측 틱이 명목보다 조금 길면 60초 사이 끝 시각이 1초 넘게 밀려, 쿨타임이 남은 사람은 매 주기 헛저장된다.
-//   끝난 쿨타임 칸은 틱 값이 안 바뀌어 저장을 부르지 않는다
-//   — DB 에 지난 항목이 남아도 들어올 때 버려진다(RestoreCooldownsAndBuffs).
+// 저장한 단조 시각과 비교해 같은 쿨타임을 다시 저장하지 않는다.
+// 지난 칸은 다음 입장 때 제외하므로 만료 자체로는 저장하지 않는다.
 bool CCharacterStore::CooldownsChanged(const CPlayer* player)
 {
 #if USE_SKILL
@@ -258,7 +234,7 @@ bool CCharacterStore::CooldownsChanged(const CPlayer* player)
     const std::vector<CAttackComponent::SkillBookEntry>& book = player->_attack._skillBook;
     for (size_t i = 0; i < book.size() && i < static_cast<size_t>(MAX_SKILL_BOOK); ++i)
     {
-        if (book[i].readyFrame != player->_dbSaved.skillReadyFrame[i])
+        if (book[i].readyAtMs != player->_dbSaved.skillReadyAtMs[i])
             return true;
     }
 #endif
@@ -271,7 +247,7 @@ void CCharacterStore::RecordSavedCooldowns(CPlayer* player)
 #if USE_SKILL
     const std::vector<CAttackComponent::SkillBookEntry>& book = player->_attack._skillBook;
     for (size_t i = 0; i < book.size() && i < static_cast<size_t>(MAX_SKILL_BOOK); ++i)
-        player->_dbSaved.skillReadyFrame[i] = book[i].readyFrame;
+        player->_dbSaved.skillReadyAtMs[i] = book[i].readyAtMs;
 #endif
     (void)player;
 }
@@ -324,7 +300,6 @@ void CCharacterStore::RestoreCooldownsAndBuffs(CPlayer* player, const DBResult* 
     {
         const DBResult& row = *cooldownsAndBuffs;
         CGameMonitor::EnterCounters& enter = _gameMonitor._enter;
-        const int64_t nowMs = WallNowMs();
         bool rewrite = false;
 
         // 풀기 결과 한 가지를 센다 — 열마다 같은 규칙. 값이 셋이라 switch(EMPTY 를 OK 나 BAD 에 섞지 않는다)
@@ -368,28 +343,19 @@ void CCharacterStore::RestoreCooldownsAndBuffs(CPlayer* player, const DBResult* 
                     const SkillDef* def = _gameDataFiles.Skill().Find(id);
                     // 표에 없는 번호(패치로 지움) · 이 캐릭터의 기술 목록에 없는 번호(사람 기술이 아니게 된 줄) · 같은 번호가 둘(불량 — 앞 것이 이미 걸었다)
                     CAttackComponent::SkillBookEntry* entry = (def == nullptr) ? nullptr : player->_attack.FindSkill(id);
-                    if (entry == nullptr || entry->readyFrame != 0)
+                    if (entry == nullptr || entry->readyAtMs != 0)
                     {
                         enter._timerSkipped.Inc();
                         rewrite = true;
                         continue;
                     }
-                    // 지난 것부터 거른다 — 그 뒤의 뺄셈은 양수라 넘치지 않는다(망가진 행의 극단값이어도)
-                    if (items[i].readyAtMs <= nowMs)
+                    const int64_t readyAtMs = _combatTime.Restore(items[i].readyAtMs, def->cooldownFrames);
+                    if (readyAtMs == 0)
                     {
-                        enter._timerExpired.Inc();   // 접속하지 않은 동안 다 돌았다(정상)
+                        enter._timerExpired.Inc();   // 접속 중단 동안 만료되거나 표에서 쿨타임이 0이 됐다.
                         continue;
                     }
-                    // 남은 틱은 표의 쿨타임으로 자른다 — 시계가 튀었거나 패치로 쿨타임을 줄였을 때 묶이지 않게.
-                    //   자르기를 바꾸기 앞에 둔다 — 터무니없이 큰 값을 틱으로 바꾸다 넘치지 않게.
-                    const int64_t  remainMs = items[i].readyAtMs - nowMs;
-                    const uint64_t frames   = (remainMs >= FramesToMs(def->cooldownFrames)) ? def->cooldownFrames : MsToFramesCeil(remainMs);
-                    if (frames == 0)
-                    {
-                        enter._timerExpired.Inc();   // 쿨타임 0 인 스킬(표를 고친 패치) — 돌 것이 없다
-                        continue;
-                    }
-                    entry->readyFrame = _frameCount + frames;
+                    entry->readyAtMs = readyAtMs;
                     enter._cooldownRestored.Inc();
                 }
             }
@@ -424,18 +390,14 @@ void CCharacterStore::RestoreCooldownsAndBuffs(CPlayer* player, const DBResult* 
                         rewrite = true;
                         continue;
                     }
-                    // 지난 것부터 거른다 — 그 뒤의 뺄셈은 양수라 넘치지 않는다(쿨타임과 같은 순서)
-                    if (items[i].expireAtMs <= nowMs)
+                    const int64_t expireAtMs = _combatTime.Restore(items[i].expireAtMs, def->durationFrames);
+                    if (expireAtMs == 0)
                     {
                         enter._timerExpired.Inc();
                         continue;
                     }
-                    // 남은 틱은 표의 지속으로 자른다 — 시계가 튀었거나 패치로 지속을 줄였을 때 오래 남지 않게(쿨타임과 같은 규칙).
-                    //   자르기를 바꾸기 앞에 둔다 — 터무니없이 큰 값을 틱으로 바꾸다 넘치지 않게.
-                    const int64_t  remainMs = items[i].expireAtMs - nowMs;
-                    const uint64_t frames   = (remainMs >= FramesToMs(def->durationFrames)) ? def->durationFrames : MsToFramesCeil(remainMs);
                     // 목록·지표(_buff._restored)는 CBuffSystem 이 맡는다. 스탯은 호출부(SpawnPlayer)의 RecalcStats 가 곧 세운다.
-                    if (!_buffSystem.Restore(player, *def, frames, _frameCount))
+                    if (!_buffSystem.Restore(player, *def, expireAtMs))
                     {
                         enter._timerSkipped.Inc();   // 같은 번호가 둘(불량) — 첫 것만 썼다
                         rewrite = true;

@@ -2,7 +2,7 @@
 // BuffSystem — 지속 효과(버프) 규칙 (USE_COMBAT)
 //
 // [책임]
-//  - 걸기(없으면 새로, 있으면 시간만 되감기) · 만료 틱 · 죽음(풀림) · 퇴장(목록에서만 뺌) · 되살리기(입장 — DB 저장값)
+//  - 걸기(없으면 새로, 있으면 시간만 되감기) · 만료 시각 판정 · 죽음(풀림) · 퇴장(목록에서만 뺌) · 되살리기(입장 — DB 저장값)
 //  - 바뀌면 스탯을 다시 세운다(CStatSystem::RecalcStats — 바탕 + 장비 뒤에 버프 표의 수정 항목) → 알림(IBuffEvents)
 //  - 그 과정에서 정한 것(걸림·되감김·끝난 사유·걸려 있는 수)을 지표(CGameMonitor)로 센다 — CCombatSystem 과 같은 꼴
 //  - 보내기는 하지 않는다 — 걸린 버프는 알림(IBuffEvents)을 받은 CCombatHandler 가 S2C_ACTOR_BUFF(본인)로, 바뀐 스탯은 스탯 세우기가 표시해 틱 끝 CStatSync 가 보낸다
@@ -62,10 +62,10 @@ public:
 
     // 걸기 — 없으면 새로(목록에 넣음), 있으면 시간을 되감는다. 지속은 버프 표에서. 스탯 다시 세우기 → 알림.
     //   buffId 는 표에 있는 번호여야 한다 — 거는 쪽의 표 읽기가 대조했다(스킬 표 ⑸).
-    void Apply(CCharacter* target, int32_t buffId, uint64_t frame);
+    void Apply(CCharacter* target, int32_t buffId, int64_t nowMs);
 
-    // 만료 — 틱마다 1회(게임 루프 3-2b). 목록만 훑고, 비면 바로 끝난다. 풀린 버프마다 알림.
-    void Tick(uint64_t frame);
+    // 만료 — 매 틱 전투 입력 처리 전 1회. 목록만 훑고, 비면 바로 끝난다. 풀린 버프마다 알림.
+    void Tick(int64_t nowMs);
 
     // 죽음 — 걸린 버프를 전부 풀고(스탯 다시 세우기 · 버프마다 알림) 목록에서 뺀다. 몬스터면 해제(Despawn) 앞에 부를 것.
     void ClearAll(CCharacter* target);
@@ -84,8 +84,8 @@ public:
     //   ⑴ 스탯을 다시 세우지 않고 알리지도 않는다. 호출부가 곧 RecalcStats 로 효과까지 한 번에 세우고,
     //      NotifyArrival 의 SendActiveBuffs 가 CREATE_MY_PLAYER 뒤에 보낸다(이 자리는 클라가 내 액터를 알기 전이다).
     //   ⑵ 「걸림(_applied)」이 아니라 「되살림(_restored)」으로 센다 — 등식은 Σ applied + Σ restored = Σ ended + active.
-    //   remainFrames 는 1 이상(호출부가 지난 항목을 거르고 표의 지속으로 자른다). def = 호출부가 찾은 표 줄.
-    bool Restore(CCharacter* target, const BuffDef& def, uint64_t remainFrames, uint64_t frame);
+    //   expireAtMs 는 현재보다 뒤인 단조 시각(호출부가 지난 항목을 거르고 표의 지속으로 자른다). def = 호출부가 찾은 표 줄.
+    bool Restore(CCharacter* target, const BuffDef& def, int64_t expireAtMs);
 
 private:
     void RemoveFromList(CCharacter* c);
