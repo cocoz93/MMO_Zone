@@ -530,12 +530,103 @@ namespace
         return true;
     }
 
+    // 역방향 전환은 허용하되, 같은 배포 번호로 다음 빌드가 들어간 뒤에는 이전 작업자가 덮어쓰지 않는다.
+    bool RecordEmergency(const State& state, MYSQL* db)
+    {
+        const auto matches = [](const Member& node, const char* side) {
+            const std::string column = std::string("r.") + side;
+            return column + "_id=" + to_string(node.id) + " AND " + column + "_boot=" + to_string(node.boot)
+                + " AND " + column + "_build=" + to_string(node.build);
+        };
+        const auto& a = state.configured[0];
+        const auto& b = state.configured[1];
+        std::string scope = " WHERE r.id=" + to_string(state.id) + " AND r.protocol_id=" + to_string(Protocol)
+            + " AND r.probe_id=" + to_string(state.probe)
+            + " AND ((" + matches(a,"source") + " AND " + matches(b,"target") + ") OR ("
+            + matches(b,"source") + " AND " + matches(a,"target") + "))";
+        std::string tables = "zone_rollout r LEFT JOIN zone_fleet_group g ON g.deployment=r.id";
+        if (state.fleet)
+        {
+            tables += " JOIN zone_fleet f ON f.id=g.fleet";
+            scope += " AND f.id=" + to_string(state.fleet) + " AND g.slot=" + to_string(state.slot);
+            // 개별 묶음 기록이 지연돼도 전체 쓰기 차단부터 확정한다.
+            if (mysql_query(db, ("UPDATE " + tables + " SET f.halted=1" + scope + " AND f.halted=0").c_str())) return false;
+            scope += " AND f.halted=1";
+        }
+        else scope += " AND g.deployment IS NULL";
+
+        // 응답을 잃고 재시도하거나 여러 서버가 동시에 감지해도 revision은 한 번만 올린다.
+        if (mysql_query(db, ("UPDATE " + tables + " SET r.phase=4,r.revision=r.revision+1,r.command_name='',r.result='emergency'"
+            + scope + " AND r.phase<>4").c_str())) return false;
+        const auto row = Query(db, "SELECT r.phase FROM " + tables + scope);
+        return row.size()==1 && Number(row,0)==Emergency;
+    }
+
+    void MaintainEmergency(State& state, CDbConnection& connection)
+    {
+        bool recorded = &state!=&primary;
+        bool confirmed = false;
+        int retrySeconds = 1;
+        do
+        {
+            if (!recorded)
+            {
+                // DB 단절 중에는 DB에 점검 의사를 남길 수 없다. 같은 배포의 재기동을 로컬에서도 차단한다.
+                const auto begin = MonotonicMs();
+                std::ofstream out(stopFile,std::ios::trunc);
+                out<<state.id<<' '<<state.boot<<' '<<Now()<<'\n';
+                out.close();
+                recorded=out.good();
+                if (!recorded) SLOG_ERROR("[Rollout] maintenance marker write failed");
+                const auto elapsed = MonotonicMs()-begin;
+                if (elapsed>=500) SLOG_WARN("[Rollout] slow maintenance marker deployment={} node={} ms={}", state.id,state.role,elapsed);
+            }
+            if (!confirmed)
+            {
+                // 새 연결은 점검 기록 전용이다. GET_LOCK, 이전 명령, 서비스 루프는 재개하지 않는다.
+                const auto begin = MonotonicMs();
+                if (!connection.IsOpen()) connection.Open();
+                auto db = static_cast<MYSQL*>(connection.Handle());
+                confirmed = db && !mysql_query(db,"SET SESSION innodb_lock_wait_timeout=1") && RecordEmergency(state,db);
+                if (confirmed)
+                    SLOG_INFO("[Rollout] emergency confirmed deployment={} node={} ms={}",state.id,state.role,MonotonicMs()-begin);
+                else
+                {
+                    const auto error = db ? mysql_errno(db) : 0;
+                    const char* reason = !db ? "connect" : (error ? "sql" : "deployment_mismatch");
+                    SLOG_ERROR("[Rollout] emergency unconfirmed deployment={} node={} reason={} mysql={} ms={} retry_s={}",
+                        state.id,state.role,reason,error,MonotonicMs()-begin,retrySeconds);
+                    connection.Close();
+                }
+            }
+            if (confirmed && recorded) return;
+            for (int n=0; n<retrySeconds*10 && !state.stop; ++n)
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            retrySeconds = (std::min)(retrySeconds*2,8);
+        } while (!state.stop);
+    }
+
     void Run(State& state, CDbConnection* connection)
     {
         std::unique_ptr<CDbConnection> owner(connection);
         auto db = static_cast<MYSQL*>(connection->Handle());
-        bool recorded=false;
-        while (!state.stop)
+        const auto threadId = mysql_thread_id(db);
+        const auto check = [&](const char* step, auto operation) {
+            const auto begin = MonotonicMs();
+            const bool ok = operation();
+            const auto elapsed = MonotonicMs()-begin;
+            if (!ok)
+            {
+                Trip();
+                SLOG_ERROR("[Rollout] control unavailable, local freeze (mysql={}) deployment={} node={} step={} ms={} connection={}",
+                    mysql_errno(db),state.id,state.role,step,elapsed,threadId);
+            }
+            else if (elapsed>=500)
+                SLOG_WARN("[Rollout] slow control deployment={} node={} step={} ms={} connection={}",
+                    state.id,state.role,step,elapsed,threadId);
+            return ok;
+        };
+        while (!state.stop && !Stopped())
         {
             Sample copy;
             {
@@ -544,29 +635,19 @@ namespace
                 if (!state.commands.empty()) ++copy.counts.work;
                 if (state.lockTimeouts>=3) copy.counts.slow=1;
             }
-            if (!Read(state, db, false) || !Publish(state, db, copy) || (!Stopped() && !state.frozen && !Refresh(state, db)))
+            if (!check("read",[&]{ return Read(state,db,false); }) ||
+                (!Stopped() && !check("publish",[&]{ return Publish(state,db,copy); })) ||
+                (!Stopped() && !state.frozen && !check("refresh",[&]{ return Refresh(state,db); })))
             {
-                SLOG_ERROR("[Rollout] control unavailable, local freeze (mysql={})", mysql_errno(db));
-                Trip();
+                // 실패한 연결의 트랜잭션이나 세션 상태를 점검 기록에 넘기지 않는다.
+                connection->Close();
+                break;
             }
-            if (Stopped())
-            {
-                if (&state==&primary && !recorded)
-                {
-                    // DB 단절 중에는 DB에 점검 의사를 남길 수 없다. 같은 배포의 재기동을 로컬에서도 차단한다.
-                    std::ofstream out(stopFile,std::ios::trunc);
-                    out<<state.id<<' '<<state.boot<<' '<<Now()<<'\n';
-                    out.close();
-                    recorded=out.good();
-                    if (!recorded) SLOG_ERROR("[Rollout] maintenance marker write failed");
-                }
-                if (state.fleet)
-                    mysql_query(db,("UPDATE zone_fleet SET halted=1 WHERE id="+to_string(state.fleet)+" AND halted=0").c_str());
-                mysql_query(db, ("UPDATE zone_rollout SET phase=4,revision=revision+1,command_name='',result='emergency'" + Key(state) + " AND phase<>4").c_str());
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            if (!Stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(150));
         }
+        if (Stopped()) MaintainEmergency(state,*connection);
     }
+
 }
 
 

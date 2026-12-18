@@ -6,7 +6,7 @@ param(
     [string]$MySQLHome='C:\Program Files\MySQL\MySQL Server 8.0',
     [ValidateRange(2,1024)][int]$Users=12,
     [switch]$UseExistingBuilds,
-    [string[]]$Cases=@('switch','web','relay','emergency','boundary','room','clear','field','respawn','trade','load')
+    [string[]]$Cases=@('switch','web','relay','emergency','controloutage','fleetoutage','boundary','room','clear','field','respawn','trade','load')
 )
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path "$PSScriptRoot\..\..").Path
@@ -82,7 +82,7 @@ try{
     $handoffs=@('beforeclaim','afterclaim','expired','retryarrival','lostcomplete','lostnotice')
     $failed=@()
     foreach($case in $Cases){
-        if($case -notin $resilience -and $case -notin $review -and $case -notin $injections -and $case -notin $tamper -and $case -notin $handoffs -and $case -notin 'balance','lastclear','latehit','pausedroom','mailbox','webroom','webquit','webfreeze','webcomplete','webreload','duration','durationcheck','switch','web','relay','emergency','boundary','room','clear','field','respawn','trade','load','adaptive','fleet','expand','webnext','control','fixed','paced','pressure','repeat','forward','partycap','burst','reservelock','reservestall','fleetlock','settle','prespawn','shortlock','maillock','timers','timerstay','castmove'){throw '시험 이름 확인 필요'}
+        if($case -notin $resilience -and $case -notin $review -and $case -notin $injections -and $case -notin $tamper -and $case -notin $handoffs -and $case -notin 'balance','lastclear','latehit','pausedroom','mailbox','webroom','webquit','webfreeze','webcomplete','webreload','duration','durationcheck','switch','web','relay','emergency','controloutage','fleetoutage','boundary','room','clear','field','respawn','trade','load','adaptive','fleet','expand','webnext','control','fixed','paced','pressure','repeat','forward','partycap','burst','reservelock','reservestall','fleetlock','settle','prespawn','shortlock','maillock','timers','timerstay','castmove'){throw '시험 이름 확인 필요'}
         $test=$case
         $env:BREAK_RELAY=$null
         $env:ROLL_GRACE_MS=$null
@@ -100,6 +100,7 @@ try{
         if($case -eq 'relay'){$test='web'; $env:BREAK_RELAY='1'}
         if($case -in 'pausedroom','lastclear','latehit'){$test='room'; $env:ROLL_GRACE_MS='7600'}
         if($case -in 'room','field'){$env:ROLL_GRACE_MS='7600'}
+        if($case -eq 'fleetoutage'){$test='controloutage'}
         if($case -eq 'emergency'){$env:ROLL_GRACE_MS='2000'}
         if($case -eq 'clear'){$env:ROLL_CLEAR='1'; $test='room'; $env:ROLL_GRACE_MS='55000'}
         if($case -in $injections){$test='save'}
