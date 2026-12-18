@@ -71,8 +71,26 @@
   @font-face{font-family:GalmuriMono9;src:url('fonts/galmuri/GalmuriMono9.woff2') format('woff2')}
   @font-face{font-family:GalmuriMono11;src:url('fonts/galmuri/GalmuriMono11.woff2') format('woff2')}
 </style>
+<style>
+#updateNotice{position:fixed;top:12%;left:50%;transform:translateX(-50%);box-sizing:border-box;
+  width:max-content;max-width:94vw;z-index:100;white-space:pre-line;text-align:center;
+  color:#fff3d0;background:#18130ff2;border:1px solid #c49b53;box-shadow:0 4px 16px #0008;
+  padding:12px 20px;line-height:1.6;font:600 15px/1.65 system-ui,sans-serif;pointer-events:none}
+#updateRoomChoice{position:fixed;top:calc(12% + 114px);left:50%;transform:translateX(-50%);z-index:99;
+  width:max-content;max-width:94vw;box-sizing:border-box;padding:10px 15px;color:#ffeec3;
+  background:#1e1913f7;border:1px solid #bb9553;text-align:center;font:14px/1.6 system-ui,sans-serif}
+#updateRoomChoice button{cursor:pointer;margin:0 5px;padding:6px 12px;font:inherit;font-weight:700;
+  background:#f1cc83;color:#2c1c0a;border:1px solid #ffdf9a;border-radius:4px}
+#updateRoomChoice small{display:block;margin-top:4px}
+#updateNotice.locked{top:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 100vmax #080b11a6}
+</style>
 </head>
 <body>
+<div id="updateNotice" role="status" hidden></div>
+<div id="updateRoomChoice" hidden>
+  <button type="button" id="afterUpdateRoom">파티 이전 후 던전 입장</button>
+  <small id="afterUpdateHint"></small>
+</div>
 <div class="stage"><canvas id="v"></canvas><div class="conn" id="conn">연결 중…</div>
 <input id="chatbox" class="chatbox" maxlength="200" autocomplete="off" placeholder="Enter로 채팅 입력 · 방향키로 이동 · Space로 공격">
 <button id="toLobby" class="tolobby" hidden>캐릭터 선택</button>
@@ -137,6 +155,7 @@
 </dialog>
 <script src="proto.js"></script>
 <script src="proto-lobby.js"></script>
+<script src="update-retry.js"></script>
 <script src="assets/assetsB.js"></script>
 <script src="assets/lpc/anim.js"></script>
 <script src="assets/warrior88/anim.js"></script>
@@ -217,6 +236,8 @@ let ENTRY = (()=>{   // let — 다른 존 서버로 채널을 바꾸면 새 입
   const ticket=new Uint8Array(code.length>>1); for(let i=0;i<ticket.length;i++) ticket[i]=parseInt(code.substr(i*2,2),16);
   return { ticket, addr };
 })();
+const recovery=ENTRY ? JSON.parse(sessionStorage.getItem('mmo.recovery') || 'null') : null;
+sessionStorage.removeItem('mmo.recovery');
 let WS_URL = q.get('ws') || (ENTRY ? ENTRY.addr : 'ws://127.0.0.1:9000');
 // ?account=N — 지정 계정 번호로 입장한다(같은 번호면 저장된 자리에서 다시 시작).
 //   N 은 2^31(2147483648) 이상이어야 한다 — 그 미만(0 제외)은 서버가 입장 요청에서 끊는다(자동 번호 구간).
@@ -1401,6 +1422,112 @@ function sheetFor(o,row,anim='walk'){ const m=monMeta(o); if(m) return monSheetF
 function secIdx(v,s,len){ const n=Math.ceil(len/s); return Math.max(0, Math.min(n-1, Math.floor(v/s))); }
 function sectorOf(x,y){ const s=ZONE.sectorSize; return secIdx(x,s,ZONE.mapWidth)+','+secIdx(y,s,ZONE.mapHeight); }
 
+const updateBox=document.getElementById('updateNotice');
+const rollout={wave:0,deadline:0,paused:false,locked:false,halted:false,timer:0};
+const updateRetry=new UpdateRetry();
+function updateNotice(text,locked=false){
+  clearTimeout(rollout.timer);
+  updateBox.textContent=text;
+  updateBox.hidden=false;
+  updateBox.classList.toggle('locked',locked);
+  rollout.locked=locked;
+  if(locked){ keys.clear(); moving=false; }
+  else rollout.timer=setTimeout(()=>{updateBox.hidden=true;},7000);
+  sysMsg(text);
+}
+function patchTime(ms){
+  return new Date(ms).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+}
+// 파티장 본인이 선택한 포털만 기억한다. 예약은 입장권이 아니며 최종 검사는 서버가 한다.
+const roomChoice=document.getElementById('updateRoomChoice');
+const roomAction=document.getElementById('afterUpdateRoom');
+const roomHint=document.getElementById('afterUpdateHint');
+let plannedRoom=null,roomTimer=0;
+function partyRoster(info){return info.members.map(m=>m.characterId).sort().join(',');}
+function cancelRoomPlan(message){
+  plannedRoom=null;
+  roomChoice.hidden=true;
+  if(message) sysMsg(message);
+}
+function roomOffer(){
+  const pt=portalInReach(),info=party.info;
+  if(!self || self.dead || !pt || MAPS.get(pt.targetMapId)?.kind!=='instance' ||
+      !info || info.members.length<2 || info.leaderId!==myPartyCharacterId())return null;
+  return {id:pt.id,party:info.partyId,leader:info.leaderId,roster:partyRoster(info)};
+}
+function checkRoomPlan(){
+  roomChoice.hidden=true;
+  if(rollout.halted)cancelRoomPlan();
+  if(rollout.halted || (!rollout.wave && !plannedRoom)){
+    clearInterval(roomTimer); roomTimer=0;return;
+  }
+  if(rollout.locked || !ws || ws.readyState!==1)return;
+  const offer=roomOffer();
+  if(plannedRoom){
+    const p=plannedRoom;
+    if(p.until && performance.now()>p.until){
+      cancelRoomPlan('파티 도착을 확인하지 못했습니다. 포털에서 다시 입장해 주세요.');return;
+    }
+    if((party.info && (p.party!==party.info.partyId || p.leader!==party.info.leaderId || p.roster!==partyRoster(party.info))) ||
+        (self && (self.dead || portalInReach()?.id!==p.id))){
+      cancelRoomPlan('파티 또는 위치가 바뀌어 던전 입장 예약을 취소했습니다.');return;
+    }
+    if(offer && p.until && !rollout.wave && myVisibleNo()!==p.source &&
+        party.info.members.every(m=>m.online && m.mapId===ZONE.mapId && m.visibleChannel===myVisibleNo())){
+      cancelRoomPlan();
+      ws.send(P.enc.portalUse(p.id));portalState.sent++;portalChanged();return;
+    }
+    roomAction.textContent='입장 예약 취소';
+    roomHint.textContent='파티원 전원이 새 채널에 도착하면 한 번 입장을 요청합니다.';
+  }else{
+    if(!offer || rollout.paused || Date.now()>=rollout.deadline || !party.info.members.every(m=>m.online && m.mapId===ZONE.mapId && m.visibleChannel===myVisibleNo()))return;
+    roomAction.textContent='파티 이전 후 던전 입장';
+    roomHint.textContent='현재 서버에 바로 입장하려면 F를 누르세요. 마감 시 미완료 던전은 종료됩니다.';
+  }
+  roomChoice.hidden=false;
+}
+roomAction.onclick=()=>{
+  if(plannedRoom){cancelRoomPlan('입장 예약을 취소했습니다.');return;}
+  const offer=roomOffer();
+  if(!rollout.wave || rollout.paused || rollout.locked || !offer || Date.now()>=rollout.deadline)return;
+  plannedRoom={...offer,source:myVisibleNo(),wave:rollout.wave,until:0};
+  checkRoomPlan();
+};
+function serverUpdate(p){
+  if(rollout.halted) return;
+  if(p.kind===1 && !roomTimer)roomTimer=setInterval(checkRoomPlan,150);
+  if(plannedRoom && plannedRoom.wave!==p.wave)cancelRoomPlan();
+  if(plannedRoom && p.kind===4)plannedRoom.until=performance.now()+30000;
+  if(p.kind===2 || p.kind===6)roomChoice.hidden=true;
+  rollout.wave=p.wave; rollout.deadline=p.deadline; rollout.paused=p.kind===5;
+  switch(p.kind){
+    case 1:
+      updateNotice('서버 업데이트 중입니다. 잠시 후 자동으로 재접속합니다.\n일반 사냥은 중단됩니다. 전리품을 미리 주워 주세요.\n보스전·파티 던전 종료 예정 '+patchTime(p.deadline));
+      ws.send(P.enc.updateReply(1,p.wave)); break;
+    case 2:
+      updateNotice('캐릭터를 저장하고 있습니다. 잠시만 기다려 주세요.',true); break;
+    case 3:
+      if(self && ws.readyState===1) ws.send(P.enc.updateReply(3,p.wave));
+      break;
+    case 4:
+      rollout.wave=0; rollout.deadline=0; updateRetry.reset();
+      updateNotice('서버 업데이트가 완료되었습니다. 계속 플레이하실 수 있습니다.');
+      askChannels();   // 목적지 입장 직후 첫 요청은 도착 확인 전이라 서버에서 막힐 수 있다
+      break;
+    case 5:
+      updateNotice('서버 이전이 일시 중지되었습니다. 변경된 종료 시각은 다시 안내합니다.'); break;
+    case 6:
+      rollout.halted=true; updateRetry.reset();
+      updateNotice('긴급점검을 시작했습니다. 안전을 위해 게임 진행과 자동 재접속을 중지합니다.',true);
+      break;
+  }
+}
+
+for(const event of ['keydown','pointerdown','mousedown','touchstart','click']){
+  window.addEventListener(event,e=>{
+    if(rollout.locked){e.stopImmediatePropagation();e.preventDefault();}
+  },{capture:true,passive:false});
+}
 function onPacket(p){
   bump(p.name);                             // 패킷 이름별 개수(묶음 1개는 1로 계산)
   // 진입/이탈은 낱개·묶음 두 경로로 오므로 따로 센다 — 묶음은 안에 든 인원수만큼 더한다.
@@ -1428,6 +1555,7 @@ function onPacket(p){
       sysMsg(ZONE_FAIL_TEXT[p.reasonName] || ('이동하지 못했습니다 ('+p.reasonName+')')); portalChanged(); break;
     case P.MSG.S2C_CHANNEL_LIST:
       chan.zone=p.zoneServerId; chan.block=p.channelBlock; chan.rows=p.channels; chan.top=0; channelChanged(); break;
+    case P.MSG.S2C_UPDATE: serverUpdate(p); break;
     case P.MSG.S2C_CHANNEL_MOVE:
       moveToZone(p.wsAddr, p.enterCode); break;
     case P.MSG.S2C_CREATE_MY_PLAYER:
@@ -1438,6 +1566,10 @@ function onPacket(p){
         ws.send(P.enc.chat('/gm')); adminSent=true;
         const target=q.get('goto');
         if(!ENTRY && q.get('account')==='0' && /^\d{1,5}$/.test(target)) ws.send(P.enc.chat('/goto '+target));
+      }
+      if(confirmedRecovery && confirmedRecovery===rollout.wave && rollout.locked){
+        confirmedRecovery=0;
+        serverUpdate({kind:4,wave:rollout.wave,deadline:0});
       }
       askChannels();   // 서버는 플레이어가 없는 세션의 패킷을 버리므로 여기서 묻는다
       break;
@@ -2099,7 +2231,17 @@ function cycleTarget(){
 function usePortal(){
   if(!self || !ws || ws.readyState!==1 || self.dead) return;
   const pt=portalInReach(); if(!pt) return;
-  ws.send(P.enc.portalUse(pt.id)); portalState.sent++; portalChanged();
+  if(plannedRoom){sysMsg('던전 입장을 예약했습니다. 직접 입장하려면 예약을 먼저 취소해 주세요.');return;}
+  if(rollout.wave && MAPS.get(pt.targetMapId)?.kind==='instance'){
+    if(rollout.paused || !rollout.deadline || Date.now()>=rollout.deadline){
+      updateNotice('현재 이 서버에서는 파티 던전에 입장할 수 없습니다.'); return;
+    }
+    const end=rollout.deadline;
+    if(!window.confirm('무점검 업데이트로 '+patchTime(end)+'까지 클리어하지 못하면 던전이 강제 종료됩니다. 이 경우 재입장 제한이 적용되지 않습니다. 입장하시겠습니까?')) return;
+    if(Date.now()>=end || !ws || ws.readyState!==1) return;
+    ws.send(P.enc.updateRoom(pt.id,end));
+  }else ws.send(P.enc.portalUse(pt.id));
+  portalState.sent++; portalChanged();
 }
 // 파티 — 보내기만 한다. 되는지(파티장만 · 인원 · 바쁨)는 서버가 가르고, 안 되면 사유가 [System] 으로 온다(클라가 미리 거르지 않는다 — 판정을 두 곳에 두면 어긋난다)
 function partySend(buf){ if(!ws || ws.readyState!==1 || !self) return false; ws.send(buf); party.sent++; partyChanged(); return true; }
@@ -5397,6 +5539,45 @@ function clearZoneWorld(){
 }
 // 다른 존 서버로 채널을 바꾼다 — 옛 연결의 끊김 처리(캐릭터 창으로 돌아가기)를 막고, 받은 주소로 입장 번호를 들고 다시 붙는다.
 //   페이지를 새로 불러오지 않으므로 그림을 다시 받는 시간이 더해지지 않는다
+let recovering=false, confirmedRecovery=0;
+function scheduleRecovery(){
+  if(!recovery || recovering || !rollout.wave || leavingToLobby || rollout.halted)return;
+  updateNotice('서버 이전 상태를 확인하는 중입니다. 잠시만 기다려 주세요.',true);
+  updateRetry.schedule(rollout.wave,recoverMove,()=>{
+    if(leavingToLobby || rollout.halted || !rollout.wave)return;
+    leavingToLobby=true;
+    sessionStorage.setItem('mmo.notice','자동 재접속 시간이 지났습니다. 캐릭터를 다시 선택해 주세요.');
+    toLobby();
+  });
+}
+function recoverMove(){
+  if(recovering || !recovery || !rollout.wave || leavingToLobby || rollout.halted) return;
+  // 캐릭터 서버의 완료 후 복구 유효 시간과 같은 상한. 실패한 시도마다 늘리지 않는다.
+  recovering=true;
+  const activeWave=rollout.wave;
+  const lobby=window.LobbyProto;
+  const socket=new WebSocket(q.get('charWs') || 'ws://127.0.0.1:9001');
+  socket.binaryType='arraybuffer';
+  const timer=setTimeout(()=>socket.close(),5000);
+  let confirmed=0;
+  const decoder=new lobby.Reassembler(p=>{
+    if(p.type===lobby.MSG.S2C_CHAR_RESUME_DONE && p.wave===rollout.wave){confirmed=p.wave; return;}
+    if(p.type!==lobby.MSG.S2C_CHAR_SELECT || rollout.halted || leavingToLobby || activeWave!==rollout.wave) return;
+    if(p.result!=='OK'){socket.close(); return;}
+    clearTimeout(timer); socket.onclose=null; socket.close(); recovering=false;
+    confirmedRecovery=confirmed;
+    moveToZone(p.zoneWs,p.enterCode);
+  });
+  socket.onopen=()=>{
+    if(rollout.halted || leavingToLobby || activeWave!==rollout.wave){socket.close();return;}
+    socket.send(lobby.enc.recover(recovery.id,lobby.fromHex(recovery.key),activeWave));
+  };
+  socket.onmessage=e=>decoder.push(new Uint8Array(e.data));
+  socket.onclose=()=>{
+    clearTimeout(timer); recovering=false;
+    if(activeWave===rollout.wave)scheduleRecovery();
+  };
+}
 function moveToZone(addr, code){
   const old=ws; old.onclose=null; old.onmessage=null; old.onerror=null; old.close();
   ENTRY={ ticket:code, addr }; WS_URL=addr;
@@ -5423,6 +5604,11 @@ function connect(){
   ws.onmessage=(ev)=>{ const b=ev.data; stat.bytes+=b.byteLength||b.length||0; re.push(new Uint8Array(b)); };
   ws.onerror=()=>setConn(false,'연결 오류 — 릴레이/서버 확인');
   ws.onclose=()=>{
+    if(rollout.halted) return;
+    // 공지 수신 뒤 입력 정지 안내 자체가 유실돼도 이전 여부는 캐릭터 서버가 판정한다.
+    if(ENTRY && recovery && rollout.wave && !leavingToLobby && (rollout.locked || !rollout.paused)){
+      scheduleRecovery(); return;
+    }
     setMapGmMode(false);
     closeMail();   // 끊긴 순간 닫는다 — 다시 잇는 1.5초 동안 입력 칸이 떠 있지 않게(mail-plan.md 10절 「연결 끊김」)
     // 입장 번호로 들어왔으면 다시 잇지 않는다 — 번호는 이미 쓰였다. 캐릭터 창에서 다시 고른다. 그 창이 까닭을 띄운다

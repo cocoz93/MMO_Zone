@@ -30,7 +30,7 @@ constexpr int32_t MAX_BUFF_ROWS = 16;
 struct ActiveBuff
 {
     int32_t  buffId      = 0;   // 버프 표 번호
-    uint64_t expireFrame = 0;   // 이 프레임부터 풀린다(CGameServer::_frameCount 기준)
+    int64_t  expireAtMs = 0;    // 이 단조 시각부터 풀린다(CombatTime::nowMs 기준)
 };
 
 // 효과가 끝난 사유 — 빼는 자리가 셋이라 사유마다 한 칸(드랍의 GroundItemRemoval 과 같은 꼴).

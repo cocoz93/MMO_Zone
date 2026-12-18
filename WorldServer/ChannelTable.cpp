@@ -1,4 +1,5 @@
 ﻿#include "ChannelTable.h"
+#include <Deployment/Rollout.h>
 
 #include <algorithm>
 
@@ -37,6 +38,7 @@ int CChannelTable::ListOf(int32_t mapId, LinkChannelListRow* out, int maxRows) c
     int filled = 0;
     for (const auto& [zone, rows] : map->second)
     {
+        if (!Rollout::Accepts(zone)) continue;
         for (const LinkZoneChannelRow& row : rows)
         {
             if (filled == maxRows)

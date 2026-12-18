@@ -81,6 +81,8 @@ public:
     bool SendHandoff(uint64_t requestId, CharacterId characterId, AccountId accountId, int destZone, int destChannel);   // false = 연결 없음
 
     // 꺼져 있으면 nullptr — 지표는 CLinkConnector::WriteMetrics 가 연결 여럿을 한 번에 쓴다
+    int ServerId() const { return _config.zoneServerId; }
+    int Capacity() const { return _config.maxClients; }
     const CLinkConnector* Connector() const { return _connector.get(); }
 
 private:

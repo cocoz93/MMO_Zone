@@ -1,4 +1,5 @@
 ﻿#include "DbPipeline.h"
+#include <Deployment/Rollout.h>
 
 #ifdef _WIN32
 #include <winsock2.h>   // mysql.h 이전에 — 구버전 winsock 자동 include 충돌 차단
@@ -130,6 +131,7 @@ void CDbPipeline::WorkerThread(Worker& worker)
             worker.connection.Open();
 
         const auto started = std::chrono::steady_clock::now();
+        if (Rollout::Halted()) continue;
         ReplyFn reply = job.work(worker.connection);
         const double elapsedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
 

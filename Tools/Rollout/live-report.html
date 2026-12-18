@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MMO Zone · 서버 교체 검증</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef2f5;color:#172e3e;word-break:keep-all;font:15px/1.65 "Malgun Gothic",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1120px;margin:auto;padding:28px}section,header{background:white;border:1px solid #dfe7e9;border-radius:17px;padding:24px;margin:0 0 16px}
+header{background:#103743;color:#fff;padding:30px}h1,h2,p{margin:0 0 10px}h1{font-size:32px;letter-spacing:-1.3px}h2{font-size:20px}small{color:#526876;font-size:13px}header small{color:#87e3c9;letter-spacing:.8px}
+header p{color:#dbecf0}nav{display:flex;flex-wrap:wrap;gap:9px;margin-top:18px}a{color:#09685e;font-weight:bold}nav a{text-decoration:none;padding:9px 15px;font-size:14px;border-radius:10px;background:#e5f8f5}nav a:first-child{background:#7be6c3;color:#073932}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.box{background:#f2f6f7;padding:16px;border-radius:10px}
+h3{font-size:15px;margin:0 0 10px}.line{display:grid;grid-template-columns:65px 1fr 80px;align-items:center;gap:8px;font-size:14px;margin:4px 0}
+.line b{text-align:right}.line span{height:12px;border-radius:3px;background:#7c95a5}.line.next span{background:#09957d}.line.next{color:#06705f}
+.wrap{overflow:auto}table{white-space:nowrap;border-collapse:collapse;width:100%;text-align:right;font-size:14px}th,td{padding:10px;border-bottom:1px solid #e2e9eb}th{color:#3e5664;background:#f4f7f8}tr.good{background:#ecfbf6;color:#006757;font-weight:bold}td:first-child,th:first-child{text-align:left}
+section p{margin-top:12px;color:#394f5f}img{width:100%;border-radius:10px;display:block;margin-bottom:6px}summary{cursor:pointer;color:#12645d;font-weight:bold}details{margin-top:12px}.hold{background:#fff8e7;border:1px solid #f0dba4}
+@media(max-width:680px){main{padding:10px}header,section{padding:16px}h1{font-size:25px}.grid{grid-template-columns:1fr}.line{grid-template-columns:60px 1fr 68px}nav a{font-size:13px;padding:8px 11px}}
+</style>
+<main>
+<header><small>MMO_ZONE　 /　 격리 시험　 /　 한 PC에서 측정</small>
+<h1>존 서버 교체 검증</h1>
+<p id="intro"></p>
+<nav><a href="fleet.html">장애 격리·전체 점검 화면 보기 →</a><a href="base/index.html" id="base"></a><a href="measurements.json">측정값과 실행 번호</a></nav></header>
+<section id="hardening" hidden>
+<h2>연속 교체와 장애 복구</h2>
+<div class="grid">
+<div class="box"><h3>1 → 2 → 3버전 교체</h3>두 묶음에서 1버전이 모두 종료된 뒤 3버전을 준비했습니다. 세 명이 두 번씩 이동했고 인수 기록 6건을 확인했습니다. 시험용 물약의 회복량이 200에서 225로 바뀌었습니다.</div>
+<div class="box"><h3>백업 복원과 재입장</h3>별도 DB 사본에서 오류 8종을 각각 검출했습니다. 정상 사본에서만 운영자 정산을 모의하고 네 명의 재입장·거래 잔액·가방과 창고·퀘스트를 확인했습니다.</div>
+<div class="box"><h3>저장값이 달라지면 전체 점검</h3>출발지의 최종 저장 후 잔액, 창고 수량, 퀘스트 완료 횟수를 각각 변경했습니다. 세 경우 모두 도착지의 입장과 추가 저장이 차단됐습니다.</div>
+<div class="box"><h3>입장권 만료와 파티 정원</h3>두 명의 입장권이 만료된 뒤에도 신규 접속이 예약 자리를 차지하지 못했습니다. 두 명이 같은 파티로 도착해 정원을 채웠고 한 자리가 난 뒤에 교체를 마쳤습니다.</div>
+</div>
+<p id="jitter"></p>
+<small>단일 장비에서 시험용 계정과 패치로 확인했습니다. 긴급점검이 걸린 기존 배포는 닫아 두고 복원한 DB에서 새 배포를 시작했습니다.</small>
+</section>
+<section><h2>이전 속도를 조절했을 때</h2><div class="grid" id="charts"></div>
+<p>왼쪽은 한 몬스터를 공격하던 캐릭터의 이전입니다. 마을 시험에서는 이용자를 분산했습니다. 각 막대는 같은 조건에서 걸린 전체 시간을 나타냅니다. 각 조건은 한 번씩 측정했고 동시에 실행한 다른 시험의 부하는 달랐습니다.</p>
+<div class="wrap" id="v"></div><small>조작 중단은 입력 차단 공지부터 도착 확인 후 채널 목록 응답까지입니다. 저장 시간은 예약부터 출발지 저장 기록 생성까지입니다. 두 시간 모두 빠른 순으로 99% 지점의 값입니다.</small></section>
+<section><h2>한 지역에서 전투 중 교체</h2><div class="wrap" id="c"></div>
+<p>모든 참가자가 동일한 일반 몬스터에게 직접 피해를 준 뒤 교체했습니다. 시험 사본에서 몬스터의 체력과 이동 속도를 바꿨습니다. 지연 시험은 DB 저장 대기와 첫 도착 지연을 함께 넣었습니다.</p>
+<small>조작 중단은 입력 차단부터 도착 확인까지입니다. 인계는 입력 차단부터 이동 주소 수신까지입니다. 교체 없음은 6초간 전투를 유지한 기준입니다. 각 행의 측정 시간이 달라 타격 수로 처리량을 비교할 수 없습니다.</small></section>
+<section><h2>파티 전원이 도착한 뒤 던전 입장</h2><div class="grid">
+<a href="offer.png"><img src="offer.png" alt="구버전 입구 안내">① 이전 후 입장 선택</a>
+<a href="new-instance.png"><img src="new-instance.png" alt="두 명이 새 던전에 입장한 모습">② 신버전에서 두 명 입장</a></div>
+<p id="room"></p></section>
+<section><h2>같은 서버에서 반복 교체</h2><p id="repeat"></p><details><summary>회차별 서버 메모리와 핸들 수</summary><div class="wrap" id="memory"></div></details></section>
+<section id="outage" hidden><h2>공용 DB 중단 후 복구</h2><p>시험 DB를 내리자 두 묶음의 이용자 모두 긴급점검 안내를 받았습니다. DB가 멈춘 동안 점검 표시를 기록할 수 없었습니다. 복구 직후 소유자를 확인할 수 없는 두 건이 남아 전환을 거절했고, 운영자 명령으로 전체 점검 상태를 기록했습니다. 자동 이전 및 추가 저장은 없었습니다.</p><a href="fleet.html">운영 화면에서 복구 직후와 점검 유지 기록 보기</a></section>
+<section class="hold"><h2>실서비스 적용 보류</h2><div id="limits">
+두 묶음은 계정 번호로 나눈 시험 환경입니다. 기존 월드·파티를 유지하는 배정, 여러 장비에서의 접속 폭주와 밀집 전투, 장시간 자원 회수, 복구 사본으로 재개하는 전 과정을 더 확인해야 합니다. 허용할 조작 중단 시간과 접속 실패율도 운영 승인 전에 정해야 합니다.</div>
+</section></main>
+<script>
+const d=__RESULTS__,e=id=>document.getElementById(id),fmt=x=>(x/1000).toFixed(1)+'초',ms=x=>x==null?'—':x+' ms';
+const modes={load:'고정',adaptive:'부하 연동',control:'교체 없음',fixed:'고정',paced:'부하 연동',pressure:'지연 주입'};
+function table(id,headers,rows){
+ e(id).innerHTML='<table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr class="'+(r.includes('부하 연동')?'good':'')+'">'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+}
+e('outage').hidden=!d.ids['live-outage'];
+if(d.hardening){
+ const r=d.hardening.retry,b=d.hardening.reconnect;
+ e('hardening').hidden=false;
+ e('jitter').textContent='가상 타이머로 '+r.clients.toLocaleString('ko-KR')+'명의 첫 재접속을 예약했습니다. 0.2~1.2초 사이 0.1초 구간마다 '+Math.min(...r.bins)+'~'+Math.max(...r.bins)+'명이 배정됐습니다. 별도 중계기 종료 시험에서는 '+b.count.toLocaleString('ko-KR')+'명 모두 조작을 회복했습니다. 중계기를 다시 연 뒤 일괄 예약을 시작한 시점부터 99% 지점은 '+b.p99+'ms, 마지막은 '+b.last+'ms였습니다. 중계기 자체의 중단·재기동 시간은 제외했습니다.'+(b.paused?' 자동 일시정지 후 대조를 마치고 운영자 재개 명령을 보냈습니다.':'');
+ e('limits').textContent='실제 월드 소속 자료 연동, 채널별 정원과 입장 자격, 여러 장비에서의 부하 시험, 실서비스 데이터 복구 훈련이 남았습니다. 허용 지연과 목표 동접, 타 작업과의 통합, 배포 승인은 별도로 결정합니다.';
+ e('outage').querySelector('p').textContent='복원한 시험 DB를 중단하자 두 묶음 모두 긴급점검 안내를 받았습니다. 7개 프로세스가 로컬에 점검 기록을 남겼습니다. DB 재기동 후 두 건의 소유권이 미결인 상태에서 전환을 거부했고 운영 명령으로 전체 점검을 확정했습니다. 자동 이전과 추가 저장은 없었습니다.';
+}
+e('intro').textContent='두 묶음 순차 전환과 한쪽 장애 격리 확인　·　서버 검사 '+d.checks.reduce((a,b)=>a+b)+'건 및 게임 봇 12건 통과';
+e('base').textContent='기존 교체 시험 '+d.count+'건 보기';
+function chart(title,a,b){
+ const line=(title,x,cl)=>'<div class="line '+cl+'">'+title+'<span style="width:'+100*x/Math.max(a,b)+'%"></span><b>'+fmt(x)+'</b></div>';
+ return '<div class="box"><h3>'+title+'</h3>'+line('고정',a,'')+line('부하 연동',b,'next')+'</div>';
+}
+e('charts').innerHTML=chart('128명 밀집 전투 · 신버전 이동',...d.combat.filter(x=>x.n===128&&['fixed','paced'].includes(x.mode)).map(x=>x.elapsed))+
+ chart(d.volume[0].n.toLocaleString('ko-KR')+'명 마을 · 신버전 이동',...d.volume.filter(x=>x.dest==='z2').map(x=>x.elapsed));
+table('v',['방향','속도','전체 시간','조작 중단','저장 시간','저장 확인'],d.volume.map(x=>[x.dest==='z2'?'신버전 이동':'구버전 복귀',modes[x.mode],fmt(x.elapsed),ms(x.freeze),ms(x.save),x.n+'건']));
+table('c',['인원','조건','전체 시간','조작 중단 99%','인계 99%','40ms 초과 틱','피해 확인'],d.combat.map(x=>[x.n+'명',modes[x.mode],x.elapsed?fmt(x.elapsed):'—',ms(x.freezeP99),ms(x.handoffP99),x.over+' / '+x.ticks,x.hits+'회']));
+e('room').textContent='웹에서 신청·취소·재신청 후 파티 두 명의 도착을 기다려 한 번만 입장 요청을 보냈습니다. '+(d.duration==null?'30분 시험은 별도 확인 중입니다.':'별도 시험에서는 실제 30분 유예 후 '+d.duration+'ms 만에 두 명이 도착했습니다. 미완료 던전 보상과 재입장 제한은 발생하지 않았습니다.');
+const last=d.repeat.at(-1);
+e('repeat').textContent=last.owners+'명이 '+last.round+'회 이동해 저장 '+last.saved+'건을 확인했습니다. 매회 이전 후 입장권과 대기 작업은 0건이었습니다. 측정값이 끊기면 신규 이전 허용 인원이 0명이 되고, 측정이 회복되면 이전도 재개됐습니다.';
+table('memory',['회차','구버전','신버전','계정','캐릭터','월드','전체 핸들'],d.repeat.map(r=>[r.round,...r.processes.map(v=>(v.PrivateMemorySize64/1048576).toFixed(2)+' MiB'),r.processes.reduce((s,v)=>s+v.HandleCount,0)]));
+</script></html>

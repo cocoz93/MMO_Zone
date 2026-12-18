@@ -73,6 +73,26 @@ struct LINK_ZONE_REGISTER
     char      publicWsAddr[LINK_WS_ADDR_BYTES];
 };
 
+// 배포 모드 양쪽에서만 사용한다. 기존 등록 패킷은 바꾸지 않는다.
+struct LINK_DEPLOY_REGISTER
+{
+    static constexpr uint16_t TYPE = 3049;
+    MsgHeader header;
+    uint64_t deployment;
+    uint64_t boot;
+    uint32_t build;
+    uint32_t protocol;
+    LINK_ZONE_REGISTER zone;
+};
+
+struct LINK_DEPLOY_SYNC
+{
+    static constexpr uint16_t TYPE = 3050;
+    MsgHeader header;
+    uint64_t boot;
+    int32_t count;
+};
+
 // 접속 장부 한 줄 — 3004 · 3007 이 같은 꼴을 쓴다. 캐릭터 서버는 번호 둘만 쓰고(중복 판정 · 삭제 판정),
 //   월드 서버는 전부 쓴다(파티 창 · 이름 찾기). 존 서버는 같은 패킷을 양쪽에 보낸다
 struct LinkOnlineEntry
@@ -100,6 +120,7 @@ enum class EnterNoticeResult : uint8_t
 {
     Ok = 0,
     Full = 1,    // 접속자 + 대기 명단이 정원에 닿았다 → 웹에는 ZONE_FULL
+    Draining = 2,
 };
 
 struct LINK_ENTER_NOTICE_REQ

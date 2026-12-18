@@ -218,18 +218,12 @@ void CSelfNotifier::SendMyStats(CPlayer* player)
 // ==========================================================================
 
 // 버프 하나를 본인에게 — 안 걸려 있으면 remainMs 0(풀림). 세는 곳도 여기 한 곳(SendActorMp 와 같은 꼴).
-//   ★ 걸려 있는 버프에 0 을 보내지 않는다 — 0 은 「풀림」의 뜻이다. 존 이동 패킷이 같은 틱의 만료 훑기(3-2b) 앞에 처리되면 남은 틱이 0 이
-//     될 수 있어 그때는 1ms 로 올린다(다음 틱의 만료가 곧 0 을 보낸다).
+//   만료 처리가 입력보다 앞선다. 걸려 있는 버프는 양수, 제거된 버프만 0 이다.
 void CSelfNotifier::SendActorBuff(CPlayer* player, int32_t buffId)
 {
     uint32_t remainMs = 0;
-    if (const ActiveBuff* active = player->_buffs.Find(buffId))
-    {
-        const uint64_t leftFrames = (active->expireFrame > _frameCount) ? (active->expireFrame - _frameCount) : 0;
-        remainMs = static_cast<uint32_t>(leftFrames * FRAME_INTERVAL_MS);
-        if (remainMs == 0)
-            remainMs = 1;
-    }
+    if (const ActiveBuff* active = player->_buffs.Find(buffId); active && active->expireAtMs > _nowMs)
+        remainMs = static_cast<uint32_t>(active->expireAtMs - _nowMs);
     _sessionHub.SendPacket(player, MakeActorBuff(player->_actorId, static_cast<uint16_t>(buffId), remainMs));
     _gameMonitor._buff._actorBuffSent.Inc();
 }
@@ -324,14 +318,14 @@ void CSelfNotifier::SendActorMp(CPlayer* player)
 }
 
 // 아직 돌고 있는 쿨타임마다 한 장 — 기술 목록을 훑는다. 입장·존 이동(NotifyArrival). 다 돈 항목(ready ≤ 지금)은 안 보낸다(0 은 이 패킷에 없는 값이다).
-//   남은 시간은 남은 틱 × 명목 40ms — 클라는 받은 순간부터 깎는다. 시전 순간의 쿨타임은 지금처럼 클라가 SKILL_CAST 로 센다.
+//   남은 시간은 만료 시각과의 차이 — 클라는 받은 순간부터 깎는다. 시전 순간의 쿨타임은 지금처럼 클라가 SKILL_CAST 로 센다.
 void CSelfNotifier::SendActiveSkillCooldowns(CPlayer* player)
 {
     for (const CAttackComponent::SkillBookEntry& e : player->_attack._skillBook)
     {
-        if (e.readyFrame <= _frameCount)
+        if (e.readyAtMs <= _nowMs)
             continue;
-        const uint32_t remainMs = static_cast<uint32_t>((e.readyFrame - _frameCount) * FRAME_INTERVAL_MS);   // 표 상한 1시간 → 360만 ms, u32 안
+        const uint32_t remainMs = static_cast<uint32_t>(e.readyAtMs - _nowMs);   // 표 상한 1시간 → 360만 ms, u32 안
         _sessionHub.SendPacket(player, MakeSkillCooldownRemain(player->_actorId, static_cast<uint16_t>(e.skillId), remainMs));
         _gameMonitor._skill._cooldownRemainSent.Inc();
     }

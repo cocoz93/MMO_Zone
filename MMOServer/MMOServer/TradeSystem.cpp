@@ -1,4 +1,5 @@
 ﻿#include "TradeSystem.h"
+#include <Deployment/Rollout.h>
 
 #if USE_TRADE
 
@@ -108,6 +109,8 @@ void CTradeSystem::Request(CPlayer* me, CPlayer* target, uint64_t frame)
     }
     if (me->_health.IsDead())             { Fail(me, TradeFail::DEAD);         return; }
     if (target->_health.IsDead())         { Fail(me, TradeFail::TARGET_DEAD);  return; }
+    if (Rollout::Enabled() && Rollout::Current().source==Rollout::Role() &&
+        Rollout::Current().phase==Rollout::Moving) { Fail(me, TradeFail::SELF_BUSY); return; }
     if (Busy(me))                         { Fail(me, TradeFail::SELF_BUSY);    return; }
     if (Busy(target))                     { Fail(me, TradeFail::TARGET_BUSY);  return; }
     if (!InReach(me, target))             { Fail(me, TradeFail::NOT_IN_REACH); return; }
@@ -321,6 +324,14 @@ void CTradeSystem::Drop(CPlayer* player, TradeEnd why, bool skipSelf)
     }
     if (TradeSession* t = SessionOf(player))
         EndSession(static_cast<size_t>(t - _sessions.data()), why, player->_actorId, skipSelf ? player : nullptr);
+}
+
+void CTradeSystem::CancelUnconfirmed(CPlayer* player)
+{
+    // 양쪽 모두 확인한 뒤 저장을 기다리는 교환은 Tick에 맡긴다.
+    auto* t=SessionOf(player);
+    if (t && t->side[0].closed && t->side[1].closed) return;
+    Drop(player, TradeEnd::CANCELLED, false);
 }
 
 void CTradeSystem::OnLeavingZone(CPlayer* player)

@@ -1,4 +1,5 @@
 ﻿#include "PlayerPlacement.h"
+#include <Deployment/Rollout.h>
 #include "SessionHub.h"
 #include "SelfNotifier.h"
 #include "SightBroadcaster.h"
@@ -100,7 +101,7 @@ void CPlayerPlacement::LeaveGame(CPlayer* player)
 void CPlayerPlacement::HandOffGame(CPlayer* player)
 {
     CZone* zone = _mapManager.GetZone(player->_zoneId);
-    if (zone != nullptr)
+    if (zone != nullptr && player->_listIndex >= 0)
         RemoveFromZone(zone, player);
 
 #if USE_DB_WORKER

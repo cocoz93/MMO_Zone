@@ -181,6 +181,31 @@ struct S2C_CHAR_SELECT
     char      zoneWsAddr[CHAR_WS_ADDR_BYTES]; // OK 일 때만 · NUL 로 끝남
 };
 
+// 입장권과 별개인 이전 복구 키. 한 캐릭터의 확정된 인수 위치 조회에만 사용한다.
+struct S2C_CHAR_RECOVERY
+{
+    static constexpr uint16_t TYPE = 2112;
+    MsgHeader header;
+    int64_t characterId;
+    char key[CHAR_CODE_BYTES];
+};
+struct C2S_CHAR_RECOVER
+{
+    static constexpr uint16_t TYPE = 2113;
+    MsgHeader header;
+    int64_t characterId;
+    char key[CHAR_CODE_BYTES];
+    int64_t wave;
+};
+
+// 도착이 이미 확인된 복구 입장권은 캐릭터가 나타나면 바로 조작을 재개한다.
+struct S2C_CHAR_RESUME_DONE
+{
+    static constexpr uint16_t TYPE = 2114;
+    MsgHeader header;
+    int64_t wave;
+};
+
 // 창을 띄워 두고 고민하는 동안 코어 세션 시한(60초)에 안 끊기게. 로그인 뒤에만 보낸다 — 웹은 15초마다
 struct C2S_CHAR_HEARTBEAT
 {
@@ -203,4 +228,7 @@ static_assert(sizeof(S2C_CHAR_RESTORE) == 4 + 1);
 static_assert(sizeof(C2S_CHAR_SELECT) == 4 + 8);
 static_assert(sizeof(S2C_CHAR_SELECT) == 4 + 1 + 64 + 64);
 static_assert(sizeof(C2S_CHAR_HEARTBEAT) == 4);
+static_assert(sizeof(S2C_CHAR_RECOVERY) == 4 + 8 + CHAR_CODE_BYTES);
+static_assert(sizeof(C2S_CHAR_RECOVER) == 4 + 8 + CHAR_CODE_BYTES + 8);
+static_assert(sizeof(S2C_CHAR_RESUME_DONE) == 4 + 8);
 static_assert(sizeof(S2C_CHAR_LIST) + CHAR_LIST_MAX * sizeof(CharListEntry) <= 1458, "코어 패킷 상한(IOCPServer.h)");

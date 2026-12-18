@@ -116,6 +116,7 @@ public:
     void Commit(CPlayer* me, uint64_t frame);
     // 그만두기 — 거래창이면 거래를, 아니면 내가 보낸 신청을 거둔다
     void Cancel(CPlayer* me);
+    void CancelUnconfirmed(CPlayer* player);
 
     // 틱마다 1회 — 신청 시간 지남 · 쓰러짐 · 저장을 기다리던 맞바꾸기. 둘 다 비면 바로 끝난다(부하 시험엔 거래가 없다).
     void Tick(uint64_t frame);

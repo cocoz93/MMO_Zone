@@ -150,6 +150,7 @@ add_library(ServerCommonLib STATIC
     ${COMMON_DIR}/Link/ServerLinkConfig.cpp
     ${COMMON_DIR}/Link/LinkPeers.cpp
     ${COMMON_DIR}/Link/LinkRequests.cpp
+    ${COMMON_DIR}/Deployment/Rollout.cpp
     ${COMMON_DIR}/Lobby/LobbyConfig.cpp
     ${COMMON_DIR}/Lobby/LobbyLoop.cpp
     ${COMMON_DIR}/Lobby/PacketTable.cpp
@@ -171,7 +172,8 @@ if(WIN32)
     target_link_directories(ServerCommonLib PUBLIC ${MYSQL_DIR}/lib)
 else()
     target_include_directories(ServerCommonLib PUBLIC /usr/include/mysql)
-    target_link_libraries(ServerCommonLib PUBLIC mysqlclient)
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+    target_link_libraries(ServerCommonLib PUBLIC mysqlclient OpenSSL::Crypto)
 endif()
 
 # ═════════════════════════════════════════════════════════════
@@ -273,6 +275,8 @@ if(WIN32)
 
 add_executable(MMOServer ${GAME_SOURCES})
 
+set(MMO_ZONE_BUILD "1" CACHE STRING "Positive deployment build number")
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/MMOServer/MMOServer/GameServer.cpp APPEND PROPERTY COMPILE_DEFINITIONS MMO_ZONE_BUILD=${MMO_ZONE_BUILD})
 target_link_libraries(MMOServer PRIVATE ServerCommonLib)
 
 target_include_directories(MMOServer PRIVATE
@@ -297,6 +301,24 @@ if(MSVC)
     # libmysql.lib 는 소스의 #pragma comment(lib)로 자동 링크 → lib 디렉토리만 링크경로에
     target_link_directories(MMOServer PRIVATE ${MYSQL_DIR}/lib)
 endif()
+
+# 배포 시험에서만 쓰는 DB 실패 주입 실행본. 일반 빌드·Run/bin과 분리한다.
+add_executable(rollout_fault_server EXCLUDE_FROM_ALL ${GAME_SOURCES})
+target_link_libraries(rollout_fault_server PRIVATE ServerCommonLib)
+target_include_directories(rollout_fault_server PRIVATE $<TARGET_PROPERTY:MMOServer,INCLUDE_DIRECTORIES>)
+target_compile_definitions(rollout_fault_server PRIVATE USE_DB_FAULT_INJECT=1)
+target_link_directories(rollout_fault_server PRIVATE ${MYSQL_DIR}/lib)
+set_target_properties(rollout_fault_server PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/fault
+)
+
+# 실제 코드가 달라지는 다음 버전 시험 전용. 일반 실행본에는 정의를 전달하지 않는다.
+add_executable(rollout_patch_server EXCLUDE_FROM_ALL ${GAME_SOURCES})
+target_link_libraries(rollout_patch_server PRIVATE ServerCommonLib)
+target_include_directories(rollout_patch_server PRIVATE $<TARGET_PROPERTY:MMOServer,INCLUDE_DIRECTORIES>)
+target_compile_definitions(rollout_patch_server PRIVATE MMO_TEST_ROLL_PATCH=1)
+target_link_directories(rollout_patch_server PRIVATE ${MYSQL_DIR}/lib)
+set_target_properties(rollout_patch_server PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/patch)
 
 # 출력물을 기존 .sln과 동일하게 Run/bin 에 (런타임 DLL·INI가 거기 있음)
 set_target_properties(MMOServer PROPERTIES
@@ -569,10 +591,11 @@ target_link_libraries(quest_rule_test PRIVATE ServerCommonLib)
 # ────────────────────────────────────────────────────────
 if(WIN32)
     enable_testing()
+    set(BOTTEST_RUNBIN "${CMAKE_CURRENT_SOURCE_DIR}/Run/bin" CACHE PATH "Template for isolated bot tests")
     function(add_bot_test name src labels)
         add_executable(${name} ${CMAKE_CURRENT_SOURCE_DIR}/Tests/BotTest/${src})
         target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Tests ${CMAKE_CURRENT_SOURCE_DIR}/Tests/BotTest)
-        target_compile_definitions(${name} PRIVATE BOTTEST_RUNBIN="${CMAKE_CURRENT_SOURCE_DIR}/Run/bin" NOMINMAX)
+        target_compile_definitions(${name} PRIVATE BOTTEST_RUNBIN="${BOTTEST_RUNBIN}" NOMINMAX)
         target_link_libraries(${name} PRIVATE ServerCommonLib ws2_32)   # 봇 소켓은 코어 송수신 계층을 안 거치고 직접 연다
         add_test(NAME ${name} COMMAND ${name})
         # 한 테스트 8분 상한 — 넘으면 멈춘 것으로 본다. labels 를 비우면 이름표 bot 하나(주변 회귀 — 주요 테스트 · 스모크가 아닌 것)
@@ -653,4 +676,11 @@ if(WIN32)
     target_compile_definitions(bot_web_equip_parts PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
+endif()
+
+if(WIN32)
+    add_custom_target(rolling_check DEPENDS MMOServer CharacterServer WorldServer AccountServer
+        server_common_test server_link_test enter_gate_test channel_test world_party_test character_unit_test bot_zone_move)
+    add_custom_target(rolling_regression DEPENDS rolling_check bot_enter_move bot_tables bot_save_reconnect
+        bot_pickup bot_shop bot_trade bot_mail bot_character bot_item_discard bot_storage bot_room_reward)
 endif()

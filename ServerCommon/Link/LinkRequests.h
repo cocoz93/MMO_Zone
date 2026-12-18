@@ -16,6 +16,7 @@
 #include <sstream>
 #include <unordered_map>
 
+#include <Identity/GameIds.h>
 #include <Monitoring/LatencyHistogram.h>
 
 enum class LinkRequestKind : int
@@ -65,10 +66,10 @@ public:
     void SetTimeoutSec(int replyTimeoutSec) { _timeoutMs = static_cast<int64_t>(replyTimeoutSec) * 1000; }
 
     // 요청 번호를 받는다 — 이 번호를 패킷에 실어 보낸다. 0 은 안 나온다
-    uint64_t Begin(LinkRequestKind kind, int64_t nowMs, DoneFn done);
+    uint64_t Begin(LinkRequestKind kind, int64_t nowMs, DoneFn done, SessionId peer = NO_SESSION);
 
     // 응답이 왔다 — 짝이 있으면 done(reply) 후 true. 시한이 지난 뒤 늦게 온 응답은 짝이 없어 false
-    bool Complete(uint64_t requestId, int64_t nowMs, const void* reply);
+    bool Complete(uint64_t requestId, int64_t nowMs, const void* reply, SessionId peer = NO_SESSION);
 
     // 보낼 수 없었다 — 응답 시간에 안 넣고 지운다. done 은 안 부른다(부르는 쪽이 바로 답한다)
     void Cancel(uint64_t requestId);
@@ -77,9 +78,10 @@ public:
     int ExpireDue(int64_t nowMs);
 
     // 연결이 끊겼다 — 그 종류의 대기를 전부 done(nullptr) 로 끝낸다. 시한까지 기다리지 않는다. 시한 초과로 세지 않는다
-    int FailAll(LinkRequestKind kind);
+    int FailAll(LinkRequestKind kind, SessionId peer = NO_SESSION);
 
     int PendingCount() const { return static_cast<int>(_pending.size()); }
+    int PendingFor(SessionId peer) const;
 
     int64_t TimeoutCount(LinkRequestKind kind) const { return _timeouts[static_cast<int>(kind)].load(std::memory_order_relaxed); }
     int64_t ReplyCount(LinkRequestKind kind) const { return _latency[static_cast<int>(kind)].Count(); }
@@ -92,6 +94,7 @@ private:
     {
         LinkRequestKind kind = LinkRequestKind::TokenCheck;
         int64_t sentMs = 0;
+        SessionId peer = NO_SESSION;
         DoneFn done;
     };
 

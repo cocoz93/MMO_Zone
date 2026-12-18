@@ -1,4 +1,10 @@
 ﻿#include "ChannelMoveFlow.h"
+#include <unordered_set>
+#include <MonsterManager.h>
+#include <Monster.h>
+#include <EntryHandler.h>
+#include <Protocol/UpdateWire.h>
+#include <Deployment/Rollout.h>
 
 #if USE_DB_WORKER
 
@@ -26,6 +32,7 @@ namespace
 {
     // 내보낸 뒤 세션을 닫기까지 — 코어가 S2C_CHANNEL_MOVE 를 보낼 틈이다. 틱 하나(40ms)의 수십 배면 넉넉하다
     constexpr int64_t CLOSE_DELAY_MS = 1000;
+    constexpr int64_t NOTICE_RETRY_MS = 2000;
 
     static_assert(CHANNEL_WS_ADDR_BYTES == LINK_WS_ADDR_BYTES, "웹 주소 칸 크기가 어긋났다");
     static_assert(sizeof(MSG_S2C_CHANNEL_MOVE::enterCode) == LINK_CODE_BYTES, "입장 번호 칸 크기가 어긋났다");
@@ -61,7 +68,9 @@ void CChannelMoveFlow::Configure(int zoneServerId, int channelBlock)
 
 bool CChannelMoveFlow::RegisterRoutes(CPacketRoutes& routes)
 {
-    return routes.OnPlayer(MsgType::C2S_CHANNEL_MOVE_REQ, sizeof(MSG_C2S_CHANNEL_MOVE_REQ),
+    return routes.OnPlayer(UpdateWire::Reply, sizeof(UpdateWire::Ack),
+                           [this](CPlayer* p, CSerialBuffer* m) { OnUpdateReply(p, m); }) &&
+        routes.OnPlayer(MsgType::C2S_CHANNEL_MOVE_REQ, sizeof(MSG_C2S_CHANNEL_MOVE_REQ),
                            [this](CPlayer* p, CSerialBuffer* m) { RecvMoveReq(p, m); });
 }
 
@@ -75,6 +84,11 @@ ChannelMoveResult CChannelMoveFlow::Check(const CPlayer* player, int32_t visible
     if (player->_health.IsDead())
         return ChannelMoveResult::DEAD;
 #endif
+#if USE_FRIEND
+    // 원래 존이 친구 목록 변경을 확정한 뒤 새 존에서 목록을 읽는다.
+    if (Rollout::Enabled() && player->_friends.op != CFriendBook::Op::IDLE)
+        return ChannelMoveResult::BUSY;
+#endif
     if (player->_dbFlight.paired)
         return ChannelMoveResult::BUSY;          // 거래는 끝났어도 짝 묶음이 확정 전이다
 #if USE_MAIL
@@ -87,6 +101,7 @@ ChannelMoveResult CChannelMoveFlow::Check(const CPlayer* player, int32_t visible
 #endif
     if (!ChannelNumber::FromVisible(visibleNo, _channelBlock, out))
         return ChannelMoveResult::NOT_FOUND;
+    if (!Rollout::Accepts(out.zoneServerId, ToInt(player->_accountId))) return ChannelMoveResult::ZONE_DOWN;
     if (out.zoneServerId == _zoneServerId)
         return ChannelMoveResult::SAME_ZONE;     // 같은 존 서버 안은 C2S_ZONE_CHANGE 의 길이다
     return ChannelMoveResult::OK;
@@ -107,6 +122,11 @@ void CChannelMoveFlow::StopWalking(CPlayer* player)
 
 void CChannelMoveFlow::RecvMoveReq(CPlayer* player, CSerialBuffer* msg)
 {
+    if (Rollout::Enabled())
+    {
+        _placement.SendZoneChangeFail(player, ReasonOf(ChannelMoveResult::BUSY));
+        return;
+    }
     MSG_C2S_CHANNEL_MOVE_REQ req;
     if (msg->PeekData(reinterpret_cast<char*>(&req), sizeof(req)) != static_cast<int>(sizeof(req)))
         return;
@@ -120,11 +140,26 @@ void CChannelMoveFlow::RecvMoveReq(CPlayer* player, CSerialBuffer* msg)
     }
 
     StopWalking(player);
+    BeginSave(player,dest);
+}
+
+void CChannelMoveFlow::BeginSave(CPlayer* player, ChannelNumber::Place dest)
+{
     player->_moveOp = CPlayer::ChannelMoveOp::SAVING;
     player->_dbDirty = true;   // 서 있어 바뀐 값이 없어도 묶음이 생기게 — 회신이 있어야 다음으로 간다
     player->_dbFlight.handoffWanted = true;
     _store.RequestSave(player, SaveReason::HANDOFF);
-    _saving.push_back(Saving{ player->_sessionId, dest, CEnterGate::NowMs() + _timeoutMs });
+    const auto now=CEnterGate::NowMs();
+    _saving.push_back(Saving{ player->_sessionId, dest, now + _timeoutMs, now });
+}
+
+int CChannelMoveFlow::SaveDelayMs() const
+{
+    const auto now=CEnterGate::NowMs();
+    int64_t delay=now-_lastSaveAt<1000 ? _lastSaveMs : 0;
+    for (const auto& job:_saving)
+        if (job.startedMs) delay=(std::max)(delay,now-job.startedMs);
+    return static_cast<int>((std::min)(delay,int64_t{60000}));
 }
 
 void CChannelMoveFlow::OnSaved(CPlayer* player, bool ok)
@@ -134,10 +169,22 @@ void CChannelMoveFlow::OnSaved(CPlayer* player, bool ok)
     if (it == _saving.end() || player->_moveOp != CPlayer::ChannelMoveOp::SAVING)
         return;
     const ChannelNumber::Place dest = it->dest;
+    if (it->startedMs)
+    {
+        _lastSaveAt=CEnterGate::NowMs();
+        _lastSaveMs=static_cast<int>((std::min)(_lastSaveAt-it->startedMs,int64_t{60000}));
+    }
     _saving.erase(it);
 
     if (!ok)
     {
+        if (Rollout::Enabled())
+        {
+            if (player->_dbFlight.fenced) Rollout::Trip();
+            else _saving.push_back({sessionId,dest,CEnterGate::NowMs()+_timeoutMs});
+            if (!player->_dbFlight.fenced) player->_dbFlight.handoffWanted = true;
+            return;
+        }
         Fail(player, ChannelMoveResult::SAVE_FAILED);
         return;
     }
@@ -200,6 +247,13 @@ void CChannelMoveFlow::OnAskDone(SessionId sessionId, CharacterId characterId, C
 
 void CChannelMoveFlow::Fail(CPlayer* player, ChannelMoveResult result)
 {
+    if (Rollout::Enabled() && player->_listIndex<0)
+    {
+        // 저장 확정 뒤 응답이 끊겨도 원본을 다시 조작하게 하지 않는다.
+        player->_moveOp=CPlayer::ChannelMoveOp::SAVING;
+        _saving.push_back({player->_sessionId,{Rollout::Current().target,0},CEnterGate::NowMs()+_timeoutMs});
+        return;
+    }
     player->_moveOp = CPlayer::ChannelMoveOp::IDLE;
     player->_dbFlight.handoffWanted = false;
     player->_dbFlight.handoffBundleNo = 0;
@@ -218,8 +272,190 @@ void CChannelMoveFlow::SendMove(CPlayer* player, const LINK_HANDOFF_ACK& ack)
     _sessionHub.SendPacket(player, buf);
 }
 
+
+void CChannelMoveFlow::SendUpdate(CPlayer* player, uint8_t kind)
+{
+    const auto& view = Rollout::Current();
+    auto* buf = CSerialBuffer::Alloc();
+    PacketBuild::BeginPacket(buf, UpdateWire::Notice);
+    *buf << kind << view.announced << view.deadline << view.target;
+    PacketBuild::FinalizePacket(buf);
+    _sessionHub.SendPacket(player,buf);
+}
+
+void CChannelMoveFlow::OnUpdateReply(CPlayer* player, CSerialBuffer* msg)
+{
+    UpdateWire::Ack ack{};
+    if (!Rollout::Enabled() || Rollout::Halted() ||
+        msg->PeekData(reinterpret_cast<char*>(&ack),sizeof(ack))!=sizeof(ack)) return;
+    const auto& v = Rollout::Current();
+    if (!ack.wave || v.announced!=ack.wave) return;
+    auto entry = _updates.find(player->_sessionId);
+    if (entry==_updates.end() || entry->second.wave!=ack.wave) return;
+    auto& step = entry->second;
+    if (ack.kind==UpdateWire::NoticeOnly && v.source==_zoneServerId)
+        step.acknowledged = true;
+    if (ack.kind==UpdateWire::Arrival && v.target==_zoneServerId && step.arriving && !step.acknowledged)
+    {
+        Rollout::Confirm(player->_characterId,ack.wave,player->_ownerSeq);
+        step.acknowledged = true;
+        _confirming.emplace(player->_sessionId,player->_characterId);
+    }
+}
+
+void CChannelMoveFlow::OnExit(CPlayer* player)
+{
+    _updates.erase(player->_sessionId);
+    _confirming.erase(player->_sessionId);
+}
+
+void CChannelMoveFlow::TickUpdate()
+{
+    using namespace UpdateWire;
+    const auto& v = Rollout::Current();
+    const auto now = Rollout::Now();
+    // 인수된 건은 DB의 도착 확인이 끝난 뒤에만 미완료 목록에서 빠진다.
+    // 종료 명령과 같은 틱에 결과가 들어와도 조작 재개를 통지한다.
+    for (auto it=_confirming.begin(); it!=_confirming.end();)
+    {
+        if (Rollout::Lookup(it->second).step!=Rollout::Absent) { ++it; continue; }
+        auto* player=_sessionHub.FindPlayer(it->first);
+        if (player && player->_characterId==it->second && player->_moveOp==CPlayer::ChannelMoveOp::ARRIVING)
+        {
+            player->_moveOp=CPlayer::ChannelMoveOp::IDLE;
+            SendUpdate(player,Complete);
+        }
+        it=_confirming.erase(it);
+    }
+    if (v.phase!=Rollout::Moving && v.phase!=Rollout::Paused) { _blocked=0; return; }
+    if (now < _nextScan) return;
+    _nextScan = now+150;
+    const int64_t left = v.deadline-now;
+    const int reminder = (left<=10000)+(left<=60000)+(left<=300000)+(left<=600000);
+    int budget = v.budget;
+    _blocked = 0;
+    std::unordered_set<CharacterId> protectedPlayers;
+    std::unordered_set<int64_t> protectedGroups;
+    const auto groupKey=[](const CPlayer* p)->int64_t
+    {
+#if USE_PARTY
+        if (p->_partyId) return (static_cast<int64_t>(p->_partyId)<<32) | static_cast<uint32_t>(ToInt(p->_zoneId));
+#endif
+        return 0;
+    };
+    if (v.source==_zoneServerId && v.phase==Rollout::Moving)
+    {
+        std::vector<CharacterId> rights;
+        _mapManager.ForEachZone([&](CZone* zone)
+        {
+            if (zone->IsIdle()) return;
+            const bool room=_mapManager.IsRoomMap(zone->GetMapId());
+            rights.clear();
+#if USE_DROP
+            zone->GetGroundItemManager().RewardOwners(rights,room);
+#endif
+#if USE_MONSTER
+            if (left>0 && !room)
+                for (auto* actor : zone->GetCharacters())
+                    if (const auto* boss=As<CMonster>(actor); boss && !boss->_hitters.empty())
+                        rights.insert(rights.end(),boss->_hitters.begin(),boss->_hitters.end());
+#endif
+            for (auto* actor : zone->GetCharacters())
+                if (const auto* player=As<CPlayer>(actor); player &&
+                    std::find(rights.begin(),rights.end(),player->_characterId)!=rights.end())
+                {
+                    protectedPlayers.insert(player->_characterId);
+                    if (auto key=groupKey(player)) protectedGroups.insert(key);
+                }
+        });
+    }
+    _sessionHub.ForEachPlayer([&](CPlayer* p)
+    {
+        const bool destination = v.target==_zoneServerId;
+        if (p->_moveOp!=(destination ? CPlayer::ChannelMoveOp::ARRIVING : CPlayer::ChannelMoveOp::IDLE)) return;
+        const auto record = Rollout::Lookup(p->_characterId);
+        if (destination && (record.step!=Rollout::Claimed || record.wave!=v.announced)) return;
+        auto& u = _updates[p->_sessionId];
+        if (u.wave!=v.announced) { u={}; u.wave=v.announced; u.seen=now; }
+        if (v.target==_zoneServerId)
+        {
+            if (!u.acknowledged && now>=u.retry)
+            {
+                u.arriving=true;
+                SendUpdate(p,Arrival);
+                u.retry=now+1000;
+            }
+            return;
+        }
+        if (u.revision!=v.revision || u.reminder!=reminder || (!u.acknowledged && now>=u.retry))
+        {
+            SendUpdate(p,v.phase==Rollout::Paused ? Hold : NoticeOnly);
+            u.revision=v.revision;
+            u.reminder=reminder;
+            u.retry=now+NOTICE_RETRY_MS;
+        }
+        if (v.phase!=Rollout::Moving) return;
+#if USE_TRADE
+        if (now-u.seen>=3000 && _tradeSystem.Busy(p)) _tradeSystem.CancelUnconfirmed(p);
+#endif
+        auto* from=_mapManager.GetZone(p->_zoneId);
+        if (!from) return;
+        // 이번 순번에서 다른 사람의 저장을 기다려도 보호 인원은 계속 집계한다.
+        const bool room=_mapManager.IsRoomMap(from->GetMapId());
+        bool roomWaiting=room && left>0;
+#if USE_MONSTER
+        if (roomWaiting) roomWaiting=!from->GetMonsterManager().Cleared();
+#endif
+        if (roomWaiting || protectedPlayers.count(p->_characterId) || protectedGroups.count(groupKey(p)))
+        {
+            ++_blocked;
+            return;
+        }
+        // 마감 후에도 공지 응답이 없으면 한 번의 재통지 간격까지 기다린다.
+        // 출발 시각만 제한한다. 저장 확정, 인수, 도착 응답은 생략하지 않는다.
+        if (!u.acknowledged && left > -NOTICE_RETRY_MS) return;
+        if (now-u.seen<3000 || budget<=0 || static_cast<int>(_saving.size())>=v.budget || !Rollout::Accepts(v.target)) return;
+        if (room)
+        {
+            if (!_entry || !_entry->ExitUpdateRoom(p,from)) ++_blocked;
+            return;
+        }
+        ChannelNumber::Place dest;
+        if (Check(p,ChannelNumber::ToVisible(v.target,_channelBlock,0),dest)!=ChannelMoveResult::OK ||
+            p->_dbFlight.bundleNo || p->_dbFlight.fenced || p->_dbFlight.retryListed)
+        {
+            ++_blocked;
+            return;
+        }
+        if (record.step==Rollout::Absent)
+        {
+            if (now>=u.requestAt)
+            {
+                Rollout::Reserve(p->_characterId,p->_accountId,p->_ownerSeq);
+                u.requestAt=now+1000;
+                --budget;
+            }
+            return;
+        }
+        if (record.step!=Rollout::Reserved || record.wave!=v.announced || record.dst!=v.target) return;
+        auto* zone = _mapManager.GetZone(p->_zoneId);
+        if (!zone) return;
+        --budget;
+        SendUpdate(p,Freeze);
+        StopWalking(p);
+        _placement.RemoveFromZone(zone,p);
+        BeginSave(p,dest);
+    });
+}
+
+void CChannelMoveFlow::Emergency()
+{
+    _sessionHub.ForEachPlayer([this](CPlayer* p) { SendUpdate(p, UpdateWire::Maintenance); });
+}
+
 void CChannelMoveFlow::Tick(int64_t nowMs)
 {
+    if (Rollout::Enabled()) TickUpdate();
     for (size_t i = 0; i < _saving.size();)
     {
         if (nowMs < _saving[i].deadlineMs)
@@ -228,6 +464,14 @@ void CChannelMoveFlow::Tick(int64_t nowMs)
             continue;
         }
         CPlayer* player = _sessionHub.FindPlayer(_saving[i].sessionId);
+        if (Rollout::Enabled() && player && player->_moveOp == CPlayer::ChannelMoveOp::SAVING)
+        {
+            _saving[i].deadlineMs=nowMs+_timeoutMs;
+            if (!player->_dbFlight.bundleNo && Rollout::Lookup(player->_characterId).step==Rollout::Saved)
+                OnSaved(player,true);
+            else ++i;
+            continue;
+        }
         if (player != nullptr && player->_moveOp == CPlayer::ChannelMoveOp::SAVING)
             Fail(player, ChannelMoveResult::TIMEOUT);
         _saving[i] = _saving.back();

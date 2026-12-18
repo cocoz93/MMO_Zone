@@ -1,4 +1,5 @@
 ﻿#include "ZoneDirectory.h"
+#include <Deployment/Rollout.h>
 
 #include <algorithm>
 
@@ -88,13 +89,14 @@ const CZoneDirectory::Zone* CZoneDirectory::FindById(ZoneServerId id) const
     return nullptr;
 }
 
-std::vector<CZoneDirectory::Zone> CZoneDirectory::Candidates(ZoneServerId owner) const
+std::vector<CZoneDirectory::Zone> CZoneDirectory::Candidates(ZoneServerId owner, AccountId account) const
 {
     std::vector<Zone> ordered;
     std::vector<Zone> rest;
     for (const auto& entry : _zones)
     {
         const Zone& zone = entry.second.zone;
+        if (!Rollout::Accepts(ToInt(zone.id), ToInt(account))) continue;
         if (zone.id == owner)
             ordered.push_back(zone);
         else
@@ -143,6 +145,8 @@ void CZoneDirectory::EraseEntering(int64_t characterId)
     const auto it = _entering.find(characterId);
     if (it == _entering.end())
         return;
+    const auto zone = _zones.find(it->second.zoneSession);
+    if (zone != _zones.end()) --zone->second.entering;
     _enteringByAccount.erase(it->second.accountId);
     _entering.erase(it);
 }
@@ -154,6 +158,8 @@ void CZoneDirectory::AddEntering(SessionId zoneSession, CharacterId characterId,
         EraseEntering(previous->second);
 
     EraseEntering(ToInt(characterId));
+    const auto zone = _zones.find(ToInt(zoneSession));
+    if (zone != _zones.end()) ++zone->second.entering;
     _entering[ToInt(characterId)] = Entering{ ToInt(zoneSession), ToInt(accountId), expireMs };
     _enteringByAccount[ToInt(accountId)] = ToInt(characterId);
 }
@@ -175,8 +181,9 @@ void CZoneDirectory::Sweep(int64_t nowMs)
     {
         if (nowMs >= entry->second.expireMs)
         {
-            _enteringByAccount.erase(entry->second.accountId);
-            entry = _entering.erase(entry);
+            const auto character = entry->first;
+            ++entry;
+            EraseEntering(character);
         }
         else
         {
@@ -185,10 +192,23 @@ void CZoneDirectory::Sweep(int64_t nowMs)
     }
 }
 
+int CZoneDirectory::EnteringOn(SessionId session) const
+{
+    const auto zone = _zones.find(ToInt(session));
+    return zone == _zones.end() ? 0 : zone->second.entering;
+}
+
 int CZoneDirectory::OnlineCount() const
 {
     int count = 0;
     for (const auto& entry : _zones)
         count += static_cast<int>(entry.second.online.size());
     return count;
+}
+
+int CZoneDirectory::OnlineOn(int zone) const
+{
+    for (const auto& kv : _zones)
+        if (ToInt(kv.second.zone.id)==zone) return static_cast<int>(kv.second.online.size());
+    return 0;
 }

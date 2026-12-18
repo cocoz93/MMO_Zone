@@ -89,7 +89,7 @@ public:
     //   ★ 비교로 보는 이유 — 레벨·경험치·체력·마력은 바뀌는 자리가 여럿이다(피해·부활·물약·스킬 비용·레벨업·입장 보정).
     //     자리마다 _dbDirty 를 켜면 하나를 빠뜨려도 컴파일·화면이 멀쩡하고, 정지한 사람의 그 변경만 조용히 안 써진다.
     //   위치는 비교하지 않는다 — 이동 중(MOVING)은 매 주기 저장하고, 멈출 때 위 _dbDirty 를 켠다.
-    //   쿨타임은 틱 값 그대로 든다 — 묶은 바이트(실제 시각)로 견주지 않는 까닭은 CCharacterStore::CooldownsChanged.
+    //   쿨타임은 단조 시각 그대로 든다 — 묶은 바이트(실제 시각)로 견주지 않는 까닭은 CCharacterStore::CooldownsChanged.
     //   버프는 안 든다 — 버프만 바뀌었다고 저장하지 않는다(CCharacterStore::CharRowChanged).
     struct DbSavedValues
     {
@@ -100,7 +100,7 @@ public:
         int64_t money = 0;   // 가진 돈 — 가방을 끈 빌드는 늘 0 끼리 견준다(CCharacterStore::MakeCharRow)
         int32_t job   = 0;
 #if USE_SKILL
-        uint64_t skillReadyFrame[MAX_SKILL_BOOK] = {};      // _attack._skillBook 의 readyFrame 사본 — 칸 = 목록 자리(목록은 입장 때 한 번 채우고 순서가 안 바뀐다 — 고르기는 뒤에 붙이기만. 운영자 /job 되돌리기만 직업 기술을 빼 자리를 당기고 바로 저장(JOB)으로 사본을 다시 맞춘다)
+        int64_t  skillReadyAtMs[MAX_SKILL_BOOK] = {};      // _attack._skillBook 의 readyAtMs 사본 — 칸 = 목록 자리(목록은 입장 때 한 번 채우고 순서가 안 바뀐다 — 고르기는 뒤에 붙이기만. 운영자 /job 되돌리기만 직업 기술을 빼 자리를 당기고 바로 저장(JOB)으로 사본을 다시 맞춘다)
 #endif
     };
     DbSavedValues _dbSaved;
@@ -114,6 +114,7 @@ public:
         uint32_t      bundleNo    = 0;       // 비행 중 묶음 번호 · 0 = 비행 없음
         bool          again       = false;   // 비행 중에 계기가 와서 판정이 참이었다 = 다시 필요(성공 회신 뒤 틱 끝에 다시)
         bool          listed      = false;   // 이번 틱 끝 목록에 올라 있다(목록 중복 막기)
+        bool          lockRetry = false;     // 배포 행 잠금으로 되돌린 저장
         bool          retryListed = false;   // 재시도 목록에 올라 있다(되살린 묶음 — 목록 중복 막기)
         bool          posDirty    = false;   // 실을 때의 _dbDirty — 실패면 되살린다
         bool          fenced      = false;   // 펜스를 받았다 — 이 메모리는 진실이 아니다. 끊길 때까지 저장을 안 내고, 나갈 때 기록도 안 남긴다
@@ -175,6 +176,7 @@ public:
         IDLE,
         SAVING,   // 확정 저장을 기다린다
         ASKING,   // 캐릭터 서버의 입장 번호를 기다린다
+        ARRIVING, // 목적지에서 도착 응답과 DB 확정을 기다린다
     };
     ChannelMoveOp _moveOp = ChannelMoveOp::IDLE;
 

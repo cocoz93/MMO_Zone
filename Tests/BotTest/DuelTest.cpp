@@ -93,7 +93,13 @@ namespace
     constexpr int32_t HIT_1_ON_99 = 1;      // 도적 1 공격 11 − 도적 99 방어 19 → 최소 1
     constexpr int FLOOR_SWING = 6;          // 680 = 119 × 5 + 85 → 여섯째가 막타(지금 표)
     constexpr int32_t MONSTER = 111;        // 맵 1 뱀 — 시야 0(먼저 안 덤빔) · 체력 90
-    constexpr float SUMMON_NEAR = 3.5f;     // /summon 반경 3칸(MonsterManager.h) + 칸 가운데 여유 — 구역의 다른 뱀과 가른다
+    // PickSummonPos는 가로·세로를 각각 뽑는다. 모서리도 포함하고 구역의 다른 뱀은 거른다.
+    constexpr bool InSummonBox(float dx, float dy)
+    {
+        constexpr float LIMIT = 3.0f;   // CMonsterManager::SUMMON_RADIUS
+        return -LIMIT <= dx && dx <= LIMIT && -LIMIT <= dy && dy <= LIMIT;
+    }
+    static_assert(InSummonBox(2.9f, -2.9f) && !InSummonBox(3.1f, 0) && !InSummonBox(0, -3.1f));
 
     constexpr int MAP_TOWN = 0, MAP_FIELD = 1;
     constexpr int32_t POTION = 1;           // 금창약
@@ -653,14 +659,14 @@ int main()
             std::optional<CreatePlayerEntry> mob;
             A.bot.WaitAny(WAIT_MS, [&](const Packet& p) {
                 for (const auto& e : CreateEntries(p))
-                    if (e.displayChar == DISPLAY_MONSTER && e.defId == MONSTER && std::hypot(e.x - A.px, e.y - A.py) <= SUMMON_NEAR)
+                    if (e.displayChar == DISPLAY_MONSTER && e.defId == MONSTER && InSummonBox(e.x - A.px, e.y - A.py))
                     {
                         mob = e;
                         return true;
                     }
                 return false;
             });
-            Check(adminA && mob.has_value(), "준비 — A 운영자(강한 몸 끔) · /summon 111 → A 곁 3칸 안에 뱀 등장 (운영자 " + Got(adminA) +
+            Check(adminA && mob.has_value(), "준비 — A 운영자(강한 몸 끔) · /summon 111 → A 기준 가로·세로 각 3칸 안에 뱀 등장 (운영자 " + Got(adminA) +
                                                  " · 뱀 " + (mob ? S(mob->playerId) + " @" + F(mob->x) + "," + F(mob->y) : std::string("안 보임")) + ")");
             const int32_t mobId = mob ? mob->playerId : -1;
             const ReqOpen b4 = ReadReqOpen(set, mon);

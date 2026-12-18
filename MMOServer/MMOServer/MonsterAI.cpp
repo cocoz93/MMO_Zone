@@ -76,7 +76,7 @@ namespace
     //      (표 읽기의 FRONT·SHAPE 상한이 가장자리 사이 거리로 대조되므로 닿지 않는 거리를 뽑지 않는다 — MonsterSkillTable.h maxDist)
     //   ⑷ 되살리기 줄이면 되살릴 빈 점이 있나 — 없으면 건너뛴다(Think 선언 주석의 vacancy)
     //   쿨타임은 캐릭터 것이다(공격 컴포넌트의 기술 목록 CAttackComponent::_skillBook — 사람과 같은 컴포넌트). 비용·대상·효과는 여기서 안 본다 — 그건 CSkillSystem 의 일이다.
-    int32_t PickSkill(const CMonster& monster, const CCharacter& target, uint64_t frame, const SkillRules& rules, const RuleVacancy& vacancy)
+    int32_t PickSkill(const CMonster& monster, const CCharacter& target, int64_t nowMs, const SkillRules& rules, const RuleVacancy& vacancy)
     {
         if (rules.empty())
             return 0;
@@ -93,7 +93,7 @@ namespace
             // [불변식] 규칙의 기술은 깔 때 기술 목록에 넣었다(CMonsterManager::Spawn) — 없으면 깔기 쪽 결함
             const CAttackComponent::SkillBookEntry* entry = monster._attack.FindSkill(r.skillId);
             assert(entry != nullptr && "규칙의 기술이 몬스터 기술 목록에 없다 — CMonsterManager::Spawn 이 안 넣었다");
-            if (entry == nullptr || frame < entry->readyFrame)
+            if (entry == nullptr || nowMs < entry->readyAtMs)
                 continue;
             if (static_cast<int64_t>(monster._health.Hp()) * 100 > static_cast<int64_t>(monster._health.MaxHp()) * r.hpBelowPct)
                 continue;
@@ -144,7 +144,7 @@ Direction FaceTo(const CActor& from, const CActor& to)
 
 Decision Think(const CMonster& monster, const CCharacter* target, uint64_t frame
 #if USE_SKILL
-             , const SkillRules& rules, const RuleVacancy& vacancy
+             , int64_t nowMs, const SkillRules& rules, const RuleVacancy& vacancy
 #endif
 )
 {
@@ -266,7 +266,7 @@ Decision Think(const CMonster& monster, const CCharacter* target, uint64_t frame
 
 #if USE_SKILL
         // 쫓는 중에도 스킬이 닿는 거리면 쓴다 — 멈추지 않는다(이동은 아래가 정한다). 방향은 위에서 대상 쪽으로 세웠고 관리자가 그 방향을 적용한 뒤 시전한다(모양이 앞쪽이다)
-        d.skillId = PickSkill(monster, *target, frame, rules, vacancy);
+        d.skillId = PickSkill(monster, *target, nowMs, rules, vacancy);
 #endif
 
         if (InReach(monster, *target))   // 새 방향 기준 (옛 방향으로 물으면 한 걸음 더 간다 — InReach 주석)
@@ -306,7 +306,7 @@ Decision Think(const CMonster& monster, const CCharacter* target, uint64_t frame
 #if USE_SKILL
         // 스킬이 닿으면 이번 판단은 스킬이다 — 평타(d.attack)를 대신한다(한 번의 판단에 행동 하나). 다음 틱에 다시 본다:
         //   스킬은 쿨타임이 차면 다시 쓸 수 있고 평타는 따로 센다(10-10 — 스킬이 평타를 안 막는다)라 다음 판단은 평타를 칠 수 있다
-        d.skillId = PickSkill(monster, *target, frame, rules, vacancy);
+        d.skillId = PickSkill(monster, *target, nowMs, rules, vacancy);
         if (d.skillId != 0)
         {
             d.nextThinkFrame = frame + 1;

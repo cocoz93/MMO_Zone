@@ -80,7 +80,7 @@ void CJobHandler::ResetJob(CPlayer* player)
 #if USE_SKILL
     // 직업 기술만 뺀다 — job 칸이 빈 공용 기술은 고르기 전에도 들므로 남긴다(입장 · 고르기와 같은 규칙 · SkillTable.h job 칸).
     //   뺀 기술의 쿨타임도 같이 사라진다 — 다시 고르면 0 에서 시작한다(D2 — 운영자라 괜찮다).
-    //   ★ 목록 자리가 당겨진다 — 저장 사본(Player.h _dbSaved.skillReadyFrame)은 자리로 견주므로, 부르는 쪽의 바로 저장(JOB)이
+    //   ★ 목록 자리가 당겨진다 — 저장 사본(Player.h _dbSaved.skillReadyAtMs)은 자리로 견주므로, 부르는 쪽의 바로 저장(JOB)이
     //     묶음을 실을 때 사본을 다시 맞춘다(CCharacterStore::RecordSaved)
     const CSkillTable& skills = _gameDataFiles.Skill();
     std::vector<CAttackComponent::SkillBookEntry>& book = player->_attack._skillBook;

@@ -26,9 +26,11 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include <unordered_map>
 
 #include "GameMonitor.h"
 
+class CEntryHandler;
 class CCharacterStore;
 class CMapManager;
 class CPacketRoutes;
@@ -65,7 +67,13 @@ public:
 
     void Tick(int64_t nowMs);
     void OnSaved(CPlayer* player, bool ok);   // 저장소가 넘김 저장의 회신을 알린다
-    void OnCharacterDown();                   // 캐릭터 서버 연결 끊김
+    void OnCharacterDown();   // 캐릭터 서버 연결 끊김
+    void OnExit(CPlayer* player);
+    void Emergency();
+    void SetEntry(CEntryHandler& entry) { _entry = &entry; }
+    int SaveDelayMs() const;
+    int Blocked() const { return _blocked; }
+    int InProgress() const { return static_cast<int>(_saving.size()+_closing.size()); }
     void OnHandoffAck(const LINK_HANDOFF_ACK& ack, int64_t nowMs);
 
 private:
@@ -74,6 +82,7 @@ private:
         SessionId           sessionId;
         ChannelNumber::Place dest;
         int64_t             deadlineMs;
+        int64_t             startedMs = 0;
     };
     struct Closing
     {
@@ -81,6 +90,23 @@ private:
         int64_t   dueMs;
     };
 
+    struct Update
+    {
+        int64_t wave=0, revision=0, seen=0, requestAt=0, retry=0;
+        int reminder=0;
+        bool arriving=false, acknowledged=false;
+    };
+    std::unordered_map<SessionId, Update> _updates;
+    std::unordered_map<SessionId, CharacterId> _confirming;
+    int64_t _nextScan=0;
+    int64_t _lastSaveAt=0;
+    int _lastSaveMs=0;
+    int _blocked=0;
+    CEntryHandler* _entry=nullptr;
+    void SendUpdate(CPlayer* player, uint8_t kind);
+    void OnUpdateReply(CPlayer* player, CSerialBuffer* msg);
+    void BeginSave(CPlayer* player, ChannelNumber::Place dest);
+    void TickUpdate();
     void RecvMoveReq(CPlayer* player, CSerialBuffer* msg);
     ChannelMoveResult Check(const CPlayer* player, int32_t visibleNo, ChannelNumber::Place& out);
     void StopWalking(CPlayer* player);

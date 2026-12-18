@@ -79,6 +79,7 @@ public:
 
     // 칸 할당 — 존 초기화(CZone::Init)가 섹터 관리자를 세운 직후 부른다. 칸 수는 섹터 관리자(CellCount)에서 읽는다.
     void Init();
+    void RewardOwners(std::vector<CharacterId>& out, bool room) const;
 
     // 한 칸의 땅 아이템 (범위 밖이면 빈 목록) — 시야 송신(입장·섹터 이동)과 줍기 처리가 읽는다.
     //   캐릭터가 아니라 섹터의 ForEachInSector 는 안 돈다. 값으로 담는다(GroundItem.h [값으로 담는다]) —

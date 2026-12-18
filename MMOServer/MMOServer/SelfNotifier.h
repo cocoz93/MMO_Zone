@@ -4,7 +4,7 @@
 // [책임]
 //  - 본인에게 가는 패킷(경험치 · 스탯 · 마력 · 지속 효과 · 스킬 쿨타임 · 가방 전체 · 시스템 한 줄 · 되살아남)을 조립해 보낸다
 //  - 그 패킷의 보낸 수를 지표(CGameMonitor)로 센다 — 세는 곳은 패킷마다 여기 한 곳이다
-//  - 절대 틱(쿨타임·효과가 끝나는 프레임)을 남은 시간(ms)으로 바꾼다 — 클라는 받은 순간부터 깎는다
+//  - 단조 시각(쿨타임·효과가 끝나는 시각)을 남은 시간(ms)으로 바꾼다 — 클라는 받은 순간부터 깎는다
 //
 // [경계]
 //  보내기는 세션 허브(CSessionHub::SendPacket) 하나로만 한다. 주변 방송은 하지 않는다 — 여기서 보내는 것은 전부 본인에게만 간다
@@ -33,11 +33,11 @@ struct QuestProgress;
 class CSelfNotifier
 {
 public:
-    // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 넷(세션 허브 · 지표 · 기획 데이터 · 틱 번호)보다 뒤에 이것을 선언해야 한다
+    // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 넷(세션 허브 · 지표 · 기획 데이터 · 단조 시각)보다 뒤에 이것을 선언해야 한다
     //   (멤버는 선언 순서로 세워진다). 생성 중엔 쓰지 않는다.
-    //   frameCount = 게임 루프의 틱 번호(CGameServer::_frameCount) — 읽기만 한다. 남은 시간 계산의 「지금」이다.
-    CSelfNotifier(CSessionHub& sessionHub, CGameMonitor& gameMonitor, const CGameDataFiles& gameDataFiles, const uint64_t& frameCount)
-        : _sessionHub(sessionHub), _gameMonitor(gameMonitor), _gameDataFiles(gameDataFiles), _frameCount(frameCount) {}
+    //   nowMs = 틱 시작에 읽은 단조 시각 — 읽기만 한다. 남은 시간 계산의 「지금」이다.
+    CSelfNotifier(CSessionHub& sessionHub, CGameMonitor& gameMonitor, const CGameDataFiles& gameDataFiles, const int64_t& nowMs)
+        : _sessionHub(sessionHub), _gameMonitor(gameMonitor), _gameDataFiles(gameDataFiles), _nowMs(nowMs) {}
 
 #if USE_EXP
     // ── 경험치·레벨 ──
@@ -111,5 +111,5 @@ private:
     CSessionHub&          _sessionHub;      // 보내기 — 한 사람에게 한 패킷
     CGameMonitor&         _gameMonitor;     // 보낸 수
     const CGameDataFiles& _gameDataFiles;   // 레벨 표(SendExp 의 누적 필요치)
-    const uint64_t&       _frameCount;      // 게임 루프의 틱 번호 — 빌린 것, 읽기만
+    const int64_t&        _nowMs;           // 게임 루프의 단조 시각 — 빌린 것, 읽기만
 };

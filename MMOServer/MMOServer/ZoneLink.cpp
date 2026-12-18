@@ -1,4 +1,5 @@
 ﻿#include "ZoneLink.h"
+#include <Deployment/Rollout.h>
 
 #include <Common/ErrorLog.h>
 #include <Protocol/ServerLinkProtocol.h>
@@ -112,9 +113,10 @@ void CZoneLink::SendRegister()
     reg.zoneServerId = _config.zoneServerId;
     reg.maxClients = _config.maxClients;
     std::memcpy(reg.publicWsAddr, _config.publicWsAddr.data(), _config.publicWsAddr.size());   // 끝 NUL 자리는 Configure 가 봤다
-    _connector->Send(reg);
+    Rollout::SendRegistration(*_connector, reg);
 
     const int total = LinkOnlineList::Send(*_connector, _sessionHub);
+    Rollout::SendSync(*_connector, total);
 
     SLOG_INFO("[ZoneLink] 등록 (zone server={}, max={}, web={}, online={})",
               _config.zoneServerId, _config.maxClients, _config.publicWsAddr, total);
@@ -131,15 +133,17 @@ void CZoneLink::RecvEnterNotice(CSerialBuffer* msg)
 
     // 정원의 접속자 수 = 웹 세션 전부(게임 중 + 불러오는 중 + 입장 대기). 구분 값이 있는 서버 간 연결은 코어가 따로 센다
     const int online = static_cast<int>(_monitor._sessionCount.Load());
-    const bool accepted = _enterGate.AddNotice(request.enterCode, CharacterId{ request.characterId }, AccountId{ request.accountId },
-                                               online, _config.maxClients, CEnterGate::NowMs(), request.targetChannelIndex);
-    if (!accepted)
+    const bool open = Rollout::Accepts(_config.zoneServerId, request.accountId);
+    const int reserve = request.targetChannelIndex < 0 ? Rollout::Current().reserve : 0;
+    const bool accepted = open && _enterGate.AddNotice(request.enterCode, CharacterId{ request.characterId }, AccountId{ request.accountId },
+                                               online, _config.maxClients - reserve, CEnterGate::NowMs(), request.targetChannelIndex);
+    if (open && !accepted)
         SLOG_WARN("[ZoneLink] 입장 예고 거절: 정원 (character={}, online={}, codes={}, max={})",
                   request.characterId, online, _enterGate.LiveCount(), _config.maxClients);
 
     LINK_ENTER_NOTICE_ACK ack{};
     ack.requestId = request.requestId;
-    ack.result = static_cast<uint8_t>(accepted ? EnterNoticeResult::Ok : EnterNoticeResult::Full);
+    ack.result = static_cast<uint8_t>(!open ? EnterNoticeResult::Draining : accepted ? EnterNoticeResult::Ok : EnterNoticeResult::Full);
     ack.ttlSec = _config.enterCodeTtlSec;
     _connector->Send(ack);
 }

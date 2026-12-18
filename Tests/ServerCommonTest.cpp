@@ -2,6 +2,7 @@
 //   인자: [DB 접속 INI] — 주면 CDbPipeline 시험까지 돈다([DB] 섹션을 읽는다). 안 주면 그 부분은 안 돌렸다고 찍는다.
 #include "IOCPServer.h"
 #include "NetIoModel.h"
+#include <Config/LocalListener.h>
 
 #include <atomic>
 #include <cstdio>
@@ -236,6 +237,18 @@ namespace
         Check(reentrant.PendingCount() == 1 && nested == 0, "함수 안에서 새 요청: 끊김 처리 중에 새로 건 것은 살아남음");
 
         // 지표 — 모든 갈래가 시작부터 0
+        CLinkRequests split(3);
+        int failed = 0, arrived = 0;
+        const auto reply = [&](const void* p) { p ? ++arrived : ++failed; };
+        const auto a = split.Begin(LinkRequestKind::EnterNotice, 0, reply, SessionId{ 10 });
+        const auto b = split.Begin(LinkRequestKind::EnterNotice, 0, reply, SessionId{ 20 });
+        Check(split.PendingFor(SessionId{ 10 }) == 1 && split.PendingFor(SessionId{ 20 }) == 1, "pending by peer");
+        Check(!split.Complete(b, 1, &b, SessionId{ 10 }), "wrong peer");
+        Check(split.FailAll(LinkRequestKind::EnterNotice, SessionId{ 10 }) == 1 && failed == 1, "only lost peer");
+        Check(split.PendingFor(SessionId{ 10 }) == 0 && split.PendingFor(SessionId{ 20 }) == 1, "only surviving peer pending");
+        Check(!split.Complete(a, 2, &a, SessionId{ 10 }), "late reply");
+        Check(split.Complete(b, 2, &b, SessionId{ 20 }) && arrived == 1 && split.PendingCount() == 0, "surviving peer");
+
         CLinkRequests fresh(3);
         std::ostringstream ss;
         fresh.WriteMetrics(ss);
@@ -437,7 +450,8 @@ namespace
         constexpr int PORT_METRICS = 16402;
 
         CMonitorManager monitor;
-        CIOCPServer network(PORT_WEB, 16, "ServerCommonTest", monitor, 2, 2, 2, 0, 1);
+        CIOCPServer network(LocalListener::DefaultPort(PORT_WEB), 16, "ServerCommonTest", monitor, 2, 2, 2, 0, 1);
+        if (LocalListener::Only()) Check(LocalListener::AddWeb(network, PORT_WEB), "loopback web");
         Check(network.AddListener("127.0.0.1", PORT_LINK, static_cast<int>(SessionTag::LinkDown)), "서버 간 포트 추가");
         network.SetUntaggedSessionLimit(8);
         Check(network.Start(), "코어 Start");

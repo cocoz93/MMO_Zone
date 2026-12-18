@@ -313,7 +313,12 @@ enum class MsgType : uint16_t
     S2C_DUEL_ASK_END,            // 1173 — 서버 → 받는 사람: 그 신청이 무효가 됐다(EXPIRED · LEFT · DEAD — 창을 닫는다)
     S2C_DUEL_START,              // 1174 — 서버 → 두 사람: 결투가 열렸다(상대)
     S2C_DUEL_END,                // 1175 — 서버 → 결투 단계면 두 사람 · 신청 단계면 신청한 사람: 끝남 + 사유 + 그 사람
-    S2C_DUEL_FAIL                // 1176 — 서버 → 본인: 신청 · 답 거절 + 사유 (아무것도 안 바뀌었다)
+    S2C_DUEL_FAIL,               // 1176 — 서버 → 본인: 신청 · 답 거절 + 사유 (아무것도 안 바뀌었다)
+
+    // 존 서버 교체 — 공지와 응답, 유예 중 던전 입장 확인 (UpdateWire.h · proto.js)
+    S2C_UPDATE = 1180,
+    C2S_UPDATE_REPLY,
+    C2S_UPDATE_ROOM
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이

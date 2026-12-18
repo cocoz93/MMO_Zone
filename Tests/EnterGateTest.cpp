@@ -4,6 +4,7 @@
 #include <string>
 
 #include "EnterGate.h"
+#include <Deployment/DeploymentClock.h>
 #include "TestHelp.h"
 
 using TestHelp::Check;
@@ -197,6 +198,33 @@ namespace
 
 int main()
 {
+    Rollout::DeploymentClock a,b;
+    constexpr int64_t db=1797310000000;
+    Check(a.Observe(db,100) && b.Observe(db,900000), "기동 시각이 다른 두 서버");
+    Check(!a.Observe(db+60100,200) && !b.Observe(db-59900,900100), "기준 시각이 앞뒤로 급변하면 중단");
+    Check(a.Read(200)==db+100 && b.Read(900100)==db+100, "마감은 변경하지 않음");
+    Check(!a.Observe(0,300) && a.Observe(db+200,300), "시각 누락과 정상 복구 구분");
+    // Read 입력도 실제 단조 시각처럼 경과 순서대로 공급한다.
+    Check(a.Read(100+1800000)==b.Read(900000+1800000), "동일한 유예 마감");
+    for (const int sign : {-1,1})
+    {
+        Rollout::DeploymentClock drift;
+        bool ok=drift.Observe(db,0);
+        for (int64_t ms=150;ok && ms<=86400000;ms+=150)
+        {
+            const auto expected=db+ms+sign*(ms/20000);
+            const auto before=drift.Read(ms);
+            ok=drift.Observe(expected,ms);
+            const auto after=drift.Read(ms);
+            ok=ok && after>=before && after<=before+1 && after>=expected-2 && after<=expected+2;
+        }
+        Check(ok, "24시간 양방향 50ppm 편차, 시각 역행과 급변 없음");
+    }
+    Rollout::DeploymentClock shared;
+    shared.Observe(db,0);
+    for (int i=0;i<64;++i) shared.Observe(db+5100,5000);
+    Check(shared.Read(5000)==db+5001 && !shared.Observe(db+7002,5000)
+          && shared.Read(5000)==db+5001, "같은 시각의 다중 관측 보정 한도와 2초 초과 거절");
     TestConsume();
     TestShape();
     TestExpire();

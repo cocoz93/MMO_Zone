@@ -1,4 +1,5 @@
 ﻿#include "MonsterManager.h"
+#include <Deployment/Rollout.h>
 #if USE_MONSTER
 #include "Zone.h"            // 나를 든 존 — 입장·섹터·맵 번호
 #include "SectorManager.h"   // 시야·반경이 걸치는 섹터 훑기
@@ -46,6 +47,8 @@ void CMonsterManager::Init()
     for (size_t i = 0; i < regions.size(); ++i)
     {
         _regions[i].taken.assign(static_cast<size_t>(regions[i].count), 0);
+        const auto* def=_gameData.Monsters().Find(regions[i].monsterId);
+        _regions[i].fieldBoss=def && def->fieldBoss;
         _capacity += regions[i].count;
     }
 }
@@ -80,7 +83,7 @@ void CMonsterManager::Tick(const MonsterContext& ctx, uint64_t frame)
 }
 
 // 죽은 몬스터 지우기 — 존에서는 이미 빠졌다(CPlayerPlacement::RemoveFromZone). 객체를 놓고 그 점을 비운다.
-void CMonsterManager::Despawn(CMonster* monster)
+void CMonsterManager::Despawn(CMonster* monster, uint64_t frame)
 {
     assert(!_thinking && "판단 순회 중에 몬스터를 지우면 순회가 깨진다 — 헤더 Despawn ★");
     assert(monster->_listIndex == -1 && "존에서 먼저 뺄 것 — CPlayerPlacement::RemoveFromZone");
@@ -99,7 +102,16 @@ void CMonsterManager::Despawn(CMonster* monster)
 
     // 점만 비운다 — 그 구역 다음 리젠 때 다른 빈 점과 함께 찬다(죽은 때를 따로 재지 않는다). 소환된 몬스터는 점이 없어 그대로 끝(다시 안 나온다)
     if (!monster->_summoned)
-        _regions[static_cast<size_t>(monster->_spawnRegion)].taken[static_cast<size_t>(monster->_spawnPoint)] = 0;
+    {
+        auto& region=_regions[static_cast<size_t>(monster->_spawnRegion)];
+        region.taken[static_cast<size_t>(monster->_spawnPoint)] = 0;
+        if (region.fieldBoss && Rollout::Enabled())
+        {
+            const auto remaining=region.nextRegenFrame>frame ? region.nextRegenFrame-frame : 0;
+            Rollout::BossDefeated(ToInt(_zone.GetZoneId()),monster->_spawnRegion,monster->_def.monsterId,
+                                  Rollout::Now()+static_cast<int64_t>(remaining)*FRAME_INTERVAL_MS);
+        }
+    }
 
     // 목록에서 빼면 unique_ptr 가 객체를 해제한다 — 순서는 상관없어 맨 뒤와 바꿔 뺀다
     std::swap(*it, _monsters.back());
@@ -134,7 +146,7 @@ void CMonsterManager::Think(const MonsterContext& ctx, CMonster* monster, uint64
         if (rules[i].reviveMonsterId != 0)
             vacancy[i] = CountVacant(rules[i].reviveMonsterId);
     }
-    MonsterAI::Decision d = MonsterAI::Think(*monster, target, frame, rules, vacancy);
+    MonsterAI::Decision d = MonsterAI::Think(*monster, target, frame, ctx.skill.NowMs(), rules, vacancy);
 #else
     MonsterAI::Decision d = MonsterAI::Think(*monster, target, frame);
 #endif
@@ -276,6 +288,22 @@ void CMonsterManager::RegenDue(const MonsterContext& ctx, uint64_t frame)
         const bool revive = st.reviveDue;   // 되살리기 요청(RequestRevive) — 주기와 따로 빈 점만 채운다
         if (!due && !revive && !regenAll)
             continue;
+        if (st.fieldBoss && Rollout::Enabled())
+        {
+            const auto& v=Rollout::Current();
+            if (v.target==Rollout::Role() && v.phase!=Rollout::Finished) continue;
+            if (v.source==Rollout::Role() && (v.phase==Rollout::Moving || v.phase==Rollout::Paused)) continue;
+            if (st.nextRegenFrame==0)
+            {
+                const auto dueMs=Rollout::BossDue(ToInt(_zone.GetZoneId()),static_cast<int>(region),regions[region].monsterId);
+                const auto left=dueMs-Rollout::Now();
+                if (left>0)
+                {
+                    st.nextRegenFrame=frame+(left+FRAME_INTERVAL_MS-1)/FRAME_INTERVAL_MS;
+                    continue;
+                }
+            }
+        }
         st.reviveDue = false;
         // 주기 0 = 한 번만(방 맵 줄 — 스폰 표가 방 맵에만 허용한다). 첫 채우기 뒤 다음 리젠을 끝없이 미룬다 — 잡은 보스가 다시 안 깔린다.
         //   되살리기 · 운영자 다시 채우기만으로 온 패스는 주기를 안 민다(주기 리젠 구역이어도 그 박자가 그대로다)

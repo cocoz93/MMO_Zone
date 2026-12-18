@@ -79,7 +79,9 @@
     // 친구 목록 (USE_FRIEND) — 이름으로 추가 · 삭제. 접속 여부는 상대도 나를 추가했을 때만 보인다. 1152~1159 는 비워 둔다(Protocol.h 와 같은 번호)
     C2S_FRIEND_ADD:1160, C2S_FRIEND_REMOVE:1161, S2C_FRIEND_LIST:1162, S2C_FRIEND_UPDATE:1163, S2C_FRIEND_FAIL:1164,
     // 1:1 결투 (USE_DUEL) — 신청 · 수락하면 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 결투가 끝난다. 1165~1169 는 비워 둔다(Protocol.h 와 같은 번호)
-    C2S_DUEL_REQUEST:1170, C2S_DUEL_ANSWER:1171, S2C_DUEL_ASK:1172, S2C_DUEL_ASK_END:1173, S2C_DUEL_START:1174, S2C_DUEL_END:1175, S2C_DUEL_FAIL:1176
+    C2S_DUEL_REQUEST:1170, C2S_DUEL_ANSWER:1171, S2C_DUEL_ASK:1172, S2C_DUEL_ASK_END:1173, S2C_DUEL_START:1174, S2C_DUEL_END:1175, S2C_DUEL_FAIL:1176,
+    // 존 서버 업데이트 — 채널 이동을 전후한 안내와 응답 (UpdateWire.h)
+    S2C_UPDATE:1180, C2S_UPDATE_REPLY:1181, C2S_UPDATE_ROOM:1182
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -517,6 +519,9 @@
         break;
       }
       //   STORAGE_FAIL 7B = slot u16(요청에 실려 온 칸 · 열기는 0) · reason u8 (STORAGE_FAIL)
+      case MSG.S2C_UPDATE:
+        p.kind=dv.getUint8(o); p.wave=Number(dv.getBigInt64(o+1,true));
+        p.deadline=Number(dv.getBigInt64(o+9,true)); p.target=dv.getInt32(o+17,true); break;
       case MSG.S2C_STORAGE_FAIL:
         p.slot=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=STORAGE_FAIL[p.reason] || ('?'+p.reason); break;
       // ---- 장비 강화 (USE_ENHANCE) ----
@@ -589,6 +594,7 @@
     // ticket = 캐릭터 서버가 준 입장 번호(64바이트) — 없으면 0 칸 그대로(개발용 입장. ArrayBuffer 가 0 으로 채워져 나온다)
     enterGame(devCharacterId, ticket){ const {b,d}=hdr(76,MSG.C2S_ENTER_GAME); d.setBigInt64(4, BigInt(devCharacterId||0), true); if(ticket) new Uint8Array(d.buffer, d.byteOffset+12, 64).set(ticket.subarray(0,64)); return b; },
     // C2S_CHANNEL_LIST_REQ: header(4) + mapId i32 = 8B
+    updateReply(kind,wave){ const {b,d}=hdr(13,MSG.C2S_UPDATE_REPLY); d.setUint8(4,kind); d.setBigInt64(5,BigInt(wave),true); return b; },
     channelListReq(mapId){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_LIST_REQ); d.setInt32(4, mapId, true); return b; },
     // C2S_CHANNEL_MOVE_REQ: header(4) + visibleNo i32 = 8B
     channelMoveReq(visibleNo){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_MOVE_REQ); d.setInt32(4, visibleNo, true); return b; },
@@ -622,6 +628,7 @@
     chooseJob(jobId){ const {b,d}=hdr(6,MSG.C2S_CHOOSE_JOB); d.setUint16(4, jobId, true); return b; },
     useSkill(skillId, targetActorId=0){ const {b,d}=hdr(10,MSG.C2S_USE_SKILL); d.setInt32(4, targetActorId, true); d.setUint16(8, skillId, true); return b; },
     // C2S_PORTAL_USE: header(4) + portalId i32 = 8B — 어디로 가는지는 서버 포털 표가 정한다(클라는 번호만)
+    updateRoom(portalId,deadline){ const {b,d}=hdr(16,MSG.C2S_UPDATE_ROOM); d.setInt32(4,portalId,true); d.setBigInt64(8,BigInt(deadline),true); return b; },
     portalUse(portalId){ const {b,d}=hdr(8,MSG.C2S_PORTAL_USE); d.setInt32(4, portalId, true); return b; },
     // ---- 파티 (USE_PARTY) ----
     // C2S_PARTY_REQUEST: header(4) + targetId i32 = 8B — 화면에서 누른 캐릭터. 무엇이 갈지는 서버가 가린다

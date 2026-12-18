@@ -1,4 +1,6 @@
 ﻿#include "AccountServer.h"
+#include <Deployment/Rollout.h>
+#include <Config/LocalListener.h>
 
 #include <Common/ErrorLog.h>
 #include <Link/SessionTag.h>
@@ -30,7 +32,7 @@ namespace
 CAccountServer::CAccountServer(const AccountServerConfig& config, const ServerLinkConfig& link)
     : _config(config)
     , _link(link)
-    , _network(config.lobby.port, config.lobby.maxClients + link.sessionReserve, "AccountServer", _monitor,
+    , _network(LocalListener::DefaultPort(config.lobby.port), config.lobby.maxClients + link.sessionReserve, "AccountServer", _monitor,
                config.lobby.workerThreads, SEND_WORKERS, RIO_WORKERS, COMPLETION_BATCH, SEND_DEPTH)
     , _db(config.lobby.db, config.lobby.dbWorkers, config.lobby.dbQueueMax, OpNames())
     , _loop(_network, _monitor, config.lobby.logicPeriodMs)
@@ -84,6 +86,7 @@ void CAccountServer::OnWorldRegister(SessionId sessionId, CSerialBuffer* msg)
 
 bool CAccountServer::Start()
 {
+    if (!Rollout::Start(Rollout::Account)) return false;
     if (!RegisterRoutes())
     {
         SLOG_ERROR("[AccountServer] 처리표 등록 실패 — 번호대 밖이거나 같은 번호를 두 번 등록했다");
@@ -97,7 +100,8 @@ bool CAccountServer::Start()
     }
 
     _network.SetUntaggedSessionLimit(_config.lobby.maxClients);   // 웹 세션이 여유 칸을 못 먹게 — 서버 간 연결 자리가 늘 남는다
-    if (!_network.AddListener(_link.account.ip.c_str(), _link.account.port, static_cast<int>(SessionTag::LinkDown)))
+    if (!LocalListener::AddWeb(_network, _config.lobby.port)) return false;
+    if (!_network.AddListener(LocalListener::Address(_link.account.ip.c_str()), _link.account.port, static_cast<int>(SessionTag::LinkDown)))
     {
         SLOG_ERROR("[AccountServer] 서버 간 포트 주소가 틀림: {}:{}", _link.account.ip, _link.account.port);
         _db.Stop();
@@ -142,13 +146,15 @@ void CAccountServer::Stop()
     _started = false;
 
     _endpoint.Stop();
-    _loop.Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
+    _loop.Stop();
+    Rollout::Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
     _db.Stop();            // 남은 로그인 작업을 끝낸다. 회신은 안 꺼낸다
     _network.ShutdownServer();
 }
 
 void CAccountServer::Periodic(int64_t nowMs)
 {
+    for (int slot=0;slot<Rollout::GroupCount();++slot) Rollout::Tick({},slot);
     _peers.Tick(nowMs);
     _loginFlow.Tick(nowMs);
 

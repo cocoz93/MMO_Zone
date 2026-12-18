@@ -128,6 +128,7 @@ inline constexpr SessionId NO_OWNER_SESSION{ 0 };
 struct DBSaveBundle
 {
     DBCharRow row;         // 캐릭터 행 10열(돈 열은 가방을 켠 빌드만) + 캐릭터(열 표 kCharColumns 가 이 꼴의 멤버를 가리킨다)
+    int64_t transferWave;
                            //   행 비트가 꺼져 있어도 캐릭터 번호는 늘 쓴다(큐 고르기 · 칸 문장 · 회신 · 로그)
     SessionId   sessionId;   // 주인 — 살아 있는 사람의 세션 번호 · 0 = 저장소의 떠난 기록·종료(회신은 캐릭터 번호로 찾는다)
     uint32_t  bundleNo;    // 회신과 짝을 맞추는 번호(0 은 안 씀)
@@ -143,13 +144,14 @@ struct DBSaveBundle
     int32_t   questCount;  // 진행 줄 수(0 ~ 손댄 퀘스트 수). 칸 문장 뒤 · 우편 문장 앞에 실행한다
 };
 
-// 저장 묶음의 결말 — 셋을 가른다. FENCED 는 실패와 다르다: 실패는 다시 실으면 되지만, FENCED 는 이 캐릭터의 주인이 다른 존 서버로
+// 저장 묶음의 결말 — 잠금 경합은 되돌림이 확인된 경우에만 빠르게 다시 보낸다. FENCED 는 실패와 다르다: 실패는 다시 실으면 되지만, FENCED 는 이 캐릭터의 주인이 다른 존 서버로
 //   옮겨 갔다는 사실이라 다시 실으면 안 된다(받는 쪽이 끊는다 · CCharacterStore::OnSaveReply).
 enum class DBSaveResult : uint8_t
 {
     OK,
     FAILED,
     FENCED,
+    CONTENDED,
     COUNT
 };
 
@@ -531,6 +533,7 @@ struct DBResult
     // ↓ FOUND·NOT_FOUND 둘 다 유효 — 이 값을 들고 있다가 저장 묶음마다 싣는다(펜스). 행이 없으면 (내 존 서버 번호, 0)
     int32_t      ownerZone;
     uint64_t     ownerSeq;
+    bool         arriving;   // 인수 트랜잭션에 속한 입장. 도착 확인 전에는 조작을 막는다.
     // ↓ FOUND·NOT_FOUND 둘 다 유효 — 소유 표는 characters 행과 따로 있다. 바이트 그대로 — 검사·풀기는 게임 스레드(SpawnPlayer).
     //   rosterFound = false 는 「행이 없다」는 사실이다. 조회가 실패하면 code 가 FAILED 다 — 없음과 못 읽음을 섞지 않는다.
     bool         rosterFound;
@@ -675,8 +678,8 @@ public:
     void Shutdown(int drainTimeoutSec);
 
 private:
-    // ExecLoad 한 번의 결말 — 커넥션 유실만 따로 가른다(읽기는 멱등이라 재연결 후 한 번 더 해 볼 수 있다).
-    enum class LoadOutcome : uint8_t { FOUND, NOT_FOUND, QUERY_ERROR, CONNECTION_LOST };
+    // 입장 확정 응답 유실 시에는 재접속 후 같은 세션의 소유권을 확인한 뒤에만 재시도한다.
+    enum class LoadOutcome : uint8_t { FOUND, NOT_FOUND, QUERY_ERROR, CONNECTION_LOST, COMMIT_UNKNOWN };
 
     void WorkerThread(int idx);
     bool Connect(void*& outMysql);            // 슬롯 커넥션 1개 생성
@@ -707,7 +710,7 @@ private:
     // 저장 묶음 — 불러오기와 같은 재연결 규칙(없으면 그 자리 재연결 · 도중에 끊기면 재연결 뒤 묶음째 한 번 더).
     //   반환 = 결말(성공 · 실패 · 펜스). 회신은 부르는 쪽(WorkerThread)이 곧바로 넣는다.
     //   heads·rows = 머리 n 개(1 = 혼자 · 2 = 짝 묶음)와 그 칸 줄 — n 개를 트랜잭션 하나로 쓴다.
-    enum class SaveOutcome : uint8_t { OK, QUERY_ERROR, CONNECTION_LOST, FENCED };
+    enum class SaveOutcome : uint8_t { OK, QUERY_ERROR, CONNECTION_LOST, FENCED, CONTENDED };
     static constexpr int MAX_BUNDLE_HEADS = 2;
     //   mails = 머리마다의 우편 문장(그 머리의 mailCount 가 0 이면 그 자리 값은 안 본다) · quests = 머리마다의 진행 줄(rows 와 같은 꼴)
     DBSaveResult ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const* heads, const DBInvRow* const* rows,
@@ -719,11 +722,15 @@ private:
     bool PushBundleLocked(DBWorkerSlot& slot, DBSaveBundle head, const DBInvRow* rows, int rowCount,
                           const DBQuestRow* quests, int questCount, const DBMailStmt* mail);
 
+    // 우편·친구 변경은 배포 중에만 커밋 전에 쓰기 권한을 다시 확인한다.
+    template<class Action> LoadOutcome RunGuardedWrite(DBWorkerSlot& slot, Action body);
+
     // 우편 잡 — 불러오기와 같은 재연결 규칙(읽기·표시라 두 번 해도 같다 · 유실이면 재연결 뒤 한 번 더). 회신은 늘 채운다.
     void ExecMailJob(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out, bool& reconnectFailedThisBatch);
     void PushMailReply(DBMailReply&& reply);        // 워커 스레드 → 회신 큐(우편 회신 목록)
 #if USE_MAIL
     // 잡 한 번 — FOUND = 성공(행이 없어도 성공 · out.found 가 가른다)
+    LoadOutcome RunMailBody(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     LoadOutcome RunMailOnce(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     LoadOutcome RunMailList(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     // 결과 한 줄짜리 문장(받는 이름 · 한 통 · 붉은 수 · 받은 줄 · 이름) — 실행 · 묶은 결과 버퍼에 한 줄 받기 · found = 줄이 있었나
@@ -743,7 +750,7 @@ private:
     // 실패 주입(시험 빌드 전용 — BuildConfig.h). Start 가 환경 변수 MMO_DB_FAULT 를 읽어 채운다.
     //   꼴: "<종류>:<값>,character=<캐릭터>,times=<횟수>" — 종류 error:k · lost:k(묶음의 k 번째 문장 뒤) · down:n(재연결 n 번 실패) · delay:ms
     //     · commitlost:1(COMMIT 은 됐는데 답이 끊긴 흉내 — 묶음째 다시 쓴다 · 값은 안 씀 · 우편 send_key 시험 mail-plan.md 13절 m2)
-    enum class FaultKind : uint8_t { NONE, ERROR_AFTER, LOST_AFTER, DOWN, DELAY, COMMIT_LOST };
+    enum class FaultKind : uint8_t { NONE, ERROR_AFTER, LOST_AFTER, DOWN, DELAY, COMMIT_LOST, LOAD_COMMIT_LOST };
     FaultKind            _faultKind = FaultKind::NONE;
     int                  _faultArg = 0;
     CharacterId              _faultCharacter = NO_CHARACTER;

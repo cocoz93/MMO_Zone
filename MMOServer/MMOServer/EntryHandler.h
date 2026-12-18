@@ -157,6 +157,7 @@ public:
     struct GmArrival { float x; float y; };
     GmGotoResult GmGotoMap(CPlayer* player, MapId mapId, const GmArrival* at = nullptr);
 
+    bool ExitUpdateRoom(CPlayer* player, CZone* zone);
 private:
     // ── 입장(스폰) ──
     // 불러온 결과를 "스폰이 쓸 꼴"로 바꾼 것. 판정하는 쪽(OnCharacterLoaded·OnConnected)이
@@ -278,7 +279,7 @@ private:
 
     // 존 이동 요청 · 포털 요청 — 목적지를 고르고(맵 관리자 · 포털 표) 배치의 TransferPlayer 로 옮긴다. 거절은 S2C_ZONE_CHANGE_FAIL.
     void RecvZoneChange(CPlayer* player, CSerialBuffer* pMsg);
-    void RecvPortalUse(CPlayer* player, CSerialBuffer* pMsg);   // 포털 — 판정 뒤 TransferPlayer 로 포털 표의 도착 자리에
+    void RecvPortalUse(CPlayer* player, CSerialBuffer* pMsg, bool confirmed = false);   // 포털 — 판정 뒤 TransferPlayer 로 포털 표의 도착 자리에
 
     CSessionHub&          _sessionHub;       // 세션 칸 · 번호 발급 · 끊기 요청 · 찾기
     CPlayerPlacement&     _placement;        // 도착 차례 · 존 옮기기 · 떠나보내기(같은 캐릭터 걷어내기) · 존 이동 실패

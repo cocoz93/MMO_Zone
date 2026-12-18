@@ -49,7 +49,7 @@ public:
 
     // 길 안내 후보 순서 — 주인 존 서버(등록돼 있을 때) → 나머지를 번호순으로, 마지막으로 번갈아 고른 번호의 다음부터.
     //   owner 0 = 새 캐릭터(주인 없음)
-    std::vector<Zone> Candidates(ZoneServerId owner) const;
+    std::vector<Zone> Candidates(ZoneServerId owner, AccountId account = NO_ACCOUNT) const;
 
     // 주인이 아닌 존 서버로 들어가게 됐을 때 부른다 — 다음 번갈아 고르기가 그 다음 번호부터 시작한다
     void NoteRotated(ZoneServerId id) { _lastRotated = ToInt(id); }
@@ -70,7 +70,9 @@ public:
 
     int ZoneCount() const { return static_cast<int>(_zones.size()); }
     int OnlineCount() const;
+    int OnlineOn(int zone) const;
     int EnteringCount() const { return static_cast<int>(_entering.size()); }
+    int EnteringOn(SessionId session) const;
 
 private:
     struct Entering
@@ -83,6 +85,7 @@ private:
     struct ZoneState
     {
         Zone zone;
+        int entering = 0;
         std::unordered_map<int64_t, int64_t> online;   // 캐릭터 번호 → 계정 번호
         std::unordered_map<int64_t, int64_t> accounts; // 계정 번호 → 캐릭터 번호 — 개발용 입장(NO_ACCOUNT)으로 들어온 사람은 없다
     };

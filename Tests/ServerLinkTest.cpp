@@ -3,6 +3,7 @@
 //   인자 없음 = 빠른 갈래 / long = 하트비트로 60초 넘게 유지 + 하트비트가 없으면 끊기는 대조군까지(약 2분 40초)
 #include "IOCPServer.h"
 #include "NetIoModel.h"
+#include <Config/LocalListener.h>
 
 #include <atomic>
 #include <cstring>
@@ -114,7 +115,8 @@ namespace
 
     void Build(Harness& h, int connectPort, int heartbeatSec, int retrySec)
     {
-        h.network = std::make_unique<CIOCPServer>(PORT_WEB, 16, "ServerLinkTest", h.monitor, 2, 2, 2, 0, 1);
+        h.network = std::make_unique<CIOCPServer>(LocalListener::DefaultPort(PORT_WEB), 16, "ServerLinkTest", h.monitor, 2, 2, 2, 0, 1);
+        if (LocalListener::Only()) Check(LocalListener::AddWeb(*h.network, PORT_WEB), "loopback web");
         h.network->AddListener("127.0.0.1", PORT_LINK, static_cast<int>(SessionTag::LinkDown));
         h.network->SetUntaggedSessionLimit(8);
 

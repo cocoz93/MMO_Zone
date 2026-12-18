@@ -75,7 +75,11 @@ UseItemReject CItemSystem::UseItem(CPlayer* player, uint16_t slot, int32_t itemI
     //   std::min 은 윈도 헤더의 min 매크로에 먹힌다
     if (def->healHp > 0)
     {
+#ifdef MMO_TEST_ROLL_PATCH
+        player->_health.Heal(def->healHp + 25);   // 순차 배포 호환 시험 실행본에만 적용
+#else
         player->_health.Heal(def->healHp);   // 최대 넘으면 최대 — 규칙은 체력 컴포넌트
+#endif
     }
 #if USE_SKILL
     if (def->healMp > 0)   // 스킬을 끈 빌드에선 여기 안 온다 — IsUsable 이 NOT_USABLE 로 막는다

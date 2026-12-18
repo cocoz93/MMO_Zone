@@ -43,6 +43,7 @@
 #include "NetIoModel.h"   // 컴파일타임 I/O 모델 별칭 (IOCP/epoll) — IOCPServer.h를 여기서 흡수
 #include <Protocol/Protocol.h>   // 게임 패킷 정의 — 전에는 IOCPServer.h를 통해 딸려왔다
 #include "BuildConfig.h"   // USE_COMBAT 등 실험·컨텐츠 토글 — 간접 포함에 기대지 않고 직접 읽는다
+#include "CombatTime.h"
 #include "MapManager.h"
 #include "Zone.h"          // 존 — 존 이동·존 틱에 쓴다(그 알림 IZoneEvents 는 CSightBroadcaster 가 구현한다 — SightBroadcaster.h)
 #include "Player.h"
@@ -276,9 +277,11 @@ private:
     int _cleanupFrameCount = 0;
     uint64_t _frameCount = 0;   // 단조 증가 프레임 번호 (이동 예산의 경과 시간 산출용)
 
-    // 본인 알림 — 그 사람 자신의 상태를 그 사람에게만(SelfNotifier.h). 틱 번호는 읽기만 하도록 빌려 준다(남은 시간 계산의 「지금」).
-    //   ★ _sessionHub · _gameMonitor · _gameDataFiles · _frameCount 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
-    CSelfNotifier _selfNotifier{ _sessionHub, _gameMonitor, _gameDataFiles, _frameCount };
+    CombatTime _combatTime;   // 버프·스킬 쿨타임 판정과 저장이 같은 틱 시작 시각을 쓴다.
+
+    // 본인 알림 — 그 사람 자신의 상태를 그 사람에게만(SelfNotifier.h).
+    //   ★ _sessionHub · _gameMonitor · _gameDataFiles · _combatTime 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
+    CSelfNotifier _selfNotifier{ _sessionHub, _gameMonitor, _gameDataFiles, _combatTime.nowMs };
 
     // 시야 방송 — 섹터 바뀜 · 주변 방송 · 틱 지연 송신 묶음 · 땅 아이템 보이기 · 존 알림(IZoneEvents — 존 틱·몬스터 묶음에 이것을 넘긴다)
     //   (SightBroadcaster.h). 주기 동기화 세기 · 프레임 재사용 버퍼 셋 · 섹터 아웃박스 · 방송 계측 다섯이 이 안에 있다.
@@ -293,14 +296,14 @@ private:
 
 #if USE_DB_WORKER
     // 캐릭터 저장소 — DB 워커의 주인 · 저장 계기 넷과 묶음 · 불러오기 요청과 회신 꺼내기(CharacterStore.h). 불러오기 결과는 CEntryHandler(_entryHandler · ICharacterLoadEvents)로 간다.
-    //   ★ _sessionHub · _gameMonitor · _gameDataFiles · _buffSystem · _frameCount 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
+    //   ★ _sessionHub · _gameMonitor · _gameDataFiles · _buffSystem · _combatTime 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
     //     _entryHandler 는 한참 뒤에 선언된다 — 참조만 넘긴다(생성 중엔 부르지 않는다 — 규칙 셋이 CCombatHandler 를 받는 것과 같은 규칙).
     //     우편 회신은 _mailHandler(IMailStoreEvents)로 간다 — 그것도 한참 뒤에 선언된다(_entryHandler 와 같이 참조만 넘긴다 · 우편 3단계).
     CCharacterStore _characterStore{ _sessionHub, _gameMonitor, _gameDataFiles,
 #if USE_COMBAT
                                      _buffSystem,
 #endif
-                                     _frameCount, _entryHandler
+                                     _combatTime, _entryHandler
 #if USE_MAIL
                                      , _mailHandler
 #endif
@@ -408,7 +411,7 @@ private:
     // 스킬 규칙 — 알림은 CCombatHandler(_combatHandler · ISkillEvents)로 간다.
     //   ★ _combatSystem·_buffSystem 뒤에 선언해야 한다 — 그 참조(대상 찾기·맞힌 뒤 처리 · 지속 효과 걸기)를 받는다. 멤버는 선언 순서로
     //     세워지므로 앞에 두면 아직 안 만들어진 객체의 참조를 넘긴다(위 _combatSystem 주석과 같은 까닭).
-    CSkillSystem _skillSystem{ _gameDataFiles, _gameMonitor, _combatSystem, _buffSystem, _combatHandler };
+    CSkillSystem _skillSystem{ _gameDataFiles, _gameMonitor, _combatSystem, _buffSystem, _combatHandler, _combatTime.nowMs };
 #endif
 
 #if USE_PARTY
