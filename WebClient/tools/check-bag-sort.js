@@ -136,7 +136,7 @@ async function run(prof, url) {
   const mid = r => [r.x + r.w / 2, r.y + r.h / 2];
   const clickRect = (r, o) => mouse(...mid(r), o);
   const key = async (code, k) => { for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, code, key: k, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0) }); await wait(60); };
-  const cell = async slot => { const c = (await layout()).bag.cells.find(x => x.slot === slot); if (!c) throw new Error('지금 탭에 없는 칸 ' + slot); return { x: c.x, y: c.y, w: 36, h: 36 }; };
+  const cell = async slot => { const c = (await layout()).bag.cells.find(x => x.slot === slot); if (!c) throw new Error('지금 탭에 없는 칸 ' + slot); return { x: c.x, y: c.y, w: 56, h: 56 }; };
   const tab = async i => clickRect((await layout()).bag.tabs[i]);
   const clickCell = async (slot, o) => clickRect(await cell(slot), o);
   const clickSort = async () => clickRect((await layout()).bag.sort);

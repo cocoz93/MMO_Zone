@@ -349,6 +349,7 @@ const INV_TAB_FILE  = new Map([['equip',0],['use',1],['etc',2]]);       // 아�
 //   못 받으면(다른 정적 서버로 열었을 때 등) ITEMS 가 비고, 칸에는 그림 대신 아이템 번호를 회색으로 쓴다.
 //   판정은 서버라 그래도 동작은 안 막힌다.
 const ITEMS = new Map();                                                // itemId -> {name, tab, maxStack, healHp, icon, attack, healMp}
+let EQUIP_SLOT_IMG = null;   // 장비창 빈 칸에 새기는 부위 그림(assets/ui/equip-slots.png — 32px 다섯 칸 · P.EQUIP_PARTS 순서) — 없으면 null(부위 글자로 쓴다)
 let ITEM_SHEET = null;                                                  // assets/items.js 의 그림 시트 — 없으면 null(번호로 그린다)
 // 스킬 표 (USE_SKILL) — 서버와 같은 파일(Run/bin/SkillTable.csv)을 serve.js 의 /data/SkillTable.csv 로 받는다(아이템 표와 같은 꼴).
 //   못 받으면 SKILLS 가 비고 스킬 막대가 안 그려진다 — 숫자 키도 고를 칸이 없어 안 보낸다(키 = 막대 칸).
@@ -3423,7 +3424,7 @@ function toggleFold(k){
   }
 }
 // 단축키 안내 판 높이 — 추적 줄이 이 판 위에 놓일 때도 쓴다
-const KEY_HELP=[['I','가방'],['C','상태창'],['P','파티'],['M','우편'],['Q','퀘스트'],['W','세계지도'],['Z','줍기'],['K','스킬 배치'],['F','상호작용'],['`','서버 정보']];
+const KEY_HELP=[['I','가방'],['C','장비창'],['P','파티'],['M','우편'],['Q','퀘스트'],['W','세계지도'],['Z','줍기'],['K','스킬 배치'],['F','상호작용'],['`','서버 정보']];
 const KEY_HELP_H = KEY_HELP.length*20+18;
 const KEY_HELP_W=104;
 function rightHudLayout(){
@@ -3872,7 +3873,7 @@ function drawSkillTip(){
 
 // ---- 가방 창 (USE_INVENTORY) — 그리기와 마우스 판정이 같은 자리 계산(bagLayout)을 쓴다 ----
 //   모양은 다른 HUD 패널(panel)과 같다. 자리는 오른쪽 위 — 서버 패널(높이 195)을 켰으면 그 바로 아래, 같은 폭.
-const BAG_W=232, BAG_CELL=36, BAG_GAP=6, BAG_COLS=5;
+const BAG_W=320, BAG_CELL=56, BAG_GAP=5, BAG_COLS=5;   // 칸 56 — 36 은 작다는 지적(12-18)으로 1.5배쯤 키움 · 68 은 너무 컸다. 장비창 · 창고도 이 칸을 쓴다
 function bagLayout(){
   const tab=P.INV_TAB_RANGES[bag.tab], rows=Math.ceil(tab.n/BAG_COLS);
   const gridW=BAG_COLS*BAG_CELL+(BAG_COLS-1)*BAG_GAP, gridH=rows*BAG_CELL+(rows-1)*BAG_GAP;
@@ -3918,7 +3919,10 @@ function drawItemIcon(x,y,box,id){
     ctx.fillStyle='rgba(222,216,200,.7)'; ctx.font=uiFont(10,600,true); ctx.textAlign='center'; ctx.fillText('#'+id, x+box/2, y+box/2+3); ctx.textAlign='left';
     return;
   }
-  const b=iconBox(it.icon), s=Math.max(1,Math.min(3,Math.floor((box-4)/Math.max(b.w,b.h)))), w=b.w*s, h=b.h*s;
+  const b=iconBox(it.icon), big=Math.max(b.w,b.h);
+  let s=Math.max(1,Math.min(3,Math.floor((box-4)/big)));
+  if(box>=BAG_CELL) s=Math.max(s,Math.min(3,Math.floor((box-4)*UI_SCALE/big)/UI_SCALE));   // 큰 칸(가방 · 장비창) — 화면 px 로 정수 배율. 논리 px 정수로만 재면 27px 넘는 그림이 1배로 남아 큰 칸에 작게 뜬다
+  const w=b.w*s, h=b.h*s;
   ctx.imageSmoothingEnabled=false;
   ctx.drawImage(ITEM_SHEET,(it.icon%16)*32+b.x,Math.floor(it.icon/16)*32+b.y,b.w,b.h, Math.round(x+(box-w)/2),Math.round(y+(box-h)/2),w,h);
 }
@@ -3980,7 +3984,8 @@ function drawBag(){
   ctx.textAlign='right'; ctx.fillStyle='#ffe98a'; ctx.font=uiFont(11,600,true); ctx.fillText(fmtMoney(me.money), px+pw-12, py+ph-9); ctx.textAlign='left';
   // 설명 상자는 창들 뒤에 그린다(drawHUD — 우편 창이 가방 왼쪽 설명 자리까지 온다). 우편 보내기 중엔 가방 아래 —
   //   왼쪽 자리는 우편 입력 칸(DOM)과 겹치는데 DOM 은 늘 캔버스 위라 설명 상자를 가린다(1280 폭에서 늘 · 11-11 사진 w1_send)
-  bagTip = hover ? { px, y:hover.c.y, e:hover.e, at: mail.open && mail.mode==='send' ? { x:px, y:py+ph+8 } : null } : null;
+  //   장비창이 가방 왼쪽에 붙어 있을 때도 가방 아래 — 왼쪽에 띄우면 견줄 장비 칸을 덮는다(12-18)
+  bagTip = hover ? { px, y:hover.c.y, e:hover.e, at: (mail.open && mail.mode==='send') || (stw.open && statusLayout().px<px) ? { x:px, y:py+ph+8 } : null } : null;
 }
 // 마우스를 올린 칸의 설명 — 창 왼쪽(게임 화면 쪽)에 띄운다. 창 위에 띄우면 옆 칸을 가린다.
 //   "두 번 눌러 사용" 은 효과가 있는 아이템(물약)에만, "두 번 눌러 장착" 은 장비에만 — 재료에 적으면 안 되는 동작을 안내하게 된다.
@@ -4053,26 +4058,35 @@ function drawItemTip(winX, y, e, at, inStorage, worn){   // at = {x,y} 이면 �
 // 장비 탭 칸인가 — 두 번 누르기가 끼우기(C2S_EQUIP)냐 쓰기(C2S_USE_ITEM)냐를 칸 번호 구간으로만 가른다(판정은 서버)
 function isEquipTabSlot(slot){ const r=P.INV_TAB_RANGES[INV_TAB_FILE.get('equip')]; return slot>=r.first && slot<r.first+r.n; }
 
-// ---- 상태창 (USE_COMBAT · USE_EQUIP) — 그리기와 마우스 판정이 같은 자리 계산(statusLayout)을 쓴다 ----
-//   자리 = 오른쪽 줄(가방과 같은 줄). 열고 닫는 창(상태·가방)은 오른쪽, 늘 떠 있는 것(이름표·파티·채팅)은 왼쪽 —
+// ---- 장비창 (USE_COMBAT · USE_EQUIP · C 키 · 코드 이름은 옛 「상태창」 그대로 stw · status…) — 그리기와 마우스 판정이 같은 자리 계산(statusLayout)을 쓴다 ----
+//   자리 = 오른쪽 줄(가방과 같은 줄). 열고 닫는 창(장비·가방)은 오른쪽, 늘 떠 있는 것(이름표·파티·채팅)은 왼쪽 —
 //   왼쪽에 넷이 쌓이면 낮은 창에서 파티 창이 채팅을 덮었다(10-29 1280×720 캡처). 경우가 셋이라 차례대로 고른다:
-//   가방이 닫혀 있으면 가방 자리 · 열려 있으면 가방 바로 아래 12px · 아래가 레이더에 닿으면(창이 낮거나 서버 정보 창을 켜 가방이 내려감) 가방 왼쪽 12px.
-//   ★ 가방 높이는 탭마다 같다(탭 셋 다 20칸) — 아래 자리가 탭을 바꿔도 안 움직인다. 모양은 다른 HUD 와 같은 panel().
-//   ★ 크기 190×178(10-29 줄임 — 220×264 였다) — 레벨·체력·마력 줄은 왼쪽 위 이름표에 이미 있어 뺐다. 접으면(fold) 제목 줄(FOLD_H)만.
-const ST_W=190, ST_ROW=20, ST_TOP=30, ST_CELL=30, ST_GAP=3, ST_ROWS=3;   // 줄 = 공격력 · 방어력 · 돈 · 아래 착용 칸 다섯(한 줄 · 30px · 사이 3px = 162 — 폭 190 그대로 · 12-17)
+//   가방이 닫혀 있으면 가방 자리 · 열려 있으면 가방 바로 아래 12px · 아래가 레이더에 닿으면(논리 높이 720 이면 늘) 가방 왼쪽 12px.
+//   ★ 짜임(12-18) = 사람 몸 자리대로 — 가운데 세로줄 머리 · 몸통 · 발, 왼쪽 무기, 오른쪽 장신구. 사람 그림은 두지 않는다(장비를 갈아 끼울 때마다 그림을 바꿔야 한다).
+//     칸이 늘면 같은 폭에서 빈 모서리와 아래 줄을 채운다(WORN_AT · ST_ROWS 만 고친다 — 3 × 5 = 15칸까지 시안 확인).
+//   ★ 높이 331 = 가방 높이와 같다(나란히 선다). 레벨·체력·마력 줄은 왼쪽 위 이름표에 이미 있어 뺐다. 접으면(fold) 제목 줄(FOLD_H)만.
+const WORN_AT = [[0,1],[1,0],[1,1],[1,2],[2,1]];   // 착용 칸의 [열, 줄] — 무기 · 머리 · 몸통 · 발 · 장신구(P.EQUIP_PARTS 순서)
+const ST_CELL=BAG_CELL, ST_GAP=10, ST_ROWS=3, ST_W=3*ST_CELL+2*ST_GAP+28, ST_TOP=48;
+const ST_LINE=ST_TOP+ST_ROWS*ST_CELL+(ST_ROWS-1)*ST_GAP+19, ST_H=ST_LINE+76;   // 구분선 · 그 아래 = 공격력 · 방어력 한 줄 · 돈 · 안내 글
 function statusLayout(){
-  const B=bagLayout(), pw=ST_W, ph=stw.fold ? FOLD_H : ST_TOP+10+ST_ROWS*ST_ROW+10+ST_CELL+10+22;
+  const B=bagLayout(), pw=ST_W, ph=stw.fold ? FOLD_H : ST_H;
   let px=W-14-pw, py=B.py;                                       // 가방이 닫혀 있다 — 가방 자리(오른쪽 맞춤)
   if(bag.open){
     const below=B.py+B.ph+12;
     if(below+ph <= rightHudLayout().top-12) py=below;            // 아래 고정 HUD와 12px 간격
     else px=Math.max(14, B.px-12-pw);                            // 안 들어가면 가방 왼쪽(위 끝은 가방과 같은 줄)
   }
-  const cy=py+ST_TOP+10+ST_ROWS*ST_ROW+10;
-  // 착용 칸 다섯 — 무기 · 머리 · 몸통 · 발 · 장신구(칸 번호 900+i · P.EQUIP_PARTS 순서). 접힘 — 칸이 없다(누를 수 없게 화면 밖)
+  // 착용 칸 다섯 — 칸 번호 900+i. 접힘 — 칸이 없다(누를 수 없게 화면 밖)
   const cells = P.EQUIP_PARTS.map((_,i)=>({ slot:P.EQUIP_SLOT.WEAPON+i,
-    ...(stw.fold ? { x:-1e4, y:-1e4, w:0, h:0 } : { x:px+14+i*(ST_CELL+ST_GAP), y:cy, w:ST_CELL, h:ST_CELL }) }));
+    ...(stw.fold ? { x:-1e4, y:-1e4, w:0, h:0 } : { x:px+14+WORN_AT[i][0]*(ST_CELL+ST_GAP), y:py+ST_TOP+WORN_AT[i][1]*(ST_CELL+ST_GAP), w:ST_CELL, h:ST_CELL }) }));
   return { px, py, pw, ph, cells };
+}
+// 가운데에 뜨는 창(상점 · 거래 · 우편 · 퀘스트)의 왼쪽 끝 — 오른쪽에 열린 가방 · 장비창을 덮지 않게 왼쪽으로 민다.
+//   강화 모드는 셋을 같이 편다 — 안 밀면 창이 무기 칸을 덮어 고를 수 없다(12-18)
+function leftOfSideWins(x,w){
+  if(bag.open) x=Math.min(x, bagLayout().px-8-w);
+  if(stw.open) x=Math.min(x, statusLayout().px-8-w);
+  return Math.max(14, x);
 }
 // 마우스가 상태창 위면 'worn:<칸 번호>'(착용 칸) · 'panel'(창 안 빈 곳), 밖이면 null
 function statusHit(x,y){
@@ -4086,30 +4100,18 @@ function wornHitSlot(s){ return (typeof s==='string' && s.startsWith('worn:')) ?
 function drawStatus(){
   const L=statusLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph;
   panel(px,py,pw,ph,{solid:true});   // 게임 위에 뜨는 창 — 밑의 이름표가 비치지 않게(바람 플레이 메모 #4)
-  h2Title('상태', px+12, py+21, 13);
+  h2Title('장비', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,stw.fold,'stw');
   ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('C 키로 닫기', fx-8, py+21); ctx.textAlign='left';
   if(stw.fold) return;   // 접힘 — 제목 줄뿐
-  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+ST_TOP); ctx.lineTo(px+pw-12,py+ST_TOP); ctx.stroke();
-  // 레벨·체력·마력·경험치는 왼쪽 위 이름표에 이미 있다 — 여기엔 이름표에 없는 것만(겹쳐 쓰지 않는다)
-  const rows=[
-    ['공격력', me.attack===null ? '—' : String(me.attack)],
-    ['방어력', me.defense===null ? '—' : String(me.defense)],
-    ['돈',     fmtMoney(me.money)],                                       // null = 아직 못 받음(가방을 끈 서버면 끝까지)
-  ];
-  let y=py+ST_TOP+10+12;
-  for(const [k,v] of rows){
-    ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.75)'; ctx.font=uiFont(12); ctx.fillText(k, px+14, y);
-    ctx.textAlign='right'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13,600,true); ctx.fillText(v, px+pw-14, y);
-    y+=ST_ROW;
-  }
-  // 착용 칸 다섯 — 그림 + 강화 표시(무기만). 이름 · 능력치는 마우스를 올리면 가방과 같은 설명 상자로(위 공격력 · 방어력 줄이 이미 서버가 더한 값이다)
-  const c0=L.cells[0];
-  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(px+12,c0.y-7); ctx.lineTo(px+pw-12,c0.y-7); ctx.stroke();
-  let anyWorn=false;
+  // 착용 칸 — 그림 + 강화 표시(무기만) · 빈 칸은 부위 그림을 어둡게 새긴다. 이름 · 능력치는 마우스를 올리면 가방과 같은 설명 상자로(아래 공격력 · 방어력이 이미 서버가 더한 값이다)
+  let anyWorn=false, hoverCell=null;
   for(const c of L.cells){
-    h2Slot(c.x,c.y,c.w,c.h,stw.hover===c.slot);
-    const w=bag.slots.get(c.slot);
+    const w=bag.slots.get(c.slot), part=c.slot-P.EQUIP_SLOT.WEAPON;
+    if(stw.hover===c.slot) hoverCell=c;
+    h2Slot(c.x,c.y,c.w,c.h,stw.hover===c.slot,w ? 'rgba(226,186,108,.95)' : undefined);
+    ctx.fillStyle='rgba(0,0,0,.42)'; ctx.fillRect(c.x+1,c.y+1,c.w-2,2); ctx.fillRect(c.x+1,c.y+3,2,c.h-4);                       // 움푹 파인 칸 — 왼쪽 위 그늘
+    ctx.fillStyle='rgba(255,236,190,.07)'; ctx.fillRect(c.x+3,c.y+c.h-3,c.w-4,2); ctx.fillRect(c.x+c.w-3,c.y+3,2,c.h-6);       //   오른쪽 아래 빛
     if(w){
       anyWorn=true;
       drawItemIcon(c.x,c.y,c.w,w.id);
@@ -4117,17 +4119,30 @@ function drawStatus(){
         if(shop.mode==='enhance' && enh.slot===c.slot){ ctx.strokeStyle='rgba(255,210,110,.95)'; ctx.lineWidth=2; rrq(c.x+1,c.y+1,c.w-2,c.h-2,3); ctx.stroke(); ctx.lineWidth=1; }   // 강화로 고른 칸
         drawEnhanceTag(c.x,c.y,c.w,w.e);
       }
-    } else {   // 빈 칸 — 흐린 부위 글자
-      const label=WORN_NAMES[c.slot-P.EQUIP_SLOT.WEAPON];
-      ctx.textAlign='center'; ctx.fillStyle='rgba(222,212,184,.34)'; ctx.font=uiFont(label.length>2 ? 9 : 10);   // 「장신구」 세 글자는 10px 이면 30px 칸 테두리에 닿는다(12-17 헤드리스 그림)
-      ctx.fillText(label, c.x+c.w/2, c.y+c.h/2+4); ctx.textAlign='left';
+    } else if(EQUIP_SLOT_IMG){   // 빈 칸 — 부위 그림(32px 칸 다섯 · 화면 px 로 정수 배율)
+      const k=Math.max(1,Math.floor((c.w-13)*UI_SCALE/32))/UI_SCALE, w2=32*k;
+      ctx.imageSmoothingEnabled=false;
+      ctx.drawImage(EQUIP_SLOT_IMG, part*32,0,32,32, Math.round(c.x+(c.w-w2)/2), Math.round(c.y+(c.h-w2)/2), w2, w2);
+    } else {   // 그림을 못 받았다 — 흐린 부위 글자
+      ctx.textAlign='center'; ctx.fillStyle='rgba(222,212,184,.45)'; ctx.font=uiFont(12);
+      ctx.fillText(WORN_NAMES[part], c.x+c.w/2, c.y+c.h/2+4); ctx.textAlign='left';
     }
   }
+  // 레벨·체력·마력·경험치는 왼쪽 위 이름표에 이미 있다 — 여기엔 이름표에 없는 것만(겹쳐 쓰지 않는다)
+  ctx.strokeStyle=H2.div; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+14,py+ST_LINE+.5); ctx.lineTo(px+pw-14,py+ST_LINE+.5); ctx.stroke();
+  const put=(k,v,x1,x2,y)=>{
+    ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.75)'; ctx.font=uiFont(12); ctx.fillText(k, x1, y);
+    ctx.textAlign='right'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13,600,true); ctx.fillText(v, x2, y); };
+  const mid=px+pw/2, y1=py+ST_LINE+24;
+  put('공격력', me.attack===null ? '—' : String(me.attack), px+14, mid-12, y1);
+  put('방어력', me.defense===null ? '—' : String(me.defense), mid+12, px+pw-14, y1);
+  put('돈', fmtMoney(me.money), px+14, px+pw-14, y1+20);                // null = 아직 못 받음(가방을 끈 서버면 끝까지)
+  const hw = hoverCell ? bag.slots.get(hoverCell.slot) : null;
+  const hint = hoverCell && !hw ? WORN_NAMES[hoverCell.slot-P.EQUIP_SLOT.WEAPON]+' 칸 — 비어 있음' : anyWorn ? '칸 두 번 누르면 벗기' : '가방 장비를 두 번 누르면 끼우기';   // 빈 칸은 글자가 없으니 올리면 이름을 알린다
   ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11);
-  ctx.fillText(fitText(anyWorn ? '칸 두 번 누르면 벗기' : '가방 장비를 두 번 누르면 끼우기', pw-28), px+14, py+ph-10);
+  ctx.fillText(fitText(hint, pw-28), px+14, py+ph-10);
   // 착용 칸 설명 — 가방 칸과 같은 상자(drawItemTip)를 창 왼쪽(게임 화면 쪽)에. 창들을 다 그린 뒤 그린다(drawHUD — 가방 칸 설명이 없을 때)
-  const hw = stw.hover!==null ? bag.slots.get(stw.hover) : null;
-  statusTip = hw ? { px, y:c0.y-4, e:hw, worn:stw.hover } : null;
+  statusTip = hw ? { px, y:hoverCell.y-4, e:hw, worn:stw.hover } : null;
 }
 
 // ---- 파티 (USE_PARTY) — 그리기와 마우스 판정이 같은 자리 계산(…Layout)을 쓴다(가방·상태창과 같은 꼴) ----
@@ -4250,7 +4265,7 @@ function drawQuestTrack(){
 const QW_W=340, QW_TOP=38;
 function questWinLayout(){
   if(!quest.open) return null;
-  const x=Math.round(VX+VW/2-QW_W/2), y=VY+86;
+  const x=leftOfSideWins(Math.round(VX+VW/2-QW_W/2),QW_W), y=VY+86;
   let h=QW_TOP; const rows=questActiveIds().map(id=>{ const q=questOf(id), ready=!!q && questGoalsMet(q) && q.goals.some(g=>g.kind!=='TALK');
     const n=(q ? Math.max(1,q.goals.length) : 1)+(ready ? 1 : 0), r={ id, q, ready, y:y+h, h:24+n*15 };
     if(id===1 && !ready && window.HUNT?.maps[25]){
@@ -4311,7 +4326,7 @@ function drawQuestWin(){
 function shopLayout(){
   const s=shopNpc(); if(!shop.mode || !s) return null;
   const lines=shopLines(), sells=lines.filter(l=>l.sells), buys=lines.filter(l=>l.buys);
-  const x=Math.round(VX+VW/2-SHOP_W/2), y=VY+86, L={ x, y, w:SHOP_W, h:104, s, sells, buys, btns:{}, rows:[], qrows:[] };
+  const x=leftOfSideWins(Math.round(VX+VW/2-SHOP_W/2),SHOP_W), y=VY+86, L={ x, y, w:SHOP_W, h:104, s, sells, buys, btns:{}, rows:[], qrows:[] };
   if(shop.mode==='quest' && !questTalkView(s)){ shop.mode='menu'; quest.talk=null; }   // 표를 다시 받아 그 번호가 사라졌다 — 메뉴로
   if(shop.mode==='menu'){
     // 퀘스트 줄(퀘스트 Q-7) — 인사 아래 한 줄씩(완료 가능 · 진행 중 · 받을 수 있음 순). 상점이 없는 NPC 는 「사고팔 것이 없습니다」 자리에 이 줄이 선다
@@ -4445,7 +4460,7 @@ function drawShop(){
   }
   if(shop.mode==='enhance'){
     const v=enhView(), p=L.pick;
-    ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(v ? '다른 장비를 누르면 바꿉니다' : '강화할 장비를 누르세요 — 가방 · 상태창 무기', w-28), x+14, y+50);
+    ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(v ? '다른 장비를 누르면 바꿉니다' : '강화할 장비를 누르세요 — 가방 · 장비창 무기', w-28), x+14, y+50);
     h2Slot(p.x,p.y,p.w,p.h,false);
     if(v){
       drawItemIcon(p.x,p.y,p.w,v.e.id); drawEnhanceTag(p.x,p.y,p.w,v.level);
@@ -4526,7 +4541,7 @@ function partyMenuLayout(){
   return { x, y, w, h, req:{ x:x+10, y:y+28, w:w-20, h:24 }, trade:{ x:x+10, y:y+58, w:w-20, h:24 }, duel:{ x:x+10, y:y+88, w:w-20, h:24 } };
 }
 // 파티 목록(늘) · 관리 창(P) — 왼쪽, 이름표 아래 12px(옆 여백이 있으면 연결 표시가 이름표 아래로 오므로 그만큼 더 내린다). 관리 창은 줄마다 단추가 붙어 폭이 넓다
-//   ★ 줄 높이 20 · 목록 폭 190(10-29 줄임 — 24 · 220 이었다. 목록 폭은 상태창과 같은 ST_W). 접으면(fold) 제목 줄(FOLD_H)만.
+//   ★ 줄 높이 20 · 목록 폭 190(10-29 줄임 — 24 · 220 이었다. 옛 상태창 폭과 같다). 접으면(fold) 제목 줄(FOLD_H)만.
 const PT_ROW=20, PT_TOP=30, PT_PLACE_W=100;   // PT_PLACE_W = 줄 끝의 「맵 이름 · N채널」 자리
 function partyLayout(){
   const visible = !!party.info || party.open; if(!visible) return null;
@@ -4534,7 +4549,7 @@ function partyLayout(){
   // 이름 칸 폭 — 글자 한 자면 20 그대로. 이름이 있으면 가장 긴 이름에 맞춰 넓히고 창도 그만큼 넓힌다(줄마다 열이 어긋나지 않게)
   ctx.font=uiFont(12,600,true);
   const nameW = Math.max(20, Math.ceil(ms.reduce((w,m)=>Math.max(w, ctx.measureText(nameText(m.name,m.displayChar)).width), 0))+8);
-  const px=14, py=14+BANNER_H+12+((VX>=250) ? 42 : 0), pw = (party.open ? 268 : ST_W)+nameW-20+PT_PLACE_W;
+  const px=14, py=14+BANNER_H+12+((VX>=250) ? 42 : 0), pw = (party.open ? 268 : 190)+nameW-20+PT_PLACE_W;
   const iLead = !!(party.info && party.info.leaderId===myPartyCharacterId());
   if(party.fold) return { px, py, pw, ph:FOLD_H, rows:[], btns:{}, iLead, nameW };   // 접힘 — 제목 줄뿐(줄·단추가 없어 누를 것도 없다)
   const rows = ms.map((m,i)=>{ const y=py+PT_TOP+8+i*PT_ROW, r={ y, m };
@@ -4740,7 +4755,7 @@ const TR_CELL=32, TR_GAP=4, TR_COLS=5, TR_ROWS=4;   // 칸 32 — 28 이면 물�
 function tradeLayout(){
   if(!trade.win) return null;
   const gw=TR_COLS*TR_CELL+(TR_COLS-1)*TR_GAP, gh=TR_ROWS*TR_CELL+(TR_ROWS-1)*TR_GAP;
-  const w=2*gw+3*18, h=40+18+gh+52+42, x=Math.round(VX+VW/2-w/2), y=VY+86;
+  const w=2*gw+3*18, h=40+18+gh+52+42, x=leftOfSideWins(Math.round(VX+VW/2-w/2),w), y=VY+86;
   const grid = gx => { const cells=[]; for(let i=0;i<P.TRADE_MAX_ITEMS;i++) cells.push({ x:gx+(i%TR_COLS)*(TR_CELL+TR_GAP), y:y+58+Math.floor(i/TR_COLS)*(TR_CELL+TR_GAP) }); return cells; };
   const by=y+h-34;
   return { x, y, w, h, gw, gh, mine:{ gx:x+18, cells:grid(x+18) }, theirs:{ gx:x+18+gw+18, cells:grid(x+18+gw+18) },
@@ -4856,13 +4871,11 @@ function drawDuelAsk(){
 //   모양은 시안 mail-mock/mock.html 의 1안(cand1)을 옮겼다(mail-plan.md 10절). 왼쪽 = 탭 둘 · 목록 여섯 줄 · 「우편 보내기」,
 //   오른쪽 = 읽기(제목 · 본문 · 첨부 8칸 · 받기 · 지우기) 또는 보내기(받는 사람 · 제목 · 본문 · 첨부 · 돈 · 보내기 · 취소). 보내기를 누르면 확인창
 const MAIL_W=636, MAIL_H=440, MAIL_LIST_W=282, MAIL_ROW_H=46, MAIL_ROW_GAP=4, MAIL_ROWS=6;
-const MAIL_CELL=36, MAIL_CELL_GAP=6, MAIL_AT_W=4*MAIL_CELL+3*MAIL_CELL_GAP, MAIL_AT_H=2*MAIL_CELL+MAIL_CELL_GAP;   // 첨부 8칸 = 4칸 2줄 · 칸 크기는 가방과 같은 36
+const MAIL_CELL=36, MAIL_CELL_GAP=6, MAIL_AT_W=4*MAIL_CELL+3*MAIL_CELL_GAP, MAIL_AT_H=2*MAIL_CELL+MAIL_CELL_GAP;   // 첨부 8칸 = 4칸 2줄 · 칸 36(가방은 12-18 에 56 으로 커졌다 — 우편 창은 폭이 모자라 그대로)
 function mailCells(x,y){ const c=[]; for(let i=0;i<P.MAIL_MAX_ITEMS;i++) c.push({ x:x+(i%4)*(MAIL_CELL+MAIL_CELL_GAP), y:y+Math.floor(i/4)*(MAIL_CELL+MAIL_CELL_GAP), w:MAIL_CELL, h:MAIL_CELL }); return c; }
 function mailLayout(){
   if(!mail.open) return null;
-  let x=Math.round(VX+VW/2-MAIL_W/2);
-  if(bag.open) x=Math.min(x, bagLayout().px-8-MAIL_W);   // 첨부 칸을 누르려면 가방이 보여야 한다 — 가방 왼쪽으로 민다(10절 「가방과 겹칠 때」)
-  x=Math.max(14, x);
+  const x=leftOfSideWins(Math.round(VX+VW/2-MAIL_W/2), MAIL_W);   // 첨부 칸을 누르려면 가방이 보여야 한다 — 가방 왼쪽으로 민다(10절 「가방과 겹칠 때」)
   const y=VY+56, w=MAIL_W, h=MAIL_H, lx=x+12, list=mail.lists[mail.tab];
   const tw=(MAIL_LIST_W-4)/2;
   const L={ x, y, w, h, lx, list, btns:{}, rows:[], cells:[], form:null, confirm:null,
@@ -5463,7 +5476,9 @@ function loadItems(){
   const table = fetch('/data/ItemTable.csv', {cache:'no-store'})
     .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status)).then(parseItemTable)
     .catch(e=>console.warn('[item] 아이템 표를 못 받았다 — 칸에 번호로 그린다:', e));
-  return Promise.all([sheet, table]).then(bagChanged);
+  const slots = new Promise(res=>{ const im=new Image();
+    im.onload=()=>{ EQUIP_SLOT_IMG=im; res(); }; im.onerror=()=>{ console.warn('[item] 장비창 부위 그림 로드 실패'); res(); }; im.src='assets/ui/equip-slots.png'; });
+  return Promise.all([sheet, table, slots]).then(bagChanged);
 }
 // 서버 파서(GameDataCsv)와 같은 규칙 — 빈 줄 · '#' 주석 · 첫 칸이 숫자가 아닌 줄(헤더)을 건너뛴다.
 //   검사(번호 중복·쌓임 한도 등)는 서버가 기동 때 이미 했다 — 서버가 뜬 표면 여기서 다시 거를 것이 없다.
