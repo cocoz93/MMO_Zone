@@ -22,11 +22,16 @@
 | `node Tools/PerfPipeline/perf.js round --adapter target --scene dense` | 한 바퀴 — 원인 찾기부터 잠정 채택 · 기각까지 |
 | `perf.js loop …` · `perf.js confirm --run-root <판 묶음>` | 반복 · 장시간 판으로 확정 |
 | `perf.js noise --scene <장면>` | 흔들림 표본 20쌍 → 채택 문턱 T · 다른 장면 문턱 S 를 계산 |
+| `perf.js limit --scene <장면> --from <버틸 인원> --to <못 버틸 인원>` | 한계 찾기 — 두 인원 사이를 반씩 좁혀 버틴 가장 큰 인원을 `build-vs/perf-runs/limit.json` 에 적음. 실패한 인원에서는 두 판 더 돌려 과반이 실패해야 「못 버팀」 |
 | `perf.js measure` · `build` · `compare` · `same` · `find` · `fix` | 한 바퀴의 단계를 하나씩 |
 | `perf.js check [--init]` · `perf.js verify` | 컨텐츠 공정의 머지 전 성능 검사(아래) |
 | `perf.js tidy` | 시험 결과 폴더를 최근 셋만 남김 |
 | `node Tools/PerfPipeline/adapters/mmo-zone-ready.js [--fill] [--configure]` | 존 서버 준비물 점검 · 원 리포에서 채우기 · build-vs 를 소스 줄 정보(`/Zi`)로 구성 |
 | `node Tools/PerfPipeline/adapters/mmo-zone.js --print` · `--launch-check` | 존 서버 명령줄 · 설정 사본 값 찍어 보기 · 설정 사본으로 한 번 띄워 시험 DB · 포트 적용 확인 |
+
+**판마다 인원(존 서버)** — 한계를 한 번 찾아 두면, 흔들림 표본 · 교대 비교 · 머지 전 검사는 한계의 70% 인원으로 돌고(`perf-pipeline.json` `limit.share`), 머지 전 검사와 한 바퀴는 새 묶음을 한계의 90% 인원으로 한 번 더 돌려 버티는지만 봅니다(여유 판 · `limit.headroomShare` — 못 버티면 막힘 · 기각). 한계 기록이 없으면 판을 띄우지 않으니 `perf.js limit` 을 먼저 돌립니다. 개선이 쌓여 한계가 올라갔으면 다시 찾습니다 — 흔들림 표본은 인원마다 따로 쌓입니다.
+
+**장면 둘(존 서버)** — `town`(맵 0 · 이동 · 채팅)과 `hunt`(맵 5 · 더미가 몬스터를 쫓아 공격)입니다. 장면마다 더미 설정(`MMOStressConfig.ini` `[Scenario]` 의 `HuntMapId` · `ZoneChangeProbability`)을 사본에 넣고, 한계 · 70% · 90% 도 장면마다 따로 둡니다(`limit.json` 열쇠 = `연결부|장면`). 그래서 `perf.js limit` 은 장면마다 한 번씩 돌리고, 머지 전 검사는 두 장면을 다 돕니다.
 
 명령마다의 인자와 끝 코드는 `perf.js` 머리 주석에 있습니다. 끝 코드는 `lib/paths.js` 의 `EXIT`(통과 0 · 막힘 1 · 시작 못 함 2 · 지문 읽기 실패 3 · 못 읽음 4 · 멈춤 5 · 잠금 6)입니다.
 

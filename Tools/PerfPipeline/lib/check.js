@@ -16,6 +16,7 @@ const { EXIT, botCommon, pipelineDir, runsDir } = require('./paths');
 const { perfHash } = require('./srchash');
 const { readBundle } = require('./measure');
 const { compareScene } = require('./compare');
+const { headroom } = require('./limit');
 
 const REFUSED = ['target', 'scripted'];   // 시험용 연결부 — 머지 전 검사의 연결부로 못 둔다
 const checksDir = root => path.join(root, 'build-vs', 'pipeline-checks');
@@ -63,7 +64,7 @@ function sceneResult(rec) {
   return { scene: rec.scene, kind: v.kind, label: v.label, why: v.why || null, complete, ok: complete && v.kind === 'ok',
     gains: v.gains || null, median_gain: Number.isFinite(v.median_gain) ? v.median_gain : null, S: Number.isFinite(v.S) ? v.S : null, N: rec.N, batches: (rec.batches || []).length };
 }
-// 끝 코드 — 통과 0 · 느려짐 1(막힘) · 근거 부족 2 · 못 읽음 4 · 끝까지 못 돎 · 소스가 도중에 바뀜 5
+// 끝 코드 — 통과 0 · 느려짐 · 여유 줄어듦 1(막힘) · 근거 부족 · 한계 기록 없음 2 · 못 읽음 4 · 끝까지 못 돎 · 소스가 도중에 바뀜 5
 function exitOfCheck(out) {
   if (out.ok) return EXIT.ok;
   if (out.changed_during) return EXIT.stopped;
@@ -71,11 +72,20 @@ function exitOfCheck(out) {
   if (out.results.some(r => !r.complete && r.kind !== 'insufficient' && r.kind !== 'unreadable')) return EXIT.stopped;
   if (ks.includes('insufficient')) return EXIT.cannotStart;
   if (ks.includes('unreadable')) return EXIT.unreadable;
+  for (const hr of Object.values(out.headroom || {})) {   // 여유 판 — 줄어듦(failed)은 막힘 · 판정 못 함은 그 갈래
+    if (hr.ok) continue;
+    switch (hr.kind) {
+      case 'failed': case 'skipped': break;
+      case 'unreadable': return EXIT.unreadable;
+      case 'noLimit': case 'cannotStart': return EXIT.cannotStart;
+      default: return EXIT.stopped;
+    }
+  }
   return EXIT.blocked;
 }
 
 // check — 부르는 쪽(perf.js)이 잠금 · 관문 · 판 묶음을 준비한다. build = () => 지금 작업 폴더의 묶음
-async function checkCore({ root, adapter, init = false, build, base, log = () => {} }) {
+async function checkCore({ root, adapter, init = false, build, base, log = () => {}, compare = compareScene }) {   // compare = 시험이 바꿔 끼우는 자리
   const h0 = perfHash(root);
   if (!h0.ok) return { exit: EXIT.hashFail, why: h0.why };
   const B = baselineDir(root);
@@ -103,21 +113,35 @@ async function checkCore({ root, adapter, init = false, build, base, log = () =>
   log(`성능 검사 — ${adapter.name} · 기준 ${oldB.hash.slice(0, 12)} · 대상 ${newB.hash.slice(0, 12)} · 필수 장면 ${required.join(' · ')}`);
   const results = [];
   for (const scene of required) {
-    const rec = await compareScene(Object.assign({}, base, { adapter, scene, mode: 'other', oldB, newB }));
+    const rec = await compare(Object.assign({}, base, { adapter, scene, mode: 'other', oldB, newB }));
     const r = sceneResult(rec);
     results.push(r);
     log(`  ${scene}: ${r.label || r.kind}${r.why ? ' — ' + r.why : ''}${r.gains ? ` · 쌍 차 ${r.gains.map(g => g.toFixed(2)).join(' · ')} · 문턱 S ${r.S}%` : ''}`);
   }
+  // 여유 판(12-17 사용자 결정) — 대상 묶음이 필수 장면마다 한계 × limit.headroomShare(90%) 에서도 버티나(통과 · 실패만 · lib/limit.js headroom)
+  //   hr = { <장면>: 결과 }. 비교에서 이미 막혔거나 앞 장면이 못 버텼으면 그 뒤는 안 돈다(skipped — 결과를 안 바꾼다). 판마다 인원을 못 바꾸는 연결부는 null
+  let hr = null;
+  if (adapter.load) {
+    hr = {};
+    let skip = results.every(r => r.ok) ? null : '교대 비교에서 이미 막힘';
+    for (const scene of required) {
+      const h = hr[scene] = skip ? { kind: 'skipped', ok: false, complete: false, label: '안 돎', why: skip, scene }
+        : await headroom(Object.assign({}, base, { adapter, bundle: newB, scene, root }));
+      log(`  여유 판 ${scene}: ${h.label}${h.load ? ` · ${h.load}명(한계 ${h.limit} × ${h.share})` : ''}${h.why ? ' — ' + h.why : ''}`);
+      if (!skip && !h.ok) skip = `앞 장면 ${scene} 의 여유 판에서 이미 막힘`;
+    }
+  }
+  const hrs = hr ? Object.values(hr) : [];
   const h1 = perfHash(root);
   const changed = !h1.ok || h1.hash !== h0.hash;
-  const complete = results.length === required.length && results.every(r => r.complete);
+  const complete = results.length === required.length && results.every(r => r.complete) && hrs.every(h => h.complete || h.kind === 'skipped');
   const out = {
     kind: 'perf', ok: false, exit: null, sourceHash: contentHash(root), perfHash: h0.hash, adapter: adapter.name,
     baseline: { hash: oldB.hash, source: oldB.source || null }, target: { hash: newB.hash, source: newB.source || null, dir: newB.dir },
     scenes: results.map(r => r.scene), required, settings: settingsHash(base.cfg, base.set || ''), complete, changed_during: changed,
-    results, at: new Date().toISOString(), run_root: base.runRoot,
+    results, headroom: hr, at: new Date().toISOString(), run_root: base.runRoot,
   };
-  out.ok = complete && !changed && results.every(r => r.ok);
+  out.ok = complete && !changed && results.every(r => r.ok) && hrs.every(h => h.ok);
   out.exit = exitOfCheck(out);
   if (changed) log(`★ 도는 중에 성능 지문이 바뀜(${h0.hash} → ${h1.ok ? h1.hash : h1.why}) — 통과로 안 남김`);
   const dir = checksDir(root);
@@ -130,7 +154,7 @@ async function checkCore({ root, adapter, init = false, build, base, log = () =>
 }
 
 // 결과 파일 하나가 지금 소스의 통과 결과인가 — 막는 까닭 목록(비면 통과)
-function problemsOf(x, { hash, expect, required }) {
+function problemsOf(x, { hash, expect, required, needHeadroom = false }) {
   if (!x || typeof x !== 'object') return ['못 읽음'];
   const bad = [];
   if (x.kind !== 'perf') bad.push(`다른 검사의 결과(${x.kind})`);
@@ -140,6 +164,8 @@ function problemsOf(x, { hash, expect, required }) {
   if (missing.length) bad.push(`필수 장면이 빠짐: ${missing.join(' · ')}`);
   if (x.complete !== true) bad.push('끝까지 안 돎');
   if (x.ok !== true) bad.push('통과가 아님(ok 거짓)');
+  const noHr = needHeadroom ? required.filter(n => !(x.headroom && x.headroom[n] && x.headroom[n].ok === true)) : [];
+  if (noHr.length) bad.push(`여유 판(한계의 90%) 통과 기록이 없음: ${noHr.join(' · ')}`);
   return bad;
 }
 
@@ -149,8 +175,8 @@ function verifyCore({ root, loadAdapter }) {
   if (!ex.name) return { exit: EXIT.cannotStart, line: `성능 검사 거부 — ${ex.why}` };
   const h = perfHash(root);
   if (!h.ok) return { exit: EXIT.hashFail, line: `성능 검사 거부 — ${h.why}` };
-  let required;
-  try { required = loadAdapter(ex.name).scenes.filter(s => s.required).map(s => s.name); } catch (e) { return { exit: EXIT.cannotStart, line: `성능 검사 거부 — 연결부 ${ex.name} 을 못 올림: ${e.message.split('\n')[0]}` }; }
+  let required, needHeadroom;
+  try { const A = loadAdapter(ex.name); required = A.scenes.filter(s => s.required).map(s => s.name); needHeadroom = !!A.load; } catch (e) { return { exit: EXIT.cannotStart, line: `성능 검사 거부 — 연결부 ${ex.name} 을 못 올림: ${e.message.split('\n')[0]}` }; }
   if (!required.length) return { exit: EXIT.cannotStart, line: `성능 검사 거부 — 연결부 ${ex.name} 에 필수 장면이 없음` };
   const dir = checksDir(root);
   const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter(n => /^perf-.*\.json$/.test(n)).sort().reverse() : [];
@@ -158,7 +184,7 @@ function verifyCore({ root, loadAdapter }) {
   let first = null;
   for (const n of files) {
     const x = readJson(path.join(dir, n));
-    const bad = problemsOf(x, { hash: h.hash, expect: ex.name, required });
+    const bad = problemsOf(x, { hash: h.hash, expect: ex.name, required, needHeadroom });
     const rel = `build-vs/pipeline-checks/${n}`;
     if (!bad.length) {
       const sameSource = x.sourceHash && x.sourceHash === contentHash(root);

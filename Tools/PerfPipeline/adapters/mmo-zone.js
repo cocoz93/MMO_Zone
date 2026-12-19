@@ -37,8 +37,15 @@ const BUNDLE_PICK = n => /\.(exe|pdb|csv|dll)$/i.test(n) && !/^(Lan|Echo|Accept|
 const COPY_PICK = n => BUNDLE_PICK(n) || /\.ini$/i.test(n);
 
 // 장면 — 판 하나는 부하 10분, 그 끝 5분을 본다(플랜 10절 4 · Run/membership-ab.ps1:171-174 · Monitoring/metrics-collect.ps1:8-11).
-//   부하 크기는 리포 설정(MMOStressConfig.ini 의 ClientCount · ClientsPerThread — 커밋 기준 5599/1400) 그대로 — 연결부는 포트 · 끝 시간만 바꾼다
-const SCENES = [{ name: 'commit-load', warmup: 300, window: 300, required: true, kind: 'synthetic' }];
+//   부하 크기는 리포 설정(MMOStressConfig.ini 의 ClientCount · ClientsPerThread — 커밋 기준 5599/1400) 그대로 — 연결부는 포트 · 끝 시간만 바꾼다.
+//     예외 = 판 인자 perRun.load(한계 찾기 — lib/limit.js)가 있으면 그 값을 ClientCount 로 사본에 넣는다(ClientsPerThread 는 그대로)
+//   장면 둘(12-17 사용자 결정) — 마을(맵 0 · 이동 · 채팅)과 사냥터(맵 5 · 더미 사냥 역할). 장면마다 더미 설정(stress — MMOStressConfig.ini [Scenario])을 사본에 넣는다
+//     사냥터 = 맵 5(100×100 · 권장 레벨 1~5 · 몬스터 52). 더미는 1레벨 새 캐릭터라 맵 1(권장 15~21)에선 죽어 마을에서 되살아난다(CombatHandler.cpp:513)
+//     — MyDocs/claude-plans/perf-pipeline/hunt-scene-plan.md. 두 장면 모두 무작위 존 이동은 끈다(ZoneChangeProbability 0 — 마을 판에 사냥터가 섞이지 않게)
+const SCENES = [
+  { name: 'town', warmup: 300, window: 300, required: true, kind: 'synthetic', stress: { HuntMapId: 0, ZoneChangeProbability: 0 } },
+  { name: 'hunt', warmup: 300, window: 300, required: true, kind: 'synthetic', stress: { HuntMapId: 5, ZoneChangeProbability: 0 } },
+];
 const LONG_MIN = 60;   // 장시간 판(플랜 4.6 — 사용자 확정 60분)
 
 // 지표 — queries.json 의 이름. 판정 · 보조 · 부하 통제 · 필수 조건(처리량 · 손실 · 지연)
@@ -92,8 +99,8 @@ const readLatin1 = f => fs.readFileSync(f, 'latin1');
 const writeLatin1 = (f, s) => fs.writeFileSync(f, Buffer.from(s, 'latin1'));
 
 // 사본에 넣는 값 — [파일, 절, 열쇠, 값]
-function iniPlan(ports) {
-  return [
+function iniPlan(ports, load = null, scene = null) {
+  const plan = [
     [SERVER_INI, 'Server', 'Mode', 'GameServer'],
     [SERVER_INI, 'Server', 'Port', ports.zone],
     [SERVER_INI, 'Server', 'MonitorPort', ports.zoneMon],
@@ -105,6 +112,15 @@ function iniPlan(ports) {
     [STRESS_INI, 'Monitor', 'MonitorPort', ports.dummyMon],
     [STRESS_INI, 'Test', 'TestDurationSec', 0],   // 끝은 연결부가 정한다(DummyQaTest.cpp:319 와 같음)
   ];
+  if (load !== null) plan.push([STRESS_INI, 'Connection', 'ClientCount', load]);   // 판마다 더미 수(한계 찾기 · 한계 × 비율)
+  for (const [k, v] of Object.entries((scene && scene.stress) || {})) plan.push([STRESS_INI, 'Scenario', k, v]);   // 장면의 더미 설정
+  return plan;
+}
+// 부하 크기 — 판 인자의 load(양의 정수)만 받는다. 없으면 null(리포 값 그대로). 꼴이 틀리면 예외(조용히 리포 값으로 떨어지지 않게)
+function loadOf(perRun) {
+  if (!perRun || perRun.load === undefined || perRun.load === null) return null;
+  if (!Number.isInteger(perRun.load) || perRun.load <= 0) throw new Error(`부하 크기는 양의 정수여야 함: ${perRun.load}`);
+  return perRun.load;
 }
 // 넘긴 값(requested) · 사본을 다시 읽은 값(applied)의 열쇠 이름
 const keyOf = (file, section, key) => `${file === SERVER_INI ? 'server' : 'stress'}.${section}.${key}`;
@@ -249,8 +265,8 @@ function create(ctx = {}) {
   }
 
   // 설정 사본 쓰기 · 다시 읽기 — { requested, applied, lines }(명령만 찍어 보기 · 판 기록이 같이 쓴다)
-  function writeCopies(bundleDir, ports) {
-    const plan = iniPlan(ports);
+  function writeCopies(bundleDir, ports, load = null, scene = null) {
+    const plan = iniPlan(ports, load, scene);
     const requested = {}, applied = {};
     const files = [...new Set(plan.map(p => p[0]))];
     for (const f of files) {
@@ -261,6 +277,7 @@ function create(ctx = {}) {
     for (const [f, s, k] of plan) applied[keyOf(f, s, k)] = getIni(readLatin1(path.join(bundleDir, f)), s, k);
     // 안 바꾸는 값 — 저장 주기 · 부하 크기는 리포 값 그대로인지 같이 적는다(넘긴 것 = 리포 사본의 값)
     for (const [f, s, k] of [[SERVER_INI, 'DB', 'SavePeriodSec'], [STRESS_INI, 'Connection', 'ClientCount'], [STRESS_INI, 'Connection', 'ClientsPerThread']]) {
+      if (load !== null && k === 'ClientCount') continue;   // 한계 찾기 판 — 넣은 값으로 위에서 이미 적음
       requested[keyOf(f, s, k)] = getIni(readLatin1(path.join(bin, f)), s, k);
       applied[keyOf(f, s, k)] = getIni(readLatin1(path.join(bundleDir, f)), s, k);
     }
@@ -293,8 +310,9 @@ function create(ctx = {}) {
     const out = path.join(runDir, 'out');
     fs.mkdirSync(path.join(out, 'prom'), { recursive: true });
     fs.mkdirSync(path.join(out, 'logs'), { recursive: true });
+    const load = loadOf(perRun);
     const ports = await pickPorts();
-    const cfgs = writeCopies(bundle.dir, ports);
+    const cfgs = writeCopies(bundle.dir, ports, load, scene);
     const bad = Object.keys(cfgs.requested).filter(k => cfgs.requested[k] !== cfgs.applied[k]);
     if (bad.length) throw new Error(`설정 사본을 다시 읽으니 넣은 값이 아님 — ${bad.join(' · ')}`);
     promConfig(path.join(out, 'prom'), ports);
@@ -441,7 +459,7 @@ function create(ctx = {}) {
     threadedPaths: ['MMOServer/'],
     tsan: null,   // 서버 전체 TSAN 판은 아직 없다 — 동시성 관문은 「미검증」
     // 장시간 판 — 메모리 표본을 내는 길이 아직 없다(서버 지표에 프로세스 메모리가 없음 — 미결). 빈 표본이면 장시간 판 판정이 「못 읽음」으로 멈춘다
-    longrun: { scene: 'commit-load', length: LONG_MIN, memory: () => [] },
+    longrun: { scene: 'town', length: LONG_MIN, memory: () => [] },
     restore: () => {
       const killed = stop();
       const now = fs.existsSync(bin) ? iniSha0() : {};
@@ -468,6 +486,8 @@ function create(ctx = {}) {
     },
     // 시험 · 명령만 찍어 보기 — 몸통은 안 부른다
     _internal: { writeCopies, commands, pickPorts, setIni, getIni, iniPlan, dbOfPid, listenerPid, collect, repoIni0 },
+    // 한계 찾기(lib/limit.js)가 보는 것 — 판 인자 load 를 무엇으로 읽나 · 지금 리포 값
+    load: { unit: '더미 수(MMOStressConfig.ini ClientCount)', current: () => Number(getIni(readLatin1(path.join(bin, STRESS_INI)), 'Connection', 'ClientCount')) },
   };
 }
 
@@ -475,6 +495,7 @@ function create(ctx = {}) {
 //   --print          명령만 찍어 보기: Run/bin 을 묶음 사본으로 뜨고(빌드 안 함) 설정 사본에 판 값을 넣어 명령줄 셋 · 사본 값을 찍는다. 아무것도 안 띄운다
 //   --launch-check   설정 사본으로 존 서버 하나만 띄워 적용 확인 셋(사본 다시 읽기 · 포트의 pid · MySQL 접속의 DB)을 보고 끈다(더미 · Prometheus 없음)
 //   둘 다 리포 Run/bin/*.ini 의 sha256 을 앞뒤로 찍어 같은지 본다. 끝 코드 0 = 다 참 · 2 = 하나라도 거짓
+//   [--scene <장면>] = 그 장면의 더미 설정까지 사본에 넣어 본다(안 주면 첫 장면)
 async function cli(argv) {
   const root = repoRoot();
   const a = create({ root, runRoot: path.join(runsDir(root), 'adapter-check-mmo') });
@@ -487,7 +508,11 @@ async function cli(argv) {
   for (const n of fs.readdirSync(bin).filter(n => fs.statSync(path.join(bin, n)).isFile() && COPY_PICK(n) && (argv.includes('--launch-check') || n !== secret))) fs.copyFileSync(path.join(bin, n), path.join(dir, n));
   const bundle = { dir, files: {}, hash: 'print' };
   const ports = await a._internal.pickPorts();
-  const cfgs = a._internal.writeCopies(dir, ports);
+  const si = argv.indexOf('--scene');
+  const scene = si >= 0 ? SCENES.find(s => s.name === argv[si + 1]) : SCENES[0];
+  if (!scene) { console.log(`모르는 장면 — ${argv[si + 1]} · 장면: ${SCENES.map(s => s.name).join(', ')}`); return 2; }
+  console.log(`장면 ${scene.name}`);
+  const cfgs = a._internal.writeCopies(dir, ports, null, scene);
   const cmds = a._internal.commands(bundle, path.join(dir, 'run'), ports);
   const lines = [];
   let ok = true;
@@ -518,4 +543,4 @@ async function cli(argv) {
 }
 
 if (require.main === module) cli(process.argv.slice(2)).then(c => { process.exitCode = c; }, e => { console.error(e); process.exitCode = 2; });
-module.exports = { create, SCENES, setIni, getIni };
+module.exports = { create, SCENES, setIni, getIni, iniPlan, loadOf };

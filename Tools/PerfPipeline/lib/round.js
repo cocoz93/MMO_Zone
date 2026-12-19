@@ -19,6 +19,8 @@ const { findCore, exitOfFind } = require('./find');
 const { fixCore, restoreDir, fileMap } = require('./fix');
 const { createRecord } = require('./record');
 const { runGate } = require('./tsan');
+const { headroom } = require('./limit');
+const { compareLoad } = require('./loadref');
 
 const LABEL = {
   adopted: '잠정 채택', rejected: '기각', undecided: '미결', fixFailed: '이 후보 실패', noCandidate: '고칠 후보 없음',
@@ -180,7 +182,7 @@ async function runRound(ctx) {
 
   // 5. 관측 이름 · 기대 범위 · 지금 값 — 기대 범위 = 0 ~ 후보의 포함 몫(그 함수를 통째로 없애도 그 몫 넘게는 못 줄인다)
   const medians = (() => { try { return JSON.parse(fs.readFileSync(path.join(path.dirname(noiseFile), 'medians.json'), 'utf8')); } catch { return {}; } })();
-  const m0 = medians[`${noiseKey(a, scene)}|${oldB.source || oldB.hash}`];
+  const m0 = medians[`${noiseKey(a, scene, (compareLoad(root, a, cfg, scene) || {}).load)}|${oldB.source || oldB.hash}`];
   const expect = {
     observe: `판정 지표 ${a.metrics.primary.name} 의 쌍 차 가운데 값(새 것이 나은 %) — 장면 ${scene}`,
     range_pct: [0, +(100 * pick.share).toFixed(1)],
@@ -240,6 +242,24 @@ async function runRound(ctx) {
   const vk = roundOfVerdict(cr.final.kind);
   if (vk !== 'adopted') return finish(vk, cr.final.kind, cr.final.why || cr.final.label);
 
+  // 11-b. 여유 판(12-17 사용자 결정) — 새 묶음이 비교한 장면마다 한계 × limit.headroomShare(90%) 에서도 버티나(통과 · 실패만 · lib/limit.js headroom)
+  //   70% 판의 빨라짐이 한계 근처의 벽(송신 버퍼 같은)을 앞당긴 것은 교대 비교가 못 본다. 판마다 인원을 못 바꾸는 연결부는 건너뜀 · 한 장면이 못 버티면 거기서 끝
+  if (a.load) {
+    const hrs = {};
+    for (const name of [scene, ...others]) {
+      const hr = await headroom({ adapter: a, bundle: newB, scene: name, cfg, runRoot, root, gate, timeoutMs, log });
+      hrs[name] = hr;
+      R.set('headroom', hrs);
+      R.step(`여유 판 ${name}`, { ok: hr.ok, kind: hr.kind, summary: `${hr.label}${hr.load ? ` — ${hr.load}명(한계 ${hr.limit} × ${hr.share})` : ''}${hr.why ? ' · ' + hr.why : ''}` });
+      switch (hr.kind) {
+        case 'held': break;
+        case 'failed': return finish('rejected', 'headroom', `${name} — ${hr.why}`);
+        case 'unreadable': return finish('unreadable', 'headroom', `${name} — ${hr.why}`);
+        default: return finish('stopped', 'headroom', `${name} — ${hr.why}`);
+      }
+    }
+  }
+
   // 12. 동시성 관문(4.7) — 여러 스레드가 만지는 경로를 고쳤거나 바뀐 줄에 동기화 낱말이 있을 때만 돈다(lib/tsan.js)
   //   경합 → 기각 · 검사 불능 → 되돌리고 미결(8.2) · 미검증(환경이 안 섬 · 확인용에서 경고가 안 남) → 채택은 진행하고 기록에 「동시성 미검증」
   const tg = await runGate({ a, files: f.files, beforeDir: pending.dir, workDir, scenes: [scene, ...others], dir: path.join(dir, 'tsan'),
@@ -273,6 +293,7 @@ async function runRound(ctx) {
       others: cr.others.map(o => ({ scene: o.scene, kind: o.verdict.kind, median_gain: o.verdict.median_gain, margin_worse: o.verdict.margin_worse, S: o.verdict.S })) },
     same: { mode: a.sameMode, not_seen: R.rec.not_seen },
     concurrency,
+    headroom: R.rec.headroom ? Object.fromEntries(Object.entries(R.rec.headroom).map(([n, h]) => [n, { kind: h.kind, load: h.load, limit: h.limit, share: h.share, fails: h.fails, total: h.total }])) : null,
     commit: { requested: !!opt['commit-on-adopt'], done: false, why: '잠정 채택은 커밋하지 않는다 — 장시간 판을 넘긴 확정 때만 커밋 인자가 듣는다(플랜 4.6)' },
     record: R.file,
   };

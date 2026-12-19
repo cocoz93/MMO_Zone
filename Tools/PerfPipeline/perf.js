@@ -3,11 +3,16 @@
 //   쓰는 법: node Tools/PerfPipeline/perf.js <명령> [--adapter <이름|파일>] [그 밖의 인자]
 //     adapter   연결부 약속 열넷만 검사 — 빠지면 「약속 빠짐: <이름>」 종료 2
 //     hash      성능 지문 — 못 읽으면 값 대신 「지문 읽기 실패」 종료 3
-//     measure   판 하나 — --scene <장면> [--bundle <실행 묶음 폴더>] [--run-root <판 묶음 폴더>] [--set k=v,…] [--timeout-sec <초>]
+//     measure   판 하나 — --scene <장면> [--bundle <실행 묶음 폴더>] [--run-root <판 묶음 폴더>] [--set k=v,…] [--timeout-sec <초>] [--load <명>]
+//               --load = 판 인원(연결부가 load 를 내놓을 때). 안 주면 한계 기록 × limit.share — 기록이 없으면 판을 안 돈다(notReady)
 //               묶음을 안 주면 연결부가 작업 폴더에서 짓는다. PC 잠금을 남이 쥐면 종료 6 · 끝줄 「결과 파일: <경로>」
 //               관문(플랜 4.1)은 연결부의 gateProfile 대로 — [--gate enforce|record](enforce 는 잔열 기다림까지) · [--fake-pc <파일>](시험 전용 가짜 PC 값)
 //     build     실행 묶음 짓기 — [--work <작업 폴더>](없으면 연결부의 작업 폴더) [--run-root <판 묶음 폴더>] · 끝줄 「결과 파일: <묶음>/bundle.json」
 //     noise     흔들림 표본 — --scene <장면> [--pairs <쌍 수, 기본 20>] [--bundle <묶음>] [--noise <파일>](기본 <판 묶음 뿌리>/noise.json) · 같은 묶음을 옛 · 새 양쪽에
+//     limit     한계 찾기 — --scene <장면> --from <버틸 인원> --to <못 버틸 인원> [--confirm <더 돌릴 판 수>](기본 limit.confirmRuns) [--bundle <묶음>]
+//               두 인원 사이를 반씩 좁혀(버틴 인원의 limit.resolution 안까지) 버틴 가장 큰 인원 = 한계 → 판 묶음 뿌리 limit.json(lib/limit.js · lib/loadref.js).
+//               다음 판부터 커밋 비교 인원 = 한계 × limit.share · 여유 판 = 한계 × limit.headroomShare. 연결부가 load(판마다 인원)를 내놓아야 한다
+//               한계 찾음 0 · 시작부터 실패 · 끝까지 버팀(범위를 다시) · 시작 못 함 2 · 못 읽음 4 · 멈춤(죽음 · 시간 넘김 · 판을 못 얻음) 5 · 끝줄 「결과 파일: <판 묶음>/limit-<n>.json」
 //     compare   교대 비교 — --scene <고친 장면> --old <묶음> --new <묶음> [--others <장면,장면>](고친 장면이 빨라짐일 때만 · 둘까지) [--noise <파일>]
 //               판정 · 미결은 종료 0 · 못 읽음 4 · 멈춤(옛 것이 못 버팀 · 판을 못 얻음 · 오염 2연속) 5 · 근거 부족 2 · 끝줄 「결과 파일: <판 묶음>/compare-<n>.json」
 //     same      결과 같음 — --old <묶음> --new <묶음> [--scenes <장면,…>](없으면 연결부의 장면 전부) · 장면마다 옛 녹음 둘 · 새 녹음 하나
@@ -61,6 +66,7 @@ const { runLoop } = require('./lib/loop');
 const { confirmCore } = require('./lib/longrun');
 const runs = require('./lib/runs');
 const { checkCore, verifyCore } = require('./lib/check');
+const { limitCore } = require('./lib/limit');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -179,6 +185,40 @@ const COMMANDS = {
       } else say(`문턱 못 셈 — ${th.why}`);
       say(`결과 파일: ${noiseFile}`);
       return EXIT.ok;
+    } finally {
+      lock.release();
+    }
+  },
+  // 한계 찾기 — 같은 묶음을 인원을 바꿔 가며 반씩 좁힌다(lib/limit.js)
+  async limit(opt) {
+    if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
+    if (opt.from === undefined || opt.to === undefined) { warn('인원 범위를 안 줌 — --from <버틸 인원> --to <못 버틸 인원>'); return EXIT.cannotStart; }
+    let st;
+    try { st = setup(opt); } catch (e) { if (e instanceof AdapterError) throw e; warn(e.message); return EXIT.cannotStart; }
+    const { root, runRoot, a, gate, cfg, timeoutMs } = st;
+    if (!a.load) { warn(`연결부 ${a.name} 가 판마다 인원을 못 바꿈(load 없음) — 한계 찾기를 못 함`); return EXIT.cannotStart; }   // 묶음을 짓기 전에
+    const args = {
+      from: Number(opt.from), to: Number(opt.to), resolution: cfg.limit.resolution,
+      confirmRuns: opt.confirm !== undefined ? Number(opt.confirm) : cfg.limit.confirmRuns, retries: cfg.compare.retriesPerSlot,
+    };
+    const owner = lock.hold(`perf limit ${a.name} ${opt.scene}`);
+    if (owner) { warn(`다른 측정 · 봇 테스트가 PC 잠금을 쥐고 있어 시작 안 함 — pid ${owner.pid} · ${owner.what}`); return EXIT.locked; }
+    try {
+      let bundle;
+      if (opt.bundle !== undefined) { const r = bundleArg(opt.bundle, 'bundle'); if (!r.bundle) { warn(r.why); return EXIT.cannotStart; } bundle = r.bundle; }
+      else {
+        const miss = await a.ready(null);
+        if (miss.length) { warn('준비 안 됨 — ' + miss.join(' · ')); return EXIT.cannotStart; }
+        try { bundle = await a.build(a.workDir); } catch (e) { warn('실행 묶음 빌드 실패 — ' + e.message); return EXIT.cannotStart; }
+      }
+      say(`한계 찾기 — ${a.name} · ${opt.scene} · 묶음 ${bundle.hash.slice(0, 12)} · 인원 ${args.from}~${args.to} 사이를 반씩 좁힘(버틴 인원의 ${args.resolution * 100}% 안까지) · 실패 인원에서 ${args.confirmRuns}판 더`);
+      const r = await limitCore(Object.assign({ adapter: a, bundle, scene: opt.scene, runRoot, root, gate, timeoutMs, log: say }, args));
+      const rec = r.record;
+      const LINE = { boundary: `한계 ${rec.limit}명(${rec.fail_at}명에서 과반 실패) · 기록 ${r.saved} — 이제 커밋 비교 ${Math.floor(rec.limit * cfg.limit.share)}명 · 여유 판 ${Math.floor(rec.limit * cfg.limit.headroomShare)}명`,
+        belowFrom: `시작 인원 ${rec.from}명부터 과반 실패 — --from 을 내려 다시(기록 안 바꿈)`, reachedTo: `끝 인원 ${rec.to}명까지 버팀 — --to 를 올려 다시(기록 안 바꿈)` };
+      if (LINE[rec.reason]) say(LINE[rec.reason]); else warn(`멈춤(${rec.reason}) — ${rec.stop ? rec.stop.why : ''}${rec.limit !== null ? ` · 여기까지 통과 ${rec.limit}명` : ''}`);
+      say(`결과 파일: ${r.file}`);
+      return r.exit;
     } finally {
       lock.release();
     }
@@ -338,6 +378,8 @@ const COMMANDS = {
   },
   async measure(opt) {
     if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
+    const load = opt.load === undefined ? null : Number(opt.load);
+    if (load !== null && !(typeof opt.load === 'string' && Number.isInteger(load) && load > 0)) { warn(`판 인원은 양의 정수 — --load ${opt.load}`); return EXIT.cannotStart; }
     const root = repoRoot();
     const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
     fs.mkdirSync(runRoot, { recursive: true });
@@ -361,7 +403,7 @@ const COMMANDS = {
         say(`실행 묶음 ${bundle.hash.slice(0, 12)} — ${bundle.dir}`);
       }
       const timeoutMs = opt['timeout-sec'] !== undefined ? Number(opt['timeout-sec']) * 1000 : null;
-      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root, perRun: { seq: 1 }, timeoutMs, gate });
+      const r = await measureOne({ adapter: a, bundle, scene: opt.scene, runRoot, root, perRun: Object.assign({ seq: 1 }, load !== null ? { load } : {}), timeoutMs, gate });
       say(`판 결과: ${r.outcome}${r.why ? ' — ' + r.why : ''}`);
       if (r.contam.length && r.outcome !== 'contaminated') say(`관문 어김(판 결과와 같이): ${r.contam.map(f => f.why).join(' · ')}`);
       const wf = r.env.gate ? r.env.gate.would_fail : [];
@@ -411,7 +453,7 @@ const COMMANDS = {
 };
 // 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절). 지금은 없음
 const LATER = {};
-const DISK_CMDS = new Set(['build', 'measure', 'noise', 'compare', 'same', 'find', 'fix', 'round', 'loop', 'confirm', 'check']);
+const DISK_CMDS = new Set(['build', 'measure', 'noise', 'limit', 'compare', 'same', 'find', 'fix', 'round', 'loop', 'confirm', 'check']);
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);

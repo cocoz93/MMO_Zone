@@ -953,6 +953,212 @@ section('MMO 설정 사본', () => {
   check(/ASCII/.test(threw), 'ASCII 가 아닌 값 → 예외', threw);
 });
 
+// ── 한계 찾기(12-17) — lib/limit.js 를 가짜 판(인원 → 결과 차례표)으로. 값 하나가 아니라 판 수 · 단계 수 · 넘긴 인원 차례를 센다
+//   + 반씩 좁히기 · 한계 기록(lib/loadref.js) → 커밋 비교 인원(measureOne · 흔들림 표본 열쇠) · 여유 판(headroom · checkCore) · 연결부 mmo-zone 의 판마다 인원(iniPlan · loadOf · writeCopies)
+section('한계 찾기', async () => {
+  const { limitCore, verdictOf } = require('./lib/limit');
+  const OUTS = ['ok', 'requiredFail', 'contaminated', 'unreadable', 'notReady', 'cannotLaunch', 'died', 'timeout', 'wrongBundle', 'settingsMismatch', 'nosuch'];
+  const cnt = {};
+  for (const o of OUTS) { const v = verdictOf(o, false); cnt[v] = (cnt[v] || 0) + 1; }
+  check(JSON.stringify(cnt) === JSON.stringify({ pass: 1, fail: 1, again: 1, unreadable: 1, cannotStart: 2, stop: 5 }), '판 결과 열한 갈래 → 통과 1 · 실패 1 · 다시 1 · 못 읽음 1 · 시작 못 함 2 · 멈춤 5', JSON.stringify(cnt));
+  check(verdictOf('ok', true) === 'again' && verdictOf('requiredFail', true) === 'again', '관문 어김이 붙은 통과 · 실패 → 다시 잰다');
+  const { saveLimit, readLimit, loadAt, limitFile } = require('./lib/loadref');
+  const adapter = { name: 'fake', load: { unit: '명', current: () => 0 } };
+  let n = 0;
+  // script = (인원, 그 인원 몇 번째) → 결과. contam 은 '+c' 꼬리. 판마다 뿌리를 새로(한계 기록 limit.json 이 판 묶음 뿌리에 쌓이므로)
+  const fakeMeasure = (script, runRoot, seen) => {
+    const used = {};
+    return async ({ perRun }) => {
+      seen.push(perRun.load);
+      if (seen.length > 60) throw new Error('판 60개 넘음 — 멈추는 규칙이 안 걸림');   // 고장 난 규칙이 끝없이 돌지 않게
+      used[perRun.load] = (used[perRun.load] || 0) + 1;
+      const [outcome, c] = script(perRun.load, used[perRun.load]).split('+');
+      return { outcome, why: outcome, runDir: path.join(runRoot, String(seen.length)), contam: c ? [{ check: 'idle' }] : [] };
+    };
+  };
+  const above = (x, more = {}) => (load, k) => more[load] ? more[load][Math.min(k, more[load].length) - 1] : load >= x ? 'requiredFail' : 'ok';
+  const go = async (script, args, ad = adapter) => {
+    const runRoot = path.join(TMP, `limit-${++n}`); fs.mkdirSync(runRoot, { recursive: true });
+    const seen = [];
+    const r = await limitCore(Object.assign({ adapter: ad, bundle: { dir: runRoot, hash: 'h' }, scene: 's', runRoot, root: runRoot, measure: fakeMeasure(script, runRoot, seen),
+      from: 1000, to: 2000, resolution: 0.02, confirmRuns: 2, retries: 3 }, args));
+    return Object.assign(r, { seen, wrote: fs.existsSync(r.file), lim: readLimit(runRoot, ad.name, 's'), limOther: readLimit(runRoot, ad.name, 't') });
+  };
+  let r = await go(above(1500));
+  check(r.record.reason === 'boundary' && r.exit === EXIT.ok && r.record.limit === 1484 && r.record.fail_at === 1500 && r.seen.join() === '1000,1500,1500,1500,1250,1375,1437,1468,1484' && r.wrote,
+    '1500 부터 실패 → 반씩 좁혀 한계 1484 · 실패 1500 · 판 아홉(실패 인원만 세 판)', `${r.record.reason} ${r.record.limit} ${r.seen.join()}`);
+  check(r.lim.entry && r.lim.entry.limit === 1484 && r.lim.entry.fail_at === 1500 && r.saved === limitFile(r.record.bundle.dir) && !!r.limOther.none, '경계 → 판 묶음 뿌리 limit.json 에 장면 s 의 한계 1484 를 적음(다른 장면 t 는 없음)', JSON.stringify(r.lim));
+  r = await go(above(1600, { 1500: ['requiredFail', 'ok', 'ok'] }));
+  check(r.record.steps[1].load === 1500 && r.record.steps[1].verdict === 'wobble' && r.record.limit === 1593 && r.record.reason === 'boundary' && r.seen.length === 12,
+    '1500 세 판 중 1판 실패 → 흔들림 = 버틴 것으로 셈 → 그 위에서 한계 1593 · 차 32 = 폭 32 에서 멈춤(판 열둘)', `${r.record.steps.map(s => s.load + ':' + s.verdict).join()} → ${r.record.limit}`);
+  r = await go(above(0, { 1000: ['requiredFail', 'requiredFail', 'ok'] }));
+  check(r.record.reason === 'belowFrom' && r.exit === EXIT.cannotStart && r.record.limit === null && r.seen.length === 3 && !r.lim.entry,
+    '시작 인원부터 과반 실패 → 범위를 다시 · 시작 못 함 2 · 기록 안 함', `${r.record.reason} ${r.seen.length}`);
+  r = await go(above(99999));
+  check(r.record.reason === 'reachedTo' && r.exit === EXIT.cannotStart && r.seen[r.seen.length - 1] === 2000 && !r.lim.entry && r.seen.length === 7,
+    '끝 인원까지 다 버팀 → 마지막에 끝 인원 2000 을 돌려 확인 · 범위를 다시 · 기록 안 함', r.seen.join());
+  r = await go(above(2000));
+  check(r.record.reason === 'boundary' && r.record.fail_at === 2000 && r.record.limit === 1968 && r.lim.entry,
+    '끝 인원 2000 에서만 실패 → 한계 1968 · 실패 2000 · 기록', `${r.record.limit} ${r.record.fail_at}`);
+  r = await go(above(99999), { from: 1500, to: 1500 });
+  check(r.record.reason === 'reachedTo' && r.seen.join() === '1500', '시작 = 끝 인원이 버팀 → 판 하나 · 끝까지 버팀', r.seen.join());
+  r = await go(above(1500, { 1000: ['contaminated', 'ok+c', 'ok'] }));
+  check(r.seen.slice(0, 3).join() === '1000,1000,1000' && r.record.steps[0].runs.length === 3 && r.record.steps[0].verdict === 'pass',
+    '오염 · 관문 어김 붙은 통과 → 같은 인원을 다시(버린 판도 기록)', r.seen.slice(0, 4).join());
+  r = await go(above(1500, { 1500: ['requiredFail+c', 'requiredFail', 'requiredFail', 'requiredFail'] }));
+  check(r.record.steps[1].runs.length === 4 && r.record.steps[1].verdict === 'fail', '관문 어김 붙은 실패 → 버리고 다시 · 그 뒤 세 판으로 판정', `${r.record.steps[1].runs.length}`);
+  r = await go(() => 'contaminated');
+  check(r.record.reason === 'noRun' && r.exit === EXIT.stopped && r.seen.length === 3 && r.record.limit === null, '같은 인원 세 번 다 오염 → 판을 못 얻음 · 멈춤 5', `${r.record.reason} ${r.seen.length}`);
+  r = await go(above(99999, { 1500: ['died'] }));
+  check(r.record.reason === 'stop' && r.exit === EXIT.stopped && r.record.limit === 1000 && !r.lim.entry, '죽은 판 → 그 자리에서 멈춤(한계로 안 읽음) · 여기까지 버틴 1000 은 남김 · 기록 안 함', `${r.record.reason} ${r.record.limit}`);
+  r = await go(above(99999, { 1500: ['unreadable'] }));
+  check(r.record.reason === 'unreadable' && r.exit === EXIT.unreadable, '못 읽은 판 → 못 읽음 4', r.record.reason);
+  r = await go(above(99999, { 1500: ['requiredFail', 'died'] }));
+  check(r.record.reason === 'stop' && r.seen.length === 3, '더 돌리는 판이 죽음 → 멈춤', `${r.record.reason} ${r.seen.length}`);
+  r = await go(above(1500), {}, { name: 'noload' });
+  check(r.exit === EXIT.cannotStart && r.seen.length === 0 && /load 없음/.test(r.record.stop.why), '연결부에 load 가 없음 → 시작 못 함 · 판 0', r.record.stop.why);
+  for (const [bad, re] of [[{ to: 999 }, /끝 인원/], [{ to: null }, /끝 인원/], [{ resolution: 0 }, /멈추는 폭/], [{ resolution: 1 }, /멈추는 폭/], [{ from: 0 }, /시작 인원/]]) {
+    r = await go(above(1500), bad);
+    check(r.exit === EXIT.cannotStart && r.seen.length === 0 && re.test(r.record.stop.why), `인자 ${JSON.stringify(bad)} → 시작 못 함 · 판 0`, r.record.stop.why);
+  }
+  r = await go(above(1500), { confirmRuns: 0 });
+  check(r.record.limit === 1484 && r.seen.length === 7, '더 돌릴 판 0 → 처음 실패에서 바로 못 버팀(판 일곱)', `${r.seen.length}`);
+
+  // 부하 기준 — 한계 기록 → 인원
+  const lr = path.join(TMP, 'loadref');
+  let la = loadAt(lr, adapter, 's', 0.7);
+  check(/파일이 없음/.test(la.why || ''), '한계 기록 파일이 없음 → 인원을 못 정함(까닭에 「없음」)', la.why);
+  put(limitFile(lr), '{깨진');
+  la = loadAt(lr, adapter, 's', 0.7);
+  let threw = ''; try { saveLimit(lr, 'fake', 's', { limit: 1 }); } catch (e) { threw = e.message; }
+  check(/못 읽음/.test(la.why || '') && /덮지 않음/.test(threw), '깨진 기록 → 「못 읽음」(없음과 가름) · 덮어쓰지 않음', `${la.why} / ${threw}`);
+  fs.rmSync(limitFile(lr));
+  saveLimit(lr, 'fake', 's', { limit: 5599 }); saveLimit(lr, 'other', 's', { limit: 10 }); saveLimit(lr, 'fake', 't', { limit: 2000 });
+  check(loadAt(lr, adapter, 's', 0.7).load === 3919 && loadAt(lr, adapter, 's', 0.9).load === 5039 && loadAt(lr, { name: 'other' }, 's', 0.7).load === 7 && loadAt(lr, adapter, 't', 0.7).load === 1400
+    && /없음/.test(loadAt(lr, { name: 'other' }, 't', 0.7).why) && /비율/.test(loadAt(lr, adapter, 's', 1.2).why) && /비율/.test(loadAt(lr, adapter, 's', 0).why),
+    '한계 5599 → 70% 3919 · 90% 5039(내림) · 연결부 · 장면마다 따로(장면 t 2000 → 1400 · 다른 연결부의 t 는 없음) · 비율 0 · 1 넘음은 거부');
+  const { noiseKey, compareScene, collectNoise } = require('./lib/compare');
+  const { config } = require('./lib/paths');
+  const lad = { name: 'fake', load: adapter.load, scenes: [{ name: 's', warmup: 1, window: 2, required: true }], metrics: { primary: { name: 'p', better: 'higher' }, secondary: { name: 'q', better: 'higher' } } };
+  check(noiseKey(lad, 's') === 'fake|s|p|3' && noiseKey(lad, 's', 3919) === 'fake|s|p|3|3919명', '흔들림 표본 열쇠 — 인원을 붙임(한계가 바뀌면 옛 표본을 안 씀) · 인원 없으면 그대로');
+  let calls = 0;
+  const countM = async () => { calls++; return { outcome: 'ok', runDir: TMP, contam: [] }; };
+  const empty = path.join(TMP, 'no-limit');
+  const cs = await compareScene({ adapter: lad, scene: 's', oldB: { hash: 'o' }, newB: { hash: 'n' }, noiseFile: path.join(empty, 'noise.json'), cfg: config(), runRoot: empty, root: empty, measure: countM });
+  const cn = await collectNoise({ adapter: lad, scene: 's', bundle: { hash: 'o' }, pairs: 4, noiseFile: path.join(empty, 'noise.json'), cfg: config(), runRoot: empty, root: empty, measure: countM });
+  check(cs.verdict.kind === 'stopped' && /인원을 못 정함/.test(cs.verdict.why) && cn.ok === false && cn.kind === 'stopped' && calls === 0, '한계 기록 없음 → 교대 비교 · 흔들림 표본 모두 판 0 으로 멈춤', `${cs.verdict.kind} ${cn.kind} 판 ${calls}`);
+  const loads = [];
+  const stopM = async ({ scene }) => { loads.push(scene); return { outcome: 'cannotLaunch', why: '여기서 멈춤', runDir: TMP, contam: [] }; };
+  const withS = path.join(TMP, 'limit-s');
+  saveLimit(withS, 'fake', 's', { limit: 5599 });
+  const cs2 = await compareScene({ adapter: lad, scene: 's', oldB: { hash: 'o' }, newB: { hash: 'n' }, noiseFile: path.join(withS, 'noise.json'), cfg: config(), runRoot: withS, root: withS, measure: stopM });
+  await collectNoise({ adapter: lad, scene: 's', bundle: { hash: 'o' }, pairs: 4, noiseFile: path.join(withS, 'noise.json'), cfg: config(), runRoot: withS, root: withS, measure: stopM });
+  check(!/인원을 못 정함/.test(cs2.verdict.why || '') && loads.join() === 's', '장면 s 의 한계가 있으면 인원 때문에 멈추지 않음 — 교대 비교(표본이 없어 판 전에 멈춤) · 흔들림 표본은 판을 띄움(인원은 measureOne 이 같은 장면 열쇠로 채움)', `${cs2.verdict.why} · ${loads.join()}`);
+  // 판 하나 — 인원을 안 넘기면 한계 × limit.share
+  const { measureOne } = require('./lib/measure');
+  let got = null;
+  const mad = Object.assign({}, lad, { ready: async () => [], run: async (b, sc, dir, perRun) => { got = perRun; throw new Error('여기서 멈춤'); } });
+  const mr = path.join(TMP, 'measure-load');
+  let m = await measureOne({ adapter: mad, bundle: { dir: mr, hash: 'h', files: {} }, scene: 's', runRoot: mr, root: mr, perRun: { seq: 1 } });
+  check(m.outcome === 'notReady' && /인원을 못 정함/.test(m.why) && got === null, '한계 기록 없음 → 판을 안 띄움(notReady)', m.why);
+  saveLimit(mr, 'fake', 't', { limit: 5599 });
+  m = await measureOne({ adapter: mad, bundle: { dir: mr, hash: 'h', files: {} }, scene: 's', runRoot: mr, root: mr, perRun: { seq: 1 } });
+  check(m.outcome === 'notReady' && got === null, '다른 장면(t)의 한계만 있음 → 이 장면(s) 판을 안 띄움(장면마다 한계)', m.why);
+  saveLimit(mr, 'fake', 's', { limit: 5599 });
+  m = await measureOne({ adapter: mad, bundle: { dir: mr, hash: 'h', files: {} }, scene: 's', runRoot: mr, root: mr, perRun: { seq: 1 } });
+  check(got && got.load === Math.floor(5599 * config().limit.share) && got.load_ref.limit === 5599 && m.env.per_run.load === got.load, '인원 없음 → 한계 × limit.share 를 판 인자에 넣고 env 에 적음', JSON.stringify(got));
+  await measureOne({ adapter: mad, bundle: { dir: mr, hash: 'h', files: {} }, scene: 's', runRoot: mr, root: mr, perRun: { seq: 2, load: 1234 } });
+  check(got.load === 1234 && !got.load_ref, '판 인자에 인원이 있으면 그 값(한계 찾기 · 여유 판)', JSON.stringify(got));
+
+  // 여유 판 — 한계 × headroomShare 에서 통과 · 실패만
+  const { headroom } = require('./lib/limit');
+  const hcfg = { limit: { headroomShare: 0.9, confirmRuns: 2 }, compare: { retriesPerSlot: 3 } };
+  const hr = async (script, withLimit = true) => {
+    const root = path.join(TMP, `hr-${++n}`); fs.mkdirSync(root, { recursive: true });
+    if (withLimit) saveLimit(root, 'fake', 's', { limit: 1000 });
+    const seen = [];
+    const v = await headroom({ adapter, bundle: { dir: root, hash: 'h' }, scene: 's', cfg: hcfg, runRoot: root, root, measure: fakeMeasure(script, root, seen) });
+    return Object.assign(v, { seen });
+  };
+  let h = await hr(above(99999));
+  check(h.kind === 'held' && h.ok && h.complete && h.load === 900 && h.seen.join() === '900', '한계 1000 → 900 명 판 하나 통과 → 여유 유지', `${h.kind} ${h.seen.join()}`);
+  h = await hr(above(900));
+  check(h.kind === 'failed' && !h.ok && h.complete && h.seen.length === 3 && /900명/.test(h.why), '900 명 세 판 다 실패 → 여유 줄어듦(끝까지 돎)', `${h.kind} ${h.why}`);
+  h = await hr(above(99999, { 900: ['requiredFail', 'ok', 'ok'] }));
+  check(h.kind === 'held' && h.ok && h.fails === 1 && h.total === 3, '900 명 세 판 중 1판 실패 → 흔들림 = 여유 유지', `${h.kind} ${h.fails}/${h.total}`);
+  h = await hr(above(99999), false);
+  check(h.kind === 'noLimit' && !h.complete && h.seen.length === 0, '한계 기록 없음 → 판 0 · 끝까지 못 돎', h.why);
+  h = await hr(() => 'died');
+  check(h.kind === 'stop' && !h.ok && !h.complete, '죽은 판 → 판정 못 함(끝까지 못 돎)', h.kind);
+
+  // 머지 전 검사 — 여유 판을 언제 돌리고 끝 코드가 어떻게 되나(교대 비교는 가짜로 바꿔 끼움)
+  const { checkCore, problemsOf, putBaseline } = require('./lib/check');
+  const { writeBundle } = require('./lib/measure');
+  const kroot = fakeRepo('limit-check', { 'MMOServer/a.cpp': 'int a;\n', 'CMakeLists.txt': CMAKE_OK, '.gitignore': 'build-vs/\n' });
+  const mk = (name, body) => { const d = path.join(TMP, name); put(path.join(d, 'a.bin'), body); return writeBundle(d, ['a.bin']); };
+  const oldB = mk('kb-old', 'old'), newB = mk('kb-new', 'new');
+  const kad = Object.assign({}, lad, { scenes: [{ name: 's', warmup: 1, window: 2, required: true }, { name: 't', warmup: 1, window: 2, required: true }] });   // 필수 장면 둘 — 여유 판도 장면마다
+  const nad = Object.assign({}, lad); delete nad.load;
+  const kcase = async (verdict, script, { ad = kad, limits = { s: 1000, t: 2000 } } = {}) => {
+    fs.rmSync(path.join(kroot, 'build-vs'), { recursive: true, force: true });
+    putBaseline(kroot, oldB, { adapter: 'fake' });
+    for (const [sc, v] of Object.entries(limits)) saveLimit(kroot, 'fake', sc, { limit: v });
+    const seen = [];
+    const fakeCompare = async ({ scene }) => ({ scene, N: 4, verdict: { kind: verdict, label: verdict }, batches: [{ status: 'done' }] });
+    const runRoot = path.join(kroot, 'build-vs', 'perf-runs', 'k');
+    const res = await checkCore({ root: kroot, adapter: ad, build: async () => newB, compare: fakeCompare,
+      base: { cfg: Object.assign({}, config(), hcfg), runRoot, root: kroot, gate: null, measure: fakeMeasure(script, runRoot, seen) } });
+    const base = JSON.parse(fs.readFileSync(path.join(kroot, 'build-vs', 'perf-runs', 'baseline', 'baseline.json'), 'utf8'));
+    return Object.assign(res, { seen, baseHash: base.hash });
+  };
+  const kinds = o => Object.entries(o.headroom || {}).map(([sc, x]) => `${sc}:${x.kind}`).join();
+  let kr = await kcase('ok', above(99999));
+  check(kr.exit === EXIT.ok && kr.out.ok && kinds(kr.out) === 's:held,t:held' && kr.seen.join() === '900,1800' && kr.baseHash === newB.hash, '비교 통과 + 두 장면 여유 유지 → 통과 0 · 여유 판 900 · 1800 명(장면마다 한계 × 90%) · 기준이 새 묶음으로', `${kr.exit} ${kinds(kr.out)} ${kr.seen.join()}`);
+  kr = await kcase('ok', above(900));
+  check(kr.exit === EXIT.blocked && !kr.out.ok && kr.out.complete && kinds(kr.out) === 's:failed,t:skipped' && kr.seen.join() === '900,900,900' && kr.baseHash === oldB.hash, '앞 장면 여유 줄어듦 → 막힘 1 · 뒤 장면은 안 돎 · 기준 그대로', `${kr.exit} ${kinds(kr.out)} ${kr.seen.join()}`);
+  kr = await kcase('ok', above(1000));
+  check(kr.exit === EXIT.blocked && !kr.out.ok && kr.out.complete && kinds(kr.out) === 's:held,t:failed' && kr.baseHash === oldB.hash, '뒤 장면만 여유 줄어듦 → 막힘 1(두 장면 다 봄)', `${kr.exit} ${kinds(kr.out)}`);
+  kr = await kcase('rejected', above(99999));
+  check(kr.exit === EXIT.blocked && kinds(kr.out) === 's:skipped,t:skipped' && kr.seen.length === 0, '비교에서 느려짐 → 여유 판 안 돎(판 0) · 막힘 1', `${kr.exit} ${kr.seen.length}`);
+  kr = await kcase('ok', above(99999), { limits: {} });
+  check(kr.exit === EXIT.cannotStart && kinds(kr.out) === 's:noLimit,t:skipped' && !kr.out.ok, '한계 기록 없음 → 시작 못 함 2', `${kr.exit} ${kinds(kr.out)}`);
+  kr = await kcase('ok', above(99999), { limits: { s: 1000 } });
+  check(kr.exit === EXIT.cannotStart && kinds(kr.out) === 's:held,t:noLimit' && !kr.out.ok, '뒤 장면의 한계만 없음 → 시작 못 함 2(장면마다 한계)', `${kr.exit} ${kinds(kr.out)}`);
+  kr = await kcase('ok', () => 'unreadable');
+  check(kr.exit === EXIT.unreadable && !kr.out.ok, '여유 판을 못 읽음 → 못 읽음 4', `${kr.exit}`);
+  kr = await kcase('ok', () => 'died');
+  check(kr.exit === EXIT.stopped && !kr.out.ok && !kr.out.complete, '여유 판이 죽음 → 멈춤 5 · 끝까지 못 돎', `${kr.exit}`);
+  kr = await kcase('ok', above(0), { ad: nad });
+  check(kr.exit === EXIT.ok && kr.out.headroom === null && kr.seen.length === 0, '판마다 인원을 못 바꾸는 연결부 → 여유 판 없음(null) · 판 0', `${kr.exit}`);
+  const px = { kind: 'perf', perfHash: 'x', adapter: 'fake', scenes: ['s'], complete: true, ok: true };
+  check(problemsOf(px, { hash: 'x', expect: 'fake', required: ['s'], needHeadroom: true }).some(b => /여유 판/.test(b)) && !problemsOf(Object.assign({ headroom: { s: { ok: true } } }, px), { hash: 'x', expect: 'fake', required: ['s'], needHeadroom: true }).length
+    && problemsOf(Object.assign({}, px, { scenes: ['s', 't'], headroom: { s: { ok: true } } }), { hash: 'x', expect: 'fake', required: ['s', 't'], needHeadroom: true }).some(b => /여유 판.*: t$/.test(b))
+    && !problemsOf(px, { hash: 'x', expect: 'fake', required: ['s'] }).length, '결과 대조 — 여유 판이 필요한 연결부는 필수 장면마다 통과 기록이 있어야(빠진 장면 이름) · 없어도 되는 연결부는 안 봄');
+
+  // 연결부 — 판마다 인원
+  const M = require('./adapters/mmo-zone');
+  const ports = { zone: 1, zoneMon: 2, dummyMon: 3, prom: 4 };
+  const cc = p => p.filter(x => x[2] === 'ClientCount');
+  check(cc(M.iniPlan(ports)).length === 0 && cc(M.iniPlan(ports, 4321)).length === 1 && cc(M.iniPlan(ports, 4321))[0][3] === 4321, '인원을 주면 ClientCount 한 줄 · 안 주면 없음');
+  const sv = (sc, k) => (M.iniPlan(ports, null, M.SCENES.find(s => s.name === sc)).find(x => x[1] === 'Scenario' && x[2] === k) || [])[3];
+  check(M.SCENES.map(s => `${s.name}:${s.required}`).join() === 'town:true,hunt:true' && sv('town', 'HuntMapId') === 0 && sv('hunt', 'HuntMapId') === 5 && sv('town', 'ZoneChangeProbability') === 0 && sv('hunt', 'ZoneChangeProbability') === 0
+    && !M.iniPlan(ports).some(x => x[1] === 'Scenario'), '장면 둘(마을 · 사냥터 둘 다 필수) — 장면마다 더미 설정(사냥 맵 0 · 5 · 무작위 존 이동 0)을 사본에 · 장면이 없으면 안 넣음');
+  const thr = v => { try { M.loadOf({ load: v }); return ''; } catch (e) { return e.message; } };
+  check(M.loadOf({ load: 5000 }) === 5000 && M.loadOf({ seq: 1 }) === null && M.loadOf(null) === null && /양의 정수/.test(thr(0)) && /양의 정수/.test(thr('5')) && /양의 정수/.test(thr(1.5)),
+    '판 인자 load — 양의 정수만 · 없으면 null · 0 · 글자 · 소수는 예외');
+  const fr = path.join(TMP, 'mmo-load'), fb = path.join(fr, 'Run', 'bin'), bd = path.join(fr, 'bundle');
+  fs.mkdirSync(fb, { recursive: true }); fs.mkdirSync(bd, { recursive: true });
+  for (const f of ['MMOServerConfig.ini', 'MMOStressConfig.ini']) { fs.copyFileSync(path.join(repoRoot(), 'Run', 'bin', f), path.join(fb, f)); fs.copyFileSync(path.join(fb, f), path.join(bd, f)); }
+  const a = M.create({ root: fr, runRoot: path.join(fr, 'runs') });
+  const repoCC = M.getIni(fs.readFileSync(path.join(fb, 'MMOStressConfig.ini'), 'latin1'), 'Connection', 'ClientCount');
+  const c1 = a._internal.writeCopies(bd, ports, 4321);
+  const k = 'stress.Connection.ClientCount';
+  check(c1.requested[k] === '4321' && c1.applied[k] === '4321' && Object.keys(c1.requested).every(x => c1.requested[x] === c1.applied[x]), '인원 4321 → 사본 ClientCount 4321 · 넣은 값 = 다시 읽은 값', `${c1.requested[k]} / ${c1.applied[k]}`);
+  const c2 = a._internal.writeCopies(bd, ports, null);
+  check(c2.requested[k] === repoCC && c2.applied[k] === '4321', '인원 없음 → 넘긴 값은 리포 값(사본이 리포와 다르면 판이 「설정 다름」으로 걸린다)', `${c2.requested[k]} / ${c2.applied[k]}`);
+  check(a.load && a.load.current() === Number(repoCC) && M.getIni(fs.readFileSync(path.join(fb, 'MMOStressConfig.ini'), 'latin1'), 'Connection', 'ClientCount') === repoCC, '연결부 load.current = 리포 값 · 리포 사본은 그대로', `${a.load && a.load.current()}`);
+});
+
 // ── T10(조각 17) — perf.js verify: 지금 성능 지문으로 통과한 check 결과가 있는가. 가짜 리포(성능 지문 · 컨텐츠 지문이 실제로 셈)에 결과 파일을 하나씩 두고 부른다
 //   연결부 이름은 가짜 리포의 Tools/Pipeline/pipeline.json(checks.perf.adapter = mmo-zone) · 필수 장면은 그 연결부(adapters/mmo-zone.js)의 것
 section('T10 컨텐츠 공정 연결', () => {
@@ -969,10 +1175,12 @@ section('T10 컨텐츠 공정 연결', () => {
   const only = (over, name = 'perf-20261216-000000.json') => {
     fs.rmSync(dir, { recursive: true, force: true });
     if (over === null) return;
-    put(path.join(dir, name), JSON.stringify(Object.assign({ kind: 'perf', ok: true, exit: 0, sourceHash: content, perfHash: h.hash, adapter: 'mmo-zone', scenes: req, required: req, complete: true }, over)));
+    put(path.join(dir, name), JSON.stringify(Object.assign({ kind: 'perf', ok: true, exit: 0, sourceHash: content, perfHash: h.hash, adapter: 'mmo-zone', scenes: req, required: req, complete: true, headroom: Object.fromEntries(req.map(n => [n, { ok: true }])) }, over)));
   };
   const blocked = [
     ['결과 파일이 없음', null, /결과 파일이 없음/],
+    ['여유 판 기록이 없음(12-17 전 결과)', { headroom: undefined }, /여유 판/],
+    ['여유 판이 한 장면 실패', { headroom: Object.fromEntries(req.map((n, i) => [n, { ok: i > 0 }])) }, /여유 판/],
     ['성능 지문이 다름', { perfHash: '0123456789ab' }, /성능 지문이 다름/],
     ['ok 가 거짓', { ok: false }, /통과가 아님/],
     ['연결부가 target', { adapter: 'target' }, /연결부가 다름\(결과 target/],
@@ -991,7 +1199,7 @@ section('T10 컨텐츠 공정 연결', () => {
   check(v.code === EXIT.ok && /이 소스로 잰 결과 build-vs\/pipeline-checks\/perf-/.test(v.line), 'T10 맞는 파일 → 통과(종료 0) · 「이 소스로 잰 결과」', `${v.code} · ${v.line}`);
   // 막는 것과 통과하는 것이 같이 있으면 — 통과하는 것이 있으면 통과(새 결과가 막혀도 같은 지문의 옛 통과가 있음)
   only({ ok: false }, 'perf-20261216-000002.json');
-  put(path.join(dir, 'perf-20261216-000001.json'), JSON.stringify({ kind: 'perf', ok: true, exit: 0, sourceHash: content, perfHash: h.hash, adapter: 'mmo-zone', scenes: req, required: req, complete: true }));
+  put(path.join(dir, 'perf-20261216-000001.json'), JSON.stringify({ kind: 'perf', ok: true, exit: 0, sourceHash: content, perfHash: h.hash, adapter: 'mmo-zone', scenes: req, required: req, complete: true, headroom: Object.fromEntries(req.map(n => [n, { ok: true }])) }));
   v = verify();
   check(v.code === EXIT.ok && /perf-20261216-000001/.test(v.line), 'T10 새 결과가 막혀도 같은 성능 지문의 통과 결과가 있으면 통과 — 그 파일 이름', `${v.code} · ${v.line}`);
   // 시험 코드만 바뀜 — 성능 지문은 같고 컨텐츠 지문은 다름 → 기계가 내는 「해당 없음」

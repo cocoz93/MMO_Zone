@@ -10,6 +10,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 const { config, EXIT } = require('./paths');
+const { loadAt } = require('./loadref');
 const { perfHash, fileSha } = require('./srchash');
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -100,6 +101,13 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
     return { outcome, why, env, runDir, contam: env.contam || [] };
   };
   if (!sc) return finish('notReady', `모르는 장면: ${scene} (있는 것: ${adapter.scenes.map(s => s.name).join(' · ')})`);
+  // 인원 — 판 인자에 없고 연결부가 판마다 인원을 바꿀 수 있으면 한계 기록 × limit.share(커밋 비교 인원 · lib/loadref.js). 못 정하면 띄우지 않는다
+  if (adapter.load && (perRun.load === undefined || perRun.load === null)) {
+    const la = loadAt(root, adapter, scene, config().limit.share);
+    if (la.why) return finish('notReady', `인원을 못 정함 — ${la.why}`);
+    perRun = Object.assign({}, perRun, { load: la.load, load_ref: { limit: la.limit, share: la.share } });
+    env.per_run = perRun;
+  }
   env.bundle = { dir: bundle.dir, hash: bundle.hash, files: bundle.files, source: bundle.source || null };
 
   // 준비 확인 — 하나라도 빠지면 띄우기 전에 멈춘다(약속 14)

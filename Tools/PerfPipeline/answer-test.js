@@ -396,11 +396,11 @@ section('MMO 연결부', async () => {
   fs.writeFileSync(good, '{}');
   const FAKE = { PERF_MMO_FAKE: path.join(TOOL, 'test', 'mmo-zone-fake.js'), PERF_MMO_FAKE_SEC: '3' };
   const ad = perf(['adapter', '--adapter', 'mmo-zone']);
-  check(ad.status === EXIT.ok && /약속 검사 통과: mmo-zone — 장면 commit-load · 결과 같음 invariants · 관문 enforce/.test(ad.stdout), 'MMO 연결부 약속 검사 통과(장면 commit-load · 결과 같음 invariants · 관문 enforce)', `${ad.status} · ${lastLine(ad.stdout + ad.stderr)}`);
+  check(ad.status === EXIT.ok && /약속 검사 통과: mmo-zone — 장면 town · hunt · 결과 같음 invariants · 관문 enforce/.test(ad.stdout), 'MMO 연결부 약속 검사 통과(장면 town · hunt · 결과 같음 invariants · 관문 enforce)', `${ad.status} · ${lastLine(ad.stdout + ad.stderr)}`);
   const M = (name, env = {}) => {
     const rr = path.join(R, name);
-    const r = perf(['measure', '--adapter', 'mmo-zone', '--scene', 'commit-load', '--bundle', B, '--run-root', rr, '--gate', 'record', '--fake-pc', good], Object.assign({}, FAKE, env));
-    const dir = path.join(rr, 'runs', 'commit-load-1');
+    const r = perf(['measure', '--adapter', 'mmo-zone', '--scene', 'town', '--bundle', B, '--run-root', rr, '--gate', 'record', '--fake-pc', good, '--load', '5599'], Object.assign({}, FAKE, env));   // 인원 = 가짜 서버의 session_count(한계 기록 없이 돈다)
+    const dir = path.join(rr, 'runs', 'town-1');
     return { r, dir, env: readJson(path.join(dir, 'env.json')) || {}, rep: readJson(path.join(dir, 'report.json')) || {}, chk: readJson(path.join(dir, 'out', 'checks.json')) || {} };
   };
   const a = M('ok');

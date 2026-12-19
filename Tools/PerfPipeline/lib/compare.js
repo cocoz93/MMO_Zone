@@ -10,6 +10,7 @@ const path = require('path');
 const { measureOne } = require('./measure');
 const J = require('./judge');
 const { EXIT } = require('./paths');
+const { compareLoad } = require('./loadref');
 
 const LABEL = Object.assign({}, J.LABEL, {
   newFailed: '새 것이 못 버팀', oldFailed: '옛 것이 못 버팀', newNoisy: '새 것만 흔들림', cantBlame: '탓을 못 가름',
@@ -27,9 +28,10 @@ function nextSeq(runRoot) {
 }
 
 const sceneOf = (adapter, scene) => adapter.scenes.find(s => s.name === scene);
-function noiseKey(adapter, scene) {
+// load = 커밋 비교 인원(판마다 인원을 바꾸는 연결부만 — lib/loadref.js). 한계가 바뀌면 열쇠가 바뀌어 옛 인원의 표본을 안 쓴다
+function noiseKey(adapter, scene, load = null) {
   const sc = sceneOf(adapter, scene);
-  return `${adapter.name}|${scene}|${adapter.metrics.primary.name}|${sc ? sc.warmup + sc.window : '?'}`;
+  return `${adapter.name}|${scene}|${adapter.metrics.primary.name}|${sc ? sc.warmup + sc.window : '?'}${load ? `|${load}명` : ''}`;
 }
 // 폭(%) = (최대 − 최소) ÷ 중앙값 × 100
 function width(values) {
@@ -123,13 +125,15 @@ function batchToNoise(batch, bundle, extra = {}) {
 //   noiseFile 의 표본이 모자라면 판 없이 「근거 부족」. 기준판 이탈: 묶음 안(옛 폭 > 표본 최대 폭)은 한 번 다시 재고 또 넘으면 「오염 2연속」 ·
 //   묶음 사이(같은 소스 지문의 앞선 중앙값과의 차 > 표본 최대 폭)는 한 번 다시 재고 또 넘으면 기준판을 갈고 「이탈 뒤」
 async function compareScene({ adapter, scene, oldB, newB, noiseFile, cfg, mode = 'fixed', runRoot, root, gate, timeoutMs = null, measure = measureOne, log = () => {}, set = '' }) {
-  const key = noiseKey(adapter, scene);
+  const la = compareLoad(root, adapter, cfg, scene);
+  const key = noiseKey(adapter, scene, la && la.load);
   const entry = noiseEntry(loadNoise(noiseFile), key);
   const N = cfg.compare.pairs;
   const rec = { at: new Date().toISOString(), adapter: adapter.name, scene, mode, key, noise_file: noiseFile, set,
     bundles: { old: { hash: oldB.hash, source: oldB.source || null, dir: oldB.dir }, new: { hash: newB.hash, source: newB.source || null, dir: newB.dir } },
     N, order: J.orderOf(N, cfg.compare.order), noise: { pairs: entry.pairs.length, batches: entry.batches, max_width: entry.maxWidth, sets: entry.sets }, batches: [], verdict: null };
   const finish = (kind, extra = {}) => { rec.verdict = Object.assign({ kind, label: LABEL[kind] }, extra); return rec; };
+  if (la && la.why) return finish('stopped', { why: `인원을 못 정함 — ${la.why}` });
   if (N % 2 !== 0 || N < 4) return finish('stopped', { why: `쌍 수 ${N} — 4 이상의 짝수여야 함(균형 배정)` });
   if (entry.pairs.length < cfg.judge.minNoisePairs) return finish('insufficient', { why: `흔들림 표본 ${entry.pairs.length}쌍 — ${cfg.judge.minNoisePairs}쌍 이상이어야 판정함(noise 부터)` });
   if (entry.sets.length && !entry.sets.includes(set)) log(`주의 — 흔들림 표본의 --set(${entry.sets.join(' / ') || '없음'})과 이번 --set(${set || '없음'})이 다름`);
@@ -191,7 +195,9 @@ async function compareScene({ adapter, scene, oldB, newB, noiseFile, cfg, mode =
 // 흔들림 표본 모으기 — 같은 실행 묶음을 옛 · 새 양쪽에 넣은 교대 묶음을 쌍 수가 찰 때까지
 async function collectNoise({ adapter, scene, bundle, pairs, noiseFile, cfg, runRoot, root, gate, timeoutMs = null, measure = measureOne, log = () => {}, set = '' }) {
   const N = cfg.compare.pairs;
-  const key = noiseKey(adapter, scene);
+  const la = compareLoad(root, adapter, cfg, scene);
+  if (la && la.why) return { ok: false, kind: 'stopped', why: `인원을 못 정함 — ${la.why}` };
+  const key = noiseKey(adapter, scene, la && la.load);
   const batches = Math.ceil(pairs / N), done = [];
   for (let b = 0; b < batches; b++) {
     log(`흔들림 묶음 ${b + 1}/${batches}`);
