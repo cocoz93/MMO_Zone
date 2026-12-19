@@ -5,6 +5,7 @@
 #include <random>
 #include <map>
 #include <set>
+#include <vector>
 #include "../../../ServerCore/Base/RingBuffer.h"
 #include "../../../Shared/Protocol/Protocol.h"
 #include "MMOStats.h"   // StatsLocal · DummyItemView(가방 · 창고 칸 장부)
@@ -141,15 +142,46 @@ private:
     void CountSortNoAnswer(StatsLocal& stats) const;
     void ClearSortSession();
 
+    // 사냥 — HuntMapId > 0 일 때 창고꾼 · 버리기꾼 · 정리꾼 밖의 더미(사냥꾼). 사냥 맵에 머물며 가장 가까운 몬스터에게 걸어가 친다
+    struct HuntMonster
+    {
+        int32_t id     = 0;
+        float   x      = 0.0f;    // 마지막으로 들은 자리 — 걷는 중이면 HuntPos 가 들은 뒤 지난 시간만큼 앞으로 민다
+        float   y      = 0.0f;    //   (섹터 묶음은 걷기 시작 · 멈춤에만 오고 걷는 동안엔 안 온다)
+        int64_t atMs   = 0;       // 위 자리를 들은 시각
+        int32_t speed  = 0;       // 등장 엔트리의 속도(타일/초)
+        uint8_t dir    = 0;       // Direction (1=UP ~ 4=RIGHT)
+        bool    moving = false;
+    };
+    bool IsHunter(const MMOStressConfig& config) const;
+    void HuntOnArrive(StatsLocal& stats, const MMOStressConfig& config);   // S2C_ZONE_INFO 마다 — 도착은 늘 이것이 먼저 온다(PlayerPlacement.cpp NotifyArrival)
+    void HuntAddEntry(const CreatePlayerEntry& e, int64_t nowMs);
+    void HuntCreateBatch(const char* packet, int64_t nowMs);
+    void HuntDeleteBatch(const char* packet);
+    void HuntSectorUpdates(const char* packet, int64_t nowMs);
+    void HuntMoved(int32_t id, float x, float y, int dir, int moving, int64_t nowMs);   // dir · moving 이 -1 이면 그대로 둔다(SYNC_POSITION 은 자리만 싣는다)
+    void HuntRemove(int32_t id);
+    void HuntOnDeath(StatsLocal& stats, const char* packet, int64_t nowMs);
+    HuntMonster* HuntFind(int32_t id);
+    void HuntPos(const HuntMonster& m, int64_t nowMs, float& x, float& y) const;
+    bool HuntTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);   // true = 이번 틱 할 일을 정했다(아래 무작위 굴림을 안 한다)
+    void HuntSkipTarget(StatsLocal& stats, int64_t nowMs);
+    void ClearHuntMonsters();
+    void ClearHuntSession();
+
     // 이동 로직
     void UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight);
     void SendMoveStart(StatsLocal& stats);
+    void SendMoveStartDir(StatsLocal& stats, uint8_t direction);   // 방향을 정해서 — 사냥꾼이 몬스터 쪽으로 걷거나 몸을 돌릴 때
     void SendMoveStop(StatsLocal& stats);
     void SendHeartbeat(StatsLocal& stats);
     void SendEnterGame(StatsLocal& stats);
     void SendChat(StatsLocal& stats, int64_t nowMs);
     void SendZoneChange(StatsLocal& stats, int targetMapId);
     void SendWhisper(StatsLocal& stats, int clientCount);
+    void SendCommand(StatsLocal& stats, const char* text);   // '/' 명령 — 채팅으로 가지만 방송되지 않아 RTT 측정을 무장하지 않는다
+    void SendAttack(StatsLocal& stats, int32_t targetId);
+    void SendHuntPickup(StatsLocal& stats);
 
     // 패킷 크기 테이블
     static uint16_t GetPacketSize(MsgType type);
@@ -171,6 +203,7 @@ private:
     // 서버에서 수신한 맵 크기 (S2C_ZONE_INFO)
     int32_t     _mapWidth       = 0;
     int32_t     _mapHeight      = 0;
+    int32_t     _mapId          = -1;  // 같은 패킷의 맵 번호 — 사냥꾼이 「지금 사냥 맵인가」를 본다(-1 = 아직)
 
     // 타이밍
     int64_t     _lastTickMs      = 0;
@@ -259,6 +292,25 @@ private:
         bool               gotGround = false;                // 줍기 — 내가 주웠다고 땅에서 사라짐
         int64_t            sentMs    = 0;
     } _srPending;
+
+    // 사냥 — 접속마다 새로(ClearHuntSession). 사냥꾼이 아니면 아무것도 안 채운다
+    std::vector<HuntMonster> _huntMonsters;        // 보이는 산 몬스터 — 한 맵에 수십이라 벡터를 훑는다
+    std::vector<uint8_t>     _huntBucket;          // 번호 아래 10비트 칸마다 그 칸의 몬스터 수 — 섹터 묶음 엔트리(대부분 사람)를 1바이트 읽기로 거른다. 첫 등장 때 만든다
+    int32_t     _huntTargetId       = 0;
+    float       _huntBestDist       = 0.0f;   // 지금 대상에게 가장 가까웠던 거리 — 이보다 가까워져야 「다가감」
+    int64_t     _huntProgressMs     = 0;      // 마지막으로 다가간(또는 닿아 있던) 시각
+    int         _huntMissStreak     = 0;      // 맞힘(DAMAGE) 없이 연달아 친 수
+    int32_t     _huntSkipId         = 0;      // 잠시 제쳐 둔 몬스터(하나만 기억)
+    int64_t     _huntSkipUntilMs    = 0;
+    int32_t     _huntLastAttackedId = 0;      // 마지막으로 친 몬스터 — 곁에서 죽으면 줍는다
+    int64_t     _huntLastAttackMs   = 0;
+    int64_t     _huntPickupAtMs     = 0;      // 0 = 줍기 없음
+    int64_t     _huntAdminAskMs     = 0;      // 0 = 아직 운영자 켜기를 안 보냄
+    bool        _huntAdmin          = false;  // S2C_ADMIN_LOGIN_OK 를 받았다
+    int64_t     _huntZoneRetryMs    = 0;      // 존 이동을 다시 보내도 되는 시각
+    bool        _huntVisited        = false;  // 이번 접속에서 사냥 맵에 들어간 적 있다 — 다음 도착은 재진입
+    bool        _huntDead           = false;
+    int64_t     _huntDeadMs         = 0;
 
     // 난수 생성기 (스레드 로컬이 아닌 인스턴스별)
     std::minstd_rand _rng{std::random_device{}()};

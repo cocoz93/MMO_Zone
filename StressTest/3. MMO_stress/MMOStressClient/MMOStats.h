@@ -99,6 +99,21 @@ struct MMOStats
     std::atomic<int64_t> sortTradesCancelled  {0};
     std::atomic<int64_t> sortTradeUnexpected  {0};   // 기대와 다른 거래 패킷 — 거절 · 짝이 아닌 신청 · 취소 아닌 끝
 
+    // ── 사냥 (누적) — HuntMapId > 0 일 때만 오른다. 보냄(공격)과 맞힘(DAMAGE)을 나란히 둬 「보냈는데 안 맞는다」를 가른다 ──
+    static constexpr int ZONE_CHANGE_FAIL_SLOTS = 11;   // 존 이동 거절 사유 0~10(MSG_S2C_ZONE_CHANGE_FAIL::reason) — 사냥꾼만이 아니라 더미 전부를 센다
+    std::atomic<int64_t> huntAdminAsk         {0};   // 운영자 켜기(/gm 두 번)를 보낸 수 — 접속마다 한 번. 존 이동이 운영자만 되기 때문이다(MapManager.cpp)
+    std::atomic<int64_t> huntAdminOn          {0};   // 운영자가 켜졌다는 답(S2C_ADMIN_LOGIN_OK)을 받은 수
+    std::atomic<int64_t> huntEnter            {0};   // 접속 뒤 처음 사냥 맵에 들어감
+    std::atomic<int64_t> huntReenter          {0};   // 같은 접속에서 다시 들어감(죽어 마을로 갔다 돌아옴 등)
+    std::atomic<int64_t> huntAttackSent       {0};
+    std::atomic<int64_t> huntAttackHit        {0};   // 내가 때린 피해(S2C_DAMAGE 의 attackerId = 나)를 받은 수
+    std::atomic<int64_t> huntTargetSkip       {0};   // 다가가지 못했거나 연달아 헛쳐서 그 몬스터를 잠시 제쳐 둠
+    std::atomic<int64_t> huntMonsterDeathSeen {0};   // 아는 몬스터의 죽음(S2C_DEATH) — 보는 더미마다 센다
+    std::atomic<int64_t> huntSelfDeath        {0};   // 사냥꾼 본인의 죽음
+    std::atomic<int64_t> huntPickupSent       {0};   // 내가 친 몬스터가 곁에서 죽은 뒤 보낸 줍기
+    std::atomic<int64_t> huntPickupRejected[PICKUP_FAIL_SLOTS] = {};   // 위 줍기의 거절 — 사유는 버리기꾼 줍기와 같은 칸
+    std::atomic<int64_t> zoneChangeFailReason[ZONE_CHANGE_FAIL_SLOTS] = {};
+
     // ── 칸 장부 — 창고꾼 · 버리기꾼 · 정리꾼이 아는 자기 가방 · 창고의 지금 칸. 더미 QA 가 내보낸 뒤의 DB 줄과 하나씩 견준다 ──
     //   바뀐 바퀴에만 적으므로 셋을 안 켠 부하 측정에서는 자물쇠를 안 잡는다
     mutable std::mutex               viewLock;
@@ -210,6 +225,20 @@ struct StatsLocal
     int64_t sortTradesOpened     = 0;
     int64_t sortTradesCancelled  = 0;
     int64_t sortTradeUnexpected  = 0;
+
+    // 사냥
+    int64_t huntAdminAsk         = 0;
+    int64_t huntAdminOn          = 0;
+    int64_t huntEnter            = 0;
+    int64_t huntReenter          = 0;
+    int64_t huntAttackSent       = 0;
+    int64_t huntAttackHit        = 0;
+    int64_t huntTargetSkip       = 0;
+    int64_t huntMonsterDeathSeen = 0;
+    int64_t huntSelfDeath        = 0;
+    int64_t huntPickupSent       = 0;
+    int64_t huntPickupRejected[MMOStats::PICKUP_FAIL_SLOTS] = {};
+    int64_t zoneChangeFailReason[MMOStats::ZONE_CHANGE_FAIL_SLOTS] = {};
 
     // 칸 장부 — 이번 바퀴에 바뀐 사람만
     std::map<int64_t, DummyItemView> views;
@@ -343,6 +372,20 @@ struct StatsLocal
         if (sortTradesOpened != 0)    g.sortTradesOpened.fetch_add(sortTradesOpened, std::memory_order_relaxed);
         if (sortTradesCancelled != 0) g.sortTradesCancelled.fetch_add(sortTradesCancelled, std::memory_order_relaxed);
         if (sortTradeUnexpected != 0) g.sortTradeUnexpected.fetch_add(sortTradeUnexpected, std::memory_order_relaxed);
+        if (huntAdminAsk != 0)        g.huntAdminAsk.fetch_add(huntAdminAsk, std::memory_order_relaxed);
+        if (huntAdminOn != 0)         g.huntAdminOn.fetch_add(huntAdminOn, std::memory_order_relaxed);
+        if (huntEnter != 0)           g.huntEnter.fetch_add(huntEnter, std::memory_order_relaxed);
+        if (huntReenter != 0)         g.huntReenter.fetch_add(huntReenter, std::memory_order_relaxed);
+        if (huntAttackSent != 0)      g.huntAttackSent.fetch_add(huntAttackSent, std::memory_order_relaxed);
+        if (huntAttackHit != 0)       g.huntAttackHit.fetch_add(huntAttackHit, std::memory_order_relaxed);
+        if (huntTargetSkip != 0)      g.huntTargetSkip.fetch_add(huntTargetSkip, std::memory_order_relaxed);
+        if (huntMonsterDeathSeen != 0) g.huntMonsterDeathSeen.fetch_add(huntMonsterDeathSeen, std::memory_order_relaxed);
+        if (huntSelfDeath != 0)       g.huntSelfDeath.fetch_add(huntSelfDeath, std::memory_order_relaxed);
+        if (huntPickupSent != 0)      g.huntPickupSent.fetch_add(huntPickupSent, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::PICKUP_FAIL_SLOTS; ++i)
+            if (huntPickupRejected[i] != 0) g.huntPickupRejected[i].fetch_add(huntPickupRejected[i], std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::ZONE_CHANGE_FAIL_SLOTS; ++i)
+            if (zoneChangeFailReason[i] != 0) g.zoneChangeFailReason[i].fetch_add(zoneChangeFailReason[i], std::memory_order_relaxed);
         if (!views.empty())
         {
             std::lock_guard<std::mutex> lock(g.viewLock);
@@ -458,6 +501,18 @@ struct StatsLocal
         sortTradesOpened = 0;
         sortTradesCancelled = 0;
         sortTradeUnexpected = 0;
+        huntAdminAsk = 0;
+        huntAdminOn = 0;
+        huntEnter = 0;
+        huntReenter = 0;
+        huntAttackSent = 0;
+        huntAttackHit = 0;
+        huntTargetSkip = 0;
+        huntMonsterDeathSeen = 0;
+        huntSelfDeath = 0;
+        huntPickupSent = 0;
+        std::memset(huntPickupRejected, 0, sizeof(huntPickupRejected));
+        std::memset(zoneChangeFailReason, 0, sizeof(zoneChangeFailReason));
         views.clear();
         rttSumMs = 0;
         rttSamples = 0;

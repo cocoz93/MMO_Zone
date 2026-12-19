@@ -26,6 +26,7 @@ struct MMOStressConfig
     int         zoneChangeProbability   = 5;
     int         heartbeatIntervalSec    = 20;
     int         targetMapId             = 1;
+    int         huntMapId               = 0;   // 사냥 맵 번호 — 0 = 안 함(예전 그대로). 0 보다 크면 창고꾼 · 버리기꾼 · 정리꾼 밖의 더미가 그 맵에 머물며 몬스터를 친다(무작위 존 이동은 꺼진다)
     int         whisperProbability      = 0;   // 틱마다 따로 굴리는 귓속말 몫(%) — 0 = 안 함. 이동·채팅 굴림과 따로라 켜도 그 몫은 그대로
     int         storageEveryN           = 0;   // 더미 번호 % N == 0 이 창고꾼(주모 앞에서 창고만 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
     int         storageProbability      = 0;   // 창고꾼이 답을 받은 뒤 틱마다 다음 창고 요청을 굴리는 몫(%)
@@ -104,6 +105,7 @@ struct MMOStressConfig
         zoneChangeProbability   = GetPrivateProfileIntW(L"Scenario", L"ZoneChangeProbability", zoneChangeProbability, path);
         heartbeatIntervalSec    = GetPrivateProfileIntW(L"Scenario", L"HeartbeatIntervalSec", heartbeatIntervalSec, path);
         targetMapId             = GetPrivateProfileIntW(L"Scenario", L"TargetMapId", targetMapId, path);
+        huntMapId               = GetPrivateProfileIntW(L"Scenario", L"HuntMapId", huntMapId, path);
         whisperProbability      = GetPrivateProfileIntW(L"Scenario", L"WhisperProbability", whisperProbability, path);
         storageEveryN           = GetPrivateProfileIntW(L"Scenario", L"StorageEveryN", storageEveryN, path);
         storageProbability      = GetPrivateProfileIntW(L"Scenario", L"StorageProbability", storageProbability, path);
@@ -172,6 +174,7 @@ private:
         wprintf(L"  ZoneChangeProbab  : %d\n", zoneChangeProbability);
         wprintf(L"  HeartbeatSec      : %d\n", heartbeatIntervalSec);
         wprintf(L"  TargetMapId       : %d\n", targetMapId);
+        wprintf(L"  HuntMapId         : %d\n", huntMapId);
         wprintf(L"  WhisperProbab     : %d\n", whisperProbability);
         wprintf(L"  StorageEveryN     : %d\n", storageEveryN);
         wprintf(L"  StorageProbab     : %d\n", storageProbability);
