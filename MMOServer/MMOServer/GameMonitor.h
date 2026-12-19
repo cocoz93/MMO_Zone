@@ -26,10 +26,12 @@
 #include "SkillTable.h"       // USE_SKILL — 스킬 표 줄 수 상한(MAX_SKILL_ROWS)만큼 시전 칸을 잡는다
 #include "EnterGate.h"        // 입장 번호 판정(EnterCodeResult) 수만큼 칸을 잡는다
 #include "MapManager.h"       // 존 이동 요청 결과(ZoneChangeReject — 맵 관리자의 어휘) 수만큼 칸을 잡는다
+#include "Zone.h"             // USE_SKILL — 이동 스킬의 갈 자리 거절 까닭(LandCheck — 존의 어휘) 수만큼 칸을 잡는다
 #include <Protocol/PartyNoticeName.h>   // 존 서버가 낸 파티 거절의 지표 이름
 #include "Room.h"             // USE_PARTY — 방 들어가기 결과(RoomEntryReject) 수만큼 칸을 잡는다
 #include "ShopSystem.h"       // USE_SHOP — 사고팔기 거절 사유(ShopReject) 수만큼 칸을 잡는다
 #include "StorageSystem.h"    // USE_STORAGE — 창고 거절 사유(StorageReject) 수만큼 칸을 잡는다
+#include "EnhanceSystem.h"    // USE_ENHANCE — 강화 거절 사유(EnhanceReject) 수만큼 칸을 잡는다
 #include "QuestRules.h"       // USE_QUEST — 퀘스트 거절 사유(QuestReject) 수만큼 칸을 잡는다
 
 // [사유 enum 의 집 — 규칙 하나] 사유는 그것을 정하는 층의 헤더에 산다(10-06, 아키텍처 전수검사 7번).
@@ -92,11 +94,46 @@ inline const char* TradeEndName(TradeEnd r)
 }
 #endif
 
+#if USE_DUEL
+// 결투의 지표 라벨 둘 — 거절(DuelFail)·끝(DuelEnd)은 와이어 enum 그대로다(Protocol.h 결투 절 · 거래와 같은 규칙)
+inline const char* DuelFailName(DuelFail r)
+{
+    static_assert(static_cast<int>(DuelFail::COUNT) == 7, "DuelFail 을 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case DuelFail::NO_TARGET:   return "no_target";
+    case DuelFail::SELF:        return "self";
+    case DuelFail::DEAD:        return "dead";
+    case DuelFail::TARGET_DEAD: return "target_dead";
+    case DuelFail::SELF_BUSY:   return "self_busy";
+    case DuelFail::TARGET_BUSY: return "target_busy";
+    case DuelFail::NO_REQUEST:  return "no_request";
+    case DuelFail::COUNT:       break;
+    }
+    return "?";
+}
+
+inline const char* DuelEndName(DuelEnd r)
+{
+    static_assert(static_cast<int>(DuelEnd::COUNT) == 5, "DuelEnd 를 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case DuelEnd::DEFEATED: return "defeated";
+    case DuelEnd::DECLINED: return "declined";
+    case DuelEnd::EXPIRED:  return "expired";
+    case DuelEnd::LEFT:     return "left";
+    case DuelEnd::DEAD:     return "dead";
+    case DuelEnd::COUNT:    break;
+    }
+    return "?";
+}
+#endif
+
 #if USE_MAIL
 // 우편의 지표 라벨 둘 — 결과(MailResult)는 와이어 enum 그대로다(Protocol.h 우편 절 · 거래와 같은 규칙). 지표가 모든 값을 0 부터 내보낸다
 inline const char* MailResultName(MailResult r)
 {
-    static_assert(static_cast<int>(MailResult::COUNT) == 27, "MailResult 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(MailResult::COUNT) == 28, "MailResult 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case MailResult::OK:               return "ok";
@@ -126,6 +163,7 @@ inline const char* MailResultName(MailResult r)
     case MailResult::ACC_OFFLINE:      return "acc_offline";
     case MailResult::ACC_TIMEOUT:      return "acc_timeout";
     case MailResult::OTHER_CHARACTER:  return "other_character";
+    case MailResult::ENHANCED:         return "enhanced";
     case MailResult::COUNT:            break;
     }
     return "?";
@@ -467,12 +505,14 @@ enum class InvLoadSkip : uint8_t
     BAD_COUNT,       // 개수가 0 이하이거나 쌓임 한도를 넘는다
     TOO_MANY_ROWS,   // 결과에 다 못 실은 줄(DB_INV_MAX_ROWS 초과)
     BAD_MONEY,       // 캐릭터 행의 돈이 범위 밖(음수 · MONEY_MAX 초과) — 안 넣고 0 으로 시작(원래 값은 로그 · npc-shop-plan.md 따라 나온 것 7)
+    BAD_ENHANCE,     // 칸 줄의 강화 단계가 그 아이템에 안 맞음(음수 · 20 초과 · 장비 아닌 줄에 1 이상) — ★ 아이템은 넣고 단계만 0 으로 시작(돈과 같은 규칙 · 원래 값은 로그)
+    WRONG_PART,      // 착용 칸에 든 장비의 부위(아이템 표 slot)가 그 칸과 다르다 — WRONG_TAB 과 같은 처리(세고 건너뜀 · DB 줄은 안 지움 · 12-17)
     COUNT
 };
 
 inline const char* InvLoadSkipName(InvLoadSkip r)
 {
-    static_assert(static_cast<int>(InvLoadSkip::COUNT) == 6, "InvLoadSkip 을 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(InvLoadSkip::COUNT) == 8, "InvLoadSkip 을 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case InvLoadSkip::BAD_SLOT:      return "bad_slot";
@@ -481,16 +521,19 @@ inline const char* InvLoadSkipName(InvLoadSkip r)
     case InvLoadSkip::BAD_COUNT:     return "bad_count";
     case InvLoadSkip::TOO_MANY_ROWS: return "too_many_rows";
     case InvLoadSkip::BAD_MONEY:     return "bad_money";
+    case InvLoadSkip::BAD_ENHANCE:   return "bad_enhance";
+    case InvLoadSkip::WRONG_PART:    return "wrong_part";
     case InvLoadSkip::COUNT:         break;
     }
     return "?";
 }
 
 // 돈이 들어온 길 · 나간 길 — 지표 라벨(mmo_money_in_total{source} · mmo_money_out_total{sink}). 세는 곳은 돈이 실제로 바뀐 자리마다 한 줄
-//   (들어옴 = 줍기 · 팔기 · 방 보상 · 운영 명령 /item · 우편 받기 · 나감 = 사기 · 우편 보내기 · 우편 수수료). 「넣은 돈 − 뺀 돈 = 지금 가진 돈의 합(접속 중 · 불러온 몫 제외)」을 시험이 맞춘다.
+//   (들어옴 = 줍기 · 팔기 · 방 보상 · 운영 명령 /item · 우편 받기 · 나감 = 사기 · 우편 보내기 · 우편 수수료 · 장비 강화). 「넣은 돈 − 뺀 돈 = 지금 가진 돈의 합(접속 중 · 불러온 몫 제외)」을 시험이 맞춘다.
 //   우편은 보낸 사람의 돈이 MAIL_SEND 로 나가고 받는 사람이 받을 때 MAIL 로 들어온다 — 그 사이(안 받은 우편)는 DB 에만 있다. 수수료는 사라진다(MAIL_FEE).
+//   강화 비용도 사라진다(ENHANCE — 성공 · 실패 모두 · 12-16. 강화 지표 mmo_enhance_money_spent_total 과 같은 값이다).
 enum class MoneySource : uint8_t { PICKUP, SELL, REWARD, COMMAND, MAIL, COUNT };
-enum class MoneySink   : uint8_t { BUY, MAIL_SEND, MAIL_FEE, COUNT };
+enum class MoneySink   : uint8_t { BUY, MAIL_SEND, MAIL_FEE, ENHANCE, COUNT };
 
 inline const char* MoneySourceName(MoneySource s)
 {
@@ -509,12 +552,13 @@ inline const char* MoneySourceName(MoneySource s)
 
 inline const char* MoneySinkName(MoneySink s)
 {
-    static_assert(static_cast<int>(MoneySink::COUNT) == 3, "MoneySink 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(MoneySink::COUNT) == 4, "MoneySink 를 늘렸으면 이름도 붙일 것");
     switch (s)
     {
     case MoneySink::BUY:       return "buy";
     case MoneySink::MAIL_SEND: return "mail_send";
     case MoneySink::MAIL_FEE:  return "mail_fee";
+    case MoneySink::ENHANCE:   return "enhance";
     case MoneySink::COUNT:     break;
     }
     return "?";
@@ -542,7 +586,7 @@ inline const char* UseItemRejectName(UseItemReject r)
 
 inline const char* EquipRejectName(EquipReject r)
 {
-    static_assert(static_cast<int>(EquipReject::COUNT) == 8, "EquipReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(EquipReject::COUNT) == 10, "EquipReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case EquipReject::BAD_SLOT:       return "bad_slot";
@@ -550,6 +594,8 @@ inline const char* EquipRejectName(EquipReject r)
     case EquipReject::ITEM_CHANGED:   return "item_changed";
     case EquipReject::IN_TRADE:       return "in_trade";
     case EquipReject::NOT_EQUIPPABLE: return "not_equippable";
+    case EquipReject::WRONG_JOB:      return "wrong_job";
+    case EquipReject::LEVEL_TOO_LOW:  return "level_too_low";
     case EquipReject::DEAD:           return "dead";
     case EquipReject::COOLDOWN:       return "cooldown";
     case EquipReject::TAB_FULL:       return "tab_full";
@@ -561,7 +607,7 @@ inline const char* EquipRejectName(EquipReject r)
 #if USE_DROP
 inline const char* DiscardRejectName(DiscardReject r)
 {
-    static_assert(static_cast<int>(DiscardReject::COUNT) == 6, "DiscardReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(DiscardReject::COUNT) == 7, "DiscardReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case DiscardReject::DEAD:          return "dead";
@@ -569,6 +615,7 @@ inline const char* DiscardRejectName(DiscardReject r)
     case DiscardReject::ITEM_CHANGED:  return "item_changed";
     case DiscardReject::IN_TRADE:      return "in_trade";
     case DiscardReject::NOT_DROPPABLE: return "not_droppable";
+    case DiscardReject::ENHANCED:      return "enhanced";
     case DiscardReject::BAD_COUNT:     return "bad_count";
     case DiscardReject::COUNT:         break;
     }
@@ -642,6 +689,30 @@ inline const char* StorageRejectName(StorageReject r)
     case StorageReject::STORAGE_FULL: return "storage_full";
     case StorageReject::BAG_FULL:     return "bag_full";
     case StorageReject::COUNT:        break;
+    }
+    return "?";
+}
+#endif
+
+#if USE_ENHANCE
+// 강화 거절의 지표 라벨 — 사유 enum 은 CEnhanceSystem 이 정한다(EnhanceSystem.h). 와이어 값으로는 CEnhanceHandler 가 바꾼다.
+inline const char* EnhanceRejectName(EnhanceReject r)
+{
+    static_assert(static_cast<int>(EnhanceReject::COUNT) == 11, "EnhanceReject 를 늘렸으면 이름도 붙일 것");
+    switch (r)
+    {
+    case EnhanceReject::DEAD:             return "dead";
+    case EnhanceReject::NO_NPC:           return "no_npc";
+    case EnhanceReject::NOT_IN_REACH:     return "not_in_reach";
+    case EnhanceReject::NOT_SMITH:        return "not_smith";
+    case EnhanceReject::BAD_SLOT:         return "bad_slot";
+    case EnhanceReject::ITEM_CHANGED:     return "item_changed";
+    case EnhanceReject::LEVEL_CHANGED:    return "level_changed";
+    case EnhanceReject::NOT_EQUIP:        return "not_equip";
+    case EnhanceReject::IN_TRADE:         return "in_trade";
+    case EnhanceReject::MAX_LEVEL:        return "max_level";
+    case EnhanceReject::NOT_ENOUGH_MONEY: return "not_enough_money";
+    case EnhanceReject::COUNT:            break;
     }
     return "?";
 }
@@ -721,7 +792,7 @@ inline const char* BuffEndName(BuffEnd e)
 //   ★ 위 USE_INVENTORY 블록 밖이어야 한다 — 스킬은 가방과 따로 켜고 끈다(가방을 끈 빌드에서 이름표가 사라졌던 판, 10-10 토글 빌드).
 inline const char* SkillRejectName(SkillReject r)
 {
-    static_assert(static_cast<int>(SkillReject::COUNT) == 9, "SkillReject 를 늘렸으면 이름도 붙일 것");
+    static_assert(static_cast<int>(SkillReject::COUNT) == 10, "SkillReject 를 늘렸으면 이름도 붙일 것");
     switch (r)
     {
     case SkillReject::BAD_SKILL: return "bad_skill";
@@ -733,7 +804,23 @@ inline const char* SkillRejectName(SkillReject r)
     case SkillReject::LOW_MP:    return "low_mp";
     case SkillReject::NO_TARGET: return "no_target";
     case SkillReject::OUT_OF_RANGE: return "out_of_range";
+    case SkillReject::BLOCKED:   return "blocked";
     case SkillReject::COUNT:     break;
+    }
+    return "?";
+}
+
+// 이동 스킬의 갈 자리 거절 까닭의 지표 라벨(12-16) — 까닭 enum 은 존이 정한다(Zone.h LandCheck). OK 칸은 세지 않는다
+inline const char* LandCheckName(LandCheck c)
+{
+    static_assert(static_cast<int>(LandCheck::COUNT) == 4, "LandCheck 를 늘렸으면 이름도 붙일 것");
+    switch (c)
+    {
+    case LandCheck::OK:           return "ok";
+    case LandCheck::OUTSIDE:      return "outside";
+    case LandCheck::BLOCKED_CELL: return "blocked_cell";
+    case LandCheck::THROUGH_WALL: return "through_wall";
+    case LandCheck::COUNT:        break;
     }
     return "?";
 }
@@ -956,6 +1043,7 @@ public:
         Counter _equipped;                                          // 끼우기 성공
         Counter _unequipped;                                        // 빼기 성공
         Counter _rejected[static_cast<int>(EquipReject::COUNT)];    // 거절, 사유별
+        Counter _byPart[2][INVENTORY_WORN_SLOTS];                   // 성공, [0 끼우기 · 1 빼기][부위] — Σ부위 = 위 방향 칸(12-17 보호구 · 장신구)
     } _equip;
 #endif
 
@@ -984,6 +1072,19 @@ public:
         Counter _opened;                                               // 열기 성공 = 보낸 창고 목록(S2C_STORAGE_LIST) 수
         Counter _rejected[static_cast<int>(StorageReject::COUNT)];     // 거절, 사유별
     } _storage;
+#endif
+
+#if USE_ENHANCE
+    // ══════════════════════════════════════════════════════════════
+    // 장비 강화 (USE_ENHANCE) — 돈을 낸 시도는 목표 단계 · 결과마다 한 칸, 거절은 사유마다 한 칸(배열). 쓴 돈은 금액(전).
+    //   세는 곳은 CEnhanceSystem::Try 한 곳 — 「사유 칸 합 = 거절 수」 · 「success + fail = 돈을 낸 요청 수」 · 「쓴 돈 = 돈 나감{enhance}」.
+    // ══════════════════════════════════════════════════════════════
+    struct alignas(64) EnhanceCounters
+    {
+        Counter _tried[ENHANCE_LEVEL_CAP + 1][2];                      // [목표 단계 1..20][0 성공 · 1 실패] — [0] 줄은 안 쓴다
+        Counter _moneySpent;                                           // 강화에 쓴 돈(전) — 성공 · 실패 모두
+        Counter _rejected[static_cast<int>(EnhanceReject::COUNT)];     // 거절, 사유별(돈 안 냄)
+    } _enhance;
 #endif
 #endif
 
@@ -1039,6 +1140,10 @@ public:
         Counter _castCancelled[static_cast<int>(CastCancel::COUNT)];   // 끊긴 주문, 사유별 — 끊는 자리마다 사유가 달라 한 자리를 빠뜨리면 그 칸만 0 이다.
                                                                     //   등식(조용해진 뒤) = 외운 스킬의 _castStarted 합 = 그 스킬들의 _cast 합 + _castCancelled 합
         Counter _hits[MAX_SKILL_ROWS];                              // 스킬로 맞힌 대상 수, 스킬별 — 범위 스킬은 한 시전에 여럿. 피해 스킬만(지속 효과는 _buff 가 센다)
+        Counter _moves[MAX_SKILL_ROWS];                             // 이동 스킬로 실제로 옮긴 수, 스킬별(12-16). 세는 곳 = CCombatHandler::OnSkillMove(옮기기를 부른 뒤).
+                                                                    //   등식 = 이동 줄의 _cast 와 같다(비용을 뗀 시전마다 한 번 옮긴다)
+        Counter _moveBlocked[static_cast<int>(LandCheck::COUNT)];   // 이동 스킬의 갈 자리 거절, 까닭별(Zone.h LandCheck — OK 칸은 안 쓴다). 세는 곳 = CSkillSystem::CheckMoveSpot.
+                                                                    //   등식 = 셋의 합이 _rejected[BLOCKED] 와 같다(시작 · 끝 검사 둘 다)
 
         // 몬스터(보스)가 쓴 몫 — 위 셋과 같은 칸 모양이다. 위 셋은 **사람 몫** 그대로 두고(이름·뜻 불변 — 대시보드 호환) 몬스터 것은 따로 센다.
         //   안 가르면 보스의 시전이 사람 시전 수에 섞인다(SkillSystem.cpp UseSkill 의 약속, 10-13). 가르는 곳은 CSkillSystem 한 곳(시전자 종류).
@@ -1284,6 +1389,31 @@ public:
         Counter _stateSent;                                               // S2C_TRADE_STATE 보낸 수
         Counter _endSent;                                                 // S2C_TRADE_END 보낸 수
     } _trade;
+#endif
+
+#if USE_DUEL
+    // ══════════════════════════════════════════════════════════════
+    // 1:1 결투 (USE_DUEL) — 세는 곳은 CDuelSystem 안(_hits 는 CCombatSystem::ApplyHit 의 결투 처리 · 보내기 몫 넷은 CDuelHandler 의 알림 함수 한 곳씩).
+    //   ★ 등식(조용해진 뒤): _requests = _opened + Σ _requestsEnded + _pending · _opened = Σ _ended + _active ·
+    //     _floored = _ended[DEFEATED] · _askSent = _requests · _startSent = 2 × _opened.
+    //     _endSent 로는 등식을 안 세운다 — 끊긴 사람에게 보낸 것도 세어 흔들린다
+    // ══════════════════════════════════════════════════════════════
+    struct alignas(64) DuelCounters
+    {
+        Counter _requests;                                                // 신청 표에 넣은 수
+        Counter _requestsEnded[static_cast<int>(DuelEnd::COUNT)];         // 결투가 안 열리고 끝난 신청, 까닭별(DECLINED · EXPIRED · LEFT · DEAD)
+        Counter _pending;                                                 // [게이지] 지금 신청 표 크기
+        Counter _opened;                                                  // 열린 결투(수락된 신청)
+        Counter _ended[static_cast<int>(DuelEnd::COUNT)];                 // 끝난 결투, 까닭별(DEFEATED · LEFT · DEAD)
+        Counter _active;                                                  // [게이지] 지금 열린 결투 수
+        Counter _fails[static_cast<int>(DuelFail::COUNT)];                // 요청 거절, 사유별(S2C_DUEL_FAIL 보낸 수와 같다)
+        Counter _hits;                                                    // 결투 상대에게 들어간 타격(바닥에서 멈춘 것 포함)
+        Counter _floored;                                                 // 바닥(체력 1)에서 멈춘 타격 — 결투를 끝낸 한 대
+        Counter _askSent;                                                 // S2C_DUEL_ASK 보낸 수 — _requests 와 같아야 한다
+        Counter _askEndSent;                                              // S2C_DUEL_ASK_END 보낸 수
+        Counter _startSent;                                               // S2C_DUEL_START 보낸 수 — 2 × _opened
+        Counter _endSent;                                                 // S2C_DUEL_END 보낸 수(끊긴 사람에게 보낸 것도 센다)
+    } _duel;
 #endif
 
 #if USE_MAIL

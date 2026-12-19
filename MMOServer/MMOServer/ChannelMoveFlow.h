@@ -24,10 +24,13 @@
 #include <Link/LinkRequests.h>
 #include <Protocol/ServerLinkProtocol.h>
 #include <cstdint>
+#include <functional>
 #include <vector>
+#include <unordered_map>
 
 #include "GameMonitor.h"
 
+class CEntryHandler;
 class CCharacterStore;
 class CMapManager;
 class CPacketRoutes;
@@ -57,11 +60,20 @@ public:
 
     void Configure(int zoneServerId, int channelBlock);
     void SetTimeoutSec(int timeoutSec) { _timeoutMs = int64_t{ timeoutSec } * 1000; }
+    // 내보내기 직전 알림 — 인자 = 그 사람 · 입장 번호 유효 초(손넘김 답의 ttlSec). 친구가 월드에 「옮겨 가는 중」을 알린다(퇴장 알림보다 먼저 · 같은 연결).
+    //   메인 스레드, Start 전. 안 넣으면 아무것도 안 부른다
+    void SetHandoffNotice(std::function<void(CPlayer*, int)> notice) { _onHandoff = std::move(notice); }
     bool RegisterRoutes(CPacketRoutes& routes);
 
     void Tick(int64_t nowMs);
     void OnSaved(CPlayer* player, bool ok);   // 저장소가 넘김 저장의 회신을 알린다
-    void OnCharacterDown();                   // 캐릭터 서버 연결 끊김
+    void OnCharacterDown();   // 캐릭터 서버 연결 끊김
+    void OnExit(CPlayer* player);
+    void Emergency();
+    void SetEntry(CEntryHandler& entry) { _entry = &entry; }
+    int SaveDelayMs() const;
+    int Blocked() const { return _blocked; }
+    int InProgress() const { return static_cast<int>(_saving.size()+_closing.size()); }
     void OnHandoffAck(const LINK_HANDOFF_ACK& ack, int64_t nowMs);
 
 private:
@@ -70,6 +82,7 @@ private:
         SessionId           sessionId;
         ChannelNumber::Place dest;
         int64_t             deadlineMs;
+        int64_t             startedMs = 0;
     };
     struct Closing
     {
@@ -77,6 +90,23 @@ private:
         int64_t   dueMs;
     };
 
+    struct Update
+    {
+        int64_t wave=0, revision=0, seen=0, requestAt=0, retry=0;
+        int reminder=0;
+        bool arriving=false, acknowledged=false;
+    };
+    std::unordered_map<SessionId, Update> _updates;
+    std::unordered_map<SessionId, CharacterId> _confirming;
+    int64_t _nextScan=0;
+    int64_t _lastSaveAt=0;
+    int _lastSaveMs=0;
+    int _blocked=0;
+    CEntryHandler* _entry=nullptr;
+    void SendUpdate(CPlayer* player, uint8_t kind);
+    void OnUpdateReply(CPlayer* player, CSerialBuffer* msg);
+    void BeginSave(CPlayer* player, ChannelNumber::Place dest);
+    void TickUpdate();
     void RecvMoveReq(CPlayer* player, CSerialBuffer* msg);
     ChannelMoveResult Check(const CPlayer* player, int32_t visibleNo, ChannelNumber::Place& out);
     void StopWalking(CPlayer* player);
@@ -102,6 +132,7 @@ private:
 
     std::vector<Saving>  _saving;    // 확정 저장을 기다리는 사람 — 끊긴 사람은 시한에 빠진다
     std::vector<Closing> _closing;   // 내보낸 뒤 닫을 세션
+    std::function<void(CPlayer*, int)> _onHandoff;   // 내보내기 직전 알림(SetHandoffNotice)
 };
 
 #endif // USE_DB_WORKER

@@ -27,8 +27,8 @@ const u8 = v => Buffer.from([v]);
 const u16 = v => { const b = Buffer.alloc(2); b.writeUInt16LE(v); return b; };
 const i32 = v => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b; };
 const packet = (type, ...body) => { const b = Buffer.concat(body); return Buffer.concat([u16(b.length + 4), u16(type), b]); };
-const slotPacket = (slot, itemId, n) => packet(1031, u16(slot), i32(itemId), i32(n));
-const slotList = (type, rows) => packet(type, u16(rows.length), ...rows.map(r => Buffer.concat([u16(r[0]), i32(r[1]), i32(r[2])])));
+const slotPacket = (slot, itemId, n, enhance = 0) => packet(1031, u16(slot), i32(itemId), i32(n), u8(enhance));   // 15B — 끝 u8 = 강화 단계(12-16)
+const slotList = (type, rows) => packet(type, u16(rows.length), ...rows.map(r => Buffer.concat([u16(r[0]), i32(r[1]), i32(r[2]), u8(r[3] || 0)])));   // 줄 11B — 끝 u8 = 강화 단계(12-16)
 const bagList = rows => slotList(1030, rows);
 
 // ── 화면 안에 끼우는 손잡이 — 닫힌 함수 안의 값(bag · ws …)은 밖에서 안 보인다
@@ -136,7 +136,7 @@ async function run(prof, url) {
   const mid = r => [r.x + r.w / 2, r.y + r.h / 2];
   const clickRect = (r, o) => mouse(...mid(r), o);
   const key = async (code, k) => { for (const type of ['keyDown', 'keyUp']) await call('Input.dispatchKeyEvent', { type, code, key: k, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0) }); await wait(60); };
-  const cell = async slot => { const c = (await layout()).bag.cells.find(x => x.slot === slot); if (!c) throw new Error('지금 탭에 없는 칸 ' + slot); return { x: c.x, y: c.y, w: 36, h: 36 }; };
+  const cell = async slot => { const c = (await layout()).bag.cells.find(x => x.slot === slot); if (!c) throw new Error('지금 탭에 없는 칸 ' + slot); return { x: c.x, y: c.y, w: 56, h: 56 }; };
   const tab = async i => clickRect((await layout()).bag.tabs[i]);
   const clickCell = async (slot, o) => clickRect(await cell(slot), o);
   const clickSort = async () => clickRect((await layout()).bag.sort);

@@ -1,7 +1,7 @@
 'use strict';
 // 일부러 틀리기 자동화 — 서버 코드에 결함을 한 줄씩 심고, 고른 봇 테스트가 그걸 잡는지 본다(공정 「테스트」 뒤 관문)
 //   쓰는 법(리포 뿌리에서):
-//     node Tests/BotTest/mutate.js --test bot_mail --base <커밋>          그 커밋 뒤 바뀐 서버 줄에만 심는다(공정: 구현 단계가 바꾼 줄)
+//     node Tests/BotTest/mutate.js --test bot_mail --base <커밋>          그 커밋 뒤 바뀐 서버 줄 + 커밋 안 한 새 서버 파일 줄 전부에만 심는다(공정: 구현 단계가 바꾼 줄)
 //     node Tests/BotTest/mutate.js --test bot_mail --files a.cpp,b.cpp:300-360   파일 전체(또는 줄 범위)에서 고른다(이미 있는 코드 점검용)
 //     --max 8(심을 결함 수) · --seed 1(고르는 순서 — 같은 값이면 같은 결함) · --test 여러 개는 쉼표(하나라도 실패하면 잡은 것)
 //     --list 는 심을 결함 목록만 찍는다 — 파일을 하나도 안 쓴다(복구도 안 한다)
@@ -97,6 +97,16 @@ function targetLines() {
         for (let i = 0; i < n; i++) out.get(cur).add(start + i);
       }
     }
+    // 커밋 안 한 새 파일 — git diff 는 추적 안 하는 파일을 안 보여 줘, 구현 단계가 새로 만든 서버 파일이 후보에서 빠졌다(12-17 공정 구멍 ⑥ · 배후 이동 · 강화 · 결투 건마다 --files 로 더함). 줄 전부가 대상
+    const o = run('git', ['ls-files', '--others', '--exclude-standard', '-z', '--', ...SERVER_DIRS]);
+    if (o.status !== 0) { console.error('git ls-files 실패: ' + o.stderr); process.exit(2); }
+    const fresh = o.stdout.split('\0').filter(f => /\.(cpp|h)$/.test(f) && targetsFor(f));
+    for (const f of fresh) {
+      const n = fs.readFileSync(path.join(ROOT, f), 'utf8').split('\n').length;
+      if (!out.has(f)) out.set(f, new Set());
+      for (let i = 1; i <= n; i++) out.get(f).add(i);
+    }
+    console.log(`커밋 안 한 새 서버 파일 ${fresh.length}개${fresh.length ? ' — 줄 전부를 대상으로: ' + fresh.join(' · ') : ''}`);
   }
   for (const spec of files) {
     // 파일[:첫줄-끝줄] — 줄 범위를 주면 그 안에서만(한 기능의 함수들만 볼 때)

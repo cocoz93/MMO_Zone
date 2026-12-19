@@ -48,11 +48,12 @@ namespace
         return false;
     }
 
-    // mods 칸 글자 → 수정 항목. 「스탯:방식:값」 을 ';' 로 이은 것(예: max_hp:pct:30;max_mp:pct:30). 틀리면 false 와 까닭.
-    //   같은 스탯·방식이 둘이면 오타로 본다 · 1~MAX_BUFF_MODS 개.
-    bool ParseMods(const std::string& text, BuffDef& d, std::string& why)
-    {
-        d.modCount = 0;
+}
+
+// 설명은 BuffTable.h — 버프 표 안에만 있던 것을 아이템 표도 쓰게 밖으로 꺼냈다(12-17). 몸은 그대로다.
+bool ParseStatMods(const std::string& text, BuffMod (&out)[MAX_BUFF_MODS], int32_t& outCount, std::string& why)
+{
+        outCount = 0;
         size_t begin = 0;
         while (begin <= text.size())
         {
@@ -91,27 +92,26 @@ namespace
                       " · pct 1~" + std::to_string(CBuffTable::MAX_PCT) + " · mul 2~" + std::to_string(CBuffTable::MAX_MUL) + ")";
                 return false;
             }
-            for (int32_t i = 0; i < d.modCount; ++i)
+            for (int32_t i = 0; i < outCount; ++i)
             {
-                if (d.mods[i].stat == stat && d.mods[i].kind == kind)
+                if (out[i].stat == stat && out[i].kind == kind)
                 {
                     why = "항목 \"" + item + "\" 의 스탯·방식이 겹칩니다";
                     return false;
                 }
             }
-            if (d.modCount >= MAX_BUFF_MODS)
+            if (outCount >= MAX_BUFF_MODS)
             {
                 why = "항목이 " + std::to_string(MAX_BUFF_MODS) + " 개를 넘습니다";
                 return false;
             }
-            d.mods[d.modCount++] = BuffMod{ stat, kind, static_cast<int32_t>(value) };
+            out[outCount++] = BuffMod{ stat, kind, static_cast<int32_t>(value) };
 
             if (end == std::string::npos)
                 break;
             begin = end + 1;
         }
         return true;
-    }
 }
 
 bool CBuffTable::Load(const std::string& path)
@@ -184,7 +184,7 @@ bool CBuffTable::Load(const std::string& path)
         std::string why;
         if (cell[3].empty())
             why = "항목이 비어 있습니다";
-        if (!why.empty() || !ParseMods(cell[3], d, why))
+        if (!why.empty() || !ParseStatMods(cell[3], d.mods, d.modCount, why))
         {
             SLOG_ERROR("[BuffTable] {}줄: mods {} (버프 {})", dl.fileLine, why, buffId);
             return false;

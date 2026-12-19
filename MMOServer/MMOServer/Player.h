@@ -16,6 +16,9 @@
 #include "Inventory.h"   // USE_INVENTORY — 헤더 안에서 스스로 토글을 본다
 #include "RoomLockoutBlob.h"   // 보스방 잠금 목록의 칸 꼴
 #include "QuestLog.h"    // USE_QUEST — 헤더 안에서 스스로 토글을 본다
+#if USE_FRIEND
+#include "FriendBook.h"  // 친구 목록 사본 — 토글을 안 보는 순수 자료라 여기서 가른다
+#endif
 
 #if USE_MAIL
 struct MailDraft;   // 우편 대기 문장 — 정의는 MailDraft.h(DB 헤더를 여기서 안 읽는다 · 생성자·소멸자가 Player.cpp 에 있어 앞 선언으로 된다)
@@ -37,6 +40,7 @@ class CPlayer : public CCharacter
     friend class CChannelMoveFlow; // 다른 존 서버로 채널 바꾸기 — 저장·답을 기다리는 동안 세션 번호로 사람을 다시 찾는다
     friend class CMailHandler;     // 우편 — 우편 잡에 세션 번호를 실어 회신이 오면 그 번호로 사람을 다시 찾는다(USE_MAIL)
     friend class CCombatHandler;   // 외우는 주문 — 외우는 사람을 세션 번호로 들고 틱마다 그 번호로 다시 찾는다(TickCasts · USE_SKILL · 12-09)
+    friend class CFriendHandler;   // 친구 — 친구 잡 · 월드 패킷의 받는 사람을 세션 번호로 들고 다시 찾는다(USE_FRIEND · 12-16)
 
 public:
     CPlayer();
@@ -85,7 +89,7 @@ public:
     //   ★ 비교로 보는 이유 — 레벨·경험치·체력·마력은 바뀌는 자리가 여럿이다(피해·부활·물약·스킬 비용·레벨업·입장 보정).
     //     자리마다 _dbDirty 를 켜면 하나를 빠뜨려도 컴파일·화면이 멀쩡하고, 정지한 사람의 그 변경만 조용히 안 써진다.
     //   위치는 비교하지 않는다 — 이동 중(MOVING)은 매 주기 저장하고, 멈출 때 위 _dbDirty 를 켠다.
-    //   쿨타임은 틱 값 그대로 든다 — 묶은 바이트(실제 시각)로 견주지 않는 까닭은 CCharacterStore::CooldownsChanged.
+    //   쿨타임은 단조 시각 그대로 든다 — 묶은 바이트(실제 시각)로 견주지 않는 까닭은 CCharacterStore::CooldownsChanged.
     //   버프는 안 든다 — 버프만 바뀌었다고 저장하지 않는다(CCharacterStore::CharRowChanged).
     struct DbSavedValues
     {
@@ -96,7 +100,7 @@ public:
         int64_t money = 0;   // 가진 돈 — 가방을 끈 빌드는 늘 0 끼리 견준다(CCharacterStore::MakeCharRow)
         int32_t job   = 0;
 #if USE_SKILL
-        uint64_t skillReadyFrame[MAX_SKILL_BOOK] = {};      // _attack._skillBook 의 readyFrame 사본 — 칸 = 목록 자리(목록은 입장 때 한 번 채우고 순서가 안 바뀐다 — 고르기는 뒤에 붙이기만. 운영자 /job 되돌리기만 직업 기술을 빼 자리를 당기고 바로 저장(JOB)으로 사본을 다시 맞춘다)
+        int64_t  skillReadyAtMs[MAX_SKILL_BOOK] = {};      // _attack._skillBook 의 readyAtMs 사본 — 칸 = 목록 자리(목록은 입장 때 한 번 채우고 순서가 안 바뀐다 — 고르기는 뒤에 붙이기만. 운영자 /job 되돌리기만 직업 기술을 빼 자리를 당기고 바로 저장(JOB)으로 사본을 다시 맞춘다)
 #endif
     };
     DbSavedValues _dbSaved;
@@ -110,6 +114,7 @@ public:
         uint32_t      bundleNo    = 0;       // 비행 중 묶음 번호 · 0 = 비행 없음
         bool          again       = false;   // 비행 중에 계기가 와서 판정이 참이었다 = 다시 필요(성공 회신 뒤 틱 끝에 다시)
         bool          listed      = false;   // 이번 틱 끝 목록에 올라 있다(목록 중복 막기)
+        bool          lockRetry = false;     // 배포 행 잠금으로 되돌린 저장
         bool          retryListed = false;   // 재시도 목록에 올라 있다(되살린 묶음 — 목록 중복 막기)
         bool          posDirty    = false;   // 실을 때의 _dbDirty — 실패면 되살린다
         bool          fenced      = false;   // 펜스를 받았다 — 이 메모리는 진실이 아니다. 끊길 때까지 저장을 안 내고, 나갈 때 기록도 안 남긴다
@@ -171,6 +176,7 @@ public:
         IDLE,
         SAVING,   // 확정 저장을 기다린다
         ASKING,   // 캐릭터 서버의 입장 번호를 기다린다
+        ARRIVING, // 목적지에서 도착 응답과 DB 확정을 기다린다
     };
     ChannelMoveOp _moveOp = ChannelMoveOp::IDLE;
 
@@ -204,6 +210,12 @@ public:
     // ── 파티 ── 0 = 파티 없음. 쓰는 곳은 CPartyCopy 뿐이다(월드 서버의 명단을 받을 때). 저장하지 않는다(접속마다 0 — 월드 서버의 명단이 채운다).
     //   파티원 목록의 진실은 월드 서버 CPartySystem 이고 이것은 사본이다 — 공격 후보 거르기(CombatSystem.cpp)가 매번 파티 목록을 안 뒤지게 한다.
     int32_t _partyId = 0;
+#endif
+
+#if USE_DUEL
+    // ── 결투 상대 ── NO_ACTOR = 결투 없음. 쓰는 곳은 CDuelSystem 뿐이다(열 때 서로 넣고 끝낼 때 지운다). 저장하지 않는다(접속마다 없음).
+    //   결투 목록의 진실은 CDuelSystem 이고 이것은 사본이다 — 공격 흐름(CombatSystem.cpp)이 「서로 결투 상대인가」를 목록을 안 뒤지고 본다(_partyId 와 같은 꼴)
+    ActorId _duelWith = NO_ACTOR;
 #endif
 
     // C2S_MOVE_START 좌표 수용의 초당 이동량 예산 (치트 방지).
@@ -255,6 +267,11 @@ public:
     CQuestLog _quests;
 #endif
 
+#if USE_FRIEND
+    // ── 친구 목록 ── 사본(정본은 DB character_friend · FriendBook.h). 고치는 곳은 CFriendHandler 하나. 요청 · 알림 때만 본다 — 맨 끝(가방과 같은 까닭)
+    CFriendBook _friends;
+#endif
+
 private:
     // 이 플레이어를 조종하는 네트워크 세션. -1 = 아직 없음 — 스폰 경로(CEntryHandler::SpawnPlayer)가
     //   EnterZone → 세션 부여(CSessionHub::AddPlayer) 순이라 EnterZone 시점엔 잠시 -1 이다. SendPacket 이 이 값을 검사한다.
@@ -268,5 +285,17 @@ inline int32_t PartyIdOf(const CCharacter* c)
 {
     const CPlayer* p = As<CPlayer>(c);
     return (p != nullptr) ? p->_partyId : 0;
+}
+#endif
+
+#if USE_DUEL
+// 두 캐릭터가 서로를 결투 상대로 드나 — 둘 다 사람이고 서로의 _duelWith 가 상대의 번호일 때만 참(한쪽만 들면 거짓).
+//   공격 흐름(CombatSystem.cpp — 맞힌 뒤 처리 · 파티 거르기 둘)이 결투 처리를 열지 볼 때 쓴다. 몬스터 · NPC 는 늘 거짓
+inline bool IsDuelPair(const CCharacter* a, const CCharacter* b)
+{
+    const CPlayer* pa = As<CPlayer>(a);
+    const CPlayer* pb = As<CPlayer>(b);
+    return pa != nullptr && pb != nullptr && pa != pb
+        && pa->_duelWith != NO_ACTOR && pa->_duelWith == pb->_actorId && pb->_duelWith == pa->_actorId;
 }
 #endif

@@ -49,6 +49,9 @@ class CStatSystem;
 #if USE_MAIL
 class CMailHandler;
 #endif
+#if USE_FRIEND
+class CFriendHandler;
+#endif
 
 // 불러오기 결과 알림은 공개 상속 — 게임 서버가 캐릭터 저장소(_characterStore)에 이것을 알림 받는 쪽으로 꽂는다
 //   (CSightBroadcaster 의 IZoneEvents 와 같은 꼴). 알림 함수 자체는 비공개 — 저장소가 인터페이스로만 부른다.
@@ -72,6 +75,9 @@ public:
 #if USE_PARTY
                   CPartyHandler& partyHandler,
 #endif
+#if USE_FRIEND
+                  CFriendHandler& friendHandler,
+#endif
 #if USE_COMBAT
                   CStatSystem& statSystem,
 #endif
@@ -86,6 +92,9 @@ public:
 #endif
 #if USE_PARTY
         , _partyHandler(partyHandler)
+#endif
+#if USE_FRIEND
+        , _friendHandler(friendHandler)
 #endif
 #if USE_COMBAT
         , _statSystem(statSystem)
@@ -148,6 +157,7 @@ public:
     struct GmArrival { float x; float y; };
     GmGotoResult GmGotoMap(CPlayer* player, MapId mapId, const GmArrival* at = nullptr);
 
+    bool ExitUpdateRoom(CPlayer* player, CZone* zone);
 private:
     // ── 입장(스폰) ──
     // 불러온 결과를 "스폰이 쓸 꼴"로 바꾼 것. 판정하는 쪽(OnCharacterLoaded·OnConnected)이
@@ -269,7 +279,7 @@ private:
 
     // 존 이동 요청 · 포털 요청 — 목적지를 고르고(맵 관리자 · 포털 표) 배치의 TransferPlayer 로 옮긴다. 거절은 S2C_ZONE_CHANGE_FAIL.
     void RecvZoneChange(CPlayer* player, CSerialBuffer* pMsg);
-    void RecvPortalUse(CPlayer* player, CSerialBuffer* pMsg);   // 포털 — 판정 뒤 TransferPlayer 로 포털 표의 도착 자리에
+    void RecvPortalUse(CPlayer* player, CSerialBuffer* pMsg, bool confirmed = false);   // 포털 — 판정 뒤 TransferPlayer 로 포털 표의 도착 자리에
 
     CSessionHub&          _sessionHub;       // 세션 칸 · 번호 발급 · 끊기 요청 · 찾기
     CPlayerPlacement&     _placement;        // 도착 차례 · 존 옮기기 · 떠나보내기(같은 캐릭터 걷어내기) · 존 이동 실패
@@ -281,6 +291,9 @@ private:
 #endif
 #if USE_PARTY
     CPartyHandler&        _partyHandler;     // 방 맵 포털 → 방 입장
+#endif
+#if USE_FRIEND
+    CFriendHandler&       _friendHandler;    // 입장 때 친구 목록 · 월드에 추가한 사람들 알리기(월드 입장 알림 바로 뒤)
 #endif
 #if USE_COMBAT
     CStatSystem&          _statSystem;       // 레벨 정산 · 스탯 세우기 · 체력·마력 넣기

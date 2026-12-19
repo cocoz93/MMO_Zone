@@ -138,8 +138,47 @@ enum class SkillEffect : uint8_t
     HEAL,              // 회복 — 대상마다 그 대상의 최대 체력 × power%(내림 · 최소 1). 대상은 self · around_ally 만(표 읽기가 막는다). 쓰러진 사람은 후보에 안 든다
     REVIVE,            // 되살리기 — 시전자 존에서 죽은 power 번 몬스터를 빈 점 수만큼 되살린다(10-18 뱀왕). 대상은 self · 쓰는 쪽은 monster 만(표 읽기가 막는다).
                        //   직접 깔지 않고 알림(ISkillEvents::OnRevive)으로 넘긴다 — 시전은 몬스터 판단 순회 안이라 그 자리에서 깔면 순회가 깨진다(MonsterManager.h RequestRevive)
+    MOVE,              // 옮기기 — 시전자를 고른 대상(target 종류만)의 뒤 자리로(BehindTarget · 12-16 검사 이동기). 갈 자리는 효과 전에 CSkillSystem::CheckMoveSpot 이 본다(BLOCKED).
+                       //   옮기기 자체는 알림(ISkillEvents::OnSkillMove)으로 넘긴다 — 이 층은 배치를 모른다. 사람 스킬만(표 읽기가 막는다)
     COUNT
 };
+
+// 이동 스킬(SkillEffect::MOVE)이 내려설 자리와 내려선 뒤 바라볼 쪽 — BehindTarget 이 센다
+struct MoveSpot
+{
+    float     x    = 0.0f;
+    float     y    = 0.0f;
+    Direction face = Direction::NONE;
+};
+
+// 「대상의 뒤」 — 시전자에서 대상 쪽으로 이은 줄을 4방향 중 하나로 꺾고(DirectionFromDelta — 더 많이 벌어진 축, 같으면 뒤 값), 그 방향으로 대상 몸 너머 gap 칸(12-16 설계 1-1 B).
+//   대상이 바라보는 쪽을 안 쓰는 까닭 — 막 깔렸거나 배회하던 몬스터는 방향이 NONE 이거나 아무 쪽이라 옆 · 앞에 떨어진다. 이 식은 두 자리만으로 정해진다.
+//   대각선을 그대로 안 쓰는 까닭 — 근접 평타는 바라보는 4방향 정면만 본다(CCombatSystem::FindFrontTarget). 같은 축에 서서 대상을 봐야 내려선 뒤 평타가 맞는다.
+//   두 자리가 사실상 같으면(가로 · 세로 차가 둘 다 0.001 미만) 시전자가 바라보는 쪽, 그것도 NONE 이면 RIGHT.
+//   내려설 자리 = 대상 중심 + 방향 × (대상 몸 반지름 + 시전자 몸 반지름 + gap) — 몸이 크면 중심 뒤 1칸이 몸 안이라 몸 가장자리에서 잰다(IsInShape · IsInAround 와 같은 「두 몸 가장자리 사이」).
+//   내려선 뒤 바라보는 쪽 = 그 방향의 반대(대상 쪽). IsInShape 처럼 로그도 서버도 모르는 순수 함수라 이 헤더만 넣고 시험한다.
+inline MoveSpot BehindTarget(float casterX, float casterY, Direction casterFacing,
+                             float targetX, float targetY, float casterRadius, float targetRadius, int32_t gap)
+{
+    constexpr float SAME_SPOT = 0.001f;
+    const float dx = targetX - casterX;
+    const float dy = targetY - casterY;
+    Direction d = Direction::NONE;
+    if (std::fabs(dx) >= SAME_SPOT || std::fabs(dy) >= SAME_SPOT)
+        d = DirectionFromDelta(dx, dy);
+    if (d == Direction::NONE)
+        d = casterFacing;
+    if (d == Direction::NONE)
+        d = Direction::RIGHT;
+
+    const DirectionVec step = DirectionStep(d);
+    const float reach = targetRadius + casterRadius + static_cast<float>(gap);
+    MoveSpot spot;
+    spot.x    = targetX + step.x * reach;
+    spot.y    = targetY + step.y * reach;
+    spot.face = DirectionFromDelta(-step.x, -step.y);   // 정확히 반대쪽 — 대상 쪽을 본다
+    return spot;
+}
 
 // 누가 쓰는 스킬인가 — 이 표는 사람과 몬스터가 한 장을 같이 쓴다(번호 한 줄·와이어 의미 하나).
 //   사람은 PLAYER 줄만, 몬스터는 MONSTER 줄만 쓴다 — 이 칸이 기술 목록에 들어갈 자격이다(사람 = 입장 때 자기 직업의 PLAYER 줄 ·
@@ -193,6 +232,7 @@ public:
     static constexpr int32_t MAX_POWER       = 1000;      // % — 체력 × power 를 int64 로 세지만 오타 하나가 값을 터뜨리지 않게
     static constexpr int32_t MAX_COOLDOWN_MS = 3600000;   // 1시간 — 그 위는 오타로 본다
     static constexpr int32_t MAX_CAST_MS     = 10000;     // 10초 — 쿨타임(얼마나 자주)과 달리 「서서 기다리는 시간」이라 훨씬 짧게. 그 위는 오타로 본다(12-09)
+    static constexpr int32_t MAX_MOVE_GAP    = 3;         // 이동 스킬의 power(대상 몸 가장자리에서 몇 칸 뒤) 상한 — 3칸 넘게 뒤는 「뒤」가 아니라 멀리 날기라 오타로 본다(12-16)
 
     // 파일을 읽어 표를 세운다. 실패하면 false 이고 까닭을 로그로 남긴다 — main 이 서버를 안 띄운다.
     //   levels = 먼저 읽은 레벨 표 — costMp 가 닿을 수 있는 최대 마력을 넘는지 대조한다(드랍 표가 아이템 표를 받는 꼴).

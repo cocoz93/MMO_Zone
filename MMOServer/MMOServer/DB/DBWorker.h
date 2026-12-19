@@ -95,6 +95,7 @@ struct DBInvRow
     int32_t slot;
     int32_t itemId;
     int32_t count;
+    int32_t enhance;   // 강화 단계 — int32 인 까닭은 칸 번호와 같다(망가진 행 · 불러오기가 CInventory::EnhanceFits 로 본다). 가방을 켠 빌드면 늘 있다(USE_ENHANCE 와 상관없음)
 };
 
 // 퀘스트 진행 한 줄(character_quest) — 불러온 줄(DB 값 그대로 · 검사는 게임 스레드가 한다: 표에 있는 번호 · 상태 값 · 센 수)이자
@@ -127,6 +128,7 @@ inline constexpr SessionId NO_OWNER_SESSION{ 0 };
 struct DBSaveBundle
 {
     DBCharRow row;         // 캐릭터 행 10열(돈 열은 가방을 켠 빌드만) + 캐릭터(열 표 kCharColumns 가 이 꼴의 멤버를 가리킨다)
+    int64_t transferWave;
                            //   행 비트가 꺼져 있어도 캐릭터 번호는 늘 쓴다(큐 고르기 · 칸 문장 · 회신 · 로그)
     SessionId   sessionId;   // 주인 — 살아 있는 사람의 세션 번호 · 0 = 저장소의 떠난 기록·종료(회신은 캐릭터 번호로 찾는다)
     uint32_t  bundleNo;    // 회신과 짝을 맞추는 번호(0 은 안 씀)
@@ -142,13 +144,14 @@ struct DBSaveBundle
     int32_t   questCount;  // 진행 줄 수(0 ~ 손댄 퀘스트 수). 칸 문장 뒤 · 우편 문장 앞에 실행한다
 };
 
-// 저장 묶음의 결말 — 셋을 가른다. FENCED 는 실패와 다르다: 실패는 다시 실으면 되지만, FENCED 는 이 캐릭터의 주인이 다른 존 서버로
+// 저장 묶음의 결말 — 잠금 경합은 되돌림이 확인된 경우에만 빠르게 다시 보낸다. FENCED 는 실패와 다르다: 실패는 다시 실으면 되지만, FENCED 는 이 캐릭터의 주인이 다른 존 서버로
 //   옮겨 갔다는 사실이라 다시 실으면 안 된다(받는 쪽이 끊는다 · CCharacterStore::OnSaveReply).
 enum class DBSaveResult : uint8_t
 {
     OK,
     FAILED,
     FENCED,
+    CONTENDED,
     COUNT
 };
 
@@ -169,6 +172,7 @@ struct DBLoadJob
     int64_t requestNs;   // 요청 시각(steady_clock, ns) — 요청→결과 수령 지연을 재는 기준
     bool    readRoster;  // 소유 표(이름·몸)도 읽나 — 자동 번호 입장(부하 더미)만 false. 행이 있을 수 없고 더미 DB 왕복이 그대로여야 한다(readQuests 와 같은 선)
     bool    readQuests;  // 퀘스트 진행도 읽나 — 자동 번호 입장(부하 더미)만 false. 더미는 퀘스트를 안 받아 줄이 없고 DB 왕복이 그대로여야 한다(퀘스트 플랜 6절)
+    bool    readFriends; // 친구 목록도 읽나 — readQuests 와 같은 선(번호를 들고 온 입장만 · 12-16 친구 목록 설계 4-2). 친구를 끈 빌드는 늘 안 읽는다
 };
 
 #if USE_INVENTORY
@@ -180,6 +184,7 @@ struct DBInvRowBuf
     int32_t slot;        // 칸 번호 (Protocol.h INV_TAB_RANGES)
     int32_t itemId;      // 0 = 빈 칸 — 행을 지우지 않고 0 으로 덮는다(DB 계정에 DELETE 권한이 없다)
     int32_t count;
+    int32_t enhance;     // 강화 단계(빈 칸 · 장비 아님 = 0)
 };
 
 // 결과에 실을 수 있는 가방 줄 수 — 칸 60 의 두 배로 잡았다(창고를 켜면 칸이 81이라 여유는 39줄). 망가진 행이 섞여 있어도 멀쩡한 행을 잃지 않게 넉넉히 둔다.
@@ -220,6 +225,7 @@ enum class DBJobKind : uint8_t
     LOAD_CHARACTER,    // 캐릭터 행 + 가방 SELECT — 왕복. 버리지 않는다(버리면 그 사람이 못 들어온다)
     SAVE_BUNDLE,       // 저장 묶음(캐릭터 행 0~1 + 칸 0~N · 실을 덩어리는 DBSaveBundle::parts) — 트랜잭션 하나 · 회신 하나(성공·실패). 다시 싣기는 저장소가 정한다
     MAIL,              // 우편 잡(DBMailJob — 읽기·표시) — 왕복. 회신은 우편 회신 목록으로(ResultBox::mails). 우편을 끈 빌드는 안 낸다
+    FRIEND,            // 친구 잡(DBFriendJob — 추가 · 삭제) — 왕복. 회신은 친구 회신 목록으로(ResultBox::friends). 친구를 끈 빌드는 안 낸다
     COUNT
 };
 constexpr int DB_JOB_KIND_COUNT = static_cast<int>(DBJobKind::COUNT);
@@ -366,6 +372,74 @@ struct DBMailJobBuf
 };
 #endif
 
+// ── 친구 목록 (12-16 친구 목록 설계 4-2절) ──
+//   값 타입은 USE_FRIEND 밖에 둔다(우편과 같은 까닭 — 큐 원소 union · 회신 상자가 이 꼴을 든다). 친구를 끈 빌드는 친구 잡을 안 내고 줄을 안 읽는다.
+//   목록은 저장 묶음에 싣지 않는다 — 아이템 · 돈과 얽히지 않고, 요청마다 잡 하나가 DB 답을 받은 뒤에 성공을 알린다.
+//   같은 캐릭터의 잡은 같은 워커 큐에 서므로(characterId % K) 채널 이동의 확정 저장보다 앞서 끝난다.
+
+// 불러온 친구 한 줄 — 이름은 바이트 그대로(풀기는 게임 스레드 CharacterName::FromUtf8)
+struct DBFriendRow
+{
+    int64_t friendId;
+    DBBytes<DB_ROSTER_NAME_BYTES> name;
+};
+// 결과에 실을 수 있는 친구 줄 수 — 상한(Protocol.h FRIEND_LIST_MAX = 50)이 아니라 망가진 테이블을 막는 울타리다(퀘스트 DB_QUEST_MAX_ROWS 와 같은 꼴).
+//   넘는 줄은 문장이 안 읽는다(LIMIT) — 50 을 넘는 줄은 게임 스레드가 세고 버린다(mmo_friend_load_overflow_total)
+constexpr int DB_FRIEND_MAX_ROWS = 64;
+
+enum class DBFriendOp : uint8_t
+{
+    ADD,      // 이름 찾기 → (있고 · 안 지웠고 · 나 아니면) UPSERT active=1
+    REMOVE,   // UPDATE active=0
+    COUNT
+};
+
+// 친구 잡 값 — 큐 원소 union 에 든다(값 타입 · 저장 묶음 머리보다 작다 — DBJob 옆 static_assert)
+struct DBFriendJob
+{
+    DBFriendOp  op;
+    SessionId   sessionId;     // 회신의 주인 — 게임 스레드가 세션 번호 전체 + 캐릭터로 사람을 다시 찾는다
+    CharacterId characterId;   // 요청한 캐릭터(목록의 주인) — 큐 고르기 · 문장의 character_id
+    int64_t     friendId;      // REMOVE — 뺄 친구 번호(목록에서 찾았다)
+    DBBytes<DB_ROSTER_NAME_BYTES> name;   // ADD — 찾을 이름(UTF-8 · 열 비교 규칙을 탄다 — 대소문자만 다른 이름도 찾는다)
+};
+
+// 친구 잡 회신 — 잡마다 하나(회신이 반드시 온다 — 사람별 「하는 중」이 이것으로 풀린다).
+//   ★ ok=false(못 읽음 · 못 씀)와 found=false(없음)를 섞지 않는다 — 없음은 NOT_FOUND 이고 못 읽음은 DB_ERROR 다.
+struct DBFriendReply
+{
+    DBFriendOp  op;
+    SessionId   sessionId;
+    CharacterId characterId;
+    bool        ok = false;        // false = 조회 · 쓰기 실패 — 아래 값은 쓰지 않는다
+    bool        found = false;     // ADD — 이름이 소유 표에 있다(지운 것 포함 — deleted 가 가른다)
+    bool        deleted = false;   // ADD — 그 캐릭터는 지움 표시돼 있다(안 썼다)
+    bool        self = false;      // ADD — 찾은 번호가 나다(대소문자만 다른 내 이름 · 안 썼다)
+    int64_t     foundId = 0;       // ADD — 찾은 캐릭터 번호(쓴 경우 = 새 친구)
+    int64_t     friendId = 0;      // REMOVE — 잡에 실어 보낸 값 그대로
+    DBBytes<DB_ROSTER_NAME_BYTES> name{};   // ADD — DB 의 정식 표기(찾은 경우)
+};
+
+#if USE_FRIEND
+// 친구 잡 문장의 버퍼 꼴 — 파라미터(주인 · 친구 · 이름)와 결과(찾은 번호 · 지움 표시 · 정식 이름)
+struct DBFriendJobBuf
+{
+    int64_t characterId;
+    int64_t friendId;
+    DBBytes<DB_ROSTER_NAME_BYTES> name;        // 파라미터 — 찾을 이름(STRING)
+    int64_t foundId;                           // 결과
+    int32_t deleted;                           // 결과 — 0 · 1
+    DBBytes<DB_ROSTER_NAME_BYTES> foundName;   // 결과 — 정식 표기(BLOB)
+};
+// 불러오기의 친구 문장 버퍼 — characterId 가 파라미터, 나머지가 결과(fetch 가 줄마다 채운다)
+struct DBFriendLoadBuf
+{
+    int64_t characterId;
+    int64_t friendId;
+    DBBytes<DB_ROSTER_NAME_BYTES> name;
+};
+#endif
+
 // 준비해 두는 문장 — 작업 종류와 따로 센다. 저장 묶음은 캐릭터 행 + 칸 문장을, 불러오기는 캐릭터 행 + 가방 문장을 쓴다
 //   (전에는 종류마다 문장 하나 + 불러오기의 둘째 문장이 따로였다 — 묶음도 둘째 문장이 생겨 표로 모음).
 enum class DBStmt : uint8_t
@@ -395,6 +469,12 @@ enum class DBStmt : uint8_t
     MAIL_COUNT_PENDING,    // 우편 잡 — 붉은 수
     MAIL_FIND_MOVED,       // 우편 잡 — 받은 줄 찾기(FIND_NAME 은 ROSTER_SELECT 를 같이 쓴다)
 #endif
+#if USE_FRIEND
+    FRIEND_SELECT,         // character_friend 줄 SELECT — 불러오기의 넷째 문장(퀘스트 뒤 · 소유 표 앞 · 번호를 들고 온 입장만)
+    FRIEND_FIND,           // 친구 잡 — 이름으로 캐릭터 번호 · 지움 표시 · 정식 이름
+    FRIEND_UPSERT,         // 친구 잡 — (주인, 친구) active=1
+    FRIEND_DEACTIVATE,     // 친구 잡 — (주인, 친구) active=0
+#endif
     COUNT
 };
 constexpr int DB_STMT_COUNT = static_cast<int>(DBStmt::COUNT);
@@ -409,13 +489,16 @@ struct DBJob
         DBLoadJob    load;
         DBSaveBundle bundle;
         DBMailJob    mail;
+        DBFriendJob  friendJob;
     };
 
     static DBJob Load(const DBLoadJob& l) { DBJob j; j.kind = DBJobKind::LOAD_CHARACTER; j.load = l; return j; }
     static DBJob Bundle(const DBSaveBundle& b) { DBJob j; j.kind = DBJobKind::SAVE_BUNDLE; j.bundle = b; return j; }
     static DBJob Mail(const DBMailJob& m) { DBJob j; j.kind = DBJobKind::MAIL; j.mail = m; return j; }
+    static DBJob Friend(const DBFriendJob& f) { DBJob j; j.kind = DBJobKind::FRIEND; j.friendJob = f; return j; }
 };
 static_assert(sizeof(DBMailJob) <= sizeof(DBSaveBundle), "우편 잡이 큐 원소를 키운다 — 큰 값은 원소 밖에 둘 것(우편 문장처럼)");
+static_assert(sizeof(DBFriendJob) <= sizeof(DBSaveBundle), "친구 잡이 큐 원소를 키운다 — 큰 값은 원소 밖에 둘 것(우편 문장처럼)");
 
 // 불러오기 결과 — 셋을 가른다.
 //   ★ NOT_FOUND 와 FAILED 를 절대 섞지 않는다. 실패를 "없음"으로 받으면 새 캐릭터로 스폰되고,
@@ -450,6 +533,7 @@ struct DBResult
     // ↓ FOUND·NOT_FOUND 둘 다 유효 — 이 값을 들고 있다가 저장 묶음마다 싣는다(펜스). 행이 없으면 (내 존 서버 번호, 0)
     int32_t      ownerZone;
     uint64_t     ownerSeq;
+    bool         arriving;   // 인수 트랜잭션에 속한 입장. 도착 확인 전에는 조작을 막는다.
     // ↓ FOUND·NOT_FOUND 둘 다 유효 — 소유 표는 characters 행과 따로 있다. 바이트 그대로 — 검사·풀기는 게임 스레드(SpawnPlayer).
     //   rosterFound = false 는 「행이 없다」는 사실이다. 조회가 실패하면 code 가 FAILED 다 — 없음과 못 읽음을 섞지 않는다.
     bool         rosterFound;
@@ -471,6 +555,11 @@ struct DBResult
     int32_t      questOverflow;   // DB_QUEST_MAX_ROWS 를 넘어 못 실은 줄 수 (정상이면 0)
     std::vector<DBQuestRow> quests;   // state<>0 OR done_count>0 인 줄(퀘스트 번호 순)
 #endif
+#if USE_FRIEND
+    // ↓ FOUND·NOT_FOUND 둘 다 유효 — 퀘스트와 같은 규칙(행이 없어도 읽는다 · 조회가 실패하면 code 가 FAILED — 빈 목록으로 들여보내면
+    //   사람이 친구를 다시 추가하게 된다). 번호를 안 들고 온 입장(readFriends=false)은 안 읽어 늘 0줄이다.
+    std::vector<DBFriendRow> friends;   // active=1 이고 지우지 않은 캐릭터 줄(친구 번호 순 · 최대 DB_FRIEND_MAX_ROWS)
+#endif
 };
 
 // 워커 슬롯 — 스레드/커넥션/큐 1세트 (CIOCPServer::SendWorker 패턴).
@@ -487,6 +576,7 @@ struct DBWorkerSlot
     size_t                   loadCount = 0;   // queue 안의 불러오기 수(mutex 보호) — 저장 상한과 따로 센다
     size_t                   bundleCount = 0; // queue 안의 저장 묶음 수(mutex 보호) — 묶음끼리 센 상한(EnqueueSave)
     size_t                   mailJobCount = 0;   // queue 안의 우편 잡 수(mutex 보호) — 불러오기처럼 따로 센 상한(EnqueueMail)
+    size_t                   friendJobCount = 0; // queue 안의 친구 잡 수(mutex 보호) — 우편 잡과 같은 꼴(EnqueueFriend)
     void*                    mysql = nullptr; // 실제 MYSQL* (헤더 오염 차단 위해 void*)
     std::chrono::steady_clock::time_point lastFailedConnect{};   // 마지막 재연결 실패 시각 — 기본값이면 실패 기록 없음(ReconnectDue)
     void*                    stmt[DB_STMT_COUNT] = {};   // MYSQL_STMT* — 문장별 prepared 핸들 (커넥션 종속, DBStmt 순서)
@@ -508,6 +598,10 @@ struct DBWorkerSlot
     DBMailJobBuf             bMailJob{};      // 우편 잡의 파라미터·숫자 결과
     DBMailBrief              bMailBrief{};    // 목록 결과 한 줄 — fetch 가 줄마다 채우고 회신 벡터로 옮긴다
     DBMailRow                bMailRow{};      // 한 통 읽기 결과
+#endif
+#if USE_FRIEND
+    DBFriendJobBuf           bFriend{};       // 친구 잡의 파라미터 · 결과
+    DBFriendLoadBuf          bFriendLoad{};   // 불러오기의 친구 문장 — characterId 가 파라미터, 나머지가 줄마다 결과
 #endif
     int                      index = 0;
 };
@@ -556,6 +650,10 @@ public:
     //   반환 false = 거절(회신이 안 온다 — 부르는 쪽이 그 자리에서 BUSY 로 닫는다 · mail-plan.md 7절 「빠져나오는 길」).
     bool EnqueueMail(const DBMailJob& job);
 
+    // 게임루프 전용 — 친구 잡 1건(추가 · 삭제). 우편 잡과 같은 꼴 — 같은 캐릭터 = 같은 슬롯 큐 · 잡끼리 센 수로 같은 상한.
+    //   반환 false = 거절(회신이 안 온다 — 부르는 쪽이 그 자리에서 BUSY 로 닫는다)
+    bool EnqueueFriend(const DBFriendJob& job);
+
     // 게임루프·종료 전용 — 짝 묶음 1건(두 캐릭터 = 트랜잭션 하나 · 거래 — trade-plan.md 「저장」).
     //   ★ 큐는 두 캐릭터 중 작은 번호의 슬롯이다(같은 짝은 늘 같은 큐 — 종료 때 다시 낸 짝 묶음이 떠 있던 짝 묶음 뒤에 줄 선다).
     //     다른 쪽 사람의 순서는 큐가 지켜 주지 않는다 — 부르는 쪽(CCharacterStore)이 짝이 확정될 때까지 두 사람의 다른 쓰기를 붙잡는다.
@@ -571,15 +669,17 @@ public:
     //   ★ 저장 회신과 불러오기 결과를 한 락에 같이 꺼낸다 — 같은 캐릭터의 묶음 회신이 뒤 불러오기 결과보다 먼저 들어오므로
     //     (같은 큐 차례 · 묶음마다 곧바로 회신) 받는 쪽이 회신을 먼저 처리하면 불러오기 결과를 볼 때 그 캐릭터의 저장 결말을 이미 안다.
     //   우편 회신도 같은 락에 꺼낸다 — 같은 사람의 저장 회신(보내기 확정)이 뒤 우편 잡 회신보다 먼저 처리된다.
-    void SwapOutResults(std::vector<DBResult>& loads, std::vector<DBSaveReply>& saves, std::vector<DBMailReply>& mails);
+    //   친구 회신도 같은 락에 — 넷째 버퍼(친구를 끈 빌드는 늘 비어 있다)
+    void SwapOutResults(std::vector<DBResult>& loads, std::vector<DBSaveReply>& saves, std::vector<DBMailReply>& mails,
+                        std::vector<DBFriendReply>& friends);
 
     // 모든 슬롯의 잔여 잡을 비우고 워커 종료 (멱등 — 소멸자에서도 호출).
     //   드레인 중에 끝난 불러오기의 결과는 회신 큐에 쌓인 채 버려진다(게임 스레드가 이미 끝난 뒤다).
     void Shutdown(int drainTimeoutSec);
 
 private:
-    // ExecLoad 한 번의 결말 — 커넥션 유실만 따로 가른다(읽기는 멱등이라 재연결 후 한 번 더 해 볼 수 있다).
-    enum class LoadOutcome : uint8_t { FOUND, NOT_FOUND, QUERY_ERROR, CONNECTION_LOST };
+    // 입장 확정 응답 유실 시에는 재접속 후 같은 세션의 소유권을 확인한 뒤에만 재시도한다.
+    enum class LoadOutcome : uint8_t { FOUND, NOT_FOUND, QUERY_ERROR, CONNECTION_LOST, COMMIT_UNKNOWN };
 
     void WorkerThread(int idx);
     bool Connect(void*& outMysql);            // 슬롯 커넥션 1개 생성
@@ -610,7 +710,7 @@ private:
     // 저장 묶음 — 불러오기와 같은 재연결 규칙(없으면 그 자리 재연결 · 도중에 끊기면 재연결 뒤 묶음째 한 번 더).
     //   반환 = 결말(성공 · 실패 · 펜스). 회신은 부르는 쪽(WorkerThread)이 곧바로 넣는다.
     //   heads·rows = 머리 n 개(1 = 혼자 · 2 = 짝 묶음)와 그 칸 줄 — n 개를 트랜잭션 하나로 쓴다.
-    enum class SaveOutcome : uint8_t { OK, QUERY_ERROR, CONNECTION_LOST, FENCED };
+    enum class SaveOutcome : uint8_t { OK, QUERY_ERROR, CONNECTION_LOST, FENCED, CONTENDED };
     static constexpr int MAX_BUNDLE_HEADS = 2;
     //   mails = 머리마다의 우편 문장(그 머리의 mailCount 가 0 이면 그 자리 값은 안 본다) · quests = 머리마다의 진행 줄(rows 와 같은 꼴)
     DBSaveResult ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const* heads, const DBInvRow* const* rows,
@@ -622,22 +722,35 @@ private:
     bool PushBundleLocked(DBWorkerSlot& slot, DBSaveBundle head, const DBInvRow* rows, int rowCount,
                           const DBQuestRow* quests, int questCount, const DBMailStmt* mail);
 
+    // 우편·친구 변경은 배포 중에만 커밋 전에 쓰기 권한을 다시 확인한다.
+    template<class Action> LoadOutcome RunGuardedWrite(DBWorkerSlot& slot, Action body);
+
     // 우편 잡 — 불러오기와 같은 재연결 규칙(읽기·표시라 두 번 해도 같다 · 유실이면 재연결 뒤 한 번 더). 회신은 늘 채운다.
     void ExecMailJob(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out, bool& reconnectFailedThisBatch);
     void PushMailReply(DBMailReply&& reply);        // 워커 스레드 → 회신 큐(우편 회신 목록)
 #if USE_MAIL
     // 잡 한 번 — FOUND = 성공(행이 없어도 성공 · out.found 가 가른다)
+    LoadOutcome RunMailBody(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     LoadOutcome RunMailOnce(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     LoadOutcome RunMailList(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out);
     // 결과 한 줄짜리 문장(받는 이름 · 한 통 · 붉은 수 · 받은 줄 · 이름) — 실행 · 묶은 결과 버퍼에 한 줄 받기 · found = 줄이 있었나
     LoadOutcome RunMailSelectOne(DBWorkerSlot& slot, int stmtIdx, const char* what, CharacterId characterId, bool& found);
 #endif
 
+    // 친구 잡 — 우편 잡과 같은 재연결 규칙(이름 찾기는 읽기 · 쓰기는 UPSERT/UPDATE 라 두 번 해도 같다). 회신은 늘 채운다.
+    void ExecFriendJob(DBWorkerSlot& slot, const DBFriendJob& job, DBFriendReply& out, bool& reconnectFailedThisBatch);
+    void PushFriendReply(const DBFriendReply& reply);   // 워커 스레드 → 회신 큐(친구 회신 목록)
+#if USE_FRIEND
+    LoadOutcome RunFriendOnce(DBWorkerSlot& slot, const DBFriendJob& job, DBFriendReply& out);
+    // 불러오기의 넷째 문장 — 친구 줄을 out.friends 에 채운다(readFriends 일 때만). 결말은 가방과 같다(FOUND = 성공, 줄이 0 이어도)
+    LoadOutcome RunFriendLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out);
+#endif
+
 #if USE_DB_FAULT_INJECT
     // 실패 주입(시험 빌드 전용 — BuildConfig.h). Start 가 환경 변수 MMO_DB_FAULT 를 읽어 채운다.
     //   꼴: "<종류>:<값>,character=<캐릭터>,times=<횟수>" — 종류 error:k · lost:k(묶음의 k 번째 문장 뒤) · down:n(재연결 n 번 실패) · delay:ms
     //     · commitlost:1(COMMIT 은 됐는데 답이 끊긴 흉내 — 묶음째 다시 쓴다 · 값은 안 씀 · 우편 send_key 시험 mail-plan.md 13절 m2)
-    enum class FaultKind : uint8_t { NONE, ERROR_AFTER, LOST_AFTER, DOWN, DELAY, COMMIT_LOST };
+    enum class FaultKind : uint8_t { NONE, ERROR_AFTER, LOST_AFTER, DOWN, DELAY, COMMIT_LOST, LOAD_COMMIT_LOST };
     FaultKind            _faultKind = FaultKind::NONE;
     int                  _faultArg = 0;
     CharacterId              _faultCharacter = NO_CHARACTER;
@@ -673,6 +786,7 @@ private:
         std::vector<DBResult>    items;   // 불러오기 결과
         std::vector<DBSaveReply> saves;   // 저장 회신 — 불러오기 결과(가방 줄 120 을 드는 큰 꼴)와 따로 작은 꼴로
         std::vector<DBMailReply> mails;   // 우편 잡 회신
+        std::vector<DBFriendReply> friends;   // 친구 잡 회신
     };
     ResultBox _results;
 };

@@ -10,6 +10,7 @@
 //        --cell "<칸 글자>"                구현 뒤 — 같은 칸이 [ok] 이고 나머지도 다 통과해야 성공
 //        --repeat 3                        같은 시험을 3번 돌린다 — 판마다 판정해 한 번이라도 다르면 「흔들림」으로 실패(공정의 테스트 · 구현 · 수정 단계 · 12-15 공정 다지기 4-D)
 //                                          AI 가 쓴 시험은 시간에 기대는 칸이 섞이기 쉽다 — 한 번 통과는 운일 수 있다
+//     node Tests/BotTest/run-bot-tests.js --only critical --repeat 3   묶음도 여러 판(공정의 QA · 주요 단계 · 12-17 조각 9) — 흔들림은 시험마다 센다
 //     node Tests/BotTest/run-bot-tests.js --no-build   빌드를 건너뛴다(방금 빌드했을 때)
 //     node Tests/BotTest/run-bot-tests.js --no-clients   서버 · 테스트만 짓고 클라 솔루션은 건너뛴다
 //   빌드는 서버 · 테스트(CMake)에 더해 Shared/Protocol 을 include 하는 클라 솔루션 셋(CLIENT_SLNS)도 짓는다 — CMake 밖이라
@@ -46,8 +47,8 @@ const oneTest = args.includes('--test') ? args[args.indexOf('--test') + 1] || ''
 const cell = args.includes('--cell') ? args[args.indexOf('--cell') + 1] || '' : '';
 const expect = args.includes('--expect') ? args[args.indexOf('--expect') + 1] : 'pass';
 const repeat = args.includes('--repeat') ? Number(args[args.indexOf('--repeat') + 1]) : 1;
-if (!Number.isInteger(repeat) || repeat < 1 || repeat > 10 || (repeat > 1 && oneTest === null)) {
-  console.error('--repeat <1~10> 은 --test 와 같이 — 같은 시험을 여러 번 돌려 판정이 흔들리는지 본다');
+if (!Number.isInteger(repeat) || repeat < 1 || repeat > 10) {
+  console.error('--repeat <1~10> — 같은 시험(--test) · 묶음(--only)을 여러 번 돌려 판정이 흔들리는지 본다');
   process.exit(2);
 }
 if (!/^[a-z_]+$/.test(only || '') || !/^[a-z_]*$/.test(except || '')) {
@@ -235,6 +236,15 @@ const problems = [...new Set(rounds.flatMap(rd => rd.problems))];
 const okRounds = rounds.filter(rd => !rd.problems.length).length;
 if (okRounds && okRounds < rounds.length)
   problems.unshift(`흔들림 — 같은 시험 ${rounds.length}번 중 판정 통과 ${okRounds}번 · 실패 ${rounds.length - okRounds}번 (${rounds.map(rd => `${rd.k}번째 ${rd.problems.length ? '실패' : '통과'}`).join(' · ')}) — 시간에 기대는 칸을 찾아 고칠 것`);
+// 시험마다도 센다(12-17 조각 9) — 묶음(주요 10개)을 여러 판 돌리면 A 가 1판, B 가 3판에 지는 식으로 판마다 다른 시험이 질 수 있다.
+//   판으로만 세면 이긴 판이 0 이라 위 줄이 안 찍히고 「실패」로만 보인다 — 이긴 판과 진 판이 둘 다 있는 시험을 이름으로 찍는다
+const perTest = tests.map(t => {
+  const marks = rounds.map(rd => { const c = rd.cases.filter(x => x.name === t); return !c.length ? '-' : c.every(x => x.pass) ? 'o' : 'x'; });
+  return { name: t, pass: marks.filter(m => m === 'o').length, fail: marks.filter(m => m === 'x').length, missing: marks.filter(m => m === '-').length, marks: marks.join('') };
+});
+if (repeat > 1)
+  for (const p of perTest.filter(q => q.pass && q.fail).reverse())
+    problems.unshift(`흔들림 — ${p.name} ${rounds.length}번 중 통과 ${p.pass}번 · 실패 ${p.fail}번 (${[...p.marks].map((m, i) => `${i + 1}번째 ${m === 'o' ? '통과' : m === 'x' ? '실패' : '결과 없음'}`).join(' · ')})`);
 const ctestExit = (rounds.find(rd => rd.ctestExit !== 0) || rounds[0]).ctestExit;
 
 const pad = (s, n) => { s = String(s); let w = 0; for (const ch of s) w += ch.charCodeAt(0) > 0x2e80 ? 2 : 1; return s + ' '.repeat(Math.max(0, n - w)); };
@@ -259,6 +269,7 @@ const result = {
   ok: !problems.length, problems, ctestExit, built: !noBuild, sourceHash: hashAfter,
   source: src, fingerprint: after, mixed, missing, cases, junit: path.relative(ROOT, rounds[0].junit),
   rounds: rounds.map(rd => ({ k: rd.k, ok: !rd.problems.length, problems: rd.problems, ctestExit: rd.ctestExit, junit: path.relative(ROOT, rd.junit) })),
+  perTest,   // 시험마다 통과 · 실패 · 결과 없음 판 수와 판 차례(marks — o 통과 · x 실패 · - 없음)
 };
 const resultFile = path.join(OUT, `result-${stamp}.json`);
 fs.writeFileSync(resultFile, JSON.stringify(result, null, 2));

@@ -1,9 +1,12 @@
 ﻿#include "EntryHandler.h"
+#include <Protocol/UpdateWire.h>
+#include <Deployment/Rollout.h>
 
 #include "SessionHub.h"
 #include "PlayerPlacement.h"
 #include "PartyHandler.h"     // USE_PARTY — 방 맵 포털
 #include "MailHandler.h"      // USE_MAIL — 입장 때 우편 수
+#include "FriendHandler.h"    // USE_FRIEND — 입장 때 친구 목록
 #include "StatSystem.h"       // USE_COMBAT — 레벨 정산 · 스탯 세우기
 #include "Combat.h"           // USE_COMBAT — 부활 자리 규칙(RespawnsToTown — 죽은 채 저장된 행)
 #include "MapManager.h"
@@ -70,6 +73,8 @@ bool CEntryHandler::RegisterRoutes(CPacketRoutes& routes)
     bool ok = true;
     ok &= routes.OnPlayer(MsgType::C2S_ZONE_CHANGE, sizeof(MSG_C2S_ZONE_CHANGE), [this](CPlayer* p, CSerialBuffer* m) { RecvZoneChange(p, m); });
     // 이 줄이 없으면 포털 키가 조용히 버려진다(등록 안 된 번호는 OnReceived 가 조용히 버린다 — 답도 로그도 없다). 토글 없음(포털 표처럼)
+    ok &= routes.OnPlayer(UpdateWire::ConfirmRoom, sizeof(MSG_C2S_PORTAL_USE)+sizeof(int64_t),
+                          [this](CPlayer* p, CSerialBuffer* m) { RecvPortalUse(p, m, true); });
     ok &= routes.OnPlayer(MsgType::C2S_PORTAL_USE, sizeof(MSG_C2S_PORTAL_USE), [this](CPlayer* p, CSerialBuffer* m) { RecvPortalUse(p, m); });
     // 이 줄이 없으면 입장 요청이 0 을 받아 파싱 오류로 샌다 — 로그도 안 남고 _packetErrors 만 오른다.
     //   1단계에서는 크기만 등록하고 핸들러는 없다(OnReceived 에서 처리기 없는 줄로 넘어가거나,
@@ -230,6 +235,7 @@ void CEntryHandler::OnCharacterLoaded(const DBResult& result, int64_t nowNs)
     PendingEnter pending;
     if (!TakePendingEnter(result.sessionId, pending))
     {
+        if (result.code == DBResultCode::FOUND) Rollout::Orphan(result.characterId, result.ownerSeq, result.sessionId, result.arriving);
         enter._orphaned.Inc();
         return;
     }
@@ -358,6 +364,7 @@ void CEntryHandler::OnCharacterLoaded(const DBResult& result, int64_t nowNs)
     if (SpawnPlayer(result.sessionId, pending.actorId, pending.characterId, pending.accountId, zone, place) == nullptr)
     {
         // 분기 카운터는 위에서 이미 올랐다. 여기 오는 길은 채널 생성 실패뿐이라 카운터를 따로 두지 않는다(로그만).
+        Rollout::Orphan(result.characterId, result.ownerSeq, result.sessionId, result.arriving);
         SLOG_ERROR("[DB] spawn failed after load -> disconnect (character={}, session={})", result.characterId, result.sessionId);
         _sessionHub.RequestDisconnect(result.sessionId);
     }
@@ -413,6 +420,8 @@ CPlayer* CEntryHandler::SpawnPlayer(SessionId sessionId, ActorId actorId, Charac
     player->_accountId   = accountId;   // 정식 입장만 값이 있다 — 개발용 입장은 NO_ACCOUNT
     player->_ownerZone   = place.ownerZone;
     player->_ownerSeq    = place.ownerSeq;
+    if (place.roster && place.roster->arriving)
+        player->_moveOp = CPlayer::ChannelMoveOp::ARRIVING;
     // 이름·몸 — 패킷을 보내기 "전"에 세운다(남의 화면에 나갈 값이다)
     if (place.roster != nullptr)
         ApplyRoster(player, *place.roster);
@@ -492,6 +501,11 @@ CPlayer* CEntryHandler::SpawnPlayer(SessionId sessionId, ActorId actorId, Charac
     _partyHandler.AddPlayer(player);   // 입장 알림 앞 — 월드 서버의 명단이 왔을 때 이 사람을 찾을 수 있어야 한다
 #endif
     _worldLink.NotifyEnter(*player);
+#if USE_FRIEND
+    // 친구 목록 — 불러온 줄을 넣고 목록 한 장 · 월드에 추가한 사람들(LOGIN). ★ 월드 입장 알림(3007) 바로 뒤 — 같은 연결이라 월드가 3007 을 먼저 받아야
+    //   WATCH 를 받아 준다(FriendWatch.h). 불러온 결과는 찾음 · 없음 분기 둘 다 place.roster 가 가리킨다(이름 없는 입장은 목록을 안 쓴다)
+    _friendHandler.OnEntered(player, place.roster);
+#endif
 #if USE_MAIL
     _mailHandler.OnEntered(player);   // 입장 때 우편 수 — 탭마다 한 장(개발용 입장은 안 보낸다)
 #endif
@@ -530,7 +544,7 @@ void CEntryHandler::OnConnected(SessionId sessionId)
         //   그 사이에 온 패킷은 OnReceived 가 조용히 버린다(FindPlayer == nullptr).
         const CharacterId characterId = MakeDevCharacterId(actorId);
         //   소유 표 · 퀘스트 진행은 안 읽는다 — 접속마다 새로 뽑은 번호라 행이 있을 수 없다(아래 정식 입장 ⑷ 의 자동 번호와 같은 까닭)
-        if (!_characterStore.RequestCharacterLoad(sessionId, characterId, false, false))
+        if (!_characterStore.RequestCharacterLoad(sessionId, characterId, false, false, false))
         {
             // 거절 = 결과가 안 온다. 매달아 두면 영영 안 들어오므로 끊는다(rejected 는 위에서 셌다).
             _sessionHub.RequestDisconnect(sessionId);
@@ -664,6 +678,7 @@ bool CEntryHandler::ResolveDevEnter(int64_t devCharacterId, SessionId sessionId,
 
 void CEntryHandler::RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg)
 {
+    if (Rollout::Halted()) { _sessionHub.RequestDisconnect(sessionId); return; }
     MSG_C2S_ENTER_GAME recvMsg{};
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
 
@@ -722,7 +737,9 @@ void CEntryHandler::RecvEnterGame(SessionId sessionId, CSerialBuffer* pMsg)
     //    퀘스트 진행은 번호를 들고 온 입장만 읽는다(지정 번호 · 정식 · 채널 이동) — 자동 번호는 이번에 처음 뽑은 번호라 행이 있을 수 없고,
     //    부하 더미가 전부 그 길이라 더미의 DB 왕복이 그대로다(퀘스트 플랜 6절 — 지정 번호 입장만 SELECT 하나가 는다)
     const bool readQuests = (who.characterId != NO_CHARACTER);
-    if (!_characterStore.RequestCharacterLoad(sessionId, characterId, readRoster, readQuests))
+    //    친구 목록도 같은 선 — 자동 번호 입장(부하 더미)은 줄이 있을 수 없고 DB 왕복이 그대로여야 한다(12-16 친구 목록 설계 0절 「이름 없는 입장」)
+    const bool readFriends = readQuests;
+    if (!_characterStore.RequestCharacterLoad(sessionId, characterId, readRoster, readQuests, readFriends))
     {
         PendingEnter gone;
         TakePendingEnter(sessionId, gone);
@@ -849,7 +866,24 @@ CEntryHandler::GmGotoResult CEntryHandler::GmGotoMap(CPlayer* player, MapId mapI
 //   실패 답은 S2C_ZONE_CHANGE_FAIL 을 같이 쓴다(4 포털에서 멂 · 5 포털 없음 — Protocol.h). 죽은 채면 답이 없다(존 이동 요청과 같다).
 //   세는 곳은 여기 한 곳 — 칸의 합(_used + Σ _rejected) = 받은 요청 수(GameMonitor.h _portal). 방어 분기 둘(존 없음 ·
 //   목적지 채널 못 얻음)은 안 센다 — 지금 일어나는 길이 없고, 일어나면 앞엣것은 조용히, 뒤엣것은 로그로 드러난다.
-void CEntryHandler::RecvPortalUse(CPlayer* player, CSerialBuffer* pMsg)
+bool CEntryHandler::ExitUpdateRoom(CPlayer* player, CZone* zone)
+{
+#if USE_COMBAT
+    if (player->_health.IsDead()) return false;
+#endif
+    for (const auto& portal : _gameDataFiles.Portals().All())
+    {
+        if (portal.mapId != zone->GetMapId() || _mapManager.IsRoomMap(portal.targetMapId)) continue;
+        CZone* field = _mapManager.FindOrCreateChannel(portal.targetMapId);
+        if (!field || !field->IsWalkable(static_cast<float>(portal.targetX),static_cast<float>(portal.targetY))) return false;
+        const CPlayerPlacement::SpawnAt at{static_cast<float>(portal.targetX),static_cast<float>(portal.targetY)};
+        _placement.TransferPlayer(player,zone,field,CPlayerPlacement::ArrivalKind::ZONE_CHANGE,&at);
+        return true;
+    }
+    return false;
+}
+
+void CEntryHandler::RecvPortalUse(CPlayer* player, CSerialBuffer* pMsg, bool confirmed)
 {
     MSG_C2S_PORTAL_USE recvMsg{};
     pMsg->GetData(reinterpret_cast<char*>(&recvMsg), sizeof(recvMsg));
@@ -894,6 +928,18 @@ void CEntryHandler::RecvPortalUse(CPlayer* player, CSerialBuffer* pMsg)
     if (_mapManager.IsRoomMap(portal->targetMapId))
     {
 #if USE_PARTY
+        const auto& v = Rollout::Current();
+        if (Rollout::Enabled() && Rollout::Role()==v.source && (v.phase==Rollout::Moving || v.phase==Rollout::Paused))
+        {
+            int64_t deadline=0;
+            if (confirmed) pMsg->GetData(reinterpret_cast<char*>(&deadline),sizeof(deadline));
+            if (v.phase!=Rollout::Moving || v.deadline!=deadline || Rollout::Now()>=deadline)
+            {
+                reject(PortalReject::ROOM);
+                _placement.SendZoneChangeFail(player,6);
+                return;
+            }
+        }
         _partyHandler.EnterRoom(player, oldZone, *portal);
 #else
         // 방은 파티 위에 선다 — 파티를 끈 빌드는 방에 들어가는 길이 없다(맵 표의 방 맵은 그대로 읽힌다). 파티 알림이 없는 빌드라 「존재하지 않는 맵/채널」로 답한다

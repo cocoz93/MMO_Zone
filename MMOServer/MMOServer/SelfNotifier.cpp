@@ -87,7 +87,7 @@ namespace
     //   필드 순서는 Protocol.h 의 InventoryEntry 와 글자 그대로 같아야 한다(칸 패킷 MakeInventorySlot 은 ItemHandler.cpp — 같은 주의).
 
     // 가방 전체는 한 장으로 간다(나눠 보내는 길이 없다) — 가득 찬 가방도 한 패킷에 들어가야 한다.
-    //   지금 616B(헤더 4 + 개수 2 + 10 × 61 — 가방 60 + 착용 1). 탭·착용 칸을 늘려 칸이 145개를 넘으면 여기서 컴파일이 멈춘다.
+    //   지금 721B(헤더 4 + 개수 2 + 11 × 65 — 가방 60 + 착용 5 · 12-16 장비 강화로 칸 한 줄 10 → 11B · 12-17 착용 1 → 5). 탭·착용 칸을 늘려 칸이 132개를 넘으면 여기서 컴파일이 멈춘다.
     //   ※ Protocol.h 가 아니라 여기 두는 이유 — 상한(MAX_PACKET_SIZE)이 코어 헤더에 있어 거기선 안 보인다.
     static_assert(sizeof(MSG_S2C_INVENTORY) <= MAX_PACKET_SIZE,
                   "가득 찬 가방 전체 목록이 한 패킷(MAX_PACKET_SIZE)에 안 들어간다 — 나눠 보내는 길을 만들 것");
@@ -108,6 +108,7 @@ namespace
             *buf << static_cast<uint16_t>(CInventory::SlotNumberOf(i));
             *buf << static_cast<int>(s.itemId);
             *buf << static_cast<int>(s.count);
+            *buf << static_cast<uint8_t>(s.enhance);   // 강화 단계(InventoryEntry 끝)
         }
         FinalizePacket(buf);
         assert(buf->GetDataSize() ==
@@ -217,18 +218,12 @@ void CSelfNotifier::SendMyStats(CPlayer* player)
 // ==========================================================================
 
 // 버프 하나를 본인에게 — 안 걸려 있으면 remainMs 0(풀림). 세는 곳도 여기 한 곳(SendActorMp 와 같은 꼴).
-//   ★ 걸려 있는 버프에 0 을 보내지 않는다 — 0 은 「풀림」의 뜻이다. 존 이동 패킷이 같은 틱의 만료 훑기(3-2b) 앞에 처리되면 남은 틱이 0 이
-//     될 수 있어 그때는 1ms 로 올린다(다음 틱의 만료가 곧 0 을 보낸다).
+//   만료 처리가 입력보다 앞선다. 걸려 있는 버프는 양수, 제거된 버프만 0 이다.
 void CSelfNotifier::SendActorBuff(CPlayer* player, int32_t buffId)
 {
     uint32_t remainMs = 0;
-    if (const ActiveBuff* active = player->_buffs.Find(buffId))
-    {
-        const uint64_t leftFrames = (active->expireFrame > _frameCount) ? (active->expireFrame - _frameCount) : 0;
-        remainMs = static_cast<uint32_t>(leftFrames * FRAME_INTERVAL_MS);
-        if (remainMs == 0)
-            remainMs = 1;
-    }
+    if (const ActiveBuff* active = player->_buffs.Find(buffId); active && active->expireAtMs > _nowMs)
+        remainMs = static_cast<uint32_t>(active->expireAtMs - _nowMs);
     _sessionHub.SendPacket(player, MakeActorBuff(player->_actorId, static_cast<uint16_t>(buffId), remainMs));
     _gameMonitor._buff._actorBuffSent.Inc();
 }
@@ -323,14 +318,14 @@ void CSelfNotifier::SendActorMp(CPlayer* player)
 }
 
 // 아직 돌고 있는 쿨타임마다 한 장 — 기술 목록을 훑는다. 입장·존 이동(NotifyArrival). 다 돈 항목(ready ≤ 지금)은 안 보낸다(0 은 이 패킷에 없는 값이다).
-//   남은 시간은 남은 틱 × 명목 40ms — 클라는 받은 순간부터 깎는다. 시전 순간의 쿨타임은 지금처럼 클라가 SKILL_CAST 로 센다.
+//   남은 시간은 만료 시각과의 차이 — 클라는 받은 순간부터 깎는다. 시전 순간의 쿨타임은 지금처럼 클라가 SKILL_CAST 로 센다.
 void CSelfNotifier::SendActiveSkillCooldowns(CPlayer* player)
 {
     for (const CAttackComponent::SkillBookEntry& e : player->_attack._skillBook)
     {
-        if (e.readyFrame <= _frameCount)
+        if (e.readyAtMs <= _nowMs)
             continue;
-        const uint32_t remainMs = static_cast<uint32_t>((e.readyFrame - _frameCount) * FRAME_INTERVAL_MS);   // 표 상한 1시간 → 360만 ms, u32 안
+        const uint32_t remainMs = static_cast<uint32_t>(e.readyAtMs - _nowMs);   // 표 상한 1시간 → 360만 ms, u32 안
         _sessionHub.SendPacket(player, MakeSkillCooldownRemain(player->_actorId, static_cast<uint16_t>(e.skillId), remainMs));
         _gameMonitor._skill._cooldownRemainSent.Inc();
     }

@@ -1,4 +1,5 @@
 ﻿#include "SkillSystem.h"
+#include "CombatTime.h"
 
 #if USE_SKILL
 
@@ -12,6 +13,8 @@
 #include "BuffSystem.h"      // Apply — 지속 효과 걸기(효과 축 BUFF)
 #include "Character.h"       // 종류 · 컴포넌트 자리 — 시전자는 CCharacter 다
 #include "CharacterComponents.h"  // 체력·공격 컴포넌트 — 생사·체력·마력·쿨타임
+#include "Zone.h"            // CheckLanding — 이동 스킬이 갈 자리(12-16)
+#include <Common/ErrorLog.h> // 이동 자리 없이 효과에 온 결함(ApplyEffect MOVE)
 #include <cassert>
 
 namespace
@@ -28,12 +31,13 @@ namespace
     }
 }
 
-CSkillSystem::CSkillSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor, CCombatSystem& combat, CBuffSystem& buff, ISkillEvents& events)
+CSkillSystem::CSkillSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor, CCombatSystem& combat, CBuffSystem& buff, ISkillEvents& events, const int64_t& nowMs)
     : _tables(tables)
     , _gameMonitor(gameMonitor)
     , _combat(combat)
     , _buff(buff)
     , _events(events)
+    , _nowMs(nowMs)
 {
 }
 
@@ -53,11 +57,15 @@ SkillReject CSkillSystem::UseSkill(CZone* zone, CCharacter* caster, int32_t skil
     const SkillDef* def = nullptr;
     CAttackComponent::SkillBookEntry* entry = nullptr;
     int32_t hpCost = 0;
-    SkillReject reject = CheckCaster(health, attack, skillId, frame, def, entry, hpCost);
+    SkillReject reject = CheckCaster(health, attack, skillId, def, entry, hpCost);
 
     // ── 2) 대상 고르기 — 없으면 NO_TARGET. 아직 아무것도 안 뗐다 ──
     if (reject == SkillReject::COUNT)
         reject = SelectTargets(zone, caster, *def, targetActorId);
+
+    // ── 2-1) 갈 자리 — 이동 스킬만(다른 효과는 바로 통과). 못 가면 BLOCKED. 아직 아무것도 안 뗐다 ──
+    if (reject == SkillReject::COUNT)
+        reject = CheckMoveSpot(zone, caster, *def);
 
     if (reject != SkillReject::COUNT)
     {
@@ -72,6 +80,7 @@ SkillReject CSkillSystem::UseSkill(CZone* zone, CCharacter* caster, int32_t skil
         assert(!byMonster && "몬스터 줄은 castMs 0 만 허용 — SkillTable.cpp 가 읽을 때 막는다");
         attack._cast = CAttackComponent::CastState{ def->skillId, targetActorId, frame + def->castFrames };
         _targets.clear();   // 대상은 끝 검사가 다시 고른다 — 지금 고른 주소를 틱 너머로 들지 않는다(그새 죽어 지워진 몬스터)
+        _moveSpotSet = false;   // 갈 자리도 끝 검사가 그때 대상 자리로 다시 잰다 — 시작 때 잰 자리를 틱 너머로 안 든다
         counters._castStarted[def->index].Inc();
         _events.OnCastStart(zone, caster, *def);
         return SkillReject::COUNT;
@@ -92,14 +101,17 @@ SkillReject CSkillSystem::FinishCast(CZone* zone, CCharacter* caster, uint64_t f
     // 시전 중 표시를 먼저 지운다 — 아래 CheckCaster 가 CASTING 으로 막지 않게, 그리고 효과 중에 끊기가 와도(CancelCast) 두 번 안 세게
     const CAttackComponent::CastState cast = attack._cast;
     attack._cast = CAttackComponent::CastState{};
+    _moveSpotSet = false;   // 앞 시전이 남긴 자리를 안 쓴다 — 아래 CheckMoveSpot 이 그때 대상 자리로 다시 적는다
 
-    // ── 끝 검사 — 시작 때와 같은 1 · 2. 그새 바뀌었을 수 있다(대상이 쓰러짐 · 멀어짐 · 마력을 다른 데 씀 · 운영자 /job 되돌리기) ──
+    // ── 끝 검사 — 시작 때와 같은 1 · 2 · 2-1. 그새 바뀌었을 수 있다(대상이 쓰러짐 · 멀어짐 · 막힌 칸 앞으로 걸어감 · 마력을 다른 데 씀 · 운영자 /job 되돌리기) ──
     const SkillDef* def = nullptr;
     CAttackComponent::SkillBookEntry* entry = nullptr;
     int32_t hpCost = 0;
-    SkillReject reject = CheckCaster(health, attack, cast.skillId, frame, def, entry, hpCost);
+    SkillReject reject = CheckCaster(health, attack, cast.skillId, def, entry, hpCost);
     if (reject == SkillReject::COUNT)
         reject = SelectTargets(zone, caster, *def, cast.targetActorId);
+    if (reject == SkillReject::COUNT)
+        reject = CheckMoveSpot(zone, caster, *def);
 
     auto& counters = _gameMonitor._skill;
     if (reject != SkillReject::COUNT)
@@ -138,7 +150,7 @@ void CSkillSystem::Resolve(CZone* zone, CCharacter* caster, CHealthComponent& he
     // ── 4) 떼기 — 여기까지 왔으면 효과가 반드시 난다(모든 검사를 지났다) ──
     health.SpendHp(hpCost);       // 「떼고 1 이상」은 1) 의 LOW_HP 검사가 이미 봤다
     attack.SpendMp(def.costMp);   // 모자라지 않음은 1) 의 LOW_MP 검사가 이미 봤다
-    entry.readyFrame = frame + def.cooldownFrames;   // 성공했을 때만 — 거절은 쿨타임을 안 건다. entry = 1) 이 찾은 기술 목록 항목
+    entry.readyAtMs = _nowMs + CombatTime::DurationMs(def.cooldownFrames);   // 성공했을 때만 — 거절은 쿨타임을 안 건다. entry = 1) 이 찾은 기술 목록 항목
     (IsMonsterCaster(caster) ? counters._monsterCast : counters._cast)[def.index].Inc();
 
     // ── 5) 시전 알림 — 방송과 시전자 체력·마력 알림은 받는 쪽(게임 서버). 외운 주문은 시작 때 방송이 갔으니 비용 표시만 ──
@@ -152,7 +164,7 @@ void CSkillSystem::Resolve(CZone* zone, CCharacter* caster, CHealthComponent& he
 }
 
 SkillReject CSkillSystem::CheckCaster(const CHealthComponent& health, CAttackComponent& attack,
-                                      int32_t skillId, uint64_t frame, const SkillDef*& outDef,
+                                      int32_t skillId, const SkillDef*& outDef,
                                       CAttackComponent::SkillBookEntry*& outEntry, int32_t& outHpCost) const
 {
     // SkillReject 의 순서 그대로 본다 — 여럿이 겹치면 먼저 걸린 하나로 답한다(열거 순서가 곧 확인 순서).
@@ -176,7 +188,7 @@ SkillReject CSkillSystem::CheckCaster(const CHealthComponent& health, CAttackCom
     if (attack.IsCasting())
         return SkillReject::CASTING;
 
-    if (frame < outEntry->readyFrame)
+    if (_nowMs < outEntry->readyAtMs)
         return SkillReject::COOLDOWN;
 
     // 체력 비용 — 현재 체력 × % 를 내림, 소모가 있는 스킬이면 최소 1
@@ -305,6 +317,33 @@ SkillReject CSkillSystem::SelectTargets(CZone* zone, CCharacter* caster, const S
     return _targets.empty() ? SkillReject::NO_TARGET : SkillReject::COUNT;
 }
 
+SkillReject CSkillSystem::CheckMoveSpot(CZone* zone, CCharacter* caster, const SkillDef& def)
+{
+    if (def.effect != SkillEffect::MOVE)
+        return SkillReject::COUNT;
+
+    _moveSpotSet = false;
+    // 대상은 하나 — 효과 move 는 target 종류만(표 읽기가 막는다 · SkillTable.cpp ⑸). SelectTargets 가 통과했으니 비지 않았다
+    assert(_targets.size() == 1 && "move 는 target 종류(고른 대상 하나)만 — 표 읽기가 막는다");
+    if (_targets.size() != 1)
+        return SkillReject::NO_TARGET;
+    const CCharacter* target = _targets.front();
+
+    // 뒤 자리 — 시전자 → 대상 줄의 너머 4방향(SkillTable.h BehindTarget). 갈 수 있나는 대상 중심에서 잰다(벽에 붙은 큰 몸 대상의 뒤가 벽 건너편이면 막는다)
+    const MoveSpot spot = BehindTarget(caster->_x, caster->_y, caster->_direction, target->_x, target->_y,
+                                       caster->_bodyRadius, target->_bodyRadius, def.power);
+    const LandCheck land = zone->CheckLanding(target->_x, target->_y, spot.x, spot.y);
+    if (land != LandCheck::OK)
+    {
+        _gameMonitor._skill._moveBlocked[static_cast<int>(land)].Inc();   // 까닭마다 한 칸 — 합 = _rejected[BLOCKED](부른 쪽이 센다)
+        return SkillReject::BLOCKED;
+    }
+
+    _moveSpot    = spot;
+    _moveSpotSet = true;
+    return SkillReject::COUNT;
+}
+
 void CSkillSystem::ApplyEffect(CZone* zone, CCharacter* caster, const SkillDef& def, int32_t hpBefore, uint64_t frame)
 {
     switch (def.effect)
@@ -333,7 +372,7 @@ void CSkillSystem::ApplyEffect(CZone* zone, CCharacter* caster, const SkillDef& 
         //   _hits 는 안 센다 — 「맞힌 수」는 피해 스킬 것이다. 걸린 수는 mmo_buff_applied_total·refreshed 가 센다.
         for (CCharacter* target : _targets)
         {
-            _buff.Apply(target, def.power, frame);
+            _buff.Apply(target, def.power, _nowMs);
             if (def.target != SkillTarget::SELF)   // 자기에게만 거는 것은 시전이 곧 대상이다 — 와이어를 안 늘린다
                 _events.OnSkillEffect(zone, caster, def, target);
         }
@@ -360,6 +399,19 @@ void CSkillSystem::ApplyEffect(CZone* zone, CCharacter* caster, const SkillDef& 
         // 되살리기 — 직접 깔지 않고 알린다. 몬스터의 시전은 관리자의 판단 순회 안이라 여기서 깔면 순회가 깨지고,
         //   이 층은 관리자를 모른다(헤더 [계층 경계]). 대상(self)은 안 쓴다 — 누구를 맞히는 스킬이 아니다. _hits 도 안 센다(되살린 수는 관리자가 센다)
         _events.OnRevive(zone, caster, def.power);
+        break;
+
+    case SkillEffect::MOVE:
+        // 옮기기 — 자리는 효과 전에 CheckMoveSpot 이 정하고 봤다. 옮기기 · 저장 표시 · 알림은 받는 쪽(배치)이다(헤더 [계층 경계]).
+        //   _hits 는 안 센다(피해 스킬 몫) — 옮긴 수는 받는 쪽이 센다(_moves). 자리는 이 호출 안에서만 산다 — 쓰고 바로 지운다
+        if (!_moveSpotSet)
+        {
+            SLOG_ERROR("[Skill] 이동 자리 없이 효과 — CheckMoveSpot 을 안 거침 (스킬 {})", def.skillId);
+            assert(false && "이동 스킬이 CheckMoveSpot 을 안 거치고 효과에 왔다");
+            break;
+        }
+        _events.OnSkillMove(zone, caster, def, _moveSpot.x, _moveSpot.y, _moveSpot.face);
+        _moveSpotSet = false;
         break;
 
     case SkillEffect::COUNT:

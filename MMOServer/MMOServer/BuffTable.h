@@ -38,7 +38,13 @@ struct BuffMod
     int32_t     value = 0;
 };
 
-constexpr int32_t MAX_BUFF_MODS = 4;   // 한 버프가 바꾸는 항목 수 상한
+constexpr int32_t MAX_BUFF_MODS = 4;   // 한 버프가 바꾸는 항목 수 상한 — 장비(아이템 표 mods)도 같은 상한
+
+// mods 칸 글자 → 수정 항목. 「스탯:방식:값」 을 ';' 로 이은 것(예: max_hp:pct:30;max_mp:pct:30). 틀리면 false 와 까닭(why).
+//   같은 스탯·방식이 둘이면 오타로 본다 · 1~MAX_BUFF_MODS 개. out[i] 는 글자의 i 번째 항목이다(';' 로 나눈 차례 그대로).
+//   버프 표와 아이템 표(장비 mods — 12-17 보호구 · 장신구)가 같이 쓴다. 빈 글자 거절은 부르는 쪽이 한다(문구가 표마다 다르다).
+//   ★ 까닭 문구는 시험이 대조한다(bot_tables · bot_equip_parts) — 바꾸면 두 시험을 같이 고칠 것.
+bool ParseStatMods(const std::string& text, BuffMod (&out)[MAX_BUFF_MODS], int32_t& outCount, std::string& why);
 
 // ==========================================================================
 // CBuffTable — 버프 정의 (Run/bin/BuffTable.csv)

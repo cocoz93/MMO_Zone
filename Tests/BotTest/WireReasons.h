@@ -37,6 +37,8 @@ WIRE(EquipFail, COOLDOWN, 4);
 WIRE(EquipFail, TAB_FULL, 5);
 WIRE(EquipFail, IN_TRADE, 6);
 WIRE(EquipFail, ITEM_CHANGED, 7);
+WIRE(EquipFail, WRONG_JOB, 8);       // 12-17 보호구 · 장신구 — 끼울 때 직업 · 레벨
+WIRE(EquipFail, LEVEL_TOO_LOW, 9);
 
 // SkillFail — proto.js SKILL_FAIL
 WIRE(SkillFail, BAD_SKILL, 0);
@@ -46,6 +48,8 @@ WIRE(SkillFail, LOW_HP, 3);
 WIRE(SkillFail, NO_TARGET, 4);
 WIRE(SkillFail, LOW_MP, 5);
 WIRE(SkillFail, OUT_OF_RANGE, 6);
+WIRE(SkillFail, CASTING, 7);
+WIRE(SkillFail, BLOCKED, 8);
 
 // ShopFail — proto.js SHOP_FAIL
 WIRE(ShopFail, DEAD, 0);
@@ -122,6 +126,7 @@ WIRE(MailResult, MONEY_FULL, 23);
 WIRE(MailResult, ACC_OFFLINE, 24);
 WIRE(MailResult, ACC_TIMEOUT, 25);
 WIRE(MailResult, OTHER_CHARACTER, 26);
+WIRE(MailResult, ENHANCED, 27);
 
 // MailCountKind — proto.js MAIL_COUNT_KIND
 WIRE(MailCountKind, UNKNOWN, 0);
@@ -155,6 +160,7 @@ WIRE(DiscardFail, IN_TRADE, 2);
 WIRE(DiscardFail, NOT_DROPPABLE, 3);
 WIRE(DiscardFail, BAD_COUNT, 4);
 WIRE(DiscardFail, ITEM_CHANGED, 5);
+WIRE(DiscardFail, ENHANCED, 6);
 
 // StorageFail — proto.js STORAGE_FAIL
 WIRE(StorageFail, DEAD, 0);
@@ -167,6 +173,53 @@ WIRE(StorageFail, BAD_COUNT, 6);
 WIRE(StorageFail, STORAGE_FULL, 7);
 WIRE(StorageFail, BAG_FULL, 8);
 WIRE(StorageFail, ITEM_CHANGED, 9);
+
+// EnhanceResult — proto.js ENHANCE_RESULT (12-16 장비 강화)
+WIRE(EnhanceResult, SUCCESS, 0);
+WIRE(EnhanceResult, FAILED, 1);
+WIRE(EnhanceResult, DEAD, 2);
+WIRE(EnhanceResult, NO_NPC, 3);
+WIRE(EnhanceResult, NOT_IN_REACH, 4);
+WIRE(EnhanceResult, NOT_SMITH, 5);
+WIRE(EnhanceResult, BAD_SLOT, 6);
+WIRE(EnhanceResult, ITEM_CHANGED, 7);
+WIRE(EnhanceResult, LEVEL_CHANGED, 8);
+WIRE(EnhanceResult, NOT_EQUIP, 9);
+WIRE(EnhanceResult, IN_TRADE, 10);
+WIRE(EnhanceResult, MAX_LEVEL, 11);
+WIRE(EnhanceResult, NOT_ENOUGH_MONEY, 12);
+
+// FriendFail · FriendChange · FriendListStatus — proto.js FRIEND_FAIL · FRIEND_CHANGE · FRIEND_STATUS (12-16 친구 목록)
+WIRE(FriendFail, NOT_FOUND, 1);
+WIRE(FriendFail, SELF, 2);
+WIRE(FriendFail, ALREADY, 3);
+WIRE(FriendFail, FULL, 4);
+WIRE(FriendFail, NOT_FRIEND, 5);
+WIRE(FriendFail, BAD_NAME, 6);
+WIRE(FriendFail, BUSY, 7);
+WIRE(FriendFail, DB_ERROR, 8);
+WIRE(FriendFail, NO_CHARACTER, 9);
+WIRE(FriendChange, ADDED, 0);
+WIRE(FriendChange, REMOVED, 1);
+WIRE(FriendChange, ONLINE, 2);
+WIRE(FriendChange, OFFLINE, 3);
+WIRE(FriendChange, REFRESH, 4);
+WIRE(FriendListStatus, UNKNOWN, 0);
+WIRE(FriendListStatus, KNOWN, 1);
+
+// DuelFail · DuelEnd — proto.js DUEL_FAIL · DUEL_END (12-16 1:1 결투 설계 4절 · 봇 시험 bot_duel 이 먼저 박았다)
+WIRE(DuelFail, NO_TARGET, 0);
+WIRE(DuelFail, SELF, 1);
+WIRE(DuelFail, DEAD, 2);
+WIRE(DuelFail, TARGET_DEAD, 3);
+WIRE(DuelFail, SELF_BUSY, 4);
+WIRE(DuelFail, TARGET_BUSY, 5);
+WIRE(DuelFail, NO_REQUEST, 6);
+WIRE(DuelEnd, DEFEATED, 0);
+WIRE(DuelEnd, DECLINED, 1);
+WIRE(DuelEnd, EXPIRED, 2);
+WIRE(DuelEnd, LEFT, 3);
+WIRE(DuelEnd, DEAD, 4);
 
 // AccountLoginResult — AccountProtocol.h
 WIRE(AccountLoginResult, OK, 0);

@@ -34,6 +34,7 @@ enum class InvLoadResult : uint8_t
     OK,
     WRONG_TAB,   // 아이템 탭 ≠ 칸 탭 (무기 칸에 물약 등)
     BAD_COUNT,   // 0 이하이거나 쌓임 한도 초과 — 깎아 넣지 않는다
+    WRONG_PART,  // 착용 칸인데 아이템 부위(아이템 표 slot)가 그 칸과 다름 (머리 칸에 신발 등 · 12-17) — 탭 대조 다음 · 개수 앞
 };
 
 // 칸 번호 → 탭 + 가방 배열 색인. 구간 밖이면 false. INV_TAB_RANGES 를 돈 다음 착용 구간을 본다(탭마다 if 없음).
@@ -43,7 +44,7 @@ enum class InvLoadResult : uint8_t
 //   가방 칸이냐 착용 칸이냐는 색인으로 가른다(IsWornIndex).
 bool FindInvSlot(uint16_t slot, InvTab& outTab, int& outIndex);
 
-// 착용 칸의 배열 색인 — 가방 칸 60 뒤에 이어 붙는다(색인 60 = 무기 칸 900).
+// 착용 칸의 배열 색인 — 가방 칸 60 뒤에 이어 붙는다(색인 60~64 = 착용 칸 900~904 · 무기 · 머리 · 몸통 · 발 · 장신구).
 constexpr int WORN_BASE_INDEX = INVENTORY_TOTAL_SLOTS;
 constexpr int WornIndexOf(EquipSlot s) { return WORN_BASE_INDEX + static_cast<int>(s); }
 constexpr bool IsWornIndex(int index) { return index >= WORN_BASE_INDEX && index < INVENTORY_ALL_SLOTS; }
@@ -51,7 +52,7 @@ constexpr bool IsWornIndex(int index) { return index >= WORN_BASE_INDEX && index
 // 배열 전체 칸 수 — 가방 + 착용(INVENTORY_ALL_SLOTS · 와이어 입장 목록의 크기) 뒤에 창고 칸(USE_STORAGE)이 붙는다. 서버만 쓰는 수다.
 //   ★ 배열 · 바뀐 칸 비트 · 저장 루프는 이 값을 쓴다. 입장 때 전체 목록(S2C_INVENTORY)은 INVENTORY_ALL_SLOTS 그대로 — 창고를 안 싣는다.
 #if USE_STORAGE
-// 창고 칸의 배열 색인 — 착용 칸 뒤에 이어 붙는다(색인 61 = 창고 칸 500). 아래 [창고].
+// 창고 칸의 배열 색인 — 착용 칸 뒤에 이어 붙는다(색인 65 = 창고 칸 500). 아래 [창고].
 constexpr int STORAGE_BASE_INDEX    = INVENTORY_ALL_SLOTS;
 constexpr int INVENTORY_ARRAY_SLOTS = INVENTORY_ALL_SLOTS + STORAGE_SLOTS;
 constexpr bool IsStorageIndex(int index) { return index >= STORAGE_BASE_INDEX && index < INVENTORY_ARRAY_SLOTS; }
@@ -67,7 +68,7 @@ constexpr int INVENTORY_ARRAY_SLOTS = INVENTORY_ALL_SLOTS;
 // ==========================================================================
 // CInventory — 한 캐릭터의 가방
 //
-// [모양] 칸 61개(창고를 켜면 81개 — 아래 [창고])를 빈틈없는 배열로 든다 — 가방 60 + 착용 1(무기). 탭 구간(장비 0~19 · 소비 100~119 · 기타 200~219)과
+// [모양] 칸 65개(창고를 켜면 85개 — 아래 [창고])를 빈틈없는 배열로 든다 — 가방 60 + 착용 5(무기 · 머리 · 몸통 · 발 · 장신구). 탭 구간(장비 0~19 · 소비 100~119 · 기타 200~219)과
 //        착용 칸 번호(900~)는 와이어와 DB 에만 쓰는 번호이고, 배열 색인은 탭 순서대로 이어 붙인 뒤 착용 칸을 붙인 것이다.
 //        착용 칸도 같은 배열이라 바뀐 칸 표시·내보내기(FlushInventory)·전체 목록이 한 길로 돈다.
 //        넣기(TryAdd)는 아이템 탭의 구간만 돌아 착용 칸에 저절로 안 들어간다.
@@ -83,7 +84,7 @@ constexpr int INVENTORY_ARRAY_SLOTS = INVENTORY_ALL_SLOTS;
 //        화면용 표시는 「돈 바뀜」 하나(FlushInventory 가 S2C_MONEY 를 보내며 지운다). 저장 표시는 따로 없다 — 돈은 캐릭터 행의 열이라
 //        저장소가 마지막으로 실은 값과 견준다(CCharacterStore::ShouldSave · Player.h _dbSaved — 체력·경험치와 같은 규칙).
 //
-// [바뀐 칸] 가방이 스스로 적어 둔다(칸 61개 비트 두 벌 — 착용 칸 포함 · 창고를 켜면 81개로 창고 칸 포함). 넣기든 쓰기든 끼우기든 정리든 같다(MarkChanged 한 곳).
+// [바뀐 칸] 가방이 스스로 적어 둔다(칸 65개 비트 두 벌 — 착용 칸 포함 · 창고를 켜면 85개로 창고 칸 포함). 넣기든 쓰기든 끼우기든 정리든 같다(MarkChanged 한 곳).
 //        화면용(_changed)은 CItemHandler::FlushInventory 가 칸 패킷을 내보내며 지우고, 저장용(_unsaved)은 캐릭터 저장소가
 //        묶음에 실을 때 가져간다(DB 가 실패를 회신하면 되돌려 놓는다). 칸을 바꾸는 길이 늘어도 패킷·저장을 따로 안 짠다.
 //        FlushInventory 가 그 틱 끝 저장도 요청한다 — 빠뜨려도 저장 표시는 남아 다음 주기 판정이 싣는다.
@@ -113,21 +114,33 @@ public:
     //   쌓임 한도는 def.maxStack 하나로 본다 — 종류로 가르지 않는다(장비는 한도 1이라 저절로 안 쌓인다).
     //   ★ 돈 아이템(def.store = MONEY)이면 칸이 아니라 돈에 더한다 — 위 [돈]. 상한을 넘으면 MONEY_FULL(아무것도 안 바뀜).
     //   ★ 거래로 잠긴 칸에는 안 쌓는다(위 [거래 잠금]) — 자리 계산에서도 뺀다. 잠긴 칸은 늘 차 있어 빈 칸 자리에는 안 걸린다.
-    InvAddResult TryAdd(const ItemDef& def, int32_t count);
+    //   enhance = 새로 놓는 칸의 강화 단계(Item.h [강화]) — 창고 찾기 · 거래가 옮겨 오는 단계를 넘긴다. 줍기 · 보상 · 사기는 0.
+    //     1 이상이면 장비 한 개(쌓임 1 · count 1)여야 한다(어기면 단언) — 쌓이는 칸에 단계가 붙으면 합칠 때 어느 단계인지 모른다.
+    InvAddResult TryAdd(const ItemDef& def, int32_t count, uint8_t enhance = 0);
 
 #if USE_STORAGE
     // 창고에 def 를 count 개 넣는다 — 위 [창고]. 자리 고르기는 TryAdd 와 같다: 같은 아이템이 든 덜 찬 창고 칸부터(칸 번호 순) · 남으면 빈 칸.
     //   ★ 전부 들어갈 때만 넣는다 — 모자라면 아무것도 안 바꾸고 false(일부만 맡기기 없음). count ≥ 1 · 칸에 드는 아이템(돈 아님)은 부르는 쪽이 봤다(어기면 단언).
-    bool TryAddStorage(const ItemDef& def, int32_t count);
+    //   enhance = 맡기는 칸의 단계(TryAdd 와 같은 규칙).
+    bool TryAddStorage(const ItemDef& def, int32_t count, uint8_t enhance = 0);
 #endif
+
+    // 이 아이템이 이 단계를 가질 수 있나 — 0 ≤ e ≤ ENHANCE_LEVEL_CAP 이고, e == 0 이거나 장비 탭이면서 쌓임 1.
+    //   불러오기가 DB 값을 넣기 전에 묻는다(int32 그대로 — 망가진 행은 음수 · 큰 값일 수 있다). 표의 최대 단계는 안 본다 — 표를 줄인 패치 뒤에도 단계는 남긴다.
+    static bool EnhanceFits(const ItemDef& def, int32_t enhance);
 
     // 불러올 때 칸을 채운다 — 탭·개수가 안 맞으면 안 넣고 사유를 돌려준다. 바뀐 칸 표시를 안 켠다(DB 와 같은 값이다).
     //   창고 칸은 탭을 안 본다(위 [창고]) — 돈 줄만 WRONG_TAB(가방 칸에서도 돈 줄의 탭이 칸 탭과 안 맞아 같은 사유다).
-    InvLoadResult LoadSlot(int index, const ItemDef& def, int32_t count);
+    //   enhance 가 이 아이템에 맞는지(EnhanceFits)는 부르는 쪽이 이미 봤다(어기면 단언 — 안 맞으면 0 으로 넘긴다).
+    InvLoadResult LoadSlot(int index, const ItemDef& def, int32_t count, uint8_t enhance = 0);
 
-    // count 개 줄인다 — 0 이 되면 칸을 비운다(itemId 0). 되는지(빈 칸 · 개수)는 부르는 쪽이 이미 봤다(어기면 단언).
+    // count 개 줄인다 — 0 이 되면 칸을 비운다(Item{} — 단계까지 지운다). 되는지(빈 칸 · 개수)는 부르는 쪽이 이미 봤다(어기면 단언).
     //   물약 쓰기는 1 개, 상점에 팔기는 count 개.
     void Remove(int index, int32_t count);
+
+    // 그 칸의 강화 단계를 바꾼다 — 찬 장비 칸만(어기면 단언). 바뀐 칸으로 적는다(칸 패킷 · 저장 — MarkChanged 한 곳).
+    //   되는지(장비인가 · 단계 상한 · 잠금)는 부르는 쪽(CEnhanceSystem)이 이미 봤다.
+    void SetEnhance(int index, uint8_t level);
 
     // ── 돈 ── 위 [돈]. 되는지(상한 · 모자람)는 부르는 쪽이 판정에서 이미 봤다 — 더하기만 상한을 스스로 본다(넣는 경로가 여럿이라)
     int64_t Money() const { return _money; }
@@ -137,7 +150,7 @@ public:
     // 「돈 바뀜」을 돌려주고 지운다 — FlushInventory 만 부른다(화면용 — S2C_MONEY)
     bool    TakeMoneyChange() { const bool c = _moneyChanged; _moneyChanged = false; return c; }
 
-    // 두 칸의 내용을 맞바꾼다 — 끼우기(가방 칸 ↔ 무기 칸)·빼기(무기 칸 ↔ 장비 탭의 빈 칸)가 이것 하나다.
+    // 두 칸의 내용을 맞바꾼다 — 끼우기(가방 칸 ↔ 그 부위의 착용 칸)·빼기(착용 칸 ↔ 장비 탭의 빈 칸)가 이것 하나다.
     //   한쪽이 비었으면 "옮기기"가 된다. 되는지(장비인가·죽었나·빈 칸이 있나)는 부르는 쪽이 이미 봤다(CItemSystem::CheckEquip).
     //   두 칸 다 바뀐 칸으로 적는다 — 칸 패킷 둘(FlushInventory) · DB 는 그 틱 끝 묶음 하나에 두 줄이 같이(트랜잭션 하나).
     void SwapSlots(int a, int b);
@@ -147,6 +160,8 @@ public:
 
     // 그 탭을 정리한다 — 같은 아이템을 한 칸 한도(maxStack)까지 합치고, 아이템 번호 오름차순으로 앞 칸부터 채운다. 바뀐 칸 수를 돌려준다.
     //   같은 아이템은 꽉 찬 칸이 먼저 · 나머지 칸이 뒤, 빈 칸은 맨 뒤다. 장비는 한도 1이라 저절로 안 합쳐진다.
+    //   같은 아이템 · 같은 개수면 강화 높은 칸이 먼저다. 「값이 그대로인 칸」은 아이템 · 개수 · 단계 셋이 다 같을 때만이다
+    //     (단계를 빼고 견주면 [단검+3 → 단검+0] 자리를 같은 값으로 보고 건너뛰어 +3 이 두 칸에 남는다).
     //   ★ 잠긴 칸은 건너뛴다(위 [거래 잠금]) · 값이 달라진 칸만 바뀐 칸으로 적는다(위 [바뀐 칸]).
     //   ★ 빼고 다시 넣기(Remove → TryAdd)로 짜지 말 것 — 중간에 실패하면 아이템이 사라지고, 같은 값인 칸까지 바뀐 칸이 된다.
     int SortTab(InvTab tab, const CItemTable& items);
@@ -199,7 +214,7 @@ private:
 
     // 같은 아이템이 든 덜 찬 칸부터 · 남으면 빈 칸에 — 색인 [begin, end) 안에서만. 전부 들어갈 때만 넣는다(모자라면 false · 아무것도 안 바뀜).
     //   넣기(TryAdd — 탭 구간)와 창고 넣기(TryAddStorage — 창고 구간)가 같이 쓴다.
-    bool FillRange(int begin, int end, const ItemDef& def, int32_t count);
+    bool FillRange(int begin, int end, const ItemDef& def, int32_t count, uint8_t enhance);
 
     Item _slots[INVENTORY_ARRAY_SLOTS];            // 가방 60 + 착용 칸(색인 WORN_BASE_INDEX~) + 창고 칸(USE_STORAGE · 색인 STORAGE_BASE_INDEX~)
     std::bitset<INVENTORY_ARRAY_SLOTS> _changed;   // 화면에 아직 안 보낸 칸(FlushInventory 가 지움)

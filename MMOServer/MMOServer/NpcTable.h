@@ -38,6 +38,7 @@ struct NpcDef
     std::string greeting;       // 인사 한 줄 — 웹만 읽는다(말 걸기는 서버 왕복이 없다)
     int32_t     shopId   = 0;   // 상점 표(ShopTable.csv) 번호 · 0 = 상점 없음
     bool        storage  = false;   // 창고지기인가(표 0/1) — 창고 열기 · 맡기기 · 찾기는 이 NPC 앞에서만(CStorageSystem). 창고를 끈 빌드도 읽는다(세계 데이터)
+    bool        enhance  = false;   // 장비를 강화해 주나(표 0/1 · 11번째 칸) — 강화 요청은 이 NPC 앞에서만(CEnhanceSystem). 강화를 끈 빌드도 읽는다(세계 데이터)
     int32_t     fileLine = 0;   // 틀렸을 때 가리킬 줄
 };
 

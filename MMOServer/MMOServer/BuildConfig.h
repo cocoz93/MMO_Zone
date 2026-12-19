@@ -93,7 +93,9 @@
 //   바깥에서 시각을 맞출 수도 없어서 코드 안에 둔다(save-unify-plan.md 「실패 주입」).
 //   1: DB 워커가 기동 때 환경 변수 MMO_DB_FAULT 를 한 번 읽어 그대로 주입 — 시험 묶음이 이 줄을 바꿔 빌드하고 끝에 되돌린다
 //   0: 주입 코드가 컴파일에서 빠짐 [기본 — 서버 빌드는 늘 0]
+#ifndef USE_DB_FAULT_INJECT
 #define USE_DB_FAULT_INJECT 0
+#endif
 #if USE_DB_FAULT_INJECT && !USE_DB_WORKER
 	#error "USE_DB_FAULT_INJECT requires USE_DB_WORKER=1"
 #endif
@@ -230,6 +232,19 @@
 	#error "USE_EQUIP requires USE_INVENTORY=1 (끼울 장비가 가방에서 온다)"
 #endif
 
+// 장비 강화 — 대장장이 앞에서 돈을 내고 장비 한 개를 +1(확률). 규칙 CEnhanceSystem · 표 EnhanceTable.csv · 와이어 Protocol.h 강화 절
+//   1: 요청을 받고, 끼운 무기의 단계를 공격력에 더한다 [기본 = 장착을 따름]
+//   0: 요청이 조용히 버려진다(크기 등록이 빠짐) · 공격력에 강화 몫을 안 더한다 · EnhanceTable.csv 를 안 읽는다.
+//      ★ 칸의 단계(Item::enhance · DB 열 · 와이어 칸 · 옮기기 · 우편/버리기 막기)는 가방을 따라 늘 있다 — 끈 빌드가 단계를 잃거나 엉뚱한 아이템에 붙이지 않게
+//   NPC 표의 enhance 칸은 이 토글과 상관없이 읽는다(세계 데이터 — 창고 storage 칸과 같은 규칙).
+#ifndef USE_ENHANCE
+#define USE_ENHANCE USE_EQUIP
+#endif
+
+#if USE_ENHANCE && !USE_EQUIP
+	#error "USE_ENHANCE requires USE_EQUIP=1 (단계가 끼운 무기의 공격력에 더해진다)"
+#endif
+
 // 거래 — 가까이 선 두 사람이 가방 칸·돈을 맞바꾼다(trade-plan.md). 규칙은 CTradeSystem, 와이어는 Protocol.h 거래 절.
 //   두 사람 저장은 「짝 묶음」 하나 = 트랜잭션 하나(CCharacterStore::SaveTrade) — 따로 저장하다 죽으면 복사·증발이라서.
 //   1: 거래 활성 — 거래 요청을 받는다 [기본 = 가방을 따름]
@@ -297,6 +312,29 @@
 //   주의: 켠 채 부하 더미를 돌리면 사람이 화면에서 더미를 눌러 초대할 때 더미가 S2C_PARTY_ASK 를 받는다 — 더미에 등록돼 있다(DummyClient.cpp).
 #ifndef USE_PARTY
 #define USE_PARTY 1
+#endif
+
+// 친구 목록 — 한쪽 목록 · 접속 여부는 상대도 나를 추가했을 때만(규칙은 월드 서버 WorldServer/FriendWatch.h). 목록은 DB(character_friend) — 12-16 친구 목록 설계
+//   1: C2S_FRIEND_* 를 받고 입장 때 목록을 보낸다 [기본 = DB 워커를 따름]
+//   0: 경로가 컴파일에서 빠짐 — 요청은 등록 안 된 번호로 버려진다(_packetErrors). 와이어 정의(Protocol.h)는 남는다
+//   기본값이 DB 워커를 따르는 까닭: 목록의 정본이 DB 다. 리눅스(-DUSE_DB_WORKER=0)는 같이 꺼져 아래 #error 를 안 만난다(USE_LOGIN 과 같은 꼴)
+#ifndef USE_FRIEND
+#define USE_FRIEND USE_DB_WORKER
+#endif
+#if USE_FRIEND && !USE_DB_WORKER
+	#error "USE_FRIEND requires USE_DB_WORKER=1 (목록이 DB 에 있다)"
+#endif
+
+// 1:1 결투 — 신청 · 수락하면 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 결투가 끝난다(진 쪽은 죽음 처리를 안 탄다). 12-16 결투 설계
+//   규칙은 CDuelSystem, 받기 · 보내기는 CDuelHandler, 와이어는 Protocol.h 결투 절(1170~1176)
+//   1: C2S_DUEL_* 를 받고, 틱마다 신청 시간 지남 · 쓰러짐을 본다(신청 · 결투가 없으면 바로 끝난다) [기본 = 전투를 따름]
+//   0: 경로가 컴파일에서 빠짐 — 요청은 등록 안 된 번호로 버려진다(_packetErrors). 와이어 정의(Protocol.h)는 남는다
+//   기본값이 전투를 따르는 까닭: 결투의 몸은 공격 흐름의 막타 처리(CCombatSystem::ApplyHit)다. 전투를 끄면 같이 꺼져 아래 #error 를 안 만난다
+#ifndef USE_DUEL
+#define USE_DUEL USE_COMBAT
+#endif
+#if USE_DUEL && !USE_COMBAT
+	#error "USE_DUEL requires USE_COMBAT=1 (결투의 몸은 공격 흐름의 막타 처리다)"
 #endif
 
 // 틱 주기 — 서버 시간의 단위. 시간을 「틱 수」로 재는 설계(09-23)라 모든 시간 상수의 분모다.

@@ -103,8 +103,20 @@ const runner = (plan, argv = ['--only', 'critical', '--no-clients']) => runTool(
   check(r.exit !== 0 && r.text.includes('흔들림'), '반복 · 구현 뒤 실패 · 통과 · 통과 → 「흔들림」으로 실패' + show(r));
   r = reps([X, X, P], F);
   check(r.exit !== 0 && r.text.includes('흔들림'), '반복 · 구현 전 실패 · 실패 · 통과(적어 둔 칸이 셋째에 [ok]) → 「흔들림」으로 실패' + show(r));
-  r = runner({ cases: allOk }, ['--only', 'critical', '--no-clients', '--repeat', '3']);
-  check(r.exit === 2, '반복 · --test 없이 → 시작 안 함' + show(r));
+
+  // 묶음 반복(12-17 조각 9 — 공정의 QA · 주요 단계) — 흔들림은 시험마다 센다
+  const crit = runs => runner({ caseRuns: runs }, ['--only', 'critical', '--no-clients', '--repeat', '3']);
+  const failOne = n => allOk.map(c => (c.name === n ? { name: n, fail: true, out: `[FAIL] 칸\n== ${n} 2/3` } : c));
+  r = crit([allOk, allOk, allOk]);
+  check(r.exit === 0 && r.state.runs === 3, `묶음 반복 · 주요 세 판 다 통과 → 통과 · ctest ${r.state && r.state.runs}번` + show(r));
+  r = crit([allOk, failOne(CRIT[3]), allOk]);
+  check(r.exit !== 0 && r.text.includes(`흔들림 — ${CRIT[3]} 3번 중 통과 2번 · 실패 1번`), '묶음 반복 · 한 시험만 둘째 판에 실패 → 그 시험 이름으로 「흔들림」' + show(r));
+  r = crit([failOne(CRIT[0]), failOne(CRIT[1]), failOne(CRIT[2])]);
+  check(r.exit !== 0 && [0, 1, 2].every(i => r.text.includes(`흔들림 — ${CRIT[i]} 3번 중 통과 2번`)), '묶음 반복 · 판마다 다른 시험이 실패(이긴 판 0) → 셋 다 이름으로 「흔들림」' + show(r));
+  r = crit([failOne(CRIT[0]), failOne(CRIT[0]), failOne(CRIT[0])]);
+  check(r.exit !== 0 && !r.text.includes('흔들림'), '묶음 반복 · 같은 시험이 세 판 다 실패 → 실패(흔들림 아님)' + show(r));
+  r = runner({ cases: allOk }, ['--only', 'critical', '--no-clients', '--repeat', '11']);
+  check(r.exit === 2, '반복 · 판 수가 상한(10) 넘음 → 시작 안 함' + show(r));
 }
 // ── 변이 도구
 const FAIL_RUN = { exit: 8, out: '[FAIL] 칸 하나' }, OK_RUN = { exit: 0 };
@@ -124,6 +136,14 @@ const same = root => fs.readFileSync(path.join(root, ZONE), 'utf8') === ZONE_TEX
   check(r.exit !== 0, '변이 · 심을 자리 0 → 미검증' + show(r));
   r = mutate({ dirtyRuns: [FAIL_RUN, OK_RUN] });
   check(r.exit === 1, '변이 · 하나를 못 잡음 → 실패' + show(r));
+  { // --base 는 커밋 안 한 새 서버 파일도 줄 전부를 후보로(12-17 공정 구멍 ⑥ — git diff 가 추적 안 하는 파일을 안 보여 줘 구현 단계가 만든 새 파일이 빠졌다). 서버 밖 새 파일은 안 넣는다
+    const root = repo();
+    fs.writeFileSync(path.join(root, 'MMOServer', 'Fresh.cpp'), 'inline bool F(int x) { return x == 4; }\r\n');
+    fs.mkdirSync(path.join(root, 'Tests', 'Bot2'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Tests', 'Bot2', 'Skip.cpp'), 'inline bool S(int x) { return x == 5; }\r\n');
+    r = mutate({ dirtyRuns: [OK_RUN] }, ['--base', 'HEAD', '--list'], root);
+    check(r.exit === 0 && /커밋 안 한 새 서버 파일 1개/.test(r.text) && /MMOServer\/Fresh\.cpp:1 /.test(r.text) && !/Skip\.cpp/.test(r.text), '변이 · --base 에 커밋 안 한 새 서버 파일 → 줄 전부를 후보로 · 서버 밖 새 파일은 뺌' + show(r) + ' ' + ((r.text.match(/커밋 안 한[^\n]*/) || [''])[0]));
+  }
 
   // 공용 코드에 심은 결함이 다음 차례에 다른 서버 exe 로 남지 않나 — 시험할 때마다 서버 넷이 지어진 소스를 본다
   let sawShared = false, stale = 0;

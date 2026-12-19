@@ -40,6 +40,27 @@
     font:12px Galmuri11,system-ui,"Malgun Gothic",sans-serif;line-height:19px}
   .mailin:focus{border-color:#f0c55a}
   .mailin[hidden]{display:none}
+  /* 친구 창(O 키) — 글자 칸이 있어 DOM 창을 캔버스 위에 겹친다. 왼쪽 가운데(파티 창은 왼쪽 위 · 가방은 오른쪽 · 우편은 가운데라 덜 겹친다) */
+  .friend-win{position:absolute;left:14px;top:calc(50% - 150px);z-index:7;box-sizing:border-box;width:268px;max-height:min(420px,calc(100dvh - 80px));
+    display:flex;flex-direction:column;padding:12px;color:#f1e6ce;background:rgba(33,30,25,.96);border:2px solid #8e7547;font:12px Galmuri11,system-ui,"Malgun Gothic",sans-serif}
+  .friend-win[hidden]{display:none}
+  .friend-win header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .friend-win h2{margin:0;color:#ffe6ab;font-size:14px;font-weight:700}
+  .friend-win h2 span{color:#d9cfb9;font-weight:400;margin-left:6px}
+  .friend-win p{margin:6px 0 0;color:#cfc3a8;line-height:16px}
+  .friend-win .unknown{color:#f0c55a}
+  .friend-win form{display:flex;gap:6px;margin:8px 0 6px}
+  .friend-win input{flex:1;min-width:0;box-sizing:border-box;padding:4px 8px;outline:none;background:rgba(30,31,38,.95);border:1px solid rgba(201,163,94,.55);color:#eceae2;font:inherit}
+  .friend-win input:focus{border-color:#f0c55a}
+  .friend-win button{border:1px solid #806c47;background:#302a21;color:inherit;font:inherit;padding:3px 8px;cursor:pointer}
+  .friend-win button:hover{border-color:#f4ce78;color:#ffe98a}
+  .friend-win ul{list-style:none;margin:0;padding:0;overflow-y:auto;min-height:0}
+  .friend-win li{display:flex;align-items:center;gap:8px;padding:5px 2px;border-top:1px solid rgba(142,117,71,.35)}
+  .friend-win li .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f6ead0}
+  .friend-win li .state{color:#a99f8a;font-size:11px}
+  .friend-win li[data-online="1"] .state{color:#8fe6a2}
+  .friend-win .dot{width:8px;height:8px;border-radius:50%;background:#6c6a64;flex:none}
+  .friend-win li[data-online="1"] .dot{background:#4fd16b;box-shadow:0 0 4px #4fd16b}
   /* 캔버스 글꼴 — Galmuri(픽셀, SIL OFL 1.1 · fonts/galmuri/LICENSE.txt). 고르는 규칙은 아래 uiFont() */
   @font-face{font-family:Galmuri7;src:url('fonts/galmuri/Galmuri7.woff2') format('woff2')}
   @font-face{font-family:Galmuri9;src:url('fonts/galmuri/Galmuri9.woff2') format('woff2')}
@@ -50,8 +71,26 @@
   @font-face{font-family:GalmuriMono9;src:url('fonts/galmuri/GalmuriMono9.woff2') format('woff2')}
   @font-face{font-family:GalmuriMono11;src:url('fonts/galmuri/GalmuriMono11.woff2') format('woff2')}
 </style>
+<style>
+#updateNotice{position:fixed;top:12%;left:50%;transform:translateX(-50%);box-sizing:border-box;
+  width:max-content;max-width:94vw;z-index:100;white-space:pre-line;text-align:center;
+  color:#fff3d0;background:#18130ff2;border:1px solid #c49b53;box-shadow:0 4px 16px #0008;
+  padding:12px 20px;line-height:1.6;font:600 15px/1.65 system-ui,sans-serif;pointer-events:none}
+#updateRoomChoice{position:fixed;top:calc(12% + 114px);left:50%;transform:translateX(-50%);z-index:99;
+  width:max-content;max-width:94vw;box-sizing:border-box;padding:10px 15px;color:#ffeec3;
+  background:#1e1913f7;border:1px solid #bb9553;text-align:center;font:14px/1.6 system-ui,sans-serif}
+#updateRoomChoice button{cursor:pointer;margin:0 5px;padding:6px 12px;font:inherit;font-weight:700;
+  background:#f1cc83;color:#2c1c0a;border:1px solid #ffdf9a;border-radius:4px}
+#updateRoomChoice small{display:block;margin-top:4px}
+#updateNotice.locked{top:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 100vmax #080b11a6}
+</style>
 </head>
 <body>
+<div id="updateNotice" role="status" hidden></div>
+<div id="updateRoomChoice" hidden>
+  <button type="button" id="afterUpdateRoom">파티 이전 후 던전 입장</button>
+  <small id="afterUpdateHint"></small>
+</div>
 <div class="stage"><canvas id="v"></canvas><div class="conn" id="conn">연결 중…</div>
 <input id="chatbox" class="chatbox" maxlength="200" autocomplete="off" placeholder="Enter로 채팅 입력 · 방향키로 이동 · Space로 공격">
 <button id="toLobby" class="tolobby" hidden>캐릭터 선택</button>
@@ -59,7 +98,16 @@
 <input id="mailTo" class="mailin" maxlength="6" autocomplete="off" spellcheck="false" placeholder="캐릭터 이름" hidden>
 <input id="mailTitle" class="mailin" maxlength="20" autocomplete="off" spellcheck="false" placeholder="1자 이상" hidden>
 <textarea id="mailBody" class="mailin" maxlength="200" spellcheck="false" placeholder="비워도 됩니다 · Enter 는 줄바꿈" hidden></textarea>
-<input id="mailMoney" class="mailin" maxlength="9" inputmode="numeric" autocomplete="off" placeholder="0" hidden></div>
+<input id="mailMoney" class="mailin" maxlength="9" inputmode="numeric" autocomplete="off" placeholder="0" hidden>
+<!-- 친구 창(O 키) — 이름 칸 maxlength 가 서버 이름 칸(Protocol.h CHAR_NAME_MAX_LEN 6)과 같은 단위(UTF-16 칸). 줄은 friendRender() 가 그린다 -->
+<div id="friendWin" class="friend-win" role="dialog" aria-labelledby="friendTitle" hidden>
+  <header><h2 id="friendTitle">친구<span id="friendCount">0/50</span></h2><button id="friendClose" type="button" aria-label="친구 창 닫기">닫기</button></header>
+  <p>서로 추가해야 접속 여부가 보입니다</p>
+  <p id="friendUnknown" class="unknown" hidden>접속 여부를 아직 모릅니다</p>
+  <form id="friendForm" autocomplete="off"><input id="friendName" maxlength="6" spellcheck="false" placeholder="캐릭터 이름"><button id="friendAddBtn" type="submit">추가</button></form>
+  <ul id="friendRows" aria-label="친구 목록"></ul>
+  <p id="friendEmpty">아직 친구가 없습니다</p>
+</div></div>
 <dialog id="skillBook" class="skill-book" aria-labelledby="skillBookTitle">
   <header><h2 id="skillBookTitle">스킬 배치</h2><form method="dialog"><button aria-label="스킬 배치 닫기">닫기</button></form></header>
   <p>숫자키마다 사용할 스킬을 고르세요.</p>
@@ -107,6 +155,7 @@
 </dialog>
 <script src="proto.js"></script>
 <script src="proto-lobby.js"></script>
+<script src="update-retry.js"></script>
 <script src="assets/assetsB.js"></script>
 <script src="assets/lpc/anim.js"></script>
 <script src="assets/warrior88/anim.js"></script>
@@ -133,8 +182,9 @@ const connEl = document.getElementById('conn');
 const chatbox = document.getElementById('chatbox');
 const mailToEl=document.getElementById('mailTo'), mailTitleEl=document.getElementById('mailTitle'), mailBodyEl=document.getElementById('mailBody'), mailMoneyEl=document.getElementById('mailMoney');
 const MAIL_INPUTS=[mailToEl, mailTitleEl, mailBodyEl, mailMoneyEl];
-// 글을 쓰는 중인가 — 채팅 칸과 우편 보내기 칸. 참이면 게임 키(이동 · 공격 · 창 키)를 안 받는다
-function typing(){ const a=document.activeElement; return a===chatbox || MAIL_INPUTS.includes(a); }
+const friendWinEl=document.getElementById('friendWin'), friendNameEl=document.getElementById('friendName'), friendRowsEl=document.getElementById('friendRows');
+// 글을 쓰는 중인가 — 채팅 칸 · 우편 보내기 칸 · 친구 이름 칸. 참이면 게임 키(이동 · 공격 · 창 키)를 안 받는다
+function typing(){ const a=document.activeElement; return a===chatbox || MAIL_INPUTS.includes(a) || a===friendNameEl; }
 const SANS = 'system-ui,"Malgun Gothic",sans-serif';   // Galmuri 를 못 받았을 때 떨어질 글꼴
 const MONO = 'ui-monospace,Consolas,monospace';
 // 캔버스 글꼴 한 곳 — 픽셀 글꼴은 정해진 크기에서만 또렷해서(그 밖은 번진다) 코드가 원하는 크기를 가장 가까운 벌로 붙인다.
@@ -186,6 +236,8 @@ let ENTRY = (()=>{   // let — 다른 존 서버로 채널을 바꾸면 새 입
   const ticket=new Uint8Array(code.length>>1); for(let i=0;i<ticket.length;i++) ticket[i]=parseInt(code.substr(i*2,2),16);
   return { ticket, addr };
 })();
+const recovery=ENTRY ? JSON.parse(sessionStorage.getItem('mmo.recovery') || 'null') : null;
+sessionStorage.removeItem('mmo.recovery');
 let WS_URL = q.get('ws') || (ENTRY ? ENTRY.addr : 'ws://127.0.0.1:9000');
 // ?account=N — 지정 계정 번호로 입장한다(같은 번호면 저장된 자리에서 다시 시작).
 //   N 은 2^31(2147483648) 이상이어야 한다 — 그 미만(0 제외)은 서버가 입장 요청에서 끊는다(자동 번호 구간).
@@ -311,12 +363,14 @@ function fmtMoney(n){ return n===null ? '—' : Number(n).toLocaleString('ko-KR'
 const bag = { slots:new Map(), open:false, fold:false, tab:1, hover:null, sorts:0,   // sorts = 보낸 정리 요청 수
   pickups:new Map(), lastPickup:null, hintUntil:0 };
 let bagTip = null;   // 이번 프레임에 그릴 가방 칸 설명 — drawBag 이 정하고 창들을 다 그린 뒤 그린다
+let statusTip = null;   // 이번 프레임에 그릴 착용 칸 설명 — drawStatus 가 정한다(가방 칸 설명이 없을 때만 그린다 · 12-17)
 const INV_TAB_NAMES = ['장비','소비','기타'];                           // P.INV_TAB_RANGES 순서
 const INV_TAB_FILE  = new Map([['equip',0],['use',1],['etc',2]]);       // 아이템 표의 tab 글자 → 탭 번호
 // 아이템 표 — 서버와 같은 파일(Run/bin/ItemTable.csv)을 serve.js 의 /data/ItemTable.csv 로 받는다(두 벌로 적지 않는다).
 //   못 받으면(다른 정적 서버로 열었을 때 등) ITEMS 가 비고, 칸에는 그림 대신 아이템 번호를 회색으로 쓴다.
 //   판정은 서버라 그래도 동작은 안 막힌다.
 const ITEMS = new Map();                                                // itemId -> {name, tab, maxStack, healHp, icon, attack, healMp}
+let EQUIP_SLOT_IMG = null;   // 장비창 빈 칸에 새기는 부위 그림(assets/ui/equip-slots.png — 32px 다섯 칸 · P.EQUIP_PARTS 순서) — 없으면 null(부위 글자로 쓴다)
 let ITEM_SHEET = null;                                                  // assets/items.js 의 그림 시트 — 없으면 null(번호로 그린다)
 // 스킬 표 (USE_SKILL) — 서버와 같은 파일(Run/bin/SkillTable.csv)을 serve.js 의 /data/SkillTable.csv 로 받는다(아이템 표와 같은 꼴).
 //   못 받으면 SKILLS 가 비고 스킬 막대가 안 그려진다 — 숫자 키도 고를 칸이 없어 안 보낸다(키 = 막대 칸).
@@ -402,7 +456,45 @@ const SKILL_FAIL_TEXT = {
   BAD_SKILL:'없는 스킬입니다', DEAD:'쓰러진 동안에는 쓸 수 없습니다', COOLDOWN:'아직 쓸 수 없습니다 — 잠시 뒤에 다시',
   LOW_HP:'체력이 모자랍니다 — 스킬로는 쓰러지지 않습니다', NO_TARGET:'앞에 맞을 몬스터가 없습니다',
   LOW_MP:'마력이 부족합니다', OUT_OF_RANGE:'대상이 너무 멉니다', CASTING:'주문을 외우는 중입니다',
+  BLOCKED:'갈 자리가 막혀 있습니다',   // 이동 스킬(effect move · 12-16) — 대상 뒤가 맵 밖 · 막힌 칸 · 벽 너머
 };
+// 이동 스킬(effect move · 12-16 배후 이동) — SkillFxTable 에 줄이 없으면 이 기본 모양을 그린다: 떠난 자리에 옅은 잔상 원 · 떠난 자리에서 지금 자리까지 곧은 선 · 지금 자리에 고리.
+//   시전 방송(SKILL_CAST — 옛 자리 주변)과 새 자리 소식(본인 SYNC_POSITION · 주변 SECTOR_UPDATES)은 차례가 바뀌어 올 수 있다(본인 SYNC 는 바로, 방송은 틱 끝 묶음).
+//   그래서 위치 소식이 크게 튀면 적어 두고(notePos — a.jump) 시전 방송이 BLINK_PAIR_MS 안에 오면 그 둘을 한 번으로 묶는다. 방송이 먼저면 다음 위치 소식에서 그리는 자리를 바로 옮긴다
+//   (안 옮기면 frame 의 rx 추종이 미끄러지듯 걸어가는 모양으로 그린다)
+//   표 castMs 가 있으면(외우는 이동기) 방송은 외우기 시작 때 오고 옮기기는 다 외운 뒤다 — 그때까지 기다렸다가(blinkWait) 튄 위치 소식에서 그린다. 끊기면(SKILL_CANCEL) 기다림을 버린다
+const BLINK_LIFE = 0.3;                                                 // 초 — 자기 시전 고리(CAST_LIFE)와 같은 길이
+const BLINK_JUMP_MIN = 0.75;                                            // 위치 소식이 이 칸 넘게 튀면 순간 이동 후보 — 걷기 보정은 한 틱 0.24칸 안팎(속도 6 × 0.04)
+const BLINK_PAIR_MS = 500;                                              // 시전 방송과 튄 위치 소식을 한 번으로 묶는 틈
+const blinkState = { played:0, from:null, to:null };                    // 헤드리스 검증용 — 그린 횟수 · 마지막 떠난 자리 · 내려선 자리(아직 모르면 null)
+const r2 = v => Math.round(v*100)/100;
+function blinkChanged(){ document.documentElement.setAttribute('data-blink', JSON.stringify(blinkState)); }
+blinkChanged();   // 처음부터 속성이 있게 — 시험이 「못 읽음」과 「0 번」을 가른다
+// 위치 소식을 반영하기 "전"에 부른다(a.x 가 아직 옛 값) — 튀었으면 적고, 순간 이동 그림이 새 자리를 기다리는 중이면 그리는 자리를 바로 옮긴다
+function notePos(a, x, y){
+  if(!a) return;
+  const now=performance.now();
+  if(Math.hypot(x-a.x, y-a.y) > BLINK_JUMP_MIN){
+    a.jump={ from:{x:a.rx, y:a.ry}, to:{x, y}, at:now };
+    if(a.blinkWait && now<=a.blinkWait){ a.blinkWait=0; beginBlink(a, a.jump.from, a.jump.to); a.jump=null; return; }
+  }
+  if(a.blinkT>0 && !a.blinkTo){ a.rx=x; a.ry=y; a.blinkTo={x, y}; blinkState.to=[r2(x), r2(y)]; blinkChanged(); }
+}
+// 그리기 시작 — to 를 알면 그리는 자리를 바로 거기로(미끄러지지 않게), 모르면 다음 위치 소식(notePos)이 채운다
+function beginBlink(a, from, to){
+  a.blinkFrom=from; a.blinkTo=to; a.blinkT=BLINK_LIFE;
+  if(to){ a.rx=to.x; a.ry=to.y; }
+  blinkState.played++; blinkState.from=[r2(from.x), r2(from.y)]; blinkState.to=to ? [r2(to.x), r2(to.y)] : null;
+  blinkChanged();
+}
+// 이동 스킬의 시전 방송을 받았다 — 외우는 줄이면 다 외울 때까지 기다리고, 아니면 튄 위치 소식이 이미 왔으면 그것과 묶고, 아니면 지금 자리를 떠난 자리로 적고 새 자리를 기다린다
+function startBlink(a, castMs){
+  const j=a.jump, now=performance.now();
+  a.jump=null;
+  if(castMs>0){ a.blinkWait=now+castMs+BLINK_PAIR_MS; return; }
+  if(j && now-j.at<=BLINK_PAIR_MS) beginBlink(a, j.from, j.to);
+  else beginBlink(a, {x:a.rx, y:a.ry}, null);
+}
 // 내 주문이 끊긴 까닭(P.SKILL_CANCEL 이름) → [System] 문구(12-09). 끊기면 마력·쿨타임을 안 뗐다(서버는 다 외운 뒤에만 뗀다).
 //   DEAD · END_CHECK 는 문구가 없다 — 쓰러짐은 그림이 말하고, END_CHECK 는 바로 뒤에 오는 SKILL_FAIL 이 까닭(마력 부족 · 대상 없음 …)을 말한다
 const SKILL_CANCEL_TEXT = { MOVE:'움직여서 주문이 끊겼습니다', ATTACK:'평타를 눌러 주문이 끊겼습니다' };
@@ -460,7 +552,7 @@ function portalInReach(){
 //   NPC 는 등장 엔트리의 defId(= npcId)로 줄을 찾아 이름표·생김새·인사·메뉴를 정한다 — 말 걸기는 서버 왕복이 없다(판정할 것이 없다).
 //   상점 표는 메뉴(사기 목록 · 팔기 칸 표시)에만 쓴다 — 사고팔 수 있나는 요청마다 서버가 다시 본다(어긋나면 S2C_SHOP_FAIL 이 [System] 한 줄).
 //   못 받으면 NPC 를 번호로 고른 사람 모양 · 이름표 「NPC」로 그리고 메뉴를 못 연다(어느 상점인지 모른다). 없다는 사실은 콘솔 경고와 data-shop 에 남는다.
-const NPCS = new Map();                                                 // npcId -> {mapId, x, y, radius, name, look, greeting, shopId, storage}
+const NPCS = new Map();                                                 // npcId -> {mapId, x, y, radius, name, look, greeting, shopId, storage, enhance}
 const SHOPS = new Map();                                                // shopId -> [{itemId, sells, buys}]
 // NPC 생김새 — NPC 표 look 칸 → 사람 겹 그림 조합(assets/lpc/ 의 이미 쓰는 겹 — 새로 그리지 않는다 · 플랜 「표」). 모르는 이름이면 번호로 고른 조합(사람과 같은 규칙)
 const NPC_LOOK = {
@@ -489,6 +581,59 @@ const shop = { npc:0, mode:null, hover:null, lastFail:null, sent:0 };
 //     가방 칸(bag.slots)과 섞지 않는다 — 섞으면 가방 개수(data-bag) · 퀘스트 모으기 수(questBagCount)가 창고까지 센다
 //   waiting = 열기를 보내고 목록을 기다리는 중 — 그동안 온 거절은 열기의 답이다(메뉴로 되돌린다. 칸 0 으로는 못 가른다 — 가방 0번 칸이 있다)
 const storage = { slots:new Map(), waiting:false, lastFail:null, sent:0 };
+// 장비 강화 (USE_ENHANCE · 12-16) — 상점 창의 한 모드(shop.mode 'enhance')로 연다. 서버는 「강화 창을 열었다」를 안 든다 — 요청마다 NPC · 칸 · 단계 · 돈을 다시 본다(Protocol.h 강화 절).
+//   slot = 고른 칸(가방 장비 탭 · 착용 칸 900) · null = 아직 안 고름. 단계는 칸 값(bag.slots 의 e)을 읽는다 — 칸 패킷이 늘 최종값으로 덮는다
+//   pending = 보내고 결과를 기다리는 요청 {slot, itemId, level, cost} — 결과 문구의 이름 · 비용을 이것으로 쓴다. 기다리는 동안 「강화」 단추는 안 보낸다(두 번 눌러도 한 장 · 서버도 LEVEL_CHANGED 로 막는다)
+const enh = { slot:null, pending:null, sent:0, lastResult:null };
+const ENH = [null];   // 강화 표 — [단계] = {cost, pct, attack}(serve.js /data/EnhanceTable.csv · 서버와 같은 파일). 못 받으면 비어 있고 강화 단추가 흐리다
+function enhMax(){ let n=0; while(ENH[n+1]) n++; return n; }   // 표의 최고 단계(줄 수)
+// 그 단계인 끼운 무기가 더하는 공격력(누적) — 서버 CEnhanceTable::AttackAt 과 같은 식(최고를 넘으면 마지막 줄 값). 보여 주기만 — 합은 서버가 S2C_MY_STATS 로
+function enhAttackAt(level){ const max=enhMax(); if(!(level>0) || max===0) return 0; return ENH[Math.min(level,max)].attack; }
+// 고른 칸의 지금 모습 — 칸이 비었으면 null. row = 다음 단계로 가는 줄(최고 단계면 null)
+function enhView(){
+  if(enh.slot===null) return null;
+  const e=bag.slots.get(enh.slot); if(!e) return null;
+  const level=e.e||0, max=enhMax();
+  return { slot:enh.slot, e, it:ITEMS.get(e.id), level, row: level<max ? ENH[level+1] : null, max: level>=max };
+}
+// 강화 결과(P.ENHANCE_RESULT 이름) → 채팅 칸 [System] 문구. 성공 · 실패는 onEnhanceResult 가 이름 · 단계를 붙여 만든다
+const ENHANCE_RESULT_TEXT = {
+  DEAD:'쓰러진 동안에는 강화할 수 없습니다', NO_NPC:'강화해 줄 사람이 없습니다', NOT_IN_REACH:'대장장이에게 더 가까이 가세요',
+  NOT_SMITH:'강화를 하지 않는 사람입니다', BAD_SLOT:'강화할 장비가 없는 칸입니다',
+  ITEM_CHANGED:'장비가 바뀌었습니다 — 다시 골라 주세요', LEVEL_CHANGED:'장비가 바뀌었습니다 — 다시 골라 주세요',
+  NOT_EQUIP:'무기만 강화할 수 있습니다', IN_TRADE:'거래창에 올린 장비는 강화할 수 없습니다',
+  MAX_LEVEL:'더 강화할 수 없습니다 (최고 단계)', NOT_ENOUGH_MONEY:'돈이 모자랍니다',
+};
+// 칸 고르기 — 가방 장비 탭 칸이나 무기 칸(상태창 900)의 무기 부위 아이템만(12-17 — 보호구 · 장신구는 강화가 막힌다). 그 밖은 [System] 한 줄(보내지 않는다 — 판정은 어차피 서버)
+function enhanceSelect(slot){
+  const e=bag.slots.get(slot); if(!e) return;
+  const it=ITEMS.get(e.id);
+  if(!(slot===P.EQUIP_SLOT.WEAPON || isEquipTabSlot(slot)) || (it && (it.tab!==INV_TAB_FILE.get('equip') || it.slot!==0))){ sysMsg(ENHANCE_RESULT_TEXT.NOT_EQUIP); return; }
+  enh.slot=slot; shop.hover=null; shopChanged();
+}
+// 「강화」 단추 — 고른 칸 · 그 칸의 아이템 · 지금 단계를 싣는다(서버가 셋 다 다시 본다 — 화면이 옛것이면 ITEM_CHANGED · LEVEL_CHANGED 로 돈을 안 뗀다)
+function enhanceSend(){
+  const v=enhView(); if(!v || v.max || !ws || ws.readyState!==1 || enh.pending) return;
+  ws.send(P.enc.itemEnhance(shop.npc, v.slot, v.e.id, v.level));
+  enh.pending={ slot:v.slot, itemId:v.e.id, level:v.level, cost: v.row ? v.row.cost : 0 }; enh.sent++; shopChanged();
+}
+// 결과 — 요청마다 반드시 한 장. 성공이면 칸 패킷(새 단계) · 돈 패킷이 먼저 왔다 · 실패면 돈 패킷만 · 거절이면 이것뿐(Protocol.h 강화 절 「답이 오는 차례」)
+function onEnhanceResult(p){
+  const pd = enh.pending && enh.pending.slot===p.slot ? enh.pending : null;
+  enh.pending=null; enh.lastResult=p.resultName;
+  const e=bag.slots.get(p.slot), name=itemName(pd ? pd.itemId : (e ? e.id : 0));
+  if(p.resultName==='SUCCESS') sysMsg('강화 성공 — '+name+' +'+p.level);
+  else if(p.resultName==='FAILED') sysMsg('강화 실패 — '+name+' +'+p.level+' 그대로 ('+fmtMoney(pd ? pd.cost : ((ENH[p.level+1]||{}).cost||0))+')');
+  else sysMsg(ENHANCE_RESULT_TEXT[p.resultName] || ('강화하지 못했습니다 ('+p.resultName+')'));
+  shopChanged();
+}
+// 헤드리스 검증용 — 강화 창 요약(data-shop 의 enhance). 고른 칸 · 아이템 · 지금 단계 · 다음 단계 비용 · 확률 · 최고 단계인가 · 보낸 수 · 마지막 결과
+function enhSummary(){
+  if(shop.mode!=='enhance') return null;
+  const v=enhView();
+  return { slot:enh.slot, itemId: v ? v.e.id : 0, level: v ? v.level : 0, cost: v && v.row ? v.row.cost : 0, pct: v && v.row ? v.row.pct : 0, max: v ? v.max : false,
+           pending:!!enh.pending, sent:enh.sent, last:enh.lastResult, table:enhMax() };
+}
 // 퀘스트 (USE_QUEST) — 표 둘(QuestTable.csv · QuestDialog.csv)은 서버와 같은 파일을 serve.js 의 /data 로 받는다. 진행(log)은 서버가 보낸 S2C_QUEST_STATE 최종값만 담는다.
 //   받을 수 있나 · 끝낼 수 있나는 표시만(머리 표시 · NPC 창 줄 · 추적 줄) — 판정은 요청마다 서버가 다시 한다(어긋나면 S2C_QUEST_FAIL 이 알림 줄 · [System] 한 줄)
 //   log = questId -> {state:'NONE'|'ACTIVE'|'DONE', progress:[목표 칸 셋], doneCount} · open = Q 퀘스트 창 · talk = NPC 창 안 대사 {qid, stage, page}(shop.mode 'quest' 일 때만)
@@ -535,6 +680,32 @@ function tradeEndText(why, actorId){
   }
   return '거래가 끝났습니다 ('+why+')';
 }
+// 1:1 결투 (USE_DUEL) — 서버가 보낸 것만 담는다. 되는지(바쁨 · 쓰러짐 · 화면 안)는 서버가 정한다(12-16 결투 설계).
+//   with = 결투 상대 액터 번호(0 = 없음) · ask = 받은 신청 {requestId, from, until}. 결투 중 두 사람 사이 막타는 체력 1 에서 멈추고 서버가 END(DEFEATED)를 보낸다
+const duel = { with:0, ask:null, hover:null, lastEnd:null, lastFail:null, lastMsg:'', sent:0 };
+// 헤드리스 검증용 — 결투 요약(data-trade 와 같은 자리)
+function duelChanged(){
+  document.documentElement.setAttribute('data-duel', JSON.stringify({ with:duel.with, ask: duel.ask ? { id:duel.ask.requestId, from:duel.ask.from.actorId } : null,
+    lastEnd:duel.lastEnd, lastFail:duel.lastFail, lastMsg:duel.lastMsg, sent:duel.sent }));
+}
+// 거절 사유(P.DUEL_FAIL 이름) → 채팅 칸 [System] 문구 — 결투 설계 8절 문구 그대로
+const DUEL_FAIL_TEXT = {
+  NO_TARGET:'그 사람이 보이지 않습니다', SELF:'자기 자신과는 결투할 수 없습니다', DEAD:'쓰러진 상태에서는 결투를 신청할 수 없습니다',
+  TARGET_DEAD:'상대가 쓰러져 있습니다', SELF_BUSY:'이미 결투 중이거나 답을 기다리는 신청이 있습니다', TARGET_BUSY:'상대가 다른 결투 중입니다',
+  NO_REQUEST:'답할 결투 신청이 없습니다',
+};
+// 끝난 사유(P.DUEL_END 이름) → 문구 — 결투 설계 8절 문구 그대로. actorId = 거절한 · 진 · 떠난 · 쓰러진 사람
+function duelEndText(why, actorId){
+  switch(why){
+    case 'DEFEATED': return (self && actorId===self.id) ? '결투에서 졌습니다' : '결투에서 이겼습니다';
+    case 'DECLINED': return '결투 신청을 거절했습니다: '+whoName(actorId);
+    case 'EXPIRED':  return '결투 신청의 시간이 지났습니다';
+    case 'LEFT':     return '상대가 자리를 떠 결투가 끝났습니다';
+    case 'DEAD':     return '쓰러져 결투가 끝났습니다';
+  }
+  return '결투가 끝났습니다 ('+why+')';
+}
+function duelMsg(s){ duel.lastMsg=s; sysMsg(s); }
 // 이 가방 칸이 내 거래창에 올라가 있나 — 가방 그림의 「거래」 표시(판정은 서버 — 가방이 잠갔다)
 function tradeOffered(slot){ return !!trade.win && trade.win.mine.items.some(i=>i.slot===slot); }
 // 우편 (USE_MAIL) — 서버가 보낸 것만 담는다. 되는지(이름 · 글자 · 칸 · 돈 · 50통 · 거래 중)는 서버가 정한다(mail-plan.md 5절 · 10절).
@@ -559,6 +730,7 @@ const MAIL_RESULT_TEXT = {
   GONE:'이미 없는 우편입니다(받았거나 기한이 지났습니다)', NO_ATTACH:'받을 것이 없는 우편입니다', CANNOT_DELETE:'첨부가 남은 우편은 지울 수 없습니다 — 먼저 받으세요',
   ITEM_UNKNOWN:'받을 수 없는 물건이 들어 있습니다 — 운영자에게 알려 주세요', BAG_FULL:'가방에 자리가 없습니다', MONEY_FULL:'들 수 있는 돈(1억 전)을 넘습니다',
   ACC_OFFLINE:'지금은 계정 우편을 읽을 수 없습니다', ACC_TIMEOUT:'계정 우편 답이 늦어 처리하지 못했습니다 — 잠시 뒤 다시',
+  ENHANCED:'강화한 장비는 우편으로 보낼 수 없습니다',
 };
 function mailResultText(p){ return p.resultName==='OTHER_CHARACTER' ? '다른 캐릭터('+(p.name||'?')+')가 받는 중인 우편입니다' : (MAIL_RESULT_TEXT[p.resultName] || ('우편을 처리하지 못했습니다 ('+p.resultName+')')); }
 const mailHasAttach = m => m.money>0 || m.items.length>0;
@@ -680,13 +852,13 @@ function onMailResult(p){
 }
 function shopNpc(){ const o = shop.npc ? others.get(shop.npc) : null; return o ? { o, n:npcOf(o) } : null; }
 function shopLines(){ const s=shopNpc(); return (s && s.n && SHOPS.get(s.n.shopId)) || []; }   // 그 NPC 상점의 줄(파는 것 · 사들이는 것)
-function openShop(id){ shop.npc=id; shop.mode='menu'; shop.hover=null; quest.talk=null; if(party.menu) { party.menu=null; partyChanged(); } closeMail(); closeQuestWin(); shopChanged(); questChanged(); }   // 우편 창 · 퀘스트 창과 같은 자리 — 서로 닫는다
-function closeShop(){ if(!shop.mode) return; shop.npc=0; shop.mode=null; shop.hover=null; quest.talk=null; shopChanged(); questChanged(); }
+function openShop(id){ shop.npc=id; shop.mode='menu'; shop.hover=null; quest.talk=null; enh.slot=null; enh.pending=null; if(party.menu) { party.menu=null; partyChanged(); } closeMail(); closeQuestWin(); shopChanged(); questChanged(); }   // 우편 창 · 퀘스트 창과 같은 자리 — 서로 닫는다
+function closeShop(){ if(!shop.mode) return; shop.npc=0; shop.mode=null; shop.hover=null; quest.talk=null; enh.slot=null; enh.pending=null; shopChanged(); questChanged(); }
 // 사들이는 값(한 개) — 보여 주기만(정본은 서버 CShopSystem::SellPriceOf — 파는 값의 절반 내림). 받는 돈은 S2C_MONEY 가 정한다
 function sellPriceOf(it){ return Math.floor((it.price||0)/2); }
 function shopChanged(){ const s=shopNpc();
   document.documentElement.setAttribute('data-shop', JSON.stringify({ mode:shop.mode, npc:shop.npc, defId: s ? s.o.defId : 0, shopId: s && s.n ? s.n.shopId : 0,
-    npcs:NPCS.size, shops:SHOPS.size, money:me.money, lastFail:shop.lastFail, sent:shop.sent })); }
+    npcs:NPCS.size, shops:SHOPS.size, money:me.money, lastFail:shop.lastFail, sent:shop.sent, enhance:enhSummary() })); }
 // 사고팔기 거절 사유(P.SHOP_FAIL 이름) → 채팅 칸 [System] 문구. 거절이면 칸·돈이 그대로다(서버는 넣기가 된 뒤에만 돈을 뺀다)
 const SHOP_FAIL_TEXT = {
   DEAD:'쓰러진 동안에는 사고팔 수 없습니다', NO_NPC:'상대할 상인이 없습니다', NOT_IN_REACH:'상인에게 더 가까이 가세요',
@@ -768,6 +940,12 @@ const WHISPER_FAIL_TEXT = {
   NO_TARGET:'{name} 님은 접속 중이 아닙니다', SELF:'자신에게는 귓속말을 보낼 수 없습니다',
   EMPTY:'귓속말은 「/w 이름 할말」로 보냅니다', NO_WORLD:'지금은 귓속말을 보낼 수 없습니다 (월드 서버 연결 없음)',
 };
+// 친구 추가 · 삭제 거절(P.FRIEND_FAIL 이름) → [System] 문구. {name} = 요청에 적은 이름(서버가 그대로 돌려준다)
+const FRIEND_FAIL_TEXT = {
+  NOT_FOUND:'{name} — 그런 캐릭터가 없습니다', SELF:'자신은 친구로 추가할 수 없습니다', ALREADY:'{name} 님은 이미 친구입니다',
+  FULL:'친구는 50명까지입니다', NOT_FRIEND:'{name} 님은 친구 목록에 없습니다', BAD_NAME:'이름은 2~6글자 한글 · 영문 · 숫자입니다',
+  BUSY:'앞 요청을 처리하는 중입니다', DB_ERROR:'지금은 친구 목록을 바꿀 수 없습니다', NO_CHARACTER:'이 입장으로는 친구 목록을 쓸 수 없습니다',
+};
 // 진행 한 장(최종값) — 바뀐 몫을 알림 줄로: 받기(내가 보낸 받기만) · 처치 세기 · 다 채움 · 완료 · 포기. 처음 보는 번호(입장 목록)는 알림 없이 담기만
 function onQuestState(p){
   const q=questOf(p.questId), old=questSt(p.questId), name=q ? q.name : '퀘스트 #'+p.questId;
@@ -847,15 +1025,18 @@ function rememberPickup(itemId,count){
 function bagChanged(){
   let n=0, total=0, worn=0;   // 개수 합 — 물약을 쓰면 칸 수는 그대로이고 이것만 준다
   bag.slots.forEach((e,slot)=>{ if(slot>=P.EQUIP_SLOT.WEAPON) worn++; else { n++; total+=e.c; } });
-  document.documentElement.setAttribute('data-bag', JSON.stringify({ open:bag.open, fold:bag.fold, tab:bag.tab, n, total, worn, items:ITEMS.size, sheet:!!ITEM_SHEET, sorts:bag.sorts }));
+  const cells=[...bag.slots].map(([s,e])=>[s,e.id,e.c,e.e||0]).sort((a,b)=>a[0]-b[0]);   // [칸, 아이템, 개수, 강화 단계] — 헤드리스 확인용(12-16)
+  document.documentElement.setAttribute('data-bag', JSON.stringify({ open:bag.open, fold:bag.fold, tab:bag.tab, n, total, worn, items:ITEMS.size, sheet:!!ITEM_SHEET, sorts:bag.sorts, cells }));
   statsChanged();   // 무기 칸이 바뀌면 상태창 요약도 바뀐다
 }
 // 상태창 (USE_COMBAT · USE_EQUIP) — C 키로 열고 닫는다. 값은 me(레벨·공격·방어) · self(체력·마력) · bag.slots 900(무기 칸).
-const stw = { open:false, fold:false, hover:false };   // fold = 가방과 같다
+const stw = { open:false, fold:false, hover:null };   // fold = 가방과 같다 · hover = 마우스가 올라간 착용 칸 번호(900~904) · 없으면 null
 // 헤드리스 검증용 — 상태창 요약(data-bag 과 같은 자리). 마력은 내 액터(self)에 있다 — S2C_ACTOR_MP 가 번호로 찾아 담는다
 function statsChanged(){
   const w=bag.slots.get(P.EQUIP_SLOT.WEAPON);
-  document.documentElement.setAttribute('data-stats', JSON.stringify({ open:stw.open, fold:stw.fold, attack:me.attack, defense:me.defense, weapon:w?w.id:0,
+  // worn = 착용 칸 다섯 [칸, 아이템(빈 칸 0), 강화 단계] — 헤드리스 확인용(12-17). weapon 은 옛 확인 스크립트가 읽어 둔다
+  const worn=P.EQUIP_PARTS.map((_,i)=>{ const s=P.EQUIP_SLOT.WEAPON+i, e=bag.slots.get(s); return [s, e?e.id:0, e?(e.e||0):0]; });
+  document.documentElement.setAttribute('data-stats', JSON.stringify({ open:stw.open, fold:stw.fold, attack:me.attack, defense:me.defense, weapon:w?w.id:0, worn,
     mp:self?self.mp:null, maxMp:self?self.maxMp:null }));
 }
 // 아이템 쓰기 거절 사유(P.USE_FAIL 이름) → 채팅 칸 [System] 문구
@@ -869,6 +1050,7 @@ const EQUIP_FAIL_TEXT = {
   BAD_SLOT:'없는 칸입니다', EMPTY:'빈 칸입니다', NOT_EQUIPPABLE:'장비가 아닙니다',
   DEAD:'쓰러진 동안에는 바꿀 수 없습니다', COOLDOWN:'아직 바꿀 수 없습니다 — 잠시 뒤에 다시', TAB_FULL:'장비 가방이 가득 차 벗을 수 없습니다',
   IN_TRADE:'거래창에 올린 장비는 끼울 수 없습니다', ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
+  WRONG_JOB:'이 직업은 끼울 수 없는 장비입니다', LEVEL_TOO_LOW:'레벨이 모자라 끼울 수 없습니다',
 };
 // 파티 (USE_PARTY) — 서버가 보낸 것만 담는다. 누가 무엇을 할 수 있나(초대·신청·추천 가르기, 파티장만, 인원)는 서버가 정한다.
 //   info = S2C_PARTY_INFO 그대로(파티 없으면 null) — {partyId, leaderId(캐릭터 번호 문자열), members:[{characterId, actorId, displayChar, colorIndex, level, name, hp, maxHp, mapId, visibleChannel, online}]}(가입 순서)
@@ -947,6 +1129,66 @@ function partyNoticeText(code, who){
 // 서버 알림 한 줄 — 채팅 칸에 [System] 으로. 채팅 명령의 답(/item 거절 등)이 여기로 온다.
 //   마지막 한 줄은 속성으로도 내놓는다(헤드리스 검증용 — data-bag 과 같은 자리).
 function sysMsg(t){ chatLog.push({sys:true, msg:t}); if(chatLog.length>8) chatLog.shift(); document.documentElement.setAttribute('data-sys', t); }
+// 친구 목록 (USE_FRIEND) — 서버가 보낸 목록 · 줄 바뀜을 담기만 한다(누가 접속했는지 · 보여도 되는지는 서버 · 월드가 정한다).
+//   status = 'UNKNOWN'(월드 확인 전 · 월드 연결 없음 — 접속은 전부 「접속 안 함」으로 온다) · 'KNOWN'. rows = 캐릭터 번호(문자열) → {id, name, online}
+//   이름은 서버가 준 정식 표기 그대로 든다 — 삭제는 이 이름을 그대로 보낸다(서버가 글자 그대로 비교)
+const friends = { open:false, status:'UNKNOWN', rows:new Map(), got:false };
+function friendSorted(){   // 접속 중 먼저, 다음 이름순
+  return [...friends.rows.values()].sort((a,b)=> (b.online-a.online) || a.name.localeCompare(b.name,'ko'));
+}
+function friendRender(){
+  const rows=friendSorted();
+  document.getElementById('friendCount').textContent=rows.length+'/'+P.FRIEND_MAX;
+  document.getElementById('friendUnknown').hidden = friends.status!=='UNKNOWN' || !rows.length;
+  document.getElementById('friendEmpty').hidden = rows.length>0;
+  friendRowsEl.replaceChildren(...rows.map(r=>{
+    const li=document.createElement('li'); li.dataset.friendId=r.id; li.dataset.online=r.online?'1':'0';
+    const dot=document.createElement('span'); dot.className='dot';
+    const nm=document.createElement('span'); nm.className='name'; nm.textContent=r.name;
+    const st=document.createElement('span'); st.className='state'; st.textContent=r.online?'접속 중':'접속 안 함';
+    const rm=document.createElement('button'); rm.type='button'; rm.textContent='삭제'; rm.dataset.remove=r.name; rm.setAttribute('aria-label', r.name+' 삭제');
+    li.append(dot, nm, st, rm); return li; }));
+  // 헤드리스 검증용 — 창이 그린 그대로(정렬 · 접속 글자). data-bag 과 같은 자리
+  document.documentElement.setAttribute('data-friends', JSON.stringify({ open:friends.open, status:friends.status,
+    rows:rows.map(r=>({ id:r.id, name:r.name, online:r.online })) }));
+}
+function friendOpen(on){
+  friends.open=on; friendWinEl.hidden=!on;
+  if(!on && document.activeElement===friendNameEl) friendNameEl.blur();
+  friendRender();
+}
+function friendSendAdd(name){
+  name=String(name||'').trim();
+  if(!ws || ws.readyState!==1) return;
+  // 6글자를 넘으면 안 보낸다 — 이름 칸이 앞 6글자만 실어, 보내면 그 6글자 이름의 다른 사람을 더한다(귓속말과 같은 까닭)
+  if(name.length>6){ sysMsg(FRIEND_FAIL_TEXT.BAD_NAME); return; }
+  ws.send(P.enc.friendAdd(name));
+}
+function friendSendRemove(name){
+  name=String(name||'').trim();
+  if(!ws || ws.readyState!==1) return;
+  // 목록에서 대소문자를 무시하고 찾아 목록에 적힌 이름 그대로 보낸다 — 목록에 없으면 안 보낸다
+  const low=name.toLowerCase(), row=[...friends.rows.values()].find(r=>r.name.toLowerCase()===low);
+  if(!row){ sysMsg(FRIEND_FAIL_TEXT.NOT_FRIEND.replace('{name}', name)); return; }
+  ws.send(P.enc.friendRemove(row.name));
+}
+function onFriendPacket(p){
+  if(p.type===P.MSG.S2C_FRIEND_LIST){
+    friends.status=p.statusName; friends.got=true; friends.rows=new Map(p.rows.map(r=>[r.characterId, { id:r.characterId, name:r.name, online:r.online }]));
+  }else if(p.type===P.MSG.S2C_FRIEND_UPDATE){
+    const r=p.row, row={ id:r.characterId, name:r.name, online:r.online };
+    switch(p.changeName){
+      case 'ADDED':   friends.rows.set(row.id, row); sysMsg(row.name+' 님을 친구로 추가했습니다'); break;
+      case 'REMOVED': friends.rows.delete(row.id); break;   // 알림 줄 없이 창만
+      case 'ONLINE':  if(friends.rows.has(row.id)){ friends.rows.get(row.id).online=true; sysMsg(row.name+' 님이 접속했습니다'); } break;
+      case 'OFFLINE': if(friends.rows.has(row.id)){ friends.rows.get(row.id).online=false; sysMsg(row.name+' 님이 접속을 끊었습니다'); } break;
+      default:        if(friends.rows.has(row.id)) friends.rows.get(row.id).online=row.online; break;   // REFRESH — 알림 줄 없이 줄만
+    }
+  }else if(p.type===P.MSG.S2C_FRIEND_FAIL){
+    sysMsg((FRIEND_FAIL_TEXT[p.reasonName] || '친구 요청을 처리하지 못했습니다 ('+p.reasonName+')').replace('{name}', p.who));
+  }
+  friendRender();
+}
 // 땅의 아이템 (USE_DROP) — 땅 번호 -> {itemId, count, x, y, dropT}. 서버가 보낸 것만 담는다(주울 수 있나는 서버가 정한다).
 //   CREATE 는 덮어쓰기 — 같은 번호가 두 번 올 수 있다(같은 틱에 섹터를 넘은 경우). 모르는 번호의 DELETE 는 버린다.
 //   주인은 안 온다 — 남의 것은 주워 보면 NOT_OWNER 로 안다(Protocol.h).
@@ -954,6 +1196,14 @@ const ground = new Map();
 const DROP_POP = 0.3;                        // 방금 떨어진 것이 튀어 올랐다 내려오는 시간(초)
 function groundChanged(){ document.documentElement.setAttribute('data-ground', JSON.stringify([...ground.keys()])); }   // 헤드리스 검증용
 function itemName(id){ const it=ITEMS.get(id); return it ? it.name : ('#'+id); }
+// 강화 단계 「+N」 — 칸 오른쪽 위(개수는 오른쪽 아래 · 「거래」 · 「우편」 표시는 왼쪽 위). 0 이면 안 그린다 · 테두리(고른 칸 금빛 2px)에 안 닿게 5px 안쪽
+function drawEnhanceTag(x, y, size, level){
+  if(!(level>0)) return;
+  const s='+'+level;
+  ctx.font=uiFont(10,700,true); ctx.textAlign='right';
+  ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.strokeText(s, x+size-5, y+12);
+  ctx.fillStyle='#ffd27a'; ctx.fillText(s, x+size-5, y+12); ctx.textAlign='left'; ctx.lineWidth=1;
+}
 // 줍기 거절 사유(P.PICKUP_FAIL 이름) → 채팅 칸 [System] 문구. TAB_FULL 은 어느 탭인지 붙여야 해서 아래에서 따로 만든다
 const PICKUP_FAIL_TEXT = {
   DEAD:'쓰러진 동안에는 주울 수 없습니다', NO_ITEM:'주울 것이 없습니다 — 가까이 가서 Z',
@@ -965,6 +1215,7 @@ const DISCARD_FAIL_TEXT = {
   DEAD:'쓰러진 동안에는 버릴 수 없습니다', BAD_SLOT:'버릴 아이템이 없는 칸입니다',
   IN_TRADE:'거래창에 올린 아이템은 버릴 수 없습니다', NOT_DROPPABLE:'거래할 수 없는 물건은 버릴 수 없습니다',
   BAD_COUNT:'버릴 개수가 맞지 않습니다', ITEM_CHANGED:'그 칸의 아이템이 바뀌었습니다 — 다시 고르세요',
+  ENHANCED:'강화한 장비는 버릴 수 없습니다',
 };
 // 전투 필드 기본값 — CREATE 와 부활 양쪽에서 같은 모양으로 만들려고 한 곳에 둔다
 //   mp·maxMp(USE_SKILL) — S2C_ACTOR_MP 가 채운다. 본인 것만 오므로 남의 액터는 null 그대로다(남의 마력은 안 그린다). null = 아직 한 장도 못 받음
@@ -973,7 +1224,8 @@ const DISCARD_FAIL_TEXT = {
 //   castAround — 주변(target=around) 시전의 반경(칸) · castT 동안 원을 깐다. 0 = 없음
 //   atkT — 베는 동작의 남은 시간(초). 공격·앞/범위 스킬 시전 때 slashLen() 으로 채운다(그리기는 charPose)
 //   dieT — 쓰러지는 동작 + 옅어짐의 남은 시간(초). DEATH 때 dieLen() 으로 채운다 · 0 인 시체(이미 쓰러졌음)는 엎어진 마지막 장
-const COMBAT_INIT = () => ({ hp:null, maxHp:null, mp:null, maxMp:null, hitT:0, hitDmg:0, swingT:0, atkT:0, dieT:0, spawnT:0, castSkill:0, skillHitT:0, castT:0, castCells:null, castSelf:false, castAround:0, buffs:null, dead:false });
+const COMBAT_INIT = () => ({ hp:null, maxHp:null, mp:null, maxMp:null, hitT:0, hitDmg:0, swingT:0, atkT:0, dieT:0, spawnT:0, castSkill:0, skillHitT:0, castT:0, castCells:null, castSelf:false, castAround:0, buffs:null, dead:false,
+  blinkT:0, blinkFrom:null, blinkTo:null, blinkWait:0, jump:null });   // 이동 스킬 기본 모양(12-16 — startBlink · notePos)
 // 죽은 채로 지워진 상대 — 그리기만 한다. id -> others 에 있던 그 객체 + fadeT.
 //   서버는 몬스터가 죽는 순간 지우고 DEATH 바로 뒤에 DELETE 를 보낸다(10-09) — 시체는 이 연출뿐이다.
 //   DELETE 에 사유 칸이 없어 「죽어 있었나(dead)」로 가른다. 살아 있던 사람(시야 밖으로 나감·퇴장)은 바로 지운다.
@@ -1170,6 +1422,112 @@ function sheetFor(o,row,anim='walk'){ const m=monMeta(o); if(m) return monSheetF
 function secIdx(v,s,len){ const n=Math.ceil(len/s); return Math.max(0, Math.min(n-1, Math.floor(v/s))); }
 function sectorOf(x,y){ const s=ZONE.sectorSize; return secIdx(x,s,ZONE.mapWidth)+','+secIdx(y,s,ZONE.mapHeight); }
 
+const updateBox=document.getElementById('updateNotice');
+const rollout={wave:0,deadline:0,paused:false,locked:false,halted:false,timer:0};
+const updateRetry=new UpdateRetry();
+function updateNotice(text,locked=false){
+  clearTimeout(rollout.timer);
+  updateBox.textContent=text;
+  updateBox.hidden=false;
+  updateBox.classList.toggle('locked',locked);
+  rollout.locked=locked;
+  if(locked){ keys.clear(); moving=false; }
+  else rollout.timer=setTimeout(()=>{updateBox.hidden=true;},7000);
+  sysMsg(text);
+}
+function patchTime(ms){
+  return new Date(ms).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+}
+// 파티장 본인이 선택한 포털만 기억한다. 예약은 입장권이 아니며 최종 검사는 서버가 한다.
+const roomChoice=document.getElementById('updateRoomChoice');
+const roomAction=document.getElementById('afterUpdateRoom');
+const roomHint=document.getElementById('afterUpdateHint');
+let plannedRoom=null,roomTimer=0;
+function partyRoster(info){return info.members.map(m=>m.characterId).sort().join(',');}
+function cancelRoomPlan(message){
+  plannedRoom=null;
+  roomChoice.hidden=true;
+  if(message) sysMsg(message);
+}
+function roomOffer(){
+  const pt=portalInReach(),info=party.info;
+  if(!self || self.dead || !pt || MAPS.get(pt.targetMapId)?.kind!=='instance' ||
+      !info || info.members.length<2 || info.leaderId!==myPartyCharacterId())return null;
+  return {id:pt.id,party:info.partyId,leader:info.leaderId,roster:partyRoster(info)};
+}
+function checkRoomPlan(){
+  roomChoice.hidden=true;
+  if(rollout.halted)cancelRoomPlan();
+  if(rollout.halted || (!rollout.wave && !plannedRoom)){
+    clearInterval(roomTimer); roomTimer=0;return;
+  }
+  if(rollout.locked || !ws || ws.readyState!==1)return;
+  const offer=roomOffer();
+  if(plannedRoom){
+    const p=plannedRoom;
+    if(p.until && performance.now()>p.until){
+      cancelRoomPlan('파티 도착을 확인하지 못했습니다. 포털에서 다시 입장해 주세요.');return;
+    }
+    if((party.info && (p.party!==party.info.partyId || p.leader!==party.info.leaderId || p.roster!==partyRoster(party.info))) ||
+        (self && (self.dead || portalInReach()?.id!==p.id))){
+      cancelRoomPlan('파티 또는 위치가 바뀌어 던전 입장 예약을 취소했습니다.');return;
+    }
+    if(offer && p.until && !rollout.wave && myVisibleNo()!==p.source &&
+        party.info.members.every(m=>m.online && m.mapId===ZONE.mapId && m.visibleChannel===myVisibleNo())){
+      cancelRoomPlan();
+      ws.send(P.enc.portalUse(p.id));portalState.sent++;portalChanged();return;
+    }
+    roomAction.textContent='입장 예약 취소';
+    roomHint.textContent='파티원 전원이 새 채널에 도착하면 한 번 입장을 요청합니다.';
+  }else{
+    if(!offer || rollout.paused || Date.now()>=rollout.deadline || !party.info.members.every(m=>m.online && m.mapId===ZONE.mapId && m.visibleChannel===myVisibleNo()))return;
+    roomAction.textContent='파티 이전 후 던전 입장';
+    roomHint.textContent='현재 서버에 바로 입장하려면 F를 누르세요. 마감 시 미완료 던전은 종료됩니다.';
+  }
+  roomChoice.hidden=false;
+}
+roomAction.onclick=()=>{
+  if(plannedRoom){cancelRoomPlan('입장 예약을 취소했습니다.');return;}
+  const offer=roomOffer();
+  if(!rollout.wave || rollout.paused || rollout.locked || !offer || Date.now()>=rollout.deadline)return;
+  plannedRoom={...offer,source:myVisibleNo(),wave:rollout.wave,until:0};
+  checkRoomPlan();
+};
+function serverUpdate(p){
+  if(rollout.halted) return;
+  if(p.kind===1 && !roomTimer)roomTimer=setInterval(checkRoomPlan,150);
+  if(plannedRoom && plannedRoom.wave!==p.wave)cancelRoomPlan();
+  if(plannedRoom && p.kind===4)plannedRoom.until=performance.now()+30000;
+  if(p.kind===2 || p.kind===6)roomChoice.hidden=true;
+  rollout.wave=p.wave; rollout.deadline=p.deadline; rollout.paused=p.kind===5;
+  switch(p.kind){
+    case 1:
+      updateNotice('서버 업데이트 중입니다. 잠시 후 자동으로 재접속합니다.\n일반 사냥은 중단됩니다. 전리품을 미리 주워 주세요.\n보스전·파티 던전 종료 예정 '+patchTime(p.deadline));
+      ws.send(P.enc.updateReply(1,p.wave)); break;
+    case 2:
+      updateNotice('캐릭터를 저장하고 있습니다. 잠시만 기다려 주세요.',true); break;
+    case 3:
+      if(self && ws.readyState===1) ws.send(P.enc.updateReply(3,p.wave));
+      break;
+    case 4:
+      rollout.wave=0; rollout.deadline=0; updateRetry.reset();
+      updateNotice('서버 업데이트가 완료되었습니다. 계속 플레이하실 수 있습니다.');
+      askChannels();   // 목적지 입장 직후 첫 요청은 도착 확인 전이라 서버에서 막힐 수 있다
+      break;
+    case 5:
+      updateNotice('서버 이전이 일시 중지되었습니다. 변경된 종료 시각은 다시 안내합니다.'); break;
+    case 6:
+      rollout.halted=true; updateRetry.reset();
+      updateNotice('긴급점검을 시작했습니다. 안전을 위해 게임 진행과 자동 재접속을 중지합니다.',true);
+      break;
+  }
+}
+
+for(const event of ['keydown','pointerdown','mousedown','touchstart','click']){
+  window.addEventListener(event,e=>{
+    if(rollout.locked){e.stopImmediatePropagation();e.preventDefault();}
+  },{capture:true,passive:false});
+}
 function onPacket(p){
   bump(p.name);                             // 패킷 이름별 개수(묶음 1개는 1로 계산)
   // 진입/이탈은 낱개·묶음 두 경로로 오므로 따로 센다 — 묶음은 안에 든 인원수만큼 더한다.
@@ -1197,6 +1555,7 @@ function onPacket(p){
       sysMsg(ZONE_FAIL_TEXT[p.reasonName] || ('이동하지 못했습니다 ('+p.reasonName+')')); portalChanged(); break;
     case P.MSG.S2C_CHANNEL_LIST:
       chan.zone=p.zoneServerId; chan.block=p.channelBlock; chan.rows=p.channels; chan.top=0; channelChanged(); break;
+    case P.MSG.S2C_UPDATE: serverUpdate(p); break;
     case P.MSG.S2C_CHANNEL_MOVE:
       moveToZone(p.wsAddr, p.enterCode); break;
     case P.MSG.S2C_CREATE_MY_PLAYER:
@@ -1207,6 +1566,10 @@ function onPacket(p){
         ws.send(P.enc.chat('/gm')); adminSent=true;
         const target=q.get('goto');
         if(!ENTRY && q.get('account')==='0' && /^\d{1,5}$/.test(target)) ws.send(P.enc.chat('/goto '+target));
+      }
+      if(confirmedRecovery && confirmedRecovery===rollout.wave && rollout.locked){
+        confirmedRecovery=0;
+        serverUpdate({kind:4,wave:rollout.wave,deadline:0});
       }
       askChannels();   // 서버는 플레이어가 없는 세션의 패킷을 버리므로 여기서 묻는다
       break;
@@ -1222,14 +1585,14 @@ function onPacket(p){
     case P.MSG.S2C_DELETE_PLAYER_BATCH: bump('LEAVE', p.count); p.entries.forEach(e=>removeOther(e.playerId)); break;
     case P.MSG.S2C_SECTOR_UPDATES:
       p.entries.forEach(e=>{
-        if(self && e.playerId===self.id){ self.x=e.x; self.y=e.y; self.dir=e.direction; self.moveState=e.moveState; }
-        else { const o=others.get(e.playerId); if(o){ o.x=e.x; o.y=e.y; o.dir=e.direction; o.moveState=e.moveState; } }
+        if(self && e.playerId===self.id){ notePos(self,e.x,e.y); self.x=e.x; self.y=e.y; self.dir=e.direction; self.moveState=e.moveState; }
+        else { const o=others.get(e.playerId); if(o){ notePos(o,e.x,e.y); o.x=e.x; o.y=e.y; o.dir=e.direction; o.moveState=e.moveState; } }
       }); break;
     case P.MSG.S2C_MOVE_START: case P.MSG.S2C_MOVE_STOP: {
-      const o=others.get(p.playerId); if(o){ o.x=p.x; o.y=p.y; o.dir=p.direction; o.moveState=(p.type===P.MSG.S2C_MOVE_START?1:0); } break; }
+      const o=others.get(p.playerId); if(o){ notePos(o,p.x,p.y); o.x=p.x; o.y=p.y; o.dir=p.direction; o.moveState=(p.type===P.MSG.S2C_MOVE_START?1:0); } break; }
     case P.MSG.S2C_SYNC_POSITION:
-      if(self && p.playerId===self.id){ self.x=p.x; self.y=p.y; self.rx=p.x; self.ry=p.y; }
-      else { const o=others.get(p.playerId); if(o){ o.x=p.x; o.y=p.y; } } break;
+      if(self && p.playerId===self.id){ notePos(self,p.x,p.y); self.x=p.x; self.y=p.y; self.rx=p.x; self.ry=p.y; }
+      else { const o=others.get(p.playerId); if(o){ notePos(o,p.x,p.y); o.x=p.x; o.y=p.y; } } break;
     case P.MSG.S2C_CHAT: {
       if(self && p.playerId===self.id) break;   // 내 채팅은 로컬 에코로 표시
       const who = others.get(p.playerId);
@@ -1240,6 +1603,8 @@ function onPacket(p){
     // ---- 귓속말 — 받음은 보낸 사람 이름 · 보냄 확인은 받는 사람 이름이 실려 온다. 말풍선은 안 띄운다(둘만의 말) ----
     case P.MSG.S2C_WHISPER: chatLog.push({wh:p.dirName, name:p.who, msg:p.message}); if(chatLog.length>8)chatLog.shift(); break;
     case P.MSG.S2C_WHISPER_FAIL: sysMsg((WHISPER_FAIL_TEXT[p.reasonName] || '귓속말을 보내지 못했습니다 ('+p.reasonName+')').replace('{name}', p.toName)); break;
+    // ---- 친구 목록 — 목록 · 줄 바뀜 · 거절. 들어옴 · 나감은 [System] 줄도 남긴다 ----
+    case P.MSG.S2C_FRIEND_LIST: case P.MSG.S2C_FRIEND_UPDATE: case P.MSG.S2C_FRIEND_FAIL: onFriendPacket(p); break;
 
     // ---- 전투 (USE_COMBAT) ----
     // 서버가 판정한 결과만 그린다 — 클라는 HP를 스스로 깎지 않는다(권위는 서버).
@@ -1331,8 +1696,12 @@ function onPacket(p){
       const s=SKILLS.get(p.skillId);
       if(a){
         const selfCast = !!(s && s.target==='self');
-        const harmless = !!(s && (s.effect==='heal' || s.effect==='buff'));   // 회복·버프 — 베는 동작이 없다 · DAMAGE 도 안 온다(대상은 S2C_SKILL_EFFECT)
-        a.dir=p.direction; a.castSkill=(selfCast || harmless) ? 0 : p.skillId;
+        const moveSkill = !!(s && s.effect==='move');   // 이동 스킬(12-16) — 베는 동작 · 뒤따르는 DAMAGE 가 없다. 그림은 기본 모양(startBlink)
+        const harmless = !!(s && (s.effect==='heal' || s.effect==='buff')) || moveSkill;   // 회복·버프·옮기기 — 베는 동작이 없다 · DAMAGE 도 안 온다(대상은 S2C_SKILL_EFFECT)
+        // 방향 — 이동 스킬은 안 고친다: 이 장의 방향은 옮기기 전이고, 내려선 뒤 바라볼 쪽은 위치 소식(SECTOR_UPDATES)이 싣는다 — 그 소식이 먼저 왔으면 덮어쓰게 된다
+        if(!moveSkill) a.dir=p.direction;
+        a.castSkill=(selfCast || harmless) ? 0 : p.skillId;
+        if(moveSkill && !SKILL_FX.get(p.skillId)) startBlink(a, s.castMs||0);
         a.castCells=null; a.castSelf=false; a.castAround=0;
         const castLen=rigCastLen(a,s);   // 주문 그림이 있는 벌(도사) — 스킬은 무엇이든(회복·버프·자기 시전 포함) 베는 동작 대신 주문을 한 번 돈다(12-08 「주문동작은 주문할때 나오면되지」)
         //   표 castMs 가 있으면(대치유) 그만큼 — 서버는 이 장을 외우기 시작할 때 보내고, 효과(SKILL_EFFECT)는 다 외운 뒤에 온다(12-09). castAnimLen = 장 고르기의 전체 길이
@@ -1368,7 +1737,7 @@ function onPacket(p){
     // 외우던 주문이 끊겼다(12-09 · 걷기 · 평타 · 쓰러짐 · 끝 검사 거절) — 주변 모두에게 온다(본인 포함). 서버는 마력·쿨타임을 안 뗐다.
     //   그 시전자의 주문 그림을 멈추고, 나면 쿨타임 덮개(SKILL_CAST 때 미리 건 것)를 지우고 까닭을 한 줄(SKILL_CANCEL_TEXT)
     case P.MSG.S2C_SKILL_CANCEL: {
-      const a=actorOf(p.casterId); if(a) a.castAnimT=0;
+      const a=actorOf(p.casterId); if(a){ a.castAnimT=0; a.blinkWait=0; }   // 외우던 이동기면 옮기지 않는다 — 기다리던 순간 이동 그림도 버린다(startBlink)
       if(self && p.casterId===self.id){
         skillReadyAt.delete(p.skillId); myChant=null;
         const s=SKILLS.get(p.skillId), t=SKILL_CANCEL_TEXT[p.reasonName];
@@ -1388,14 +1757,14 @@ function onPacket(p){
     // ---- 인벤토리 (USE_INVENTORY) ----
     // 전체 목록은 입장 때 한 번(빈 가방이어도 온다) — 판을 통째로 갈아 끼운다. 칸 갱신은 그 칸의 최종값이다.
     case P.MSG.S2C_INVENTORY:
-      bag.slots.clear(); p.entries.forEach(e=>bag.slots.set(e.slot,{id:e.itemId,c:e.count})); questBagReset(); bagChanged(); questChanged(); break;   // 판을 통째로 — 모으기 알림은 없다(입장)
+      bag.slots.clear(); p.entries.forEach(e=>bag.slots.set(e.slot,{id:e.itemId,c:e.count,e:e.enhance||0})); questBagReset(); bagChanged(); questChanged(); break;   // 판을 통째로 — 모으기 알림은 없다(입장)
     case P.MSG.S2C_INVENTORY_SLOT: {
       if(isStorageSlot(p.slot)){   // 창고 칸(500~ · 맡기기 · 찾기의 결과) — 창고 창으로. 가방에 담지 않는다(위 storage 주석)
-        if(p.itemId===0) storage.slots.delete(p.slot); else storage.slots.set(p.slot,{id:p.itemId,c:p.count});
+        if(p.itemId===0) storage.slots.delete(p.slot); else storage.slots.set(p.slot,{id:p.itemId,c:p.count,e:p.enhance||0});
         storageChanged(); break; }
       questBagWatch(p.slot, p.itemId);    // 모으기 알림용 — 칸에 쓰기 전에 지금 개수를 적어 둔다
-      if(p.itemId===0) bag.slots.delete(p.slot); else bag.slots.set(p.slot,{id:p.itemId,c:p.count});
-      bagChanged(); questChanged(); break; }
+      if(p.itemId===0) bag.slots.delete(p.slot); else bag.slots.set(p.slot,{id:p.itemId,c:p.count,e:p.enhance||0});   // 단계도 최종값으로 덮는다(강화 · 끼우기 · 정리 · 거래 · 창고가 다 이 한 장)
+      bagChanged(); questChanged(); if(shop.mode==='enhance') shopChanged(); break; }
     // 서버 알림 — 지금은 채팅 명령의 답뿐이다(이름은 ERROR 지만 거절 사유 안내가 대부분)
     case P.MSG.S2C_ERROR: {
       const text=p.message||'';
@@ -1419,12 +1788,15 @@ function onPacket(p){
 
     // ---- 창고 (USE_STORAGE) — 열기의 답은 목록 한 장(빈 창고여도 온다). 맡기기 · 찾기의 성공은 따로 안 온다(바뀐 두 칸의 S2C_INVENTORY_SLOT 이 결과). 거절만 사유가 온다 ----
     case P.MSG.S2C_STORAGE_LIST:
-      storage.slots.clear(); p.entries.forEach(e=>{ if(isStorageSlot(e.slot)) storage.slots.set(e.slot,{id:e.itemId,c:e.count}); });
+      storage.slots.clear(); p.entries.forEach(e=>{ if(isStorageSlot(e.slot)) storage.slots.set(e.slot,{id:e.itemId,c:e.count,e:e.enhance||0}); });
       storage.waiting=false; storageChanged(); break;
     case P.MSG.S2C_STORAGE_FAIL:
       storage.lastFail=p.reasonName; sysMsg(STORAGE_FAIL_TEXT[p.reasonName] || ('창고를 쓰지 못했습니다 ('+p.reasonName+')'));
       if(storage.waiting){ storage.waiting=false; if(shop.mode==='storage'){ shop.mode='menu'; shop.hover=null; shopChanged(); } }   // 열기가 튕겼다 — 빈 창고로 보이지 않게 메뉴로
       storageChanged(); break;
+
+    // ---- 장비 강화 (USE_ENHANCE) — 요청마다 결과 한 장(성공 · 실패 · 거절). 칸 · 돈은 앞서 온 칸 패킷 · S2C_MONEY 가 이미 바꿨다 ----
+    case P.MSG.S2C_ITEM_ENHANCE_RESULT: onEnhanceResult(p); break;
 
     // ---- 퀘스트 (USE_QUEST) — 받기 · 완료 · 포기 · 처치 세기의 결과는 STATE 한 장(최종값) · 거절만 사유가 온다. 입장 때는 손댄 퀘스트마다 STATE 한 장씩 ----
     case P.MSG.S2C_QUEST_STATE: onQuestState(p); break;
@@ -1496,6 +1868,20 @@ function onPacket(p){
       trade.win=null; trade.hover=null; trade.lastEnd=p.reasonName; sysMsg(tradeEndText(p.reasonName, p.actorId)); tradeChanged(); break;
     case P.MSG.S2C_TRADE_FAIL:
       trade.lastFail=p.reasonName; sysMsg(TRADE_FAIL_TEXT[p.reasonName] || ('거래하지 못했습니다 ('+p.reasonName+')')); tradeChanged(); break;
+
+    // ---- 1:1 결투 (USE_DUEL) — 판정은 서버. 바닥에서 멈춘 한 대의 DAMAGE 와 END 는 어느 쪽이 먼저 올지 모른다 — 차례에 기대지 않는다 ----
+    case P.MSG.S2C_DUEL_ASK:
+      duel.ask={ requestId:p.requestId, from:p.from, until:performance.now()+p.remainMs }; duelChanged(); break;
+    case P.MSG.S2C_DUEL_ASK_END:
+      if(duel.ask && duel.ask.requestId===p.requestId){ duel.ask=null;
+        duelMsg(p.reasonName==='EXPIRED' ? '받은 결투 신청의 시간이 지났습니다' : p.reasonName==='DEAD' ? '쓰러져 결투 신청이 취소됐습니다' : '상대가 자리를 떠 결투 신청이 취소됐습니다'); }
+      duelChanged(); break;
+    case P.MSG.S2C_DUEL_START:
+      duel.with=p.opponent.actorId; duel.ask=null; duelMsg('결투를 시작합니다: '+personName(p.opponent)); duelChanged(); break;
+    case P.MSG.S2C_DUEL_END:
+      duel.with=0; duel.lastEnd=p.reasonName; duelMsg(duelEndText(p.reasonName, p.actorId)); duelChanged(); break;
+    case P.MSG.S2C_DUEL_FAIL:
+      duel.lastFail=p.reasonName; duelMsg(DUEL_FAIL_TEXT[p.reasonName] || ('결투를 신청하지 못했습니다 ('+p.reasonName+')')); duelChanged(); break;
 
     // ---- 우편 (USE_MAIL) — 판정은 서버. 존 서버는 목록을 안 들고 요청마다 DB 에서 읽는다(웹이 받은 목록이 그때의 전부) ----
     //   목록은 여러 장(first 부터 more=0 까지) — 다 받으면 그 탭을 갈아 끼우고 새 우편 수를 목록에서 다시 센다
@@ -1822,10 +2208,12 @@ function sendSkill(id){
   ws.send(P.enc.useSkill(id));
 }
 // 두 번 클릭이 쓰는 기술 — 마지막으로 쓴 대상 지정 기술(아직 막대에 있으면), 없으면 막대의 첫 대상 지정 기술. 없으면 0(전사·도적은 아무 일 없음)
+//   이동 스킬(effect move · 12-16)은 고르지 않는다 — 두 번 클릭은 「때리기」 뜻으로 써 왔고, 이동기가 잘못 나가면 자리가 바뀐다. 이동기는 막대 키로만
+const isDblClickSkill = id => isTargetSkill(id) && SKILLS.get(id).effect!=='move';
 function dblClickSkill(){
   const bar=skillLoadout().slots;
-  if(lastTargetSkill && bar.includes(lastTargetSkill)) return lastTargetSkill;
-  return bar.find(isTargetSkill) || 0;
+  if(lastTargetSkill && bar.includes(lastTargetSkill) && isDblClickSkill(lastTargetSkill)) return lastTargetSkill;
+  return bar.find(isDblClickSkill) || 0;
 }
 // Tab — 다음 대상. 화면 안 살아 있는 몬스터를 가까운 순으로 돈다(플레이어가 움직이면 순서도 바뀐다 — 가까운 것부터 잡히는 것이 쓸모가 크다)
 function cycleTarget(){
@@ -1843,7 +2231,17 @@ function cycleTarget(){
 function usePortal(){
   if(!self || !ws || ws.readyState!==1 || self.dead) return;
   const pt=portalInReach(); if(!pt) return;
-  ws.send(P.enc.portalUse(pt.id)); portalState.sent++; portalChanged();
+  if(plannedRoom){sysMsg('던전 입장을 예약했습니다. 직접 입장하려면 예약을 먼저 취소해 주세요.');return;}
+  if(rollout.wave && MAPS.get(pt.targetMapId)?.kind==='instance'){
+    if(rollout.paused || !rollout.deadline || Date.now()>=rollout.deadline){
+      updateNotice('현재 이 서버에서는 파티 던전에 입장할 수 없습니다.'); return;
+    }
+    const end=rollout.deadline;
+    if(!window.confirm('무점검 업데이트로 '+patchTime(end)+'까지 클리어하지 못하면 던전이 강제 종료됩니다. 이 경우 재입장 제한이 적용되지 않습니다. 입장하시겠습니까?')) return;
+    if(Date.now()>=end || !ws || ws.readyState!==1) return;
+    ws.send(P.enc.updateRoom(pt.id,end));
+  }else ws.send(P.enc.portalUse(pt.id));
+  portalState.sent++; portalChanged();
 }
 // 파티 — 보내기만 한다. 되는지(파티장만 · 인원 · 바쁨)는 서버가 가르고, 안 되면 사유가 [System] 으로 온다(클라가 미리 거르지 않는다 — 판정을 두 곳에 두면 어긋난다)
 function partySend(buf){ if(!ws || ws.readyState!==1 || !self) return false; ws.send(buf); party.sent++; partyChanged(); return true; }
@@ -1857,6 +2255,12 @@ function tradeSend(buf){ if(!ws || ws.readyState!==1 || !self) return false; ws.
 function tradeAnswer(accept){
   if(!trade.ask) return;
   if(tradeSend(P.enc.tradeAnswer(trade.ask.requestId, accept))){ trade.ask=null; tradeChanged(); }
+}
+// 결투 — 보내기만 한다(거래와 같은 까닭 — 판정을 두 곳에 두면 어긋난다)
+function duelSend(buf){ if(!ws || ws.readyState!==1 || !self) return false; ws.send(buf); duel.sent++; duelChanged(); return true; }
+function duelAnswer(accept){
+  if(!duel.ask) return;
+  if(duelSend(P.enc.duelAnswer(duel.ask.requestId, accept))){ duel.ask=null; duelChanged(); }
 }
 // 거래창이 열린 동안 가방 칸을 눌렀다 — 그 칸 전부, Shift 를 누른 채면 1개(같은 칸은 한 번만 올라가서 — 팔기와 반대)
 function tradeOffer(slot, one){
@@ -2077,7 +2481,7 @@ if(!SNAP && !WARRIOR_STUDY){
     //   e.key 가 아니라 e.code 로 본다 — 한글 입력 상태에서는 e.key 가 'ㅑ' 가 된다
     if(e.code==='KeyI' && !e.repeat){ bag.open=!bag.open; bag.fold=false; bag.hover=null; bagChanged(); e.preventDefault(); return; }
     // C = 상태창 열고 닫기 (I 와 같은 까닭으로 e.code)
-    if(e.code==='KeyC' && !e.repeat){ stw.open=!stw.open; stw.fold=false; stw.hover=false; statsChanged(); e.preventDefault(); return; }
+    if(e.code==='KeyC' && !e.repeat){ stw.open=!stw.open; stw.fold=false; stw.hover=null; statsChanged(); e.preventDefault(); return; }
     // Z = 줍기 — 고르는 건 서버(2칸 안에서 주울 수 있는 가장 가까운 것 하나). 누르고 있어도 한 번(e.repeat 무시)
     if(e.code==='KeyZ'){ if(!e.repeat) sendPickup(); e.preventDefault(); return; }
     // F = 상호작용 — 손이 닿는 가장 가까운 포털·NPC 하나(interact). I·C 와 같은 까닭으로 e.code — 누르고 있어도 한 번
@@ -2103,13 +2507,18 @@ if(!SNAP && !WARRIOR_STUDY){
     if(e.code==='KeyM' && !e.repeat){ if(mail.open) closeMail(); else openMail(); e.preventDefault(); return; }
     // Q = 퀘스트 창 열고 닫기 (I·C 와 같은 까닭으로 e.code) — 진행 중 목록 · 포기. 거래 중이면 안 열고 안내(openQuestWin)
     if(e.code==='KeyQ' && !e.repeat){ if(quest.open) closeQuestWin(); else openQuestWin(); e.preventDefault(); return; }
+    // O = 친구 창 열고 닫기 (I·C 와 같은 까닭으로 e.code) — 이름으로 추가 · 줄마다 삭제
+    if(e.code==='KeyO' && !e.repeat){ friendOpen(!friends.open); e.preventDefault(); return; }
+    if(k==='escape' && friends.open){ friendOpen(false); return; }   // 친구 창은 DOM 창이라 따로 닫는다(아래 캔버스 창 닫기보다 먼저 — 한 번에 하나씩)
     // Y·N = 받은 파티 요청에 수락·거절 — 요청 창이 떠 있을 때만(아니면 그냥 지나간다)
     if(party.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) partyAnswer(e.code==='KeyY'); e.preventDefault(); return; }
     // 받은 거래 신청도 Y·N — 파티 요청 창이 함께 떠 있으면 위 파티가 먼저(창 둘이 한 번에 답해지지 않게)
     if(trade.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) tradeAnswer(e.code==='KeyY'); e.preventDefault(); return; }
+    // 받은 결투 신청도 Y·N — 파티 → 거래 → 결투 차례(창 여럿이 한 번에 답해지지 않게)
+    if(duel.ask && (e.code==='KeyY' || e.code==='KeyN')){ if(!e.repeat) duelAnswer(e.code==='KeyY'); e.preventDefault(); return; }
     if(k==='escape' && mail.open && mail.confirm){ mail.confirm=false; mailChanged(); return; }   // 보내기 확인창이 떠 있으면 그것만 닫는다(쓰던 글은 남는다)
     if(k==='escape' && (bag.open || stw.open || party.open || party.menu || shop.mode || mail.open || quest.open)){   // 창을 다 닫는다(받은 요청 창은 답해야 닫힌다 — N 이 거절)
-      bag.open=false; bag.hover=null; stw.open=false; stw.hover=false; party.open=false; party.menu=null; party.hover=null; closeShop(); closeMail(); closeQuestWin(); bagChanged(); partyChanged(); return; }
+      bag.open=false; bag.hover=null; stw.open=false; stw.hover=null; party.open=false; party.menu=null; party.hover=null; closeShop(); closeMail(); closeQuestWin(); bagChanged(); partyChanged(); return; }
     if(['arrowup','arrowdown','arrowleft','arrowright'].includes(k)){ if(!keys.has(k)){ walkDrop('key'); keys.add(k); sendMove();} e.preventDefault(); }});   // 방향키 = 찍어 이동을 손으로 잡는다(조각 13)
   addEventListener('keyup',e=>{ if(typing())return; const k=e.key.toLowerCase(); if(keys.delete(k)) sendMove(); });
   // Enter=채팅 열기, 채팅창 내 Enter=전송/Esc=취소
@@ -2125,6 +2534,12 @@ if(!SNAP && !WARRIOR_STUDY){
   MAIL_INPUTS.forEach(el=>{ el.addEventListener('focus',stopForTyping);
     el.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Escape'){ el.blur(); e.preventDefault(); } }); });
   mailMoneyEl.addEventListener('input',()=>{ const v=mailMoneyEl.value.replace(/[^0-9]/g,''); if(v!==mailMoneyEl.value) mailMoneyEl.value=v; });
+  // 친구 창 — 이름 칸은 우편 칸과 같이 게임 키로 새지 않게(Esc 는 초점만 뺀다) · 「추가」(Enter 도 같다) · 줄의 「삭제」 · 「닫기」
+  friendNameEl.addEventListener('focus',stopForTyping);
+  friendNameEl.addEventListener('keydown',e=>{ e.stopPropagation(); if(e.key==='Escape'){ friendNameEl.blur(); e.preventDefault(); } });
+  document.getElementById('friendForm').addEventListener('submit',e=>{ e.preventDefault(); const n=friendNameEl.value.trim(); if(!n) return; friendSendAdd(n); friendNameEl.value=''; });
+  document.getElementById('friendClose').addEventListener('click',()=>friendOpen(false));
+  friendRowsEl.addEventListener('click',e=>{ const b=e.target.closest('button[data-remove]'); if(b) friendSendRemove(b.dataset.remove); });
   // 가방 창 마우스 — 창 안에서만 쓴다. 창 밖(게임 화면) 클릭은 가방이 안 다룬다 — 캐릭터를 누르면 아래 파티 메뉴가 뜬다(10-17 전엔 월드 클릭 동작이 없었다).
   //   좌표는 CSS px 그대로다(캔버스가 DPR 로 변환을 걸어 그리기도 CSS px 로 한다).
   cv.addEventListener('mousemove',e=>{ chan.hover=channelHit(ex(e),ey(e)); });
@@ -2139,21 +2554,23 @@ if(!SNAP && !WARRIOR_STUDY){
     const cell=skillCellAt(x,y);
     skillTipId=cell && !overWindow(x,y) ? cell.id || null : null;
     const s=stw.open ? statusHit(ex(e),ey(e)) : null;
-    bag.hover = h && h.slot!==undefined ? h.slot : null; stw.hover = s==='weapon';
+    bag.hover = h && h.slot!==undefined ? h.slot : null; stw.hover = wornHitSlot(s);
     const pu=partyUiHit(ex(e),ey(e));   // 파티 단추 위면 그 단추를 밝힌다
     party.hover = pu && pu.btn ? pu : null;
     const su=shopUiHit(ex(e),ey(e));    // 상점 창 단추도 같은 꼴
     shop.hover = su && su.btn ? su : null;
     const tu=tradeUiHit(ex(e),ey(e));   // 거래 창 단추도
     trade.hover = tu && tu.btn ? tu : null;
+    const du=duelUiHit(ex(e),ey(e));    // 받은 결투 신청 창 단추도
+    duel.hover = du && du.btn ? du : null;
     const mu=mailUiHit(ex(e),ey(e));    // 우편 창 단추 · 줄 · 탭도
     mail.hover = mu && mu.btn ? mu : null;
     const qu=questUiHit(ex(e),ey(e));   // 퀘스트 창 단추도
     quest.hover = qu && qu.btn ? qu : null;
     foldHover = foldHit(ex(e),ey(e));   // 접기 단추도
     jobHover = jobPicking() ? jobHit(ex(e),ey(e)) : null;   // 직업 고르는 창 단추도
-    cv.style.cursor = (h || s || pu || su || tu || mu || qu || jobHover) ? 'default' : ''; });
-  cv.addEventListener('mouseleave',()=>{ skillTipId=null; bag.hover=null; stw.hover=false; party.hover=null; shop.hover=null; trade.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
+    cv.style.cursor = (h || s || pu || su || tu || du || mu || qu || jobHover) ? 'default' : ''; });
+  cv.addEventListener('mouseleave',()=>{ skillTipId=null; bag.hover=null; stw.hover=null; party.hover=null; shop.hover=null; trade.hover=null; duel.hover=null; mail.hover=null; quest.hover=null; foldHover=null; });
   // 누르기 — 위에 그려진 것부터: 받은 파티 요청 창 > 상점 창 > 캐릭터 메뉴·파티 창 > 가방(팔기 모드면 그 칸을 판다)·상태창 > 게임 화면.
   //   게임 화면을 누르면 그 자리의 NPC(말 걸기) 또는 사람 캐릭터(나·몬스터 빼고 — 파티 메뉴)를 고른다 — 10-17 전엔 창 밖 클릭이 아무 일도 안 했다(위 가방 주석).
   cv.addEventListener('mousedown',e=>{ if(e.button!==0) return;
@@ -2166,6 +2583,8 @@ if(!SNAP && !WARRIOR_STUDY){
     if(chan.open){ chan.open=false; channelChanged(); }      // 목록 밖을 누르면 닫는다 — 누른 자리의 동작은 그대로
     const tu=tradeUiHit(x,y);
     if(tu){ tradeClick(tu); return; }                        // 받은 거래 신청 창 · 거래 창
+    const du=duelUiHit(x,y);
+    if(du){ duelClick(du); return; }                         // 받은 결투 신청 창
     const mu=mailUiHit(x,y);
     if(mu){ mailClick(mu); return; }                         // 우편 창 — 거래 창 뒤 · 상점 앞(10절)
     const qu=questUiHit(x,y);
@@ -2180,8 +2599,9 @@ if(!SNAP && !WARRIOR_STUDY){
              else if(trade.win && h.slot!==undefined && bag.slots.has(h.slot)) tradeOffer(h.slot, e.shiftKey);       // 거래창이 열렸으면 누르기가 올리기
              else if(mail.open && mail.mode==='send' && !mail.confirm && h.slot!==undefined && bag.slots.has(h.slot)) mailAttachSlot(h.slot, e.shiftKey);   // 우편 보내기 화면이면 첨부
              else if(shop.mode==='sell' && h.slot!==undefined && bag.slots.has(h.slot)) shopSell(h.slot, e.shiftKey);
-             else if(shop.mode==='storage' && h.slot!==undefined && bag.slots.has(h.slot)) storagePut(h.slot, e.shiftKey); return; } }   // 창고 모드면 맡기기
-    if(stw.open && statusHit(x,y)) return;
+             else if(shop.mode==='storage' && h.slot!==undefined && bag.slots.has(h.slot)) storagePut(h.slot, e.shiftKey);   // 창고 모드면 맡기기
+             else if(shop.mode==='enhance' && h.slot!==undefined && bag.slots.has(h.slot)) enhanceSelect(h.slot); return; } }   // 강화 모드면 고르기
+    if(stw.open){ const sh=statusHit(x,y); if(sh){ const ws_=wornHitSlot(sh); if(ws_!==null && shop.mode==='enhance' && bag.slots.has(ws_)) enhanceSelect(ws_); return; } }   // 강화 모드 — 착용 칸 누르기가 고르기(무기만 받는다 · 나머지는 안내 글)
     if(skillLoadout().catalog.length && inRect(x,y,skillDock)){
       const cell=skillCellAt(x,y);
       if(cell?.id) sendSkill(cell.id);
@@ -2203,10 +2623,11 @@ if(!SNAP && !WARRIOR_STUDY){
     // 몬스터 두 번 클릭 = 그 대상에게 시전(한 번째 클릭이 네모를 옮겨 놨다). 창 위면 창이 먼저다(아래 가방·상태창)
     if(!overWindow(ex(e),ey(e)) && !(skillLoadout().catalog.length && inRect(ex(e),ey(e),skillDock))){ const mid=monsterAt(ex(e),ey(e));
       if(mid){ targetId=mid; targetChanged(); const sid=dblClickSkill(); if(sid) sendSkill(sid); return; } }
-    if(stw.open && statusHit(ex(e),ey(e))==='weapon'){
-      if(bag.slots.has(P.EQUIP_SLOT.WEAPON)) ws.send(P.enc.unequip(P.EQUIP_SLOT.WEAPON));
+    const wornSlot = stw.open ? wornHitSlot(statusHit(ex(e),ey(e))) : null;
+    if(wornSlot!==null){
+      if(bag.slots.has(wornSlot) && shop.mode!=='enhance') ws.send(P.enc.unequip(wornSlot));   // 그 칸만 벗긴다 · 강화 모드에선 칸 누르기가 고르기 — 두 번 눌러도 안 벗긴다
       return; }
-    if(!bag.open || shop.mode==='sell' || shop.mode==='storage' || trade.win || (mail.open && mail.mode==='send')) return;   // 팔기 모드·거래창·우편 보내기에선 칸 누르기가 팔기·올리기·첨부다 — 두 번 누르기로 물약을 써 버리지 않게 (창고 모드 = 맡기기도 같다)
+    if(!bag.open || shop.mode==='sell' || shop.mode==='storage' || shop.mode==='enhance' || trade.win || (mail.open && mail.mode==='send')) return;   // 팔기 모드·거래창·우편 보내기에선 칸 누르기가 팔기·올리기·첨부다 — 두 번 누르기로 물약을 써 버리지 않게 (창고 모드 = 맡기기도 같다)
     const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
     const id=bag.slots.get(h.slot).id;   // 누른 순간 화면이 알던 아이템 — 칸이 바뀌었으면 서버가 ITEM_CHANGED 로 거절한다
     ws.send(isEquipTabSlot(h.slot) ? P.enc.equip(h.slot, id) : P.enc.useItem(h.slot, id)); });
@@ -2214,7 +2635,7 @@ if(!SNAP && !WARRIOR_STUDY){
   //   캔버스 위 브라우저 메뉴는 늘 막는다 — 오른쪽 클릭을 쓰는 다른 자리가 없다. 되는지(거래 중 · 거래 불가 · 쓰러짐)는 서버가 가른다
   cv.addEventListener('contextmenu',e=>{ e.preventDefault();
     if(!ws || ws.readyState!==1 || !bag.open) return;
-    if(shop.mode==='sell' || shop.mode==='storage' || trade.win || (mail.open && mail.mode==='send')) return;   // 칸 누르기가 팔기·올리기·첨부·맡기기인 화면에선 안 버린다
+    if(shop.mode==='sell' || shop.mode==='storage' || shop.mode==='enhance' || trade.win || (mail.open && mail.mode==='send')) return;   // 칸 누르기가 팔기·올리기·첨부·맡기기·강화 고르기인 화면에선 안 버린다
     const h=bagHit(ex(e),ey(e)); if(!h || h.slot===undefined || !bag.slots.has(h.slot)) return;
     const it=bag.slots.get(h.slot);
     ws.send(P.enc.itemDiscard(h.slot, e.shiftKey ? it.c : 1, it.id)); });
@@ -2226,6 +2647,9 @@ function sendChat(text){
   // 이름이 6글자(Protocol.h CHAR_NAME_MAX_LEN)를 넘으면 안 보낸다 — 이름 칸이 앞 6글자만 실어, 보내면 그 6글자 이름의 다른 사람에게 간다
   if(wh && wh[1].length>6){ sysMsg('이름은 6글자까지입니다 — 「'+wh[1]+'」 님에게 보내지 않았습니다'); return; }
   if(wh){ ws.send(P.enc.whisper(wh[1], (wh[2]||'').trim())); return; }
+  // 친구 「/친구 이름」 = 추가 · 「/친구삭제 이름」 = 삭제(목록에서 대소문자를 무시하고 찾아 목록의 이름 그대로) — 귓속말처럼 웹이 먼저 잡는다
+  const fr=/^\/친구(삭제)?\s+(\S+)\s*$/.exec(text);
+  if(fr){ if(fr[1]) friendSendRemove(fr[2]); else friendSendAdd(fr[2]); return; }
   ws.send(P.enc.chat(text));
   // '/' 로 시작하면 명령이다 — 서버가 방송하지 않으므로 말풍선도 안 띄운다. 채팅 칸에만 흐리게 남긴다(답이 그 아래 붙는다)
   if(text[0]==='/'){ chatLog.push({cmd:true, msg:text}); if(chatLog.length>8)chatLog.shift(); return; }
@@ -2671,6 +3095,13 @@ function drawChar(o,isMe,t,fade=1){
   ctx.fillStyle = o.dead ? 'rgba(80,24,24,.85)' : isMe ? 'rgba(40,90,60,.92)' : isNpc ? 'rgba(70,52,14,.88)' : 'rgba(18,26,18,.72)';
   rr(px-nw/2,ny-14,nw,15,4); ctx.fill();
   ctx.fillStyle = o.dead ? '#f0b8b8' : isMe ? '#bff0c9' : isNpc ? '#ffe7a8' : '#eaf3e0'; ctx.fillText(tag,px,ny-2.5);
+  // 결투 표시 — 나와 결투 상대의 머리 위 가운데(체력 막대 · 내 화살표보다 위)에 작은 「결투」(두 사람에게만 · 구경꾼은 모른다 — 결투 설계 3-3 ⑦)
+  //   이름표 왼쪽에 붙였더니 3칸 떨어진 두 사람의 이름표 사이에 끼어 글자가 가려졌다(bot_web_duel 사진 2-start.png) — 가운데 위면 붙어 싸워도 안 겹친다.
+  //   높이 = 내 화살표(ny-39 ~ ny-24)보다 3px 위
+  if(duel.with && !mon && !isNpc && (isMe || o===others.get(duel.with))){
+    ctx.font=uiFont(10,700); const bw=ctx.measureText('결투').width+10, by=ny-56;
+    ctx.fillStyle='rgba(120,28,20,.9)'; rr(px-bw/2,by,bw,14,4); ctx.fill();
+    ctx.fillStyle='#ffd0c4'; ctx.fillText('결투',px,by+10.5); }
 
   drawHpBar(o,px,ny-22);                  // 이름표 위
   // 퀘스트 머리 표시(퀘스트 Q-7) — '!' 받을 수 있음 · '?' 완료 가능(questMark — 표시만). 체력 막대가 있으면 그 위로, 내 화살표처럼 살짝 뜬다
@@ -2811,6 +3242,28 @@ function drawAroundCast(o){
   ctx.fillStyle='rgba(255,200,70,'+(0.22*k)+')'; ctx.fill();
   ctx.strokeStyle='rgba(255,220,120,'+k+')'; ctx.lineWidth=2.5; ctx.stroke();
   ctx.restore();
+}
+// 이동 스킬(effect move · 12-16) 기본 모양 — SkillFxTable 에 줄이 없을 때. 떠난 자리 옅은 잔상 원 · 떠난 자리 → 지금 자리 곧은 선 · 지금 자리 고리, BLINK_LIFE 동안 옅어진다.
+//   색은 자기 시전 고리(drawSelfCast)와 같은 푸른 계열 — 남을 때리는 기술이 아니라는 표시. 땅 층(나무·캐릭터 아래)
+function drawBlink(o){
+  const k=o.blinkT/BLINK_LIFE;                     // 1 → 0
+  const f=o.blinkFrom, fx=sx(f.x), fy=sy(f.y), px=sx(o.rx), py=sy(o.ry);
+  const r=(castRadius(o)+0.6)*ZOOM;
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(fx,fy,r,r*0.45,0,0,7);                          // 떠난 자리 잔상
+  ctx.fillStyle='rgba(80,160,255,'+(0.25*k)+')'; ctx.fill();
+  ctx.strokeStyle='rgba(140,200,255,'+(0.5*k)+')'; ctx.lineWidth=1.5; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(fx,fy); ctx.lineTo(px,py);                        // 지나간 길
+  ctx.strokeStyle='rgba(140,200,255,'+(0.8*k)+')'; ctx.lineWidth=3; ctx.stroke();
+  const r2px=(castRadius(o)+0.6+0.3*(1-k))*ZOOM;                                // 내려선 자리 고리 — 0.6칸 → 0.9칸으로 퍼진다
+  ctx.beginPath(); ctx.ellipse(px,py,r2px,r2px*0.45,0,0,7);
+  ctx.fillStyle='rgba(80,160,255,'+(0.45*k)+')'; ctx.fill();
+  ctx.strokeStyle='rgba(140,200,255,'+k+')'; ctx.lineWidth=2.5; ctx.stroke();
+  ctx.restore();
+}
+function drawBlinks(near){
+  others.forEach(o=>{ if(o.blinkT>0 && o.blinkFrom && near(o)) drawBlink(o); });
+  if(self && self.blinkT>0 && self.blinkFrom) drawBlink(self);
 }
 function drawSkillCastAny(o){ if(o.castCells) drawSkillCast(o); else if(o.castAround) drawAroundCast(o); else if(o.castSelf) drawSelfCast(o); }
 function drawSkillCasts(near){
@@ -3108,12 +3561,12 @@ function foldHit(x,y){
 function toggleFold(k){
   switch(k){
     case 'bag':   bag.fold=!bag.fold; bag.hover=null; bagChanged(); break;
-    case 'stw':   stw.fold=!stw.fold; stw.hover=false; statsChanged(); break;
+    case 'stw':   stw.fold=!stw.fold; stw.hover=null; statsChanged(); break;
     case 'party': party.fold=!party.fold; party.hover=null; partyChanged(); break;
   }
 }
 // 단축키 안내 판 높이 — 추적 줄이 이 판 위에 놓일 때도 쓴다
-const KEY_HELP=[['I','가방'],['C','상태창'],['P','파티'],['M','우편'],['Q','퀘스트'],['W','세계지도'],['Z','줍기'],['K','스킬 배치'],['F','상호작용'],['`','서버 정보']];
+const KEY_HELP=[['I','가방'],['C','장비창'],['P','파티'],['M','우편'],['Q','퀘스트'],['W','세계지도'],['Z','줍기'],['K','스킬 배치'],['F','상호작용'],['`','서버 정보']];
 const KEY_HELP_H = KEY_HELP.length*20+18;
 const KEY_HELP_W=104;
 function rightHudLayout(){
@@ -3323,11 +3776,15 @@ function drawHUD(){
   drawMail();               // 우편 창 — 거래 창 뒤(거래창이 열리면 우편을 닫는다 · 상점과는 서로 닫는다)
   drawQuestWin();           // 퀘스트 창(Q) — 상점 · 우편과 같은 자리(서로 닫는다 · 거래 중엔 안 열린다)
   if(bagTip){ drawItemTip(bagTip.px, bagTip.y, bagTip.e, bagTip.at, bagTip.storage); bagTip=null; }   // 가방 칸 설명 — 창들 위. 가방 안에서 그리면 우편 창(폭 636)이 덮었다(11-11 사진 w1_send)
+  else if(statusTip) drawItemTip(statusTip.px, statusTip.y, statusTip.e, null, false, statusTip.worn);   // 착용 칸 설명 — 같은 상자 · 같은 자리 규칙(창 왼쪽)
+  else setTipAttr(null);
+  statusTip=null;
   drawChannelList();        // 맵 이름 줄을 눌러 연 채널 목록
   drawPartyMenu();          // 캐릭터를 눌러 연 메뉴와 받은 요청 창은 모든 창 위에 — 답을 기다리는 것이라 가리면 안 된다
   drawPartyAsk();
   drawJobPick();            // 직업 고르는 창 — 처음 입장 때만
   drawTradeAsk();           // 받은 거래 신청 — 파티 요청 창 아래 줄(둘이 같이 떠도 안 겹친다)
+  drawDuelAsk();            // 받은 결투 신청 — 파티 요청 · 거래 신청 창 아래 줄(같이 떠도 안 겹친다)
   syncMailInputs();         // 우편 입력 칸(DOM) — 그린 뒤에 자리 · 보임을 맞춘다(받은 요청 창 · 확인창이 떠 있으면 숨긴다)
 }
 
@@ -3558,7 +4015,7 @@ function drawSkillTip(){
 
 // ---- 가방 창 (USE_INVENTORY) — 그리기와 마우스 판정이 같은 자리 계산(bagLayout)을 쓴다 ----
 //   모양은 다른 HUD 패널(panel)과 같다. 자리는 오른쪽 위 — 서버 패널(높이 195)을 켰으면 그 바로 아래, 같은 폭.
-const BAG_W=232, BAG_CELL=36, BAG_GAP=6, BAG_COLS=5;
+const BAG_W=320, BAG_CELL=56, BAG_GAP=5, BAG_COLS=5;   // 칸 56 — 36 은 작다는 지적(12-18)으로 1.5배쯤 키움 · 68 은 너무 컸다. 장비창 · 창고도 이 칸을 쓴다
 function bagLayout(){
   const tab=P.INV_TAB_RANGES[bag.tab], rows=Math.ceil(tab.n/BAG_COLS);
   const gridW=BAG_COLS*BAG_CELL+(BAG_COLS-1)*BAG_GAP, gridH=rows*BAG_CELL+(rows-1)*BAG_GAP;
@@ -3604,7 +4061,10 @@ function drawItemIcon(x,y,box,id){
     ctx.fillStyle='rgba(222,216,200,.7)'; ctx.font=uiFont(10,600,true); ctx.textAlign='center'; ctx.fillText('#'+id, x+box/2, y+box/2+3); ctx.textAlign='left';
     return;
   }
-  const b=iconBox(it.icon), s=Math.max(1,Math.min(3,Math.floor((box-4)/Math.max(b.w,b.h)))), w=b.w*s, h=b.h*s;
+  const b=iconBox(it.icon), big=Math.max(b.w,b.h);
+  let s=Math.max(1,Math.min(3,Math.floor((box-4)/big)));
+  if(box>=BAG_CELL) s=Math.max(s,Math.min(3,Math.floor((box-4)*UI_SCALE/big)/UI_SCALE));   // 큰 칸(가방 · 장비창) — 화면 px 로 정수 배율. 논리 px 정수로만 재면 27px 넘는 그림이 1배로 남아 큰 칸에 작게 뜬다
+  const w=b.w*s, h=b.h*s;
   ctx.imageSmoothingEnabled=false;
   ctx.drawImage(ITEM_SHEET,(it.icon%16)*32+b.x,Math.floor(it.icon/16)*32+b.y,b.w,b.h, Math.round(x+(box-w)/2),Math.round(y+(box-h)/2),w,h);
 }
@@ -3650,6 +4110,8 @@ function drawBag(){
     if(e.c>1){ ctx.font=uiFont(10,600,true); ctx.textAlign='right';
       ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.strokeText(String(e.c), c.x+BAG_CELL-3, c.y+BAG_CELL-4);
       ctx.fillStyle='#ffffff'; ctx.fillText(String(e.c), c.x+BAG_CELL-3, c.y+BAG_CELL-4); ctx.textAlign='left'; }
+    if(shop.mode==='enhance' && c.slot===enh.slot){ ctx.strokeStyle='rgba(255,210,110,.95)'; ctx.lineWidth=2; rrq(c.x+1,c.y+1,BAG_CELL-2,BAG_CELL-2,3); ctx.stroke(); ctx.lineWidth=1; }   // 고른 칸
+    drawEnhanceTag(c.x,c.y,BAG_CELL,e.e);
     if(c.slot===bag.hover) hover={c,e};
   }
   ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11);
@@ -3664,20 +4126,45 @@ function drawBag(){
   ctx.textAlign='right'; ctx.fillStyle='#ffe98a'; ctx.font=uiFont(11,600,true); ctx.fillText(fmtMoney(me.money), px+pw-12, py+ph-9); ctx.textAlign='left';
   // 설명 상자는 창들 뒤에 그린다(drawHUD — 우편 창이 가방 왼쪽 설명 자리까지 온다). 우편 보내기 중엔 가방 아래 —
   //   왼쪽 자리는 우편 입력 칸(DOM)과 겹치는데 DOM 은 늘 캔버스 위라 설명 상자를 가린다(1280 폭에서 늘 · 11-11 사진 w1_send)
-  bagTip = hover ? { px, y:hover.c.y, e:hover.e, at: mail.open && mail.mode==='send' ? { x:px, y:py+ph+8 } : null } : null;
+  //   장비창이 가방 왼쪽에 붙어 있을 때도 가방 아래 — 왼쪽에 띄우면 견줄 장비 칸을 덮는다(12-18)
+  bagTip = hover ? { px, y:hover.c.y, e:hover.e, at: (mail.open && mail.mode==='send') || (stw.open && statusLayout().px<px) ? { x:px, y:py+ph+8 } : null } : null;
 }
 // 마우스를 올린 칸의 설명 — 창 왼쪽(게임 화면 쪽)에 띄운다. 창 위에 띄우면 옆 칸을 가린다.
 //   "두 번 눌러 사용" 은 효과가 있는 아이템(물약)에만, "두 번 눌러 장착" 은 장비에만 — 재료에 적으면 안 되는 동작을 안내하게 된다.
-function drawItemTip(winX, y, e, at, inStorage){   // at = {x,y} 이면 그 자리(왼쪽 위)에 — 우편 보내기 중엔 가방 아래(drawBag) · inStorage = 창고 칸의 설명
+// 장비 설명에 쓰는 이름 — 부위(P.EQUIP_PARTS 순서 · 상태창 빈 칸 글자도 이것) · 능력치(아이템 표 mods 의 stat 글자)
+const WORN_NAMES = ['무기','머리','몸통','발','장신구'];
+const STAT_LABEL = { attack:'공격력', defense:'방어력', max_hp:'최대 체력', max_mp:'최대 마력', move_speed:'이동 속도' };
+const TIP_RED = '#ff8a7a';   // 내게 안 맞는 줄(직업 · 레벨) — 끼우면 서버가 거절한다
+// 헤드리스 확인용 — 이번 프레임에 그린 설명 {id, lines:[[글, 붉음?]]}. 바뀔 때만 쓴다(매 프레임 DOM 을 안 건드리게)
+let tipAttrText = '';
+function setTipAttr(v){ const t=JSON.stringify(v); if(t!==tipAttrText){ tipAttrText=t; document.documentElement.setAttribute('data-tip', t); } }
+function drawItemTip(winX, y, e, at, inStorage, worn){   // at = {x,y} 이면 그 자리(왼쪽 위)에 — 우편 보내기 중엔 가방 아래(drawBag) · inStorage = 창고 칸의 설명 · worn = 착용 칸 번호(상태창 — 12-17)
   const it=ITEMS.get(e.id);
-  const name = it ? it.name : '#'+e.id;
+  const name = (it ? it.name : '#'+e.id) + (e.e>0 ? ' +'+e.e : '');
   const equip = !!it && it.tab===INV_TAB_FILE.get('equip');
-  const lines=[];
+  const weapon = equip && it.slot===0;   // 강화는 무기 부위만(12-17)
+  const lines=[];   // [글, 색, 붉음?]
   if(it && it.healHp>0) lines.push(['체력 '+it.healHp+' 회복', '#bfe8c0']);
   if(it && it.healMp>0) lines.push(['마력 '+it.healMp+' 회복', '#9ec8ff']);
-  if(equip && it.attack>0) lines.push(['공격력 +'+it.attack, '#bfe8c0']);
+  if(equip){
+    // 직업 · 요구 레벨 — 내게 안 맞으면 붉게(끼울 때 서버가 WRONG_JOB · LEVEL_TOO_LOW 로 거절한다). 직업 이름은 직업 표 그대로
+    const jobBad = it.job!==0 && myJob!==null && myJob!==it.job;   // 직업을 아직 안 고른 0 도 직업 전용은 못 끼운다(서버와 같은 규칙)
+    lines.push([it.job===0 ? '모든 직업' : ((JOBS.get(it.job)||('직업 '+it.job))+' 전용'), jobBad ? TIP_RED : 'rgba(228,222,206,.8)', jobBad]);
+    const lvBad = me.level!==null && me.level<it.reqLevel;
+    if(it.reqLevel>0) lines.push(['레벨 '+it.reqLevel+' 이상', lvBad ? TIP_RED : 'rgba(228,222,206,.8)', lvBad]);
+    // 능력치 — mods 마다 한 줄. 강화 몫은 무기만 공격력 줄에 붙인다(끼웠을 때 더해진다 · 가방에 든 장비는 안 더한다 · 서버 StatSystem)
+    const bonus = weapon ? enhAttackAt(e.e||0) : 0;
+    const mods = (bonus>0 && !it.mods.some(m=>m.stat==='attack')) ? it.mods.concat([{stat:'attack', how:'add', value:0}]) : it.mods;
+    for(const m of mods){
+      const v = m.value + (m.stat==='attack' ? bonus : 0);
+      lines.push([(STAT_LABEL[m.stat]||m.stat)+' '+(v<0 ? '−'+(-v) : '+'+v)+(m.stat==='attack' && bonus>0 ? ' (강화 +'+bonus+')' : ''), '#bfe8c0']);
+    }
+  }
   lines.push([it ? (e.c+' / '+it.maxStack+'개') : (e.c+'개'), 'rgba(228,222,206,.8)']);
-  if(trade.win){   // 거래창이 열렸다 — 누르면 올리기(같은 칸은 한 번만)
+  if(worn!==undefined){   // 착용 칸 — 벗기 · 강화 모드면 고르기(무기만)
+    if(shop.mode==='enhance') lines.push([weapon ? '눌러 고르기' : '무기만 강화됩니다', weapon ? 'rgba(255,233,138,.9)' : 'rgba(200,180,170,.8)']);
+    else lines.push(['두 번 눌러 벗기', 'rgba(255,233,138,.9)']);
+  } else if(trade.win){   // 거래창이 열렸다 — 누르면 올리기(같은 칸은 한 번만)
     if(tradeOffered(bag.hover)) lines.push(['거래창에 올림', 'rgba(158,200,255,.95)']);
     else if(it && it.trade===0) lines.push(['거래할 수 없는 물건', 'rgba(200,180,170,.8)']);
     else { lines.push(['눌러 전부 올리기', 'rgba(158,200,255,.95)']); lines.push(['Shift 누른 채면 1개', 'rgba(158,200,255,.8)']); }
@@ -3685,6 +4172,8 @@ function drawItemTip(winX, y, e, at, inStorage){   // at = {x,y} 이면 그 자�
     if(mailAttached(bag.hover)){ lines.push(['우편에 올림', 'rgba(255,233,138,.95)']); lines.push(['다시 누르면 뺌', 'rgba(255,233,138,.8)']); }   // 두 줄 — 한 줄이면 폭 156 을 넘었다(11-11 사진)
     else if(it && it.trade===0) lines.push(['보낼 수 없는 물건', 'rgba(200,180,170,.8)']);
     else { lines.push(['눌러 전부 올리기', 'rgba(255,233,138,.95)']); lines.push(['Shift 누른 채면 1개', 'rgba(255,233,138,.8)']); }
+  } else if(shop.mode==='enhance' && !inStorage){   // 강화 모드 — 누르면 고르기(두 번 누르기 끼우기 · 오른쪽 클릭 버리기는 꺼진다)
+    lines.push([weapon ? '눌러 고르기' : '무기만 강화됩니다', weapon ? 'rgba(255,233,138,.9)' : 'rgba(200,180,170,.8)']);
   } else if(shop.mode==='storage'){   // 창고 모드 — 누르면 옮기기(두 번 누르기 쓰기 · 오른쪽 클릭 버리기는 꺼진다). 들어갈 자리는 서버가 본다(STORAGE_FULL · BAG_FULL)
     lines.push([inStorage ? '눌러 1개 찾기' : '눌러 1개 맡기기', 'rgba(255,233,138,.9)']); lines.push(['Shift 누른 채면 전부', 'rgba(255,233,138,.75)']);
   } else if(shop.mode==='sell'){   // 팔기 모드 — 받을 값(한 개)을 보여 주기만. 정본은 서버(S2C_MONEY)
@@ -3702,79 +4191,100 @@ function drawItemTip(winX, y, e, at, inStorage){   // at = {x,y} 이면 그 자�
   ctx.fillStyle='rgba(0,0,0,.35)'; rrq(tx+10,ty+10,36,36,5); ctx.fill();
   drawItemIcon(tx+10,ty+10,36,e.id);
   ctx.textAlign='left'; ctx.fillStyle='#f4f1e8'; ctx.font=uiFont(13,600); ctx.fillText(fitText(name, tw-66), tx+56, ty+25);
-  ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(it ? (it.money ? '돈' : INV_TAB_NAMES[it.tab]) : '', tx+56, ty+41);
+  const sub = it ? (it.money ? '돈' : INV_TAB_NAMES[it.tab] + (equip && WORN_NAMES[it.slot] ? ' · '+WORN_NAMES[it.slot] : '')) : '';   // 장비는 「장비 · 머리」
+  ctx.fillStyle='rgba(222,212,184,.6)'; ctx.font=uiFont(11); ctx.fillText(sub, tx+56, ty+41);
   ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(tx+10,ty+54); ctx.lineTo(tx+tw-10,ty+54); ctx.stroke();
   lines.forEach((l,i)=>{ ctx.fillStyle=l[1]; ctx.font=uiFont(12); ctx.fillText(l[0], tx+12, ty+72+i*17); });
+  setTipAttr({ id:e.id, lines:[[name,false],[sub,false]].concat(lines.map(l=>[l[0], !!l[2]])) });
 }
 // 장비 탭 칸인가 — 두 번 누르기가 끼우기(C2S_EQUIP)냐 쓰기(C2S_USE_ITEM)냐를 칸 번호 구간으로만 가른다(판정은 서버)
 function isEquipTabSlot(slot){ const r=P.INV_TAB_RANGES[INV_TAB_FILE.get('equip')]; return slot>=r.first && slot<r.first+r.n; }
 
-// ---- 상태창 (USE_COMBAT · USE_EQUIP) — 그리기와 마우스 판정이 같은 자리 계산(statusLayout)을 쓴다 ----
-//   자리 = 오른쪽 줄(가방과 같은 줄). 열고 닫는 창(상태·가방)은 오른쪽, 늘 떠 있는 것(이름표·파티·채팅)은 왼쪽 —
+// ---- 장비창 (USE_COMBAT · USE_EQUIP · C 키 · 코드 이름은 옛 「상태창」 그대로 stw · status…) — 그리기와 마우스 판정이 같은 자리 계산(statusLayout)을 쓴다 ----
+//   자리 = 오른쪽 줄(가방과 같은 줄). 열고 닫는 창(장비·가방)은 오른쪽, 늘 떠 있는 것(이름표·파티·채팅)은 왼쪽 —
 //   왼쪽에 넷이 쌓이면 낮은 창에서 파티 창이 채팅을 덮었다(10-29 1280×720 캡처). 경우가 셋이라 차례대로 고른다:
-//   가방이 닫혀 있으면 가방 자리 · 열려 있으면 가방 바로 아래 12px · 아래가 레이더에 닿으면(창이 낮거나 서버 정보 창을 켜 가방이 내려감) 가방 왼쪽 12px.
-//   ★ 가방 높이는 탭마다 같다(탭 셋 다 20칸) — 아래 자리가 탭을 바꿔도 안 움직인다. 모양은 다른 HUD 와 같은 panel().
-//   ★ 크기 190×178(10-29 줄임 — 220×264 였다) — 레벨·체력·마력 줄은 왼쪽 위 이름표에 이미 있어 뺐다. 접으면(fold) 제목 줄(FOLD_H)만.
-const ST_W=190, ST_ROW=20, ST_TOP=30, ST_CELL=36, ST_ROWS=3;   // 줄 = 공격력 · 방어력 · 돈
+//   가방이 닫혀 있으면 가방 자리 · 열려 있으면 가방 바로 아래 12px · 아래가 레이더에 닿으면(논리 높이 720 이면 늘) 가방 왼쪽 12px.
+//   ★ 짜임(12-18) = 사람 몸 자리대로 — 가운데 세로줄 머리 · 몸통 · 발, 왼쪽 무기, 오른쪽 장신구. 사람 그림은 두지 않는다(장비를 갈아 끼울 때마다 그림을 바꿔야 한다).
+//     칸이 늘면 같은 폭에서 빈 모서리와 아래 줄을 채운다(WORN_AT · ST_ROWS 만 고친다 — 3 × 5 = 15칸까지 시안 확인).
+//   ★ 높이 331 = 가방 높이와 같다(나란히 선다). 레벨·체력·마력 줄은 왼쪽 위 이름표에 이미 있어 뺐다. 접으면(fold) 제목 줄(FOLD_H)만.
+const WORN_AT = [[0,1],[1,0],[1,1],[1,2],[2,1]];   // 착용 칸의 [열, 줄] — 무기 · 머리 · 몸통 · 발 · 장신구(P.EQUIP_PARTS 순서)
+const ST_CELL=BAG_CELL, ST_GAP=10, ST_ROWS=3, ST_W=3*ST_CELL+2*ST_GAP+28, ST_TOP=48;
+const ST_LINE=ST_TOP+ST_ROWS*ST_CELL+(ST_ROWS-1)*ST_GAP+19, ST_H=ST_LINE+76;   // 구분선 · 그 아래 = 공격력 · 방어력 한 줄 · 돈 · 안내 글
 function statusLayout(){
-  const B=bagLayout(), pw=ST_W, ph=stw.fold ? FOLD_H : ST_TOP+10+ST_ROWS*ST_ROW+10+ST_CELL+10+22;
+  const B=bagLayout(), pw=ST_W, ph=stw.fold ? FOLD_H : ST_H;
   let px=W-14-pw, py=B.py;                                       // 가방이 닫혀 있다 — 가방 자리(오른쪽 맞춤)
   if(bag.open){
     const below=B.py+B.ph+12;
     if(below+ph <= rightHudLayout().top-12) py=below;            // 아래 고정 HUD와 12px 간격
     else px=Math.max(14, B.px-12-pw);                            // 안 들어가면 가방 왼쪽(위 끝은 가방과 같은 줄)
   }
-  const cy=py+ST_TOP+10+ST_ROWS*ST_ROW+10;
-  const cell = stw.fold ? { x:-1e4, y:-1e4, w:0, h:0 } : { x:px+14, y:cy, w:ST_CELL, h:ST_CELL };   // 접힘 — 무기 칸이 없다(누를 수 없게 화면 밖)
-  return { px, py, pw, ph, cell };
+  // 착용 칸 다섯 — 칸 번호 900+i. 접힘 — 칸이 없다(누를 수 없게 화면 밖)
+  const cells = P.EQUIP_PARTS.map((_,i)=>({ slot:P.EQUIP_SLOT.WEAPON+i,
+    ...(stw.fold ? { x:-1e4, y:-1e4, w:0, h:0 } : { x:px+14+WORN_AT[i][0]*(ST_CELL+ST_GAP), y:py+ST_TOP+WORN_AT[i][1]*(ST_CELL+ST_GAP), w:ST_CELL, h:ST_CELL }) }));
+  return { px, py, pw, ph, cells };
 }
-// 마우스가 상태창 위면 'weapon'(무기 칸) · 'panel'(창 안 빈 곳), 밖이면 null
+// 가운데에 뜨는 창(상점 · 거래 · 우편 · 퀘스트)의 왼쪽 끝 — 오른쪽에 열린 가방 · 장비창을 덮지 않게 왼쪽으로 민다.
+//   강화 모드는 셋을 같이 편다 — 안 밀면 창이 무기 칸을 덮어 고를 수 없다(12-18)
+function leftOfSideWins(x,w){
+  if(bag.open) x=Math.min(x, bagLayout().px-8-w);
+  if(stw.open) x=Math.min(x, statusLayout().px-8-w);
+  return Math.max(14, x);
+}
+// 마우스가 상태창 위면 'worn:<칸 번호>'(착용 칸) · 'panel'(창 안 빈 곳), 밖이면 null
 function statusHit(x,y){
-  const L=statusLayout(), c=L.cell;
+  const L=statusLayout();
   if(x<L.px || x>L.px+L.pw || y<L.py || y>L.py+L.ph) return null;
-  return (x>=c.x && x<=c.x+c.w && y>=c.y && y<=c.y+c.h) ? 'weapon' : 'panel';
+  const c=L.cells.find(c=>x>=c.x && x<=c.x+c.w && y>=c.y && y<=c.y+c.h);
+  return c ? 'worn:'+c.slot : 'panel';
 }
+// statusHit 의 답 → 착용 칸 번호 · 칸이 아니면 null
+function wornHitSlot(s){ return (typeof s==='string' && s.startsWith('worn:')) ? Number(s.slice(5)) : null; }
 function drawStatus(){
-  const L=statusLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph, c=L.cell;
+  const L=statusLayout(), px=L.px, py=L.py, pw=L.pw, ph=L.ph;
   panel(px,py,pw,ph,{solid:true});   // 게임 위에 뜨는 창 — 밑의 이름표가 비치지 않게(바람 플레이 메모 #4)
-  h2Title('상태', px+12, py+21, 13);
+  h2Title('장비', px+12, py+21, 13);
   const fx=drawFoldBtn(px,py,pw,stw.fold,'stw');
   ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('C 키로 닫기', fx-8, py+21); ctx.textAlign='left';
   if(stw.fold) return;   // 접힘 — 제목 줄뿐
-  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+12,py+ST_TOP); ctx.lineTo(px+pw-12,py+ST_TOP); ctx.stroke();
+  // 착용 칸 — 그림 + 강화 표시(무기만) · 빈 칸은 부위 그림을 어둡게 새긴다. 이름 · 능력치는 마우스를 올리면 가방과 같은 설명 상자로(아래 공격력 · 방어력이 이미 서버가 더한 값이다)
+  let anyWorn=false, hoverCell=null;
+  for(const c of L.cells){
+    const w=bag.slots.get(c.slot), part=c.slot-P.EQUIP_SLOT.WEAPON;
+    if(stw.hover===c.slot) hoverCell=c;
+    h2Slot(c.x,c.y,c.w,c.h,stw.hover===c.slot,w ? 'rgba(226,186,108,.95)' : undefined);
+    ctx.fillStyle='rgba(0,0,0,.42)'; ctx.fillRect(c.x+1,c.y+1,c.w-2,2); ctx.fillRect(c.x+1,c.y+3,2,c.h-4);                       // 움푹 파인 칸 — 왼쪽 위 그늘
+    ctx.fillStyle='rgba(255,236,190,.07)'; ctx.fillRect(c.x+3,c.y+c.h-3,c.w-4,2); ctx.fillRect(c.x+c.w-3,c.y+3,2,c.h-6);       //   오른쪽 아래 빛
+    if(w){
+      anyWorn=true;
+      drawItemIcon(c.x,c.y,c.w,w.id);
+      if(c.slot===P.EQUIP_SLOT.WEAPON){
+        if(shop.mode==='enhance' && enh.slot===c.slot){ ctx.strokeStyle='rgba(255,210,110,.95)'; ctx.lineWidth=2; rrq(c.x+1,c.y+1,c.w-2,c.h-2,3); ctx.stroke(); ctx.lineWidth=1; }   // 강화로 고른 칸
+        drawEnhanceTag(c.x,c.y,c.w,w.e);
+      }
+    } else if(EQUIP_SLOT_IMG){   // 빈 칸 — 부위 그림(32px 칸 다섯 · 화면 px 로 정수 배율)
+      const k=Math.max(1,Math.floor((c.w-13)*UI_SCALE/32))/UI_SCALE, w2=32*k;
+      ctx.imageSmoothingEnabled=false;
+      ctx.drawImage(EQUIP_SLOT_IMG, part*32,0,32,32, Math.round(c.x+(c.w-w2)/2), Math.round(c.y+(c.h-w2)/2), w2, w2);
+    } else {   // 그림을 못 받았다 — 흐린 부위 글자
+      ctx.textAlign='center'; ctx.fillStyle='rgba(222,212,184,.45)'; ctx.font=uiFont(12);
+      ctx.fillText(WORN_NAMES[part], c.x+c.w/2, c.y+c.h/2+4); ctx.textAlign='left';
+    }
+  }
   // 레벨·체력·마력·경험치는 왼쪽 위 이름표에 이미 있다 — 여기엔 이름표에 없는 것만(겹쳐 쓰지 않는다)
-  const rows=[
-    ['공격력', me.attack===null ? '—' : String(me.attack)],
-    ['방어력', me.defense===null ? '—' : String(me.defense)],
-    ['돈',     fmtMoney(me.money)],                                       // null = 아직 못 받음(가방을 끈 서버면 끝까지)
-  ];
-  let y=py+ST_TOP+10+12;
-  for(const [k,v] of rows){
-    ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.75)'; ctx.font=uiFont(12); ctx.fillText(k, px+14, y);
-    ctx.textAlign='right'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13,600,true); ctx.fillText(v, px+pw-14, y);
-    y+=ST_ROW;
-  }
-  // 무기 칸 — 그림 + 이름 + 아이템 표의 공격력(보여 주기만 — 위 공격력 줄이 이미 서버가 더한 값이다)
-  ctx.strokeStyle='rgba(214,182,112,.26)'; ctx.beginPath(); ctx.moveTo(px+12,c.y-7); ctx.lineTo(px+pw-12,c.y-7); ctx.stroke();
-  h2Slot(c.x,c.y,c.w,c.h,stw.hover);
-  const w=bag.slots.get(P.EQUIP_SLOT.WEAPON), it=w ? ITEMS.get(w.id) : null;
-  ctx.textAlign='left';
-  if(w){
-    drawItemIcon(c.x,c.y,c.w,w.id);
-    ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+w.id, pw-c.w-40), c.x+c.w+10, c.y+16);
-    ctx.fillStyle='#8fd6a0'; ctx.font=uiFont(11); ctx.fillText(it && it.attack>0 ? '공격력 +'+it.attack : '', c.x+c.w+10, c.y+32);
-  } else {
-    ctx.fillStyle='rgba(222,212,184,.45)'; ctx.font=uiFont(12); ctx.fillText('무기 없음', c.x+c.w+10, c.y+25);
-  }
-  ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11);
-  ctx.fillText(fitText(w ? '무기 칸 두 번 누르면 벗기' : '가방 장비를 두 번 누르면 끼우기', pw-28), px+14, py+ph-10);
-  // 무기 칸 설명 — 창 왼쪽(게임 화면 쪽)에 띄운다. 가방 창 설명이 창 왼쪽(게임 화면 쪽)에 뜨는 것과 같은 규칙 · 오른쪽은 가방 창 자리다
-  if(stw.hover && w){
-    const tw=150, th=44, tx=px-tw-8, ty=c.y-4;
-    panel(tx,ty,tw,th,{solid:true, orn:false});
-    ctx.fillStyle='#f4f1e8'; ctx.font=uiFont(12,600); ctx.fillText(fitText(it ? it.name : '#'+w.id, tw-20), tx+10, ty+17);
-    ctx.fillStyle='rgba(255,233,138,.9)'; ctx.font=uiFont(11); ctx.fillText('두 번 눌러 벗기', tx+10, ty+34);
-  }
+  ctx.strokeStyle=H2.div; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(px+14,py+ST_LINE+.5); ctx.lineTo(px+pw-14,py+ST_LINE+.5); ctx.stroke();
+  const put=(k,v,x1,x2,y)=>{
+    ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.75)'; ctx.font=uiFont(12); ctx.fillText(k, x1, y);
+    ctx.textAlign='right'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13,600,true); ctx.fillText(v, x2, y); };
+  const mid=px+pw/2, y1=py+ST_LINE+24;
+  put('공격력', me.attack===null ? '—' : String(me.attack), px+14, mid-12, y1);
+  put('방어력', me.defense===null ? '—' : String(me.defense), mid+12, px+pw-14, y1);
+  put('돈', fmtMoney(me.money), px+14, px+pw-14, y1+20);                // null = 아직 못 받음(가방을 끈 서버면 끝까지)
+  const hw = hoverCell ? bag.slots.get(hoverCell.slot) : null;
+  const hint = hoverCell && !hw ? WORN_NAMES[hoverCell.slot-P.EQUIP_SLOT.WEAPON]+' 칸 — 비어 있음' : anyWorn ? '칸 두 번 누르면 벗기' : '가방 장비를 두 번 누르면 끼우기';   // 빈 칸은 글자가 없으니 올리면 이름을 알린다
+  ctx.textAlign='left'; ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11);
+  ctx.fillText(fitText(hint, pw-28), px+14, py+ph-10);
+  // 착용 칸 설명 — 가방 칸과 같은 상자(drawItemTip)를 창 왼쪽(게임 화면 쪽)에. 창들을 다 그린 뒤 그린다(drawHUD — 가방 칸 설명이 없을 때)
+  statusTip = hw ? { px, y:hoverCell.y-4, e:hw, worn:stw.hover } : null;
 }
 
 // ---- 파티 (USE_PARTY) — 그리기와 마우스 판정이 같은 자리 계산(…Layout)을 쓴다(가방·상태창과 같은 꼴) ----
@@ -3801,7 +4311,7 @@ function monsterAt(x,y){
 // 창 위인가 — 게임 화면 클릭의 판단과 같은 순서(mousedown). 두 번 클릭이 창을 뚫고 몬스터를 치지 않게
 function overWindow(x,y){
   if(jobPicking() && inRect(x,y,jobLayout())) return true;
-  if(partyUiHit(x,y) || tradeUiHit(x,y) || mailUiHit(x,y) || questUiHit(x,y) || shopUiHit(x,y) || foldHit(x,y)) return true;
+  if(partyUiHit(x,y) || tradeUiHit(x,y) || duelUiHit(x,y) || mailUiHit(x,y) || questUiHit(x,y) || shopUiHit(x,y) || foldHit(x,y)) return true;
   if(bag.open && bagHit(x,y)) return true;
   if(stw.open && statusHit(x,y)) return true;
   return x<VX || x>VX+VW || y<VY || y>VY+VH;
@@ -3897,7 +4407,7 @@ function drawQuestTrack(){
 const QW_W=340, QW_TOP=38;
 function questWinLayout(){
   if(!quest.open) return null;
-  const x=Math.round(VX+VW/2-QW_W/2), y=VY+86;
+  const x=leftOfSideWins(Math.round(VX+VW/2-QW_W/2),QW_W), y=VY+86;
   let h=QW_TOP; const rows=questActiveIds().map(id=>{ const q=questOf(id), ready=!!q && questGoalsMet(q) && q.goals.some(g=>g.kind!=='TALK');
     const n=(q ? Math.max(1,q.goals.length) : 1)+(ready ? 1 : 0), r={ id, q, ready, y:y+h, h:24+n*15 };
     if(id===1 && !ready && window.HUNT?.maps[25]){
@@ -3958,7 +4468,7 @@ function drawQuestWin(){
 function shopLayout(){
   const s=shopNpc(); if(!shop.mode || !s) return null;
   const lines=shopLines(), sells=lines.filter(l=>l.sells), buys=lines.filter(l=>l.buys);
-  const x=Math.round(VX+VW/2-SHOP_W/2), y=VY+86, L={ x, y, w:SHOP_W, h:104, s, sells, buys, btns:{}, rows:[], qrows:[] };
+  const x=leftOfSideWins(Math.round(VX+VW/2-SHOP_W/2),SHOP_W), y=VY+86, L={ x, y, w:SHOP_W, h:104, s, sells, buys, btns:{}, rows:[], qrows:[] };
   if(shop.mode==='quest' && !questTalkView(s)){ shop.mode='menu'; quest.talk=null; }   // 표를 다시 받아 그 번호가 사라졌다 — 메뉴로
   if(shop.mode==='menu'){
     // 퀘스트 줄(퀘스트 Q-7) — 인사 아래 한 줄씩(완료 가능 · 진행 중 · 받을 수 있음 순). 상점이 없는 NPC 는 「사고팔 것이 없습니다」 자리에 이 줄이 선다
@@ -3966,7 +4476,9 @@ function shopLayout(){
     qs.forEach((l,i)=>L.qrows.push({ x:x+10, y:y+60+i*QROW_H, w:SHOP_W-20, h:QROW_H-4, qid:l.q.id, kind:l.kind, q:l.q }));
     // 창고 줄(phase2-c3) — NPC 표 storage 1 인 NPC 만. 퀘스트 줄 아래 한 줄(같은 줄 꼴 · 누르면 열기)
     if(s.n && s.n.storage) L.store={ x:x+10, y:y+60+qs.length*QROW_H, w:SHOP_W-20, h:QROW_H-4 };
-    L.h = 104 + (qs.length+(L.store ? 1 : 0))*QROW_H;
+    // 강화 줄(12-16) — NPC 표 enhance 1 인 NPC(대장장이)만. 창고 줄 아래 한 줄(같은 줄 꼴 · 누르면 강화 모드)
+    if(s.n && s.n.enhance) L.smith={ x:x+10, y:y+60+(qs.length+(L.store ? 1 : 0))*QROW_H, w:SHOP_W-20, h:QROW_H-4 };
+    L.h = 104 + (qs.length+(L.store ? 1 : 0)+(L.smith ? 1 : 0))*QROW_H;
     const by=y+L.h-36; let bx=x+14;
     if(sells.length){ L.btns.buy={ x:bx, y:by, w:70, h:24 }; bx+=78; }
     if(buys.length){ L.btns.sell={ x:bx, y:by, w:70, h:24 }; }
@@ -3983,6 +4495,12 @@ function shopLayout(){
     else if(V.stage==='OFFER'){ L.btns.qaccept=b1; L.btns.qdecline=b2; }
     else if(V.stage==='DONE'){ L.btns.qcomplete=b1; L.btns.qback=b2; }
     else L.btns.qback=b2;
+  } else if(shop.mode==='enhance'){
+    // 강화 — 안내 한 줄 · 고른 칸(그림 + 「이름 +N → +N+1」 · 「비용 · 성공 확률」) · 아래 줄에 가진 돈 · 강화 · 뒤로
+    L.h=150;
+    L.pick={ x:x+14, y:y+62, w:40, h:40 };
+    L.btns.enh={ x:x+SHOP_W-162, y:y+L.h-34, w:70, h:24 };
+    L.btns.back={ x:x+SHOP_W-84, y:y+L.h-34, w:70, h:24 };
   } else if(shop.mode==='storage'){
     // 창고 — 안내 두 줄 아래 20칸(가방 창과 같은 칸 크기 · 다섯 줄씩 — 가방 한 탭과 같은 모양) · 아래 줄에 찬 칸 수 · 뒤로
     const gw=BAG_COLS*BAG_CELL+(BAG_COLS-1)*BAG_GAP, rows=Math.ceil(P.STORAGE_SLOTS/BAG_COLS), gx=x+Math.round((SHOP_W-gw)/2), gy=y+80;
@@ -4007,6 +4525,7 @@ function shopUiHit(x,y){
   for(const r of L.rows){ if(inRect(x,y,r.b1)) return { btn:'buy1', itemId:r.itemId }; if(inRect(x,y,r.b10)) return { btn:'buy10', itemId:r.itemId }; }
   for(const r of L.qrows) if(inRect(x,y,r)) return { btn:'quest', itemId:r.qid, kind:r.kind };   // itemId 자리에 퀘스트 번호(shopHover 가 같은 칸으로 가른다)
   if(inRect(x,y,L.store)) return { btn:'storage' };
+  if(inRect(x,y,L.smith)) return { btn:'enhance' };
   for(const c of L.cells||[]) if(inRect(x,y,c)) return { btn:'stake', slot:c.slot };   // 창고 칸 — 누르면 찾기
   return { btn:null };
 }
@@ -4021,6 +4540,13 @@ function shopClick(h, shift){
     case 'sell':  shop.mode='sell'; if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; bagChanged(); } break;
     case 'storage': shop.mode='storage'; if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; bagChanged(); } storageOpen(); break;   // 팔기와 같이 가방을 편다 — 맡길 물건은 가방 칸을 누른다
     case 'stake': storageTake(h.slot, !!shift); return;
+    case 'enhance':   // 메뉴의 「강화」 줄 — 가방(장비 탭) · 상태창을 편다. 고르기는 가방 장비 칸 · 상태창 무기 칸을 누른다
+      shop.mode='enhance'; enh.slot=null; enh.pending=null;
+      if(!bag.open || bag.fold){ bag.open=true; bag.fold=false; bag.hover=null; }
+      bag.tab=INV_TAB_FILE.get('equip'); bagChanged();
+      if(!stw.open || stw.fold){ stw.open=true; stw.fold=false; stw.hover=null; statsChanged(); }
+      break;
+    case 'enh': enhanceSend(); return;   // 「강화」 단추 — 최고 단계 · 안 고름 · 답 기다림이면 안 보낸다(흐린 단추)
     case 'back':  shop.mode='menu'; break;
     case 'close': closeShop(); return;
     case 'buy1':  shopBuy(h.itemId, 1); return;
@@ -4039,7 +4565,7 @@ function drawShop(){
   h2Title(n ? n.name : 'NPC', x+14, y+24, 14);
   ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11);
   const V=L.V, pageTag = V && V.pages.length>1 ? '  '+(V.page+1)+'/'+V.pages.length : '';
-  ctx.fillText(shop.mode==='buy' ? '사기' : shop.mode==='sell' ? '팔기' : shop.mode==='storage' ? '창고' : V ? fitText(V.q.name, w-150)+pageTag : 'Esc 로 닫기', x+w-14, y+24);
+  ctx.fillText(shop.mode==='buy' ? '사기' : shop.mode==='sell' ? '팔기' : shop.mode==='storage' ? '창고' : shop.mode==='enhance' ? '강화' : V ? fitText(V.q.name, w-150)+pageTag : 'Esc 로 닫기', x+w-14, y+24);
   ctx.textAlign='left';
   if(shop.mode==='quest'){
     ctx.fillStyle='#ffd98a'; ctx.font=uiFont(12,600); ctx.fillText(fitText(V.who, w-28), x+14, y+48);
@@ -4051,7 +4577,7 @@ function drawShop(){
   }
   if(shop.mode==='menu'){
     ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(n ? n.greeting : '', w-28), x+14, y+50);
-    if(!L.sells.length && !L.buys.length && !L.qrows.length && !L.store){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('사고팔 것이 없습니다', x+14, y+68); }
+    if(!L.sells.length && !L.buys.length && !L.qrows.length && !L.store && !L.smith){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('사고팔 것이 없습니다', x+14, y+68); }
     for(const r of L.qrows){
       const on=shopHover('quest', r.qid), tag=QROW_TAG[r.kind];
       ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : 'rgba(255,255,255,.05)'; rrq(r.x,r.y,r.w,r.h,3); ctx.fill();
@@ -4064,9 +4590,35 @@ function drawShop(){
       ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.7)'; ctx.font=uiFont(11); ctx.fillText('맡기기 · 찾기', r.x+r.w-8, r.y+15);
       ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText('창고', r.x+26, r.y+15);
     }
+    if(L.smith){ const r=L.smith, on=shopHover('enhance');   // 강화 줄 — 창고 줄과 같은 꼴
+      ctx.fillStyle = on ? 'rgba(214,182,112,.22)' : 'rgba(255,255,255,.05)'; rrq(r.x,r.y,r.w,r.h,3); ctx.fill();
+      ctx.textAlign='right'; ctx.fillStyle='rgba(222,212,184,.7)'; ctx.font=uiFont(11); ctx.fillText('장비 +1', r.x+r.w-8, r.y+15);
+      ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(12,600); ctx.fillText('강화', r.x+26, r.y+15);
+    }
     if(L.btns.buy)  smallBtn(L.btns.buy,'사기',shopHover('buy'),false);
     if(L.btns.sell) smallBtn(L.btns.sell,'팔기',shopHover('sell'),false);
     smallBtn(L.btns.close,'닫기',shopHover('close'),false);
+    return;
+  }
+  if(shop.mode==='enhance'){
+    const v=enhView(), p=L.pick;
+    ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(v ? '다른 장비를 누르면 바꿉니다' : '강화할 장비를 누르세요 — 가방 · 장비창 무기', w-28), x+14, y+50);
+    h2Slot(p.x,p.y,p.w,p.h,false);
+    if(v){
+      drawItemIcon(p.x,p.y,p.w,v.e.id); drawEnhanceTag(p.x,p.y,p.w,v.level);
+      const nm=v.it ? v.it.name : '#'+v.e.id;
+      ctx.fillStyle='#f4f1e8'; ctx.font=uiFont(13,600); ctx.fillText(fitText(v.max ? nm+' +'+v.level+' · 최고 단계' : nm+' +'+v.level+' → +'+(v.level+1), w-p.w-40), p.x+p.w+10, p.y+16);
+      ctx.fillStyle = v.row ? '#ffd98a' : 'rgba(222,212,184,.55)'; ctx.font=uiFont(12,400,true);
+      ctx.fillText(v.row ? '비용 '+fmtMoney(v.row.cost)+' · 성공 '+v.row.pct+'%' : '더 강화할 수 없습니다', p.x+p.w+10, p.y+34);
+    }
+    const fy=y+h-17;
+    ctx.textAlign='left'; ctx.fillStyle='rgba(228,222,206,.75)'; ctx.font=uiFont(12); ctx.fillText('가진 돈', x+14, fy);
+    ctx.fillStyle='#ffe98a'; ctx.font=uiFont(12,600,true); ctx.fillText(fmtMoney(me.money), x+62, fy);
+    const ok=!!v && !v.max && !enh.pending;   // 흐린 단추 — 안 고름 · 최고 단계 · 답 기다림(돈은 서버가 본다 — NOT_ENOUGH_MONEY)
+    ctx.save(); if(!ok) ctx.globalAlpha=.52;
+    smallBtn(L.btns.enh, v && v.max ? '최고 단계' : '강화', ok && shopHover('enh'), false);
+    ctx.restore();
+    smallBtn(L.btns.back,'뒤로',shopHover('back'),false);
     return;
   }
   if(shop.mode==='storage'){
@@ -4079,6 +4631,7 @@ function drawShop(){
       if(!e) continue;
       used++;
       drawItemIcon(c.x,c.y,BAG_CELL,e.id);
+      drawEnhanceTag(c.x,c.y,BAG_CELL,e.e);
       if(e.c>1){ ctx.font=uiFont(10,600,true); ctx.textAlign='right';   // 개수 — 가방 칸과 같은 꼴
         ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.strokeText(String(e.c), c.x+BAG_CELL-3, c.y+BAG_CELL-4);
         ctx.fillStyle='#ffffff'; ctx.fillText(String(e.c), c.x+BAG_CELL-3, c.y+BAG_CELL-4); ctx.textAlign='left'; ctx.lineWidth=1; }
@@ -4126,11 +4679,11 @@ function partyAskLayout(){
 }
 // 캐릭터 메뉴 — 누른 자리 오른쪽 아래. 화면 밖으로 안 나가게 당긴다
 function partyMenuLayout(){
-  const w=124, h=92, x=Math.min(party.menu.x+10, W-14-w), y=Math.min(party.menu.y+6, H-14-h);
-  return { x, y, w, h, req:{ x:x+10, y:y+28, w:w-20, h:24 }, trade:{ x:x+10, y:y+58, w:w-20, h:24 } };
+  const w=124, h=122, x=Math.min(party.menu.x+10, W-14-w), y=Math.min(party.menu.y+6, H-14-h);   // 단추 셋(파티 · 거래 · 결투) — 결투를 더해 92 → 122
+  return { x, y, w, h, req:{ x:x+10, y:y+28, w:w-20, h:24 }, trade:{ x:x+10, y:y+58, w:w-20, h:24 }, duel:{ x:x+10, y:y+88, w:w-20, h:24 } };
 }
 // 파티 목록(늘) · 관리 창(P) — 왼쪽, 이름표 아래 12px(옆 여백이 있으면 연결 표시가 이름표 아래로 오므로 그만큼 더 내린다). 관리 창은 줄마다 단추가 붙어 폭이 넓다
-//   ★ 줄 높이 20 · 목록 폭 190(10-29 줄임 — 24 · 220 이었다. 목록 폭은 상태창과 같은 ST_W). 접으면(fold) 제목 줄(FOLD_H)만.
+//   ★ 줄 높이 20 · 목록 폭 190(10-29 줄임 — 24 · 220 이었다. 옛 상태창 폭과 같다). 접으면(fold) 제목 줄(FOLD_H)만.
 const PT_ROW=20, PT_TOP=30, PT_PLACE_W=100;   // PT_PLACE_W = 줄 끝의 「맵 이름 · N채널」 자리
 function partyLayout(){
   const visible = !!party.info || party.open; if(!visible) return null;
@@ -4138,7 +4691,7 @@ function partyLayout(){
   // 이름 칸 폭 — 글자 한 자면 20 그대로. 이름이 있으면 가장 긴 이름에 맞춰 넓히고 창도 그만큼 넓힌다(줄마다 열이 어긋나지 않게)
   ctx.font=uiFont(12,600,true);
   const nameW = Math.max(20, Math.ceil(ms.reduce((w,m)=>Math.max(w, ctx.measureText(nameText(m.name,m.displayChar)).width), 0))+8);
-  const px=14, py=14+BANNER_H+12+((VX>=250) ? 42 : 0), pw = (party.open ? 268 : ST_W)+nameW-20+PT_PLACE_W;
+  const px=14, py=14+BANNER_H+12+((VX>=250) ? 42 : 0), pw = (party.open ? 268 : 190)+nameW-20+PT_PLACE_W;
   const iLead = !!(party.info && party.info.leaderId===myPartyCharacterId());
   if(party.fold) return { px, py, pw, ph:FOLD_H, rows:[], btns:{}, iLead, nameW };   // 접힘 — 제목 줄뿐(줄·단추가 없어 누를 것도 없다)
   const rows = ms.map((m,i)=>{ const y=py+PT_TOP+8+i*PT_ROW, r={ y, m };
@@ -4155,7 +4708,7 @@ const inRect=(x,y,r)=>!!r && x>=r.x && x<=r.x+r.w && y>=r.y && y<=r.y+r.h;
 // 마우스가 파티 UI 위면 {where, btn?, id?}, 아니면 null — 위에 그려진 것부터(요청 창 > 메뉴 > 목록·창)
 function partyUiHit(x,y){
   if(party.ask){ const L=partyAskLayout(); if(inRect(x,y,L)) return { where:'ask', btn: inRect(x,y,L.accept)?'accept' : inRect(x,y,L.decline)?'decline' : null }; }
-  if(party.menu){ const L=partyMenuLayout(); if(inRect(x,y,L)) return { where:'menu', btn: inRect(x,y,L.req)?'request' : inRect(x,y,L.trade)?'trade' : null }; }
+  if(party.menu){ const L=partyMenuLayout(); if(inRect(x,y,L)) return { where:'menu', btn: inRect(x,y,L.req)?'request' : inRect(x,y,L.trade)?'trade' : inRect(x,y,L.duel)?'duel' : null }; }
   const L=partyLayout();
   if(L && inRect(x,y,{x:L.px,y:L.py,w:L.pw,h:L.ph})){
     for(const r of L.rows){ if(inRect(x,y,r.leader)) return { where:'panel', btn:'leader', id:r.m.characterId }; if(inRect(x,y,r.kick)) return { where:'panel', btn:'kick', id:r.m.characterId }; }
@@ -4171,6 +4724,7 @@ function partyClick(h){
     case 'decline': partyAnswer(false); break;
     case 'request': partySend(P.enc.partyRequest(party.menu.id)); party.menu=null; partyChanged(); break;
     case 'trade':   tradeSend(P.enc.tradeRequest(party.menu.id)); sysMsg('거래 신청을 보냈습니다: '+whoName(party.menu.id)); party.menu=null; partyChanged(); break;
+    case 'duel':    duelSend(P.enc.duelRequest(party.menu.id)); duelMsg('결투 신청을 보냈습니다: '+whoName(party.menu.id)); party.menu=null; partyChanged(); break;
     case 'leader':  partySend(P.enc.partyLeader(h.id)); break;
     case 'kick':    partySend(P.enc.partyKick(h.id)); break;
     case 'leave':   partySend(P.enc.partyLeave()); break;
@@ -4295,6 +4849,7 @@ function drawPartyMenu(){
   if(!o.name){ ctx.fillStyle='rgba(222,212,184,.55)'; ctx.font=uiFont(11); ctx.fillText('#'+party.menu.id, L.x+28, L.y+18); }
   smallBtn(L.req,'파티',isHover('menu','request'),false);
   smallBtn(L.trade,'거래',isHover('menu','trade'),false);
+  smallBtn(L.duel,'결투',isHover('menu','duel'),false);
 }
 function drawPartyAsk(){
   if(!party.ask) return;
@@ -4342,7 +4897,7 @@ const TR_CELL=32, TR_GAP=4, TR_COLS=5, TR_ROWS=4;   // 칸 32 — 28 이면 물�
 function tradeLayout(){
   if(!trade.win) return null;
   const gw=TR_COLS*TR_CELL+(TR_COLS-1)*TR_GAP, gh=TR_ROWS*TR_CELL+(TR_ROWS-1)*TR_GAP;
-  const w=2*gw+3*18, h=40+18+gh+52+42, x=Math.round(VX+VW/2-w/2), y=VY+86;
+  const w=2*gw+3*18, h=40+18+gh+52+42, x=leftOfSideWins(Math.round(VX+VW/2-w/2),w), y=VY+86;
   const grid = gx => { const cells=[]; for(let i=0;i<P.TRADE_MAX_ITEMS;i++) cells.push({ x:gx+(i%TR_COLS)*(TR_CELL+TR_GAP), y:y+58+Math.floor(i/TR_COLS)*(TR_CELL+TR_GAP) }); return cells; };
   const by=y+h-34;
   return { x, y, w, h, gw, gh, mine:{ gx:x+18, cells:grid(x+18) }, theirs:{ gx:x+18+gw+18, cells:grid(x+18+gw+18) },
@@ -4380,6 +4935,7 @@ function drawTradeSide(L, sd, half, title, closed){
     h2Slot(c.x,c.y,TR_CELL,TR_CELL,false, closed ? 'rgba(143,214,160,.55)' : null);   // 교환하기를 누른 쪽은 초록 테 그대로
     if(!it) return;
     drawItemIcon(c.x,c.y,TR_CELL,it.itemId);
+    drawEnhanceTag(c.x,c.y,TR_CELL,it.enhance);
     if(it.count>1){ ctx.font=uiFont(10,600,true); ctx.textAlign='right'; ctx.lineWidth=3; ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.strokeText(String(it.count), c.x+TR_CELL-2, c.y+TR_CELL-3);
       ctx.fillStyle='#ffffff'; ctx.fillText(String(it.count), c.x+TR_CELL-2, c.y+TR_CELL-3); ctx.textAlign='left'; } });
   const my=L.y+58+L.gh+18;
@@ -4422,17 +4978,46 @@ function drawTradeAsk(){
   smallBtn(L.decline, party.ask ? '거절' : '거절 (N)', tradeHover('ask','decline'), true);
 }
 
+// ---- 1:1 결투 (USE_DUEL) — 받은 신청 창. 거래 신청 창과 같은 꼴 · 그리기와 마우스 판정이 같은 자리 계산(duelAskLayout)을 쓴다 ----
+function duelAskLayout(){
+  const w=320, h=98, x=Math.round(VX+VW/2-w/2), y=VY+86+(party.ask ? 110 : 0)+(trade.ask ? 110 : 0);   // 파티 요청 · 거래 신청 창이 같이 떠 있으면 그 아래
+  return { x, y, w, h, accept:{ x:x+w-176, y:y+h-38, w:76, h:26 }, decline:{ x:x+w-92, y:y+h-38, w:76, h:26 } };
+}
+function duelUiHit(x,y){
+  if(!duel.ask) return null;
+  const L=duelAskLayout(); if(!inRect(x,y,L)) return null;
+  return { where:'ask', btn: inRect(x,y,L.accept)?'accept' : inRect(x,y,L.decline)?'decline' : null };
+}
+function duelClick(h){
+  switch(h.btn){
+    case 'accept':  duelAnswer(true); break;
+    case 'decline': duelAnswer(false); break;
+    default: break;   // 창 안 빈 곳 — 아래 게임 화면으로 새지 않게 여기서 끝
+  }
+}
+const duelHover=(where,btn)=>!!duel.hover && duel.hover.where===where && duel.hover.btn===btn;
+function drawDuelAsk(){
+  if(!duel.ask) return;
+  const a=duel.ask, L=duelAskLayout();
+  panel(L.x,L.y,L.w,L.h,{solid:true, accent:'blue'});
+  const left=Math.max(0, Math.ceil((a.until-performance.now())/1000));
+  h2Title('결투 신청', L.x+14, L.y+24, 14, '#ffd0c4');
+  ctx.textAlign='right'; ctx.fillStyle='rgba(228,222,206,.6)'; ctx.font=uiFont(11); ctx.fillText(left+'초', L.x+L.w-14, L.y+24);
+  ctx.textAlign='left'; ctx.fillStyle='#eceae2'; ctx.font=uiFont(13); ctx.fillText(fitText(personName(a.from)+'  Lv.'+a.from.level+'  ·  결투하시겠습니까?', L.w-28), L.x+14, L.y+46);
+  const first = !party.ask && !trade.ask;   // Y·N 은 파티 → 거래 → 결투 차례 — 앞 창이 떠 있으면 단축키 표시를 뺀다
+  smallBtn(L.accept, first ? '수락 (Y)' : '수락', duelHover('ask','accept'), false);
+  smallBtn(L.decline, first ? '거절 (N)' : '거절', duelHover('ask','decline'), true);
+}
+
 // ---- 우편 (USE_MAIL) — 그리기 · 마우스 판정 · 입력 칸 자리가 같은 자리 계산(mailLayout)을 쓴다(거래 tradeLayout 과 같은 꼴) ----
 //   모양은 시안 mail-mock/mock.html 의 1안(cand1)을 옮겼다(mail-plan.md 10절). 왼쪽 = 탭 둘 · 목록 여섯 줄 · 「우편 보내기」,
 //   오른쪽 = 읽기(제목 · 본문 · 첨부 8칸 · 받기 · 지우기) 또는 보내기(받는 사람 · 제목 · 본문 · 첨부 · 돈 · 보내기 · 취소). 보내기를 누르면 확인창
 const MAIL_W=636, MAIL_H=440, MAIL_LIST_W=282, MAIL_ROW_H=46, MAIL_ROW_GAP=4, MAIL_ROWS=6;
-const MAIL_CELL=36, MAIL_CELL_GAP=6, MAIL_AT_W=4*MAIL_CELL+3*MAIL_CELL_GAP, MAIL_AT_H=2*MAIL_CELL+MAIL_CELL_GAP;   // 첨부 8칸 = 4칸 2줄 · 칸 크기는 가방과 같은 36
+const MAIL_CELL=36, MAIL_CELL_GAP=6, MAIL_AT_W=4*MAIL_CELL+3*MAIL_CELL_GAP, MAIL_AT_H=2*MAIL_CELL+MAIL_CELL_GAP;   // 첨부 8칸 = 4칸 2줄 · 칸 36(가방은 12-18 에 56 으로 커졌다 — 우편 창은 폭이 모자라 그대로)
 function mailCells(x,y){ const c=[]; for(let i=0;i<P.MAIL_MAX_ITEMS;i++) c.push({ x:x+(i%4)*(MAIL_CELL+MAIL_CELL_GAP), y:y+Math.floor(i/4)*(MAIL_CELL+MAIL_CELL_GAP), w:MAIL_CELL, h:MAIL_CELL }); return c; }
 function mailLayout(){
   if(!mail.open) return null;
-  let x=Math.round(VX+VW/2-MAIL_W/2);
-  if(bag.open) x=Math.min(x, bagLayout().px-8-MAIL_W);   // 첨부 칸을 누르려면 가방이 보여야 한다 — 가방 왼쪽으로 민다(10절 「가방과 겹칠 때」)
-  x=Math.max(14, x);
+  const x=leftOfSideWins(Math.round(VX+VW/2-MAIL_W/2), MAIL_W);   // 첨부 칸을 누르려면 가방이 보여야 한다 — 가방 왼쪽으로 민다(10절 「가방과 겹칠 때」)
   const y=VY+56, w=MAIL_W, h=MAIL_H, lx=x+12, list=mail.lists[mail.tab];
   const tw=(MAIL_LIST_W-4)/2;
   const L={ x, y, w, h, lx, list, btns:{}, rows:[], cells:[], form:null, confirm:null,
@@ -4860,6 +5445,7 @@ function decayCombat(o,dt){
   if(o.spawnT>0) o.spawnT=Math.max(0,o.spawnT-dt);
   if(o.skillHitT>0) o.skillHitT=Math.max(0,o.skillHitT-dt);
   if(o.castT>0)  o.castT =Math.max(0,o.castT-dt);
+  if(o.blinkT>0) o.blinkT=Math.max(0,o.blinkT-dt);
   if(o.castAnimT>0) o.castAnimT=Math.max(0,o.castAnimT-dt);
   // 피해 숫자(조각 13) — 줄이고, 다 된 것(맨 앞 = 가장 오래된 것)부터 뺀다. 자리(lift)는 뒤에 온 숫자 수 × DMG_STEP 으로 따라간다(초당 18배 — 0.15초에 95%: 새 숫자가 생기자마자 비켜야 겹쳐 보이는 때가 짧다)
   if(o.dmgs && o.dmgs.length){
@@ -4897,6 +5483,7 @@ function render(t){
   const hw=VW/2/ZOOM+5, hh=VH/2/ZOOM+5;
   const near=o=>Math.abs(o.rx-cam.x)<=hw && Math.abs(o.ry-cam.y)<=hh;
   drawSkillCasts(near);   // 범위 스킬 시전 칸 — 땅에 깔린다(땅의 아이템 위, 고리·나무·캐릭터 아래)
+  drawBlinks(near);       // 이동 스킬 기본 모양(12-16) — 땅에 깔린다
   drawSkillHits(near);    // 스킬에 맞은 상대 발밑 고리 — 땅에 깔린다(땅의 아이템 위, 나무·캐릭터 아래)
   pruneFx();
   drawFxLayer('under',near);   // 이펙트 뒤 층 — 땅 갈라짐·그림자처럼 몹 뒤에 깔리는 것
@@ -4947,10 +5534,50 @@ function clearZoneWorld(){
   if(party.menu){ party.menu=null; partyChanged(); }   // 누른 사람이 옛 존에 남았다 — 파티 자체는 존을 넘으므로 안 비운다
   closeShop();                                          // 메뉴를 연 NPC 도 옛 존에 남았다
   if(trade.ask || trade.win){ trade.ask=null; trade.win=null; tradeChanged(); }   // 거래는 존을 안 넘는다 — 서버가 LEFT 로 끝냈다(END 가 먼저 와 있다)
+  if(duel.ask || duel.with){ duel.ask=null; duel.with=0; duelChanged(); }          // 결투도 존을 안 넘는다 — 서버가 LEFT 로 끝냈다(거래와 같은 까닭)
   closeMail();                                          // 우편 창도 — 새 맵에서 다시 연다
 }
 // 다른 존 서버로 채널을 바꾼다 — 옛 연결의 끊김 처리(캐릭터 창으로 돌아가기)를 막고, 받은 주소로 입장 번호를 들고 다시 붙는다.
 //   페이지를 새로 불러오지 않으므로 그림을 다시 받는 시간이 더해지지 않는다
+let recovering=false, confirmedRecovery=0;
+function scheduleRecovery(){
+  if(!recovery || recovering || !rollout.wave || leavingToLobby || rollout.halted)return;
+  updateNotice('서버 이전 상태를 확인하는 중입니다. 잠시만 기다려 주세요.',true);
+  updateRetry.schedule(rollout.wave,recoverMove,()=>{
+    if(leavingToLobby || rollout.halted || !rollout.wave)return;
+    leavingToLobby=true;
+    sessionStorage.setItem('mmo.notice','자동 재접속 시간이 지났습니다. 캐릭터를 다시 선택해 주세요.');
+    toLobby();
+  });
+}
+function recoverMove(){
+  if(recovering || !recovery || !rollout.wave || leavingToLobby || rollout.halted) return;
+  // 캐릭터 서버의 완료 후 복구 유효 시간과 같은 상한. 실패한 시도마다 늘리지 않는다.
+  recovering=true;
+  const activeWave=rollout.wave;
+  const lobby=window.LobbyProto;
+  const socket=new WebSocket(q.get('charWs') || 'ws://127.0.0.1:9001');
+  socket.binaryType='arraybuffer';
+  const timer=setTimeout(()=>socket.close(),5000);
+  let confirmed=0;
+  const decoder=new lobby.Reassembler(p=>{
+    if(p.type===lobby.MSG.S2C_CHAR_RESUME_DONE && p.wave===rollout.wave){confirmed=p.wave; return;}
+    if(p.type!==lobby.MSG.S2C_CHAR_SELECT || rollout.halted || leavingToLobby || activeWave!==rollout.wave) return;
+    if(p.result!=='OK'){socket.close(); return;}
+    clearTimeout(timer); socket.onclose=null; socket.close(); recovering=false;
+    confirmedRecovery=confirmed;
+    moveToZone(p.zoneWs,p.enterCode);
+  });
+  socket.onopen=()=>{
+    if(rollout.halted || leavingToLobby || activeWave!==rollout.wave){socket.close();return;}
+    socket.send(lobby.enc.recover(recovery.id,lobby.fromHex(recovery.key),activeWave));
+  };
+  socket.onmessage=e=>decoder.push(new Uint8Array(e.data));
+  socket.onclose=()=>{
+    clearTimeout(timer); recovering=false;
+    if(activeWave===rollout.wave)scheduleRecovery();
+  };
+}
 function moveToZone(addr, code){
   const old=ws; old.onclose=null; old.onmessage=null; old.onerror=null; old.close();
   ENTRY={ ticket:code, addr }; WS_URL=addr;
@@ -4967,6 +5594,7 @@ function connect(){
   myJob=null; jobHover=null; jobChanged();   // 끊기면 새 접속의 MY_JOB 을 기다린다(그때까지 공용 기술만)
   party.info=null; party.ask=null; party.menu=null; partyChanged();   // 끊겨도 월드 서버의 파티에는 오프라인으로 남는다 — 화면은 비우고 새 접속의 명단을 다시 받는다
   trade.ask=null; trade.win=null; tradeChanged();                       // 거래도 끊기면 서버가 끝냈다
+  duel.ask=null; duel.with=0; duelChanged();                            // 결투도 끊기면 서버가 끝냈다
   mail.wait=null; mail.relist=false; mail.listFail=null; mail.lists={0:[],1:[]}; mail.pending=[]; mail.counts={0:{known:0,count:0},1:{known:0,count:0}}; mailChanged();   // 창은 clearZoneWorld 가 닫았다 — 우편 수는 새 접속의 입장 때 다시 오고 목록은 창을 다시 열 때 받는다(답을 기다리던 요청은 옛 연결과 함께 사라졌다)
   const re=new P.Reassembler(onPacket);
   ws=new WebSocket(WS_URL); ws.binaryType='arraybuffer';
@@ -4976,6 +5604,11 @@ function connect(){
   ws.onmessage=(ev)=>{ const b=ev.data; stat.bytes+=b.byteLength||b.length||0; re.push(new Uint8Array(b)); };
   ws.onerror=()=>setConn(false,'연결 오류 — 릴레이/서버 확인');
   ws.onclose=()=>{
+    if(rollout.halted) return;
+    // 공지 수신 뒤 입력 정지 안내 자체가 유실돼도 이전 여부는 캐릭터 서버가 판정한다.
+    if(ENTRY && recovery && rollout.wave && !leavingToLobby && (rollout.locked || !rollout.paused)){
+      scheduleRecovery(); return;
+    }
     setMapGmMode(false);
     closeMail();   // 끊긴 순간 닫는다 — 다시 잇는 1.5초 동안 입력 칸이 떠 있지 않게(mail-plan.md 10절 「연결 끊김」)
     // 입장 번호로 들어왔으면 다시 잇지 않는다 — 번호는 이미 쓰였다. 캐릭터 창에서 다시 고른다. 그 창이 까닭을 띄운다
@@ -5029,7 +5662,9 @@ function loadItems(){
   const table = fetch('/data/ItemTable.csv', {cache:'no-store'})
     .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status)).then(parseItemTable)
     .catch(e=>console.warn('[item] 아이템 표를 못 받았다 — 칸에 번호로 그린다:', e));
-  return Promise.all([sheet, table]).then(bagChanged);
+  const slots = new Promise(res=>{ const im=new Image();
+    im.onload=()=>{ EQUIP_SLOT_IMG=im; res(); }; im.onerror=()=>{ console.warn('[item] 장비창 부위 그림 로드 실패'); res(); }; im.src='assets/ui/equip-slots.png'; });
+  return Promise.all([sheet, table, slots]).then(bagChanged);
 }
 // 서버 파서(GameDataCsv)와 같은 규칙 — 빈 줄 · '#' 주석 · 첫 칸이 숫자가 아닌 줄(헤더)을 건너뛴다.
 //   검사(번호 중복·쌓임 한도 등)는 서버가 기동 때 이미 했다 — 서버가 뜬 표면 여기서 다시 거를 것이 없다.
@@ -5041,13 +5676,17 @@ function parseItemTable(text){
     // 탭 칸 값 money = 돈 줄(칸이 아니라 숫자에 더해진다 — 서버 ItemDef::store). 탭 번호는 -1(어느 칸 구간도 아니다) — 땅의 돈 그림·이름에 쓴다
     const money = c[2]==='money', tab = money ? -1 : INV_TAB_FILE.get(c[2]);
     if(c.length<6 || tab===undefined) continue;
-    // attack(7번째 칸) = 끼우면 더하는 공격력 — 보여 주기만 한다(무기 줄의 「공격력 +5」). 합은 서버가 계산한다
-    // healMp(8번째 칸) = 마력 회복량(10-11) — 툴팁에만 쓴다. 쓸 수 있는지는 서버가 정한다(스킬을 끈 서버면 NOT_USABLE)
-    // price(9번째 칸) = 상점 값(전 · 10-21) — 사기 창 값 · 팔기 툴팁(절반 내림)에 보여 주기만. 받고 내는 돈은 서버가 정한다
-    // trade(10번째 칸) = 거래창에 올릴 수 있나(1 · 0 — 10-26) — 거래 중 툴팁에만. 막는 것은 서버(NOT_TRADABLE)
-    // look(11번째 칸) = 손에 든 모습의 그림 이름(10-30 — 단검 dagger · 빈 칸 = 안 그림). 서버는 안 읽는다(icon 과 같은 꼴)
-    ITEMS.set(Number(c[0]), { name:c[1], tab, money, maxStack:Number(c[3]), healHp:Number(c[4]), icon:Number(c[5]), attack:Number(c[6]||0), healMp:Number(c[7]||0), price:Number(c[8]||0),
-      trade: c[9]===undefined ? 1 : Number(c[9]), look: c[10]||'' });
+    // 칸 = itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,mods (서버 ItemTable.cpp 와 같은 순서 · 12-17 attack 칸을 지우고 끝에 넷)
+    // healMp(c[6]) = 마력 회복량(10-11) — 툴팁에만 쓴다. 쓸 수 있는지는 서버가 정한다(스킬을 끈 서버면 NOT_USABLE)
+    // price(c[7]) = 상점 값(전 · 10-21) — 사기 창 값 · 팔기 툴팁(절반 내림)에 보여 주기만. 받고 내는 돈은 서버가 정한다
+    // trade(c[8]) = 거래창에 올릴 수 있나(1 · 0 — 10-26) — 거래 중 툴팁에만. 막는 것은 서버(NOT_TRADABLE)
+    // look(c[9]) = 손에 든 모습의 그림 이름(10-30 — 단검 dagger · 빈 칸 = 안 그림). 서버는 안 읽는다(icon 과 같은 꼴)
+    // slot · job · reqLevel · mods(c[10~13]) = 장비의 부위(P.EQUIP_PARTS 색인 · 장비가 아니면 -1) · 직업(0 공용) · 요구 레벨 · 능력치 — 설명에 보여 주기만. 막는 것은 서버(WRONG_JOB · LEVEL_TOO_LOW)
+    //   attack = mods 의 attack add 합 — 예전 attack 칸을 읽던 자리(설명의 「공격력 +5」)와 맞춘다. 합은 서버가 계산한다
+    const mods=parseStatMods(c[13]||'');
+    ITEMS.set(Number(c[0]), { name:c[1], tab, money, maxStack:Number(c[3]), healHp:Number(c[4]), icon:Number(c[5]), healMp:Number(c[6]||0), price:Number(c[7]||0),
+      trade: c[8]===undefined ? 1 : Number(c[8]), look: c[9]||'', slot: P.EQUIP_PARTS.indexOf(c[10]||''), job:Number(c[11]||0), reqLevel:Number(c[12]||0), mods,
+      attack: mods.reduce((a,m)=>a+(m.stat==='attack' && m.how==='add' ? m.value : 0), 0) });
   }
 }
 // 스킬 표(serve.js 의 /data/SkillTable.csv) — 못 받아도 멈추지 않는다(막대만 안 그린다). 없다는 사실은 콘솔 경고와 data-skill 에 남는다.
@@ -5124,10 +5763,11 @@ function parseBuffTable(text){
     if(!line || line[0]==='#' || !/^\d/.test(line)) continue;
     const c=line.split(',').map(s=>s.trim());
     if(c.length<4) continue;
-    const mods=c[3].split(';').filter(Boolean).map(item=>{ const m=item.split(':'); return { stat:m[0], how:m[1], value:Number(m[2]) }; });
-    BUFFS.set(Number(c[0]), { name:c[1], durationMs:Number(c[2]), mods });
+    BUFFS.set(Number(c[0]), { name:c[1], durationMs:Number(c[2]), mods:parseStatMods(c[3]) });
   }
 }
+// mods 칸 풀이 — 「스탯:방식:값」 을 ';' 로 이은 것 → [{stat, how, value}]. 버프 표 · 아이템 표(장비 mods · 12-17)가 같이 쓴다(서버 ParseStatMods 와 같은 꼴)
+function parseStatMods(text){ return String(text||'').split(';').filter(Boolean).map(item=>{ const m=item.split(':'); return { stat:m[0], how:m[1], value:Number(m[2]) }; }); }
 // 칸 위치로 읽는다 — skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job (서버 SkillTable.cpp 와 같은 순서).
 //   걸러내는 규칙은 아이템 표와 같다(빈 줄 · '#' 주석 · 첫 칸이 숫자가 아닌 헤더). 값 검사는 서버가 기동 때 이미 했다.
 //   area(아홉째)는 대상 종류마다 뜻이 다르다 — shape = 「앞:옆」 을 ';' 로 이은 칸 목록 · around = 반경(칸) · target = 사거리(칸) · front·self 는 비어 있거나 칸 자체가 없다.
@@ -5170,7 +5810,10 @@ function loadWorldTables(){
   const questD = fetch('/data/QuestDialog.csv', {cache:'no-store'})
     .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status)).then(parseQuestDialog)
     .catch(e=>console.warn('[quest] 대사 표를 못 받았다 — 대사 없이 목표 · 보상 · 단추만 뜬다:', e));
-  return Promise.all([map, portal, monster, npc, shopT, block, questT, questD]).then(()=>{
+  const enhT = fetch('/data/EnhanceTable.csv', {cache:'no-store'})
+    .then(r=>r.ok ? r.text() : Promise.reject('HTTP '+r.status)).then(parseEnhanceTable)
+    .catch(e=>console.warn('[enhance] 강화 표를 못 받았다 — 강화 창에 비용 · 확률이 안 뜨고 단추가 흐리다:', e));
+  return Promise.all([map, portal, monster, npc, shopT, block, questT, questD, enhT]).then(()=>{
     // 마을 입구에는 사냥터 전체, 층간 통로에는 도착 층의 권장 레벨을 표시한다.
     const ranges=new Map();
     for(const [id,map] of MAPS){
@@ -5210,11 +5853,16 @@ function parseQuestDialog(text){
     d[stage][page-1]={ speaker:Number(c[3]), text:line.slice(at).trim() };
   }
 }
-// 칸 위치로 읽는다 — npcId,mapId,x,y,radius,name,look,greeting,shopId,storage (서버 NpcTable.cpp 와 같은 순서). 인사에 쉼표는 없다(서버 파서도 쉼표로 자른다)
+// 칸 위치로 읽는다 — npcId,mapId,x,y,radius,name,look,greeting,shopId,storage,enhance (서버 NpcTable.cpp 와 같은 순서). 인사에 쉼표는 없다(서버 파서도 쉼표로 자른다)
 //   storage(열째 · phase2-c3) = 1 이면 메뉴에 「창고」 줄. 그 칸이 없는 옛 표는 창고 없음(되는지는 요청마다 서버가 본다 — NOT_STORAGE)
+//   enhance(열한째 · 12-16) = 1 이면 메뉴에 「강화」 줄(대장장이). 없는 옛 표는 강화 없음(되는지는 서버 — NOT_SMITH)
 function parseNpcTable(text){
   for(const c of csvRows(text)) if(c.length>=9)
-    NPCS.set(Number(c[0]), { mapId:Number(c[1]), x:Number(c[2]), y:Number(c[3]), radius:Number(c[4]), name:c[5], look:c[6], greeting:c[7], shopId:Number(c[8]), storage:c[9]==='1' });
+    NPCS.set(Number(c[0]), { mapId:Number(c[1]), x:Number(c[2]), y:Number(c[3]), radius:Number(c[4]), name:c[5], look:c[6], greeting:c[7], shopId:Number(c[8]), storage:c[9]==='1', enhance:c[10]==='1' });
+}
+// 강화 표 — level,cost,successPct,attack (서버 EnhanceTable.cpp 와 같은 순서 · 값 검사는 서버가 기동 때 했다). ENH[단계] = 그 단계로 가는 시도의 줄 · [0] 은 비운다
+function parseEnhanceTable(text){
+  for(const c of csvRows(text)) if(c.length>=4){ const lv=Number(c[0]); if(lv>=1 && lv<=P.ENHANCE_LEVEL_CAP) ENH[lv]={ cost:Number(c[1]), pct:Number(c[2]), attack:Number(c[3]) }; }
 }
 // 칸 위치로 읽는다 — shopId,itemId,sells,buys (서버 ShopTable.cpp 와 같은 순서 · 1/0)
 function parseShopTable(text){

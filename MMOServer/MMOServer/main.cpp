@@ -21,6 +21,7 @@
 #include <Link/ServerLinkConfig.h>
 #include <Common/Logger.h>
 #include <Common/ErrorLog.h>
+#include <Deployment/Runtime.h>
 
 // 정리 기다림이 상한(CShutdownWait::WAIT_MAX_MS)에 닿았을 때 — 창 닫기·로그오프·윈도 종료라 반환하면 곧 OS 가 죽인다.
 //   확정 못 받은 종료 저장(떠난 기록 수)을 로그로 남긴다 — 저장 플랜 C 종료 시험 S4(10-21): DB 가 4.5초 넘게 막히면 저장이 로그 한 줄 없이 사라졌다.
@@ -84,6 +85,8 @@ int main(int argc, char** argv)
         SLOG_ERROR("[Error] --config 파일을 못 읽음: {}", launchArgs.configFile);
         return 1;
     }
+
+    if (!launchArgs.configFile.empty()) Rollout::Runtime::settingsName=launchArgs.configFile;
 
     // CPU 코어 핀(affinity) — Init/Start 전에 걸어야 이후 생성되는
     // worker/send/accept/gameloop 스레드가 전부 이 마스크를 상속한다.

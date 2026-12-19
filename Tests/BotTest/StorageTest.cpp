@@ -34,9 +34,9 @@ using TestHelp::Check;
 
 // 와이어 못박기 — 설계서 4절의 숫자(Protocol.h 가 바뀌면 여기서 컴파일이 깨진다)
 static_assert(sizeof(MSG_C2S_STORAGE_OPEN) == 8, "C2S_STORAGE_OPEN 8B (설계 4절)");
-static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 4 + 2 + 20 * 10, "S2C_STORAGE_LIST 206B = 머리 + 개수 + 칸 10B x 20 (설계 4절)");
+static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 4 + 2 + 20 * 11, "S2C_STORAGE_LIST 226B = 머리 + 개수 + 칸 11B x 20 (설계 4절 · 12-16 장비 강화가 칸에 단계 1B 를 붙임)");
 static_assert(offsetof(MSG_S2C_STORAGE_LIST, entries) == 6, "S2C_STORAGE_LIST 칸은 6B 뒤부터");
-static_assert(sizeof(InventoryEntry) == 10, "창고 목록 한 칸 = 가방 칸과 같은 10B");
+static_assert(sizeof(InventoryEntry) == 11, "창고 목록 한 칸 = 가방 칸과 같은 11B (12-16 장비 강화 — 단계 1B)");
 static_assert(sizeof(MSG_C2S_STORAGE_PUT) == 18, "C2S_STORAGE_PUT 18B (설계 4절 14B + 가방 정리 설계의 itemId 4B)");
 static_assert(sizeof(MSG_C2S_STORAGE_TAKE) == 18, "C2S_STORAGE_TAKE 18B (설계 4절 14B + 가방 정리 설계의 itemId 4B)");
 static_assert(sizeof(MSG_S2C_STORAGE_FAIL) == 7, "S2C_STORAGE_FAIL 7B (설계 4절)");
@@ -364,7 +364,7 @@ namespace
         return bot.Send(m);
     }
 
-    // 창고 목록 한 장 — 가변 길이(머리 6B + 칸 10B × count). 크기가 count 와 안 맞으면 ok=false
+    // 창고 목록 한 장 — 가변 길이(머리 6B + 칸 11B × count). 크기가 count 와 안 맞으면 ok=false
     struct Listed
     {
         bool got = false;
@@ -614,8 +614,8 @@ int main()
         Open(za, keeper);
         {
             const Listed l = ReadList(za, WAIT_MS);
-            Check(l.got && l.ok && l.count == 1 && l.bytes == 16 && At(l.cells, ST_HIDE).itemId == HIDE && At(l.cells, ST_HIDE).count == A_HIDES,
-                  "1 열기 → 목록 " + S(l.bytes) + "B · " + S(l.count) + "칸 " + Show(l.cells) + " (기대 16B · 1칸 500=3x3)");
+            Check(l.got && l.ok && l.count == 1 && l.bytes == 17 && At(l.cells, ST_HIDE).itemId == HIDE && At(l.cells, ST_HIDE).count == A_HIDES,
+                  "1 열기 → 목록 " + S(l.bytes) + "B · " + S(l.count) + "칸 " + Show(l.cells) + " (기대 17B · 1칸 500=3x3 — 머리 6B + 칸 11B · 12-16 장비 강화로 칸 한 줄 10 → 11B)");
             Check(!za.WaitFor<MSG_S2C_STORAGE_FAIL>(0), "1 열기 거절 없음");
         }
 
@@ -755,13 +755,13 @@ int main()
                   S(static_cast<int64_t>(errors0)) + " → " + S(static_cast<int64_t>(errors)) + " (기대 +3)");
         }
 
-        // C 의 창고가 그대로인지 — 목록 스무 칸(206B) · 519 는 98 그대로
+        // C 의 창고가 그대로인지 — 목록 스무 칸(226B — 12-16 장비 강화로 칸 한 줄 11B) · 519 는 98 그대로
         Open(zc, keeper);
         {
             const Listed l = ReadList(zc, WAIT_MS);
-            Check(l.got && l.ok && l.count == STORAGE_SLOTS && l.bytes == 206 && At(l.cells, ST_LAST).itemId == POTION &&
+            Check(l.got && l.ok && l.count == STORAGE_SLOTS && l.bytes == 226 && At(l.cells, ST_LAST).itemId == POTION &&
                   At(l.cells, ST_LAST).count == 98 && At(l.cells, ST_HIDE).count == 99,
-                  "5 C 열기 → 목록 " + S(l.bytes) + "B · " + S(l.count) + "칸 · 519 = " + S(At(l.cells, ST_LAST).count) + " (기대 206B · 20칸 · 98 — 1개만 넣고 멈추지 않음)");
+                  "5 C 열기 → 목록 " + S(l.bytes) + "B · " + S(l.count) + "칸 · 519 = " + S(At(l.cells, ST_LAST).count) + " (기대 226B · 20칸 · 98 — 1개만 넣고 멈추지 않음)");
         }
 
         // 거래창에 올린 칸 — A 가 C 에게 거래를 열고 금창약 칸 1개를 올린 뒤 맡기기

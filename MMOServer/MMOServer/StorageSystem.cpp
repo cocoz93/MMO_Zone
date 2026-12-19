@@ -102,7 +102,8 @@ StorageReject CStorageSystem::Put(CPlayer* player, const CCharacter* npc, uint16
         return Rejected(reject);
 
     // 넣기가 먼저, 빼기가 나중 — 창고 넣기는 「전부 아니면 아무것도」라, 안 들어가면 가방도 그대로다(사기와 같은 순서)
-    if (!player->_inventory.TryAddStorage(*def, count))
+    //   단계를 넘긴다 — 번호와 개수만 넘기면 맡긴 장비가 +0 이 된다(Item.h [강화])
+    if (!player->_inventory.TryAddStorage(*def, count, player->_inventory.At(index).enhance))
         return Rejected(StorageReject::STORAGE_FULL);
 
     player->_inventory.Remove(index, count);
@@ -149,7 +150,8 @@ StorageReject CStorageSystem::Take(CPlayer* player, const CCharacter* npc, uint1
         return Rejected(reject);
 
     // 넣기가 먼저, 빼기가 나중 — 넣기는 「전부 아니면 아무것도」라, 안 들어가면 창고도 그대로다
-    const InvAddResult added = player->_inventory.TryAdd(*def, count);
+    //   단계를 넘긴다 — 맡길 때 따라온 단계가 가방으로 돌아온다
+    const InvAddResult added = player->_inventory.TryAdd(*def, count, player->_inventory.At(index).enhance);
     if (added != InvAddResult::OK)
     {
         assert(added == InvAddResult::TAB_FULL && "개수 · 담는 자리(칸 아이템)는 판정이 봤다 — 남는 거절은 자리 모자람뿐");

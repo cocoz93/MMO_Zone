@@ -14,6 +14,17 @@ CGroundItemManager::CGroundItemManager(CZone& zone)
 {
 }
 
+void CGroundItemManager::RewardOwners(std::vector<CharacterId>& out, bool room) const
+{
+    if (!_count) return;
+    for (const auto& sector : _items)
+        for (const auto& item : sector)
+        {
+            if (room && item.ownerCharacterId != NO_CHARACTER) out.push_back(item.ownerCharacterId);
+            out.insert(out.end(),item.ownerGroup.begin(),item.ownerGroup.end());
+        }
+}
+
 void CGroundItemManager::Init()
 {
     // 칸 수·칸 번호는 섹터 관리자 것 — 여기서 섹터 그리드 크기를 베껴 들지 않는다(식이 두 벌이 되지 않게)

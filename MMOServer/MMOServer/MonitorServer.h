@@ -26,6 +26,7 @@
 #include <Monitoring/MetricsText.h>
 #include "MonitorManager.h"
 #include "GameMonitor.h"   // 게임 컨텐츠 지표 — 저장소는 둘이고, 노출만 여기서 한 벌로 합친다
+#include "ItemTable.h"     // EquipSlotFileName — 장착 부위 라벨(mmo_equip_part_total{part})
 
 class CMonitorServer
 {
@@ -416,6 +417,34 @@ private:
         }
 #endif
 
+#if USE_DUEL
+        // 1:1 결투. 등식(GameMonitor.h): requests = opened + Σ requests_ended + pending_requests · opened = Σ ended + active ·
+        //   floored = ended{defeated} · ask_sent = requests · start_sent = 2 × opened
+        {
+            const auto& du = _gameMonitor._duel;
+            ss << "# HELP mmo_duel_active Duels open right now\n# TYPE mmo_duel_active gauge\nmmo_duel_active " << du._active << "\n";
+            ss << "# HELP mmo_duel_pending_requests Duel requests waiting for an answer right now\n# TYPE mmo_duel_pending_requests gauge\nmmo_duel_pending_requests " << du._pending << "\n\n";
+            WriteCounter(ss, "mmo_duel_requests_total", "Duel requests put in the table", du._requests);
+            WriteCounter(ss, "mmo_duel_opened_total", "Duels opened (accepted requests)", du._opened);
+            ss << "# HELP mmo_duel_requests_ended_total Duel requests that ended without opening a duel, split by why\n# TYPE mmo_duel_requests_ended_total counter\n";
+            for (int i = 0; i < static_cast<int>(DuelEnd::COUNT); ++i)
+                ss << "mmo_duel_requests_ended_total{why=\"" << DuelEndName(static_cast<DuelEnd>(i)) << "\"} " << du._requestsEnded[i] << "\n";
+            ss << "\n# HELP mmo_duel_ended_total Duels that ended, split by why (defeated = stopped at 1 hp)\n# TYPE mmo_duel_ended_total counter\n";
+            for (int i = 0; i < static_cast<int>(DuelEnd::COUNT); ++i)
+                ss << "mmo_duel_ended_total{why=\"" << DuelEndName(static_cast<DuelEnd>(i)) << "\"} " << du._ended[i] << "\n";
+            ss << "\n# HELP mmo_duel_fail_total Duel requests refused, split by reason (one S2C_DUEL_FAIL each)\n# TYPE mmo_duel_fail_total counter\n";
+            for (int i = 0; i < static_cast<int>(DuelFail::COUNT); ++i)
+                ss << "mmo_duel_fail_total{reason=\"" << DuelFailName(static_cast<DuelFail>(i)) << "\"} " << du._fails[i] << "\n";
+            ss << "\n";
+            WriteCounter(ss, "mmo_duel_hits_total", "Hits between two duel opponents (including the one stopped at 1 hp)", du._hits);
+            WriteCounter(ss, "mmo_duel_floored_total", "Hits stopped at 1 hp (the hit that ends a duel)", du._floored);
+            WriteCounter(ss, "mmo_duel_ask_sent_total", "S2C_DUEL_ASK packets sent (should equal mmo_duel_requests_total)", du._askSent);
+            WriteCounter(ss, "mmo_duel_ask_end_sent_total", "S2C_DUEL_ASK_END packets sent", du._askEndSent);
+            WriteCounter(ss, "mmo_duel_start_sent_total", "S2C_DUEL_START packets sent (2 per opened duel)", du._startSent);
+            WriteCounter(ss, "mmo_duel_end_sent_total", "S2C_DUEL_END packets sent (including to players already gone)", du._endSent);
+        }
+#endif
+
 #if USE_MAIL
         // 우편. 대조(조용해진 뒤 · GameMonitor.h): sent + Σ taken 을 mmo_db_save_mail_stmts_total 과 맞춰 본다(떠난 기록에 두 번 실린 만큼 확정 쪽이 클 수 있다)
         {
@@ -622,6 +651,18 @@ private:
         ss << "# TYPE mmo_equip_total counter\n";
         ss << "mmo_equip_total{op=\"equip\"} "   << eq._equipped   << "\n";
         ss << "mmo_equip_total{op=\"unequip\"} " << eq._unequipped << "\n\n";
+        // 부위별 — 기존 mmo_equip_total 은 그대로 둔다(라벨을 바꾸면 그 이름을 읽는 쪽이 깨진다). Σpart = 같은 op 의 mmo_equip_total
+        ss << "# HELP mmo_equip_part_total Equip / unequip requests that succeeded, split by worn slot\n";
+        ss << "# TYPE mmo_equip_part_total counter\n";
+        for (int op = 0; op < 2; ++op)
+        {
+            for (int w = 0; w < INVENTORY_WORN_SLOTS; ++w)
+            {
+                ss << "mmo_equip_part_total{op=\"" << (op == 0 ? "equip" : "unequip") << "\",part=\""
+                   << EquipSlotFileName(static_cast<EquipSlot>(w)) << "\"} " << eq._byPart[op][w] << "\n";
+            }
+        }
+        ss << "\n";
         ss << "# HELP mmo_equip_rejected_total Equip / unequip requests refused, split by reason\n";
         ss << "# TYPE mmo_equip_rejected_total counter\n";
         for (int i = 0; i < static_cast<int>(EquipReject::COUNT); ++i)
@@ -659,6 +700,29 @@ private:
         {
             ss << "mmo_storage_rejected_total{reason=\"" << StorageRejectName(static_cast<StorageReject>(i))
                << "\"} " << st._rejected[i] << "\n";
+        }
+        ss << "\n";
+#endif
+
+#if USE_ENHANCE
+        // 장비 강화 — 돈을 낸 시도는 목표 단계(1..20) × 결과(성공 · 실패) 한 줄씩(시도가 없는 단계도 0 으로 — 표를 바꿔도 줄 수가 같다),
+        //   쓴 돈은 금액, 거절은 사유마다 한 줄. 「success + fail = 돈을 낸 요청 수」 · 「사유 칸 합 = 거절 수」
+        const auto& en = _gameMonitor._enhance;
+        ss << "# HELP mmo_enhance_tried_total Enhance requests that paid (success or fail), split by target level and result\n";
+        ss << "# TYPE mmo_enhance_tried_total counter\n";
+        for (int lv = 1; lv <= ENHANCE_LEVEL_CAP; ++lv)
+        {
+            ss << "mmo_enhance_tried_total{level=\"" << lv << "\",result=\"success\"} " << en._tried[lv][0] << "\n";
+            ss << "mmo_enhance_tried_total{level=\"" << lv << "\",result=\"fail\"} " << en._tried[lv][1] << "\n";
+        }
+        ss << "\n";
+        WriteCounter(ss, "mmo_enhance_money_spent_total", "Money (jeon) paid for enhancing - success and fail alike", en._moneySpent);
+        ss << "# HELP mmo_enhance_rejected_total Enhance requests refused, split by reason (nothing paid, nothing changed)\n";
+        ss << "# TYPE mmo_enhance_rejected_total counter\n";
+        for (int i = 0; i < static_cast<int>(EnhanceReject::COUNT); ++i)
+        {
+            ss << "mmo_enhance_rejected_total{reason=\"" << EnhanceRejectName(static_cast<EnhanceReject>(i))
+               << "\"} " << en._rejected[i] << "\n";
         }
         ss << "\n";
 #endif
@@ -726,6 +790,20 @@ private:
         {
             ss << "mmo_skill_rejected_total{reason=\"" << SkillRejectName(static_cast<SkillReject>(i))
                << "\"} " << sk._rejected[i] << "\n";
+        }
+        ss << "\n";
+        // 이동 스킬(12-16) — 옮긴 수는 스킬마다(이동 줄의 mmo_skill_cast_total 과 같아야 한다), 갈 자리 거절은 까닭마다(셋의 합 = rejected{reason="blocked"})
+        ss << "# HELP mmo_skill_moves_total Times a movement skill actually moved its caster (equals mmo_skill_cast_total of the movement rows), split by skill id\n";
+        ss << "# TYPE mmo_skill_moves_total counter\n";
+        for (int i = 0; i < sk._skillRows; ++i)
+            ss << "mmo_skill_moves_total{skill=\"" << sk._skillIdOf[i] << "\"} " << sk._moves[i] << "\n";
+        ss << "\n";
+        ss << "# HELP mmo_skill_move_blocked_total Movement skill casts refused because the landing spot is not walkable (sum = mmo_skill_rejected_total{reason=\"blocked\"}), split by why\n";
+        ss << "# TYPE mmo_skill_move_blocked_total counter\n";
+        for (int i = static_cast<int>(LandCheck::OK) + 1; i < static_cast<int>(LandCheck::COUNT); ++i)
+        {
+            ss << "mmo_skill_move_blocked_total{why=\"" << LandCheckName(static_cast<LandCheck>(i))
+               << "\"} " << sk._moveBlocked[i] << "\n";
         }
         ss << "\n";
         // 위 셋의 몬스터(보스) 몫 — 사람 지표와 이름이 겹치지 않게 따로 낸다(합치면 sum(mmo_skill_cast_total) 에 보스가 섞인다)

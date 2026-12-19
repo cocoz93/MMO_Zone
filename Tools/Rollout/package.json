@@ -1,0 +1,6 @@
+{
+  "name": "mmo-local-rollout",
+  "private": true,
+  "dependencies": {"mysql2":"3.26.6","ws":"8.23.2"},
+  "devDependencies": {"playwright-core":"1.66.0"}
+}

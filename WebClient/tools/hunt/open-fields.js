@@ -21,6 +21,9 @@ const fields = [
   [34,'잿길 고개',null,'e',[5,10],[637,377],['grass','dirt'],['f_rocks_flat','c_minecart','h_campfire','w_stump'],103],
   [35,'폐가마 굴',null,'n',[6,10],[593,286],['cave_a','cave_b'],['c_rock_big','c_minecart','c_crystal_blue','r_jar_broken'],103]
 ];
+// 굴 끝 방에 사는 몬스터 — 맵: [몬스터, 수, 주기(초)]. 주머니 구역의 몬스터(fields 끝 칸)와 따로 한 구역을 더 쓴다(12-16 폐가마 굴 뱀)
+const chamberMobs = { 35: [5, 3, 15] };
+const CHAMBER_U = 39;   // 맵 35 굴 끝 방 중심의 u — 열린 칸 계산 · 바닥 곡선 · 방 구역이 같은 값을 쓴다
 function terrain(id, direction, props, base) {
   function cell(u,v) {
     if(direction==='n') return [v, size-1-u];
@@ -41,7 +44,7 @@ function terrain(id, direction, props, base) {
     const [x,y]=cell(u,v), distance=Math.abs(v-road(u));
     const clearing=pockets.some(([a,b])=>Math.hypot((u-a)*.82,v-b)<4.8);
     const spur=pockets.some(([a,b])=>Math.abs(u-a)<=2 && v>=Math.min(road(a),b) && v<=Math.max(road(a),b));
-    const chamber=id===35 && Math.hypot((u-39)*.77,v-road(39))<6;
+    const chamber=id===35 && Math.hypot((u-CHAMBER_U)*.77,v-road(CHAMBER_U))<6;
     if((distance<=4 || clearing || spur || chamber) && (id!==35 || u<=44)) open[y*size+x]=1;
     else if(distance<14 && (u*67+v*31+id*11)%29===0){
       const name=props[(u+v)%props.length];
@@ -97,7 +100,7 @@ function terrain(id, direction, props, base) {
       edge=join(edge,join(yard,spur));
     }
     if(id===35){
-      edge=join(edge,Math.hypot((u-39)*.77,v-road(39))-6);
+      edge=join(edge,Math.hypot((u-CHAMBER_U)*.77,v-road(CHAMBER_U))-6);
       edge=Math.max(edge,u-44.5+.04*(v-road(44))**2);
     }
     // 큰 굴곡 위에 잔 굴곡을 포갠다. 맵 좌표에 고정해 바닥 조각 사이에서도 이어진다.
@@ -132,7 +135,15 @@ function terrain(id, direction, props, base) {
     pixels[index+3]=255;
   }
   const onRoad=u=>cell(u,road(u));
-  return {objects,blocks,spawns,center:onRoad(23),ends:[onRoad(3),onRoad(44)],landings:[onRoad(7),onRoad(40)],
+  // 굴 끝 방 구역 — 방 중심 칸에 주머니 구역과 같은 5×5 꼴. 네모 칸이 다 열려 있어야 한다(SpawnRegion 의 오른쪽·아래쪽은 제외)
+  let chamberSpawn=null;
+  if(id===35){
+    const [cx,cy]=onRoad(CHAMBER_U);
+    chamberSpawn=[cx-2,cy-2,cx+3,cy+3];
+    for(let y=chamberSpawn[1];y<chamberSpawn[3];y++) for(let x=chamberSpawn[0];x<chamberSpawn[2];x++)
+      if(!open[y*size+x]) throw Error('맵 35 굴 끝 방 구역이 막힌 칸에 닿음');
+  }
+  return {objects,blocks,spawns,chamberSpawn,center:onRoad(23),ends:[onRoad(3),onRoad(44)],landings:[onRoad(7),onRoad(40)],
     junctions:pockets.map(([u])=>onRoad(u)),resolution,mask:png.encode({w:side,h:side,data:pixels}).toString('base64')};
 }
 const ids=new Set(fields.map(f=>f[0]));
@@ -149,6 +160,7 @@ for(const [id,name,ends,dir,level,pin,tex,props,mob] of fields) {
   mapRows.push([id,size,size,'dungeon',...t.center,...t.center,'',...level]);
   blockRows.push(...t.blocks);
   for(const rect of t.spawns) spawnRows.push([id,...rect,mob,3,15]);
+  if(chamberMobs[id]) spawnRows.push([id,...t.chamberSpawn,...chamberMobs[id]]);
   graphics[id]={cells:size,zone:'open',base:tex[0],patch:tex[1],mask:t.mask,objects:t.objects,trees:[],
     name,worldPin:pin,overseas:id>=31 && id<=33,junctions:t.junctions};
   graphics[id].detailMaskPx=t.resolution;

@@ -7,6 +7,7 @@
 #include <Common/ErrorLog.h>
 
 #include <Data/GameDataCsv.h>
+#include <Data/JobTable.h>   // 장비 줄의 job 칸 대조
 
 using GameDataCsv::DataLine;
 using GameDataCsv::ReadDataLines;
@@ -25,6 +26,56 @@ namespace
     };
     static_assert(sizeof(TAB_NAMES) / sizeof(TAB_NAMES[0]) == static_cast<unsigned>(InvTab::COUNT),
                   "TAB_NAMES 는 InvTab 마다 한 줄이어야 한다");
+
+    struct PartNames { const char* file; const char* display; };
+
+    // EquipSlot 순서 그대로(Protocol.h — 칸 번호 900~904 순서) — 줄 수가 모자라면 아래 단언이 컴파일을 막는다.
+    constexpr PartNames PART_NAMES[] = {
+        { "weapon", "무기" },
+        { "head",   "머리" },
+        { "body",   "몸통" },
+        { "feet",   "발" },
+        { "acc",    "장신구" },
+    };
+    static_assert(sizeof(PART_NAMES) / sizeof(PART_NAMES[0]) == static_cast<unsigned>(EquipSlot::COUNT),
+                  "PART_NAMES 는 EquipSlot 마다 한 줄이어야 한다");
+
+    // 글자 → 부위. 모르는 글자면 EquipSlot::COUNT
+    EquipSlot ParsePart(const std::string& s)
+    {
+        for (unsigned i = 0; i < static_cast<unsigned>(EquipSlot::COUNT); ++i)
+        {
+            if (s == PART_NAMES[i].file)
+                return static_cast<EquipSlot>(i);
+        }
+        return EquipSlot::COUNT;
+    }
+
+    // job · reqLevel 칸 — 빈칸은 0 으로 읽는다(장비가 아닌 줄은 빈칸이나 0). 숫자가 아니면 false
+    bool ParseIntOrBlank(const std::string& s, int64_t& out)
+    {
+        if (s.empty())
+        {
+            out = 0;
+            return true;
+        }
+        return ParseInt(s, out);
+    }
+
+    // mods 글자의 index 번째 항목(';' 로 나눈 차례) — 오류 문구에 파일 글자 그대로 싣는다(ParseStatMods 의 out[i] 와 같은 차례)
+    std::string ModItemText(const std::string& text, int32_t index)
+    {
+        size_t begin = 0;
+        for (int32_t i = 0; i < index; ++i)
+        {
+            const size_t end = text.find(';', begin);
+            if (end == std::string::npos)
+                return std::string();
+            begin = end + 1;
+        }
+        const size_t end = text.find(';', begin);
+        return text.substr(begin, (end == std::string::npos ? text.size() : end) - begin);
+    }
 
     // 글자 → 탭. 모르는 글자면 InvTab::COUNT
     InvTab ParseTab(const std::string& s)
@@ -50,7 +101,13 @@ const char* InvTabDisplayName(InvTab tab)
     return i < static_cast<unsigned>(InvTab::COUNT) ? TAB_NAMES[i].display : "?";
 }
 
-bool CItemTable::Load(const std::string& path)
+const char* EquipSlotFileName(EquipSlot slot)
+{
+    const unsigned i = static_cast<unsigned>(slot);
+    return i < static_cast<unsigned>(EquipSlot::COUNT) ? PART_NAMES[i].file : "?";
+}
+
+bool CItemTable::Load(const std::string& path, const CJobTable& jobs)
 {
     _rows.clear();
     _count = 0;
@@ -69,22 +126,26 @@ bool CItemTable::Load(const std::string& path)
     }
 
     int32_t perTab[static_cast<int>(InvTab::COUNT)] = {};
+    int32_t perPart[static_cast<int>(EquipSlot::COUNT)] = {};   // 부위별 장비 수 — 끝 로그
     int32_t moneyRows = 0;   // 돈 줄 수 — 하나만(헤더 [담는 자리])
     std::vector<std::string> cell;
     for (const DataLine& dl : lines)
     {
         SplitCsv(dl.text, cell);
-        if (cell.size() < 10)
+        // ⑴-0 칸 수 — 아홉(itemId~trade) 이상 · 열넷(look~mods 까지) 이하. SplitCsv 가 맨 끝 빈 칸 하나를 버려서
+        //   「장비가 아닌 줄의 끝 빈칸 넷」이 13칸으로 올 수 있다 — 모자란 끝 칸은 빈칸으로 채운다(12-17 보호구 · 장신구)
+        if (cell.size() < COL_MIN || cell.size() > COL_MAX)
         {
-            SLOG_ERROR("[ItemTable] {}줄: 칸이 {}개입니다 — itemId,name,tab,maxStack,healHp,icon,attack,healMp,price,trade 열 개가 필요합니다",
+            SLOG_ERROR("[ItemTable] {}줄: 칸이 {}개입니다 — itemId,name,tab,maxStack,healHp,icon,healMp,price,trade 아홉은 있어야 하고 look,slot,job,reqLevel,mods 까지 열넷을 넘으면 안 됩니다",
                        dl.fileLine, cell.size());
             return false;
         }
+        cell.resize(COL_MAX);
 
-        int64_t itemId = 0, maxStack = 0, healHp = 0, icon = 0, attack = 0, healMp = 0, price = 0, trade = 0;
+        int64_t itemId = 0, maxStack = 0, healHp = 0, icon = 0, healMp = 0, price = 0, trade = 0;
         if (!ParseInt(cell[0], itemId) || !ParseInt(cell[3], maxStack) ||
-            !ParseInt(cell[4], healHp) || !ParseInt(cell[5], icon) || !ParseInt(cell[6], attack) ||
-            !ParseInt(cell[7], healMp) || !ParseInt(cell[8], price) || !ParseInt(cell[9], trade))
+            !ParseInt(cell[4], healHp) || !ParseInt(cell[5], icon) ||
+            !ParseInt(cell[6], healMp) || !ParseInt(cell[7], price) || !ParseInt(cell[8], trade))
         {
             SLOG_ERROR("[ItemTable] {}줄: 숫자여야 하는 칸이 숫자가 아닙니다 — \"{}\"", dl.fileLine, dl.text);
             return false;
@@ -153,19 +214,19 @@ bool CItemTable::Load(const std::string& path)
                        dl.fileLine, healHp, healMp, itemId);
             return false;
         }
+        //    소비가 아닌 줄은 회복량이 0 — 끼우거나 담기만 하는 아이템의 회복량은 아무 일도 안 한다. 옛 꼴 줄(attack 칸이 있던 열 칸)을
+        //    그대로 두면 attack 값이 healMp 자리로 당겨지는데, 이 검사가 그것을 잡는다(12-17). 돈 줄은 아래 ⑻ 이 같은 것을 본다
+        if (!isMoney && tab != InvTab::USE && (healHp != 0 || healMp != 0))
+        {
+            SLOG_ERROR("[ItemTable] {}줄: 소비가 아닌 줄은 healHp · healMp 가 0 이어야 합니다 — 지금 {} · {} (아이템 {})",
+                       dl.fileLine, healHp, healMp, itemId);
+            return false;
+        }
 
         // ⑹ 그림 번호 — 서버는 안 쓰지만 음수면 웹 클라가 그릴 칸을 못 찾는다
         if (icon < 0)
         {
             SLOG_ERROR("[ItemTable] {}줄: icon {} 는 0 이상이어야 합니다 (아이템 {})", dl.fileLine, icon, itemId);
-            return false;
-        }
-
-        // ⑺ 착용 공격력 — 음수 금지. 장비가 아닌데 값이 있으면 끼울 수 없는 아이템의 값이라 아무 일도 안 한다(⑸ 와 같은 결)
-        if (attack < 0 || attack > 9999 || (tab != InvTab::EQUIP && attack != 0))
-        {
-            SLOG_ERROR("[ItemTable] {}줄: attack {} — 장비는 0~9999, 그 밖은 0 이어야 합니다 (아이템 {})",
-                       dl.fileLine, attack, itemId);
             return false;
         }
 
@@ -190,6 +251,85 @@ bool CItemTable::Load(const std::string& path)
         }
 
         ItemDef d;
+        const std::string& slotText = cell[COL_SLOT];
+        const std::string& jobText  = cell[COL_JOB];
+        const std::string& lvText   = cell[COL_REQ_LEVEL];
+        const std::string& modsText = cell[COL_MODS];
+
+        // ⑻-3 장비가 아닌 줄 — slot · job · reqLevel · mods 가 빈칸이나 0(끼울 수 없는 아이템의 장비 값은 아무 일도 안 한다 · ⑸ 와 같은 결)
+        if (tab != InvTab::EQUIP)
+        {
+            int64_t job = 0, reqLevel = 0;
+            if (!slotText.empty() || !ParseIntOrBlank(jobText, job) || job != 0 ||
+                !ParseIntOrBlank(lvText, reqLevel) || reqLevel != 0 || !modsText.empty())
+            {
+                SLOG_ERROR("[ItemTable] {}줄: 장비가 아닌 줄은 slot · job · reqLevel · mods 가 빈칸이나 0 이어야 합니다 (아이템 {})",
+                           dl.fileLine, itemId);
+                return false;
+            }
+        }
+        // ⑻-4 장비 줄 — 부위 → 직업 → 요구 레벨 → 능력치 차례(시험이 첫 오류 줄의 문구를 대조한다)
+        else
+        {
+            d.equipSlot = ParsePart(slotText);
+            if (slotText.empty())
+            {
+                SLOG_ERROR("[ItemTable] {}줄: 장비는 slot 이 있어야 합니다 — weapon · head · body · feet · acc (아이템 {})", dl.fileLine, itemId);
+                return false;
+            }
+            if (d.equipSlot == EquipSlot::COUNT)
+            {
+                SLOG_ERROR("[ItemTable] {}줄: 모르는 부위 \"{}\" — weapon · head · body · feet · acc 중 하나여야 합니다 (아이템 {})",
+                           dl.fileLine, slotText, itemId);
+                return false;
+            }
+            // 직업 — 0 = 공용 · 그 밖은 직업 표 번호(빈칸도 공용으로 읽는다)
+            int64_t job = 0;
+            if (!ParseIntOrBlank(jobText, job) ||
+                (job != 0 && (job < 0 || job > CJobTable::MAX_JOB_ID || !jobs.Has(static_cast<int32_t>(job)))))
+            {
+                SLOG_ERROR("[ItemTable] {}줄: job \"{}\" 가 직업 표(JobTable.csv)에 없습니다 — 0(공용)이나 직업 번호 (아이템 {})",
+                           dl.fileLine, jobText, itemId);
+                return false;
+            }
+            int64_t reqLevel = 0;
+            if (!ParseInt(lvText, reqLevel) || reqLevel < MIN_REQ_LEVEL || reqLevel > MAX_REQ_LEVEL)
+            {
+                SLOG_ERROR("[ItemTable] {}줄: reqLevel \"{}\" 는 {}~{} 여야 합니다 (아이템 {})",
+                           dl.fileLine, lvText, MIN_REQ_LEVEL, MAX_REQ_LEVEL, itemId);
+                return false;
+            }
+            // 능력치 — 하나 이상(아무것도 안 주는 장비는 오타 · 버프 표 ⑷ 와 같은 규칙) · 버프 표와 같은 읽기 + add 만 · root 금지
+            if (modsText.empty())
+            {
+                SLOG_ERROR("[ItemTable] {}줄: mods 항목이 비어 있습니다 — 장비는 능력치를 하나 이상 (아이템 {})", dl.fileLine, itemId);
+                return false;
+            }
+            std::string why;
+            if (!ParseStatMods(modsText, d.mods, d.modCount, why))
+            {
+                SLOG_ERROR("[ItemTable] {}줄: mods {} (아이템 {})", dl.fileLine, why, itemId);
+                return false;
+            }
+            for (int32_t i = 0; i < d.modCount; ++i)
+            {
+                // 장비 몫은 바탕에 더하는 값이라 add 만 — pct · mul 은 버프 몫의 차례(CStatSystem::BuildStats)다
+                if (d.mods[i].kind != BuffModKind::ADD)
+                {
+                    SLOG_ERROR("[ItemTable] {}줄: mods 항목 \"{}\" — 장비는 add 만 됩니다 (아이템 {})", dl.fileLine, ModItemText(modsText, i), itemId);
+                    return false;
+                }
+                // 묶임은 걸리고 풀리는 상태다 — 끼운 동안 내내 못 움직이는 장비는 뜻이 없다
+                if (d.mods[i].stat == BuffStat::ROOT)
+                {
+                    SLOG_ERROR("[ItemTable] {}줄: mods 항목 \"{}\" — 장비는 root 를 못 씁니다 (아이템 {})", dl.fileLine, ModItemText(modsText, i), itemId);
+                    return false;
+                }
+            }
+            d.job      = static_cast<int32_t>(job);
+            d.reqLevel = static_cast<int32_t>(reqLevel);
+        }
+
         d.itemId   = static_cast<int32_t>(itemId);
         d.name     = cell[1];
         d.store    = isMoney ? ItemStore::MONEY : ItemStore::SLOT;
@@ -197,7 +337,6 @@ bool CItemTable::Load(const std::string& path)
         d.maxStack = static_cast<int32_t>(maxStack);
         d.healHp   = static_cast<int32_t>(healHp);
         d.healMp   = static_cast<int32_t>(healMp);
-        d.attack   = static_cast<int32_t>(attack);
         d.price    = static_cast<int32_t>(price);
         d.tradable = (trade == 1);
 
@@ -218,6 +357,8 @@ bool CItemTable::Load(const std::string& path)
             _moneyId = static_cast<int32_t>(itemId);
         if (!isMoney)
             ++perTab[static_cast<int>(tab)];   // 돈 줄의 탭은 COUNT — 색인으로 쓰면 배열 밖이다
+        if (tab == InvTab::EQUIP)
+            ++perPart[static_cast<int>(_rows[static_cast<size_t>(itemId)].equipSlot)];
     }
 
     // 탭별 개수 — 탭 이름을 박아 쓰지 않고 표를 돈다(넷째 탭이 생겨도 로그에서 안 빠진다)
@@ -230,7 +371,16 @@ bool CItemTable::Load(const std::string& path)
         byTab += ' ';
         byTab += std::to_string(perTab[i]);
     }
-    SLOG_INFO("[ItemTable] {} — 아이템 {}개 ({} · 돈 {})", path, _count, byTab, moneyRows);
+    std::string byPart;   // 부위별 장비 수 — 탭과 같은 꼴로 표를 돈다
+    for (unsigned i = 0; i < static_cast<unsigned>(EquipSlot::COUNT); ++i)
+    {
+        if (i > 0)
+            byPart += " · ";
+        byPart += PART_NAMES[i].display;
+        byPart += ' ';
+        byPart += std::to_string(perPart[i]);
+    }
+    SLOG_INFO("[ItemTable] {} — 아이템 {}개 ({} · 돈 {}) · 장비 {}", path, _count, byTab, moneyRows, byPart);
     return true;
 }
 

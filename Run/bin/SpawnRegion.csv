@@ -24,6 +24,7 @@
 #   2026-11-22 maps 4-16 (piece 5): placeholder rows - the snake in the four corner regions of the new layout (border 6, cross 12),
 #     count = region area / 110 (map 1 density). Piece 6 replaces the monsters, counts and levels per floor.
 #   Maps 4..16 (hunting grounds): the rectangles are the clearings of WebClient/tools/hunt/layout.js - build.js rewrites x0,y0,x1,y1 only (monster, count, regen kept row by row).
+#   Maps 25-35 rows are written by WebClient/tools/hunt/open-fields.js — map 35 also gets the snake (5) region in the chamber at the cave end (2026-12-15).
 #   [hunt_curves] 2026-11-23 piece 6: the monsterId cell of maps 1, 2, 4-16 is written by Tools/balance/hunt_curves.js monster - the kinds of that floor (one or two), row by row in turn.
 #   [hunt_curves]   Counts, rectangles and regen are left as they are (rectangles: WebClient/tools/hunt/build.js). The Guryungi row (monster 2) stays.
 #   [hunt_curves] 2026-11-23 piece 7: field boss rows (129 · 139 · 149, one each) and minion rows (138 · 148, three each - brought back by their boss's revive) right after
@@ -125,6 +126,9 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 16,56,80,89,100,146,13,3
 16,59,107,62,110,149,1,1800
 16,59,107,62,110,148,3,1800
+36,30,14,36,20,103,3,15
+36,11,28,17,34,104,3,15
+36,27,41,33,45,104,3,15
 25,12,27,16,30,101,3,15
 25,31,30,36,35,101,3,15
 26,29,27,34,32,103,3,15
@@ -147,3 +151,4 @@ mapId,x0,y0,x1,y1,monsterId,count,regenSec
 34,31,31,36,36,103,3,15
 35,16,29,21,34,103,3,15
 35,28,12,33,17,103,3,15
+35,21,6,26,11,5,3,15

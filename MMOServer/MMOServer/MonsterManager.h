@@ -114,7 +114,7 @@ public:
     //   ★ 판단 순회(Tick) 중에는 부르지 않는다 — 도는 목록에서 지우면 순회가 깨진다(단언).
     //     지금 몬스터를 죽이는 건 플레이어의 공격·스킬(틱 1 패킷 처리)뿐이다. 한 번에 여럿을 죽이는 범위 스킬(어검술)도
     //     「대상을 다 고른 뒤 피해 적용」으로 짰다(CSkillSystem 의 대상 버퍼 — SelectTargets 로 모은 뒤 ApplyEffect 가 하나씩).
-    void Despawn(CMonster* monster);
+    void Despawn(CMonster* monster, uint64_t frame);
 
     // 존 틱이 맵 경계에서 세웠다 → 다음 틱에 바로 다시 판단하게 한다(CZone::Tick 이 부른다).
     void OnBlockedByWall(CMonster* monster);
@@ -124,6 +124,7 @@ public:
     //     보스와 다른 몬스터가 같이 들어 있고 보스가 먼저 죽을 때 여기서 지우면 버퍼의 다음 칸이 해제된 주소다.
     //   그 뒤로 이 존은 리젠·판단을 안 한다 — 되살리기 요청도 버린다. 방은 사람이 다 나가면 빈 채널 정리가 지운다.
     //   다음 Tick 은 같은 프레임의 게임 루프 1-1) 일 수도 있다 — 사람의 공격·스킬(1) 패킷 처리)이 보스를 죽이면 그 뒤에 1-1) 이 온다.
+    bool Cleared() const { return _cleared; }
     void RequestClear();
 
     // 되살리기 요청 — 이 존에서 그 몬스터의 구역마다 「다음 Tick 의 리젠에서 빈 점 채우기」 표시만 세운다(RegenDue 가 깐다 = 정확히 죽은 수).
@@ -217,6 +218,7 @@ private:
     {
         std::vector<uint8_t> taken;            // 점(count 개)마다 몬스터가 있나
         uint64_t             nextRegenFrame = 0;
+        bool                 fieldBoss = false;
         bool                 reviveDue = false;   // 되살리기 요청(RequestRevive) — 다음 RegenDue 가 주기와 상관없이 빈 점을 채운다
     };
     std::vector<RegionState> _regions;

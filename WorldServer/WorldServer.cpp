@@ -1,4 +1,6 @@
 ﻿#include "WorldServer.h"
+#include <Deployment/Rollout.h>
+#include <Config/LocalListener.h>
 
 #include <Common/ErrorLog.h>
 #include <Link/SessionTag.h>
@@ -35,7 +37,7 @@ namespace
 CWorldServer::CWorldServer(const WorldServerConfig& config, const ServerLinkConfig& link)
     : _config(config)
     , _link(link)
-    , _network(config.port, config.maxClients + link.sessionReserve, "WorldServer", _monitor,
+    , _network(LocalListener::DefaultPort(config.port), config.maxClients + link.sessionReserve, "WorldServer", _monitor,
                config.workerThreads, SEND_WORKERS, RIO_WORKERS, COMPLETION_BATCH, SEND_DEPTH)
     , _loop(_network, _monitor, config.logicPeriodMs)
     , _account(_network, _monitor, AccountLink(link))
@@ -44,6 +46,7 @@ CWorldServer::CWorldServer(const WorldServerConfig& config, const ServerLinkConf
     , _mailRelay(_peers, _account, _monitor, _presence, link.replyTimeoutSec)
     , _mailSignal(_peers, _monitor, _presence)
     , _whisper(_peers, _monitor, _presence)
+    , _friend(_peers, _monitor, _presence)
     , _accountTable(LINK_PACKET_FIRST, LINK_PACKET_LAST)
     , _zoneTable(LINK_PACKET_FIRST, LINK_PACKET_LAST)
     , _coreMetrics(_monitor)
@@ -57,6 +60,11 @@ bool CWorldServer::RegisterRoutes()
 
     ok = _zoneTable.Register<LINK_HEARTBEAT>([](SessionId, CSerialBuffer*) {}) && ok;
     ok = _zoneTable.Register<LINK_ZONE_REGISTER>([this](SessionId id, CSerialBuffer* msg) { OnZoneRegister(id, msg); }) && ok;
+    ok = _zoneTable.Register<LINK_DEPLOY_REGISTER>([this](SessionId id, CSerialBuffer* msg) { OnZoneRegister(id, msg); }) && ok;
+    ok = _zoneTable.Register<LINK_DEPLOY_SYNC>([this](SessionId id, CSerialBuffer* msg)
+    {
+        if (!Rollout::Sync(id, msg)) _peers.Disconnect(id);
+    }) && ok;
     ok = _zoneTable.Register<LINK_ZONE_ONLINE_LIST>([this](SessionId id, CSerialBuffer* msg) { OnOnlineList(id, msg); }) && ok;
     ok = _zoneTable.Register<LINK_ZONE_CHAR_ENTER>([this](SessionId id, CSerialBuffer* msg) { OnCharEnter(id, msg); }) && ok;
     ok = _zoneTable.Register<LINK_ZONE_CHAR_LEAVE>([this](SessionId id, CSerialBuffer* msg) { OnCharLeave(id, msg); }) && ok;
@@ -66,11 +74,13 @@ bool CWorldServer::RegisterRoutes()
     ok = _mailRelay.RegisterRoutes(_zoneTable, _accountTable) && ok;
     ok = _mailSignal.RegisterRoutes(_zoneTable, _accountTable) && ok;
     ok = _whisper.RegisterRoutes(_zoneTable) && ok;
+    ok = _friend.RegisterRoutes(_zoneTable) && ok;
     return ok;
 }
 
 bool CWorldServer::Start()
 {
+    if (!Rollout::Start(Rollout::World)) return false;
     if (!RegisterRoutes())
     {
         SLOG_ERROR("[WorldServer] 처리표 등록 실패 — 번호대 밖이거나 같은 번호를 두 번 등록했다");
@@ -78,7 +88,8 @@ bool CWorldServer::Start()
     }
 
     _network.SetUntaggedSessionLimit(_config.maxClients);   // 손님 포트가 서버 간 연결 자리를 못 먹게
-    if (!_network.AddListener(_link.world.ip.c_str(), _link.world.port, static_cast<int>(SessionTag::LinkDown)))
+    if (!LocalListener::AddWeb(_network, _config.port)) return false;
+    if (!_network.AddListener(LocalListener::Address(_link.world.ip.c_str()), _link.world.port, static_cast<int>(SessionTag::LinkDown)))
     {
         SLOG_ERROR("[WorldServer] 서버 간 포트 주소가 틀림: {}:{}", _link.world.ip, _link.world.port);
         return false;
@@ -98,7 +109,7 @@ bool CWorldServer::Start()
         [this](SessionId id) { _account.OnDisconnected(id); });
     _loop.SetRoute(SessionTag::LinkDown, &_zoneTable,
         [this](SessionId id) { _peers.OnConnected(id); },
-        [this](SessionId id) { _peers.OnDisconnected(id); });
+        [this](SessionId id) { Rollout::Disconnected(id); _peers.OnDisconnected(id); });
     _loop.SetPeriodic([this](int64_t nowMs) { Periodic(nowMs); });
 
     _account.SetHandlers(
@@ -144,16 +155,29 @@ void CWorldServer::Stop()
 
     _endpoint.Stop();
     _account.Stop();       // 코어를 내리기 전에 — 종료 중 세션 표를 건드리지 않게(코어 약속)
-    _loop.Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
+    _loop.Stop();
+    Rollout::Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
     _network.ShutdownServer();
 }
 
 void CWorldServer::Periodic(int64_t nowMs)
 {
+    if (Rollout::Enabled()) for (int slot=0;slot<Rollout::GroupCount();++slot)
+    {
+        std::vector<CharacterId> settled;
+        Rollout::Tick({0,0,_presence.OnlineOn(Rollout::SourceAt(slot))},slot,&settled);
+        for (const auto id:settled)
+        {
+            const auto* person=_presence.Find(id);
+            if (person && ToInt(person->zoneId)==Rollout::SourceAt(slot) && _presence.Leave(person->zoneSession,id))
+                _partyFlow.Offline(id);
+        }
+    }
     _account.Tick(nowMs);
     _peers.Tick(nowMs);
     _partyFlow.Tick(nowMs);
     _mailRelay.Tick(nowMs);
+    _friend.Tick(nowMs);   // 옮겨 가는 사람의 시한 · 친구 알림 내보내기 예산(주기마다 채움)
 
     if (nowMs >= _nextSweepMs)
     {
@@ -167,8 +191,9 @@ void CWorldServer::Periodic(int64_t nowMs)
 void CWorldServer::OnZoneRegister(SessionId sessionId, CSerialBuffer* msg)
 {
     LINK_ZONE_REGISTER packet;
-    if (!PacketSend::Read(msg, packet))
+    if (!Rollout::ReadRegistration(sessionId, msg, packet))
     {
+        _peers.Disconnect(sessionId);
         _monitor._packetErrors.Inc();
         return;
     }
@@ -193,7 +218,10 @@ void CWorldServer::OnZoneRegister(SessionId sessionId, CSerialBuffer* msg)
 void CWorldServer::OfflineAll(const std::vector<CharacterId>& removed)
 {
     for (const CharacterId id : removed)
+    {
         _partyFlow.Offline(id);
+        _friend.Offline(id);   // 존 서버가 죽거나 다시 등록함 — 다른 존의 친구에게 나감 알림(옮겨 가는 중이면 미룬다)
+    }
 }
 
 bool CWorldServer::CheckRegistered(SessionId sessionId)
@@ -222,6 +250,7 @@ void CWorldServer::OnOnlineList(SessionId sessionId, CSerialBuffer* msg)
         return;
     }
 
+    Rollout::OnlineRows(sessionId, head.count);
     const char* data = msg->GetReadBufferPtr() + sizeof(head);
     for (uint16_t i = 0; i < head.count; ++i)
     {
@@ -261,7 +290,10 @@ void CWorldServer::OnCharLeave(SessionId sessionId, CSerialBuffer* msg)
     // 채널 이동은 새 존 서버의 입장 알림이 먼저 올 수 있다 — 그러면 장부의 줄이 새 존 서버 것이라 Leave 가 false 고 오프라인이 아니다
     const CharacterId id{ packet.characterId };
     if (_presence.Leave(sessionId, id))
+    {
         _partyFlow.Offline(id);
+        _friend.Offline(id);   // 옮겨 가는 중(MOVING)이면 나감 알림을 미룬다 — 새 존의 입장이 먼저 왔으면 Leave 가 false 라 여기 안 온다
+    }
     else
         _partyFlow.ResendToOldZone(sessionId, id);
 }
@@ -336,5 +368,6 @@ std::string CWorldServer::BuildMetricsText()
     _mailRelay.WriteMetrics(ss);
     _mailSignal.WriteMetrics(ss);
     _whisper.WriteMetrics(ss);
+    _friend.WriteMetrics(ss);
     return ss.str();
 }

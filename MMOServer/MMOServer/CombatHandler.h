@@ -108,7 +108,7 @@ private:
     void OnDeath(CZone* zone, CCharacter* attacker, CCharacter* target) override;   // 죽은 목록 → DEATH → 경험치 → 드랍 → 몬스터면 지움
 
     // ── 지속 효과 (USE_COMBAT) ──
-    // 걸기·만료·정리는 CBuffSystem(_buffSystem) — 여기는 알림을 받아 CSelfNotifier 에 넘기기만. 틱 3-2b 가 만료를 훑고,
+    // 걸기·만료·정리는 CBuffSystem(_buffSystem) — 여기는 알림을 받아 CSelfNotifier 에 넘기기만. 틱 시작에 만료를 훑고,
     //   사라지는 두 길(놓기의 「떠남」 알림 — 게임 서버의 OnLeavingGame → Forget · OnDeath → ClearAll)이 목록에서 뺀다(BuffSystem.h [목록은 틱 너머로 주소를 든다]).
     // 효과 알림 (IBuffEvents) — 스탯은 이미 다시 선 뒤다. 사람이면 S2C_ACTOR_BUFF(본인) — 바뀐 스탯은 틱 끝 CStatSync 가 뒤따라 보낸다. 몬스터면 보낼 세션이 없다.
     void OnBuffChanged(CCharacter* target, int32_t buffId) override;
@@ -135,6 +135,8 @@ private:
 
     // 되살려라 (ISkillEvents) — 존의 몬스터 관리자에 요청만 넘긴다(RequestRevive — 깔기는 다음 틱 리젠 · 등장 알림은 OnMonsterSpawn 그대로).
     void OnRevive(CZone* zone, CCharacter* caster, int32_t monsterId) override;
+    // 옮겨라 (ISkillEvents · 12-16) — 바라볼 쪽을 적고 배치의 「존 안에서 자리만 옮기기」(MoveWithinZone — 운영자 /goto 와 같은 길)로 넘긴 뒤 옮긴 수를 센다
+    void OnSkillMove(CZone* zone, CCharacter* caster, const SkillDef& def, float x, float y, Direction face) override;
     void OnSkillEffect(CZone* zone, CCharacter* caster, const SkillDef& def, CCharacter* target) override;
     void OnHealed(CCharacter* target) override;
 #endif

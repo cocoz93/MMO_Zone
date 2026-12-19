@@ -77,6 +77,7 @@ namespace
             *buf << static_cast<uint16_t>(CInventory::SlotNumberOf(i));
             *buf << static_cast<int>(s.itemId);
             *buf << static_cast<int>(s.count);
+            *buf << static_cast<uint8_t>(s.enhance);   // 강화 단계(InventoryEntry 끝) — 맡긴 장비의 단계가 창고 창에 보인다
         }
         FinalizePacket(buf);
         assert(buf->GetDataSize() ==

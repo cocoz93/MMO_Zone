@@ -16,6 +16,7 @@
 //
 // [두 축] 스킬마다 다른 것은 숫자뿐이라 클래스를 스킬마다 두지 않는다. 코드로 늘어나는 것은 둘이다 —
 //   대상 종류(SkillTarget → SelectTargets) · 효과 종류(SkillEffect → ApplyEffect). 새 종류 = 그 축의 case 하나.
+//   옮기기(MOVE · 12-16)만 효과 전에 하나를 더 본다 — 갈 자리(CheckMoveSpot · BLOCKED). 「뒤」가 대상에 달려 대상 고르기 뒤 · 비용 앞이다.
 //
 // [비용은 마지막에] 체력·마력·쿨타임은 대상 확인까지 모든 검사를 지난 뒤에만 뗀다 — 거절이면 아무것도 안 바뀐다.
 //   시전 시간이 있는 스킬(12-09)은 이 「마지막」이 다 외운 틱이다 — 시작 검사 → 외우는 중(공격 컴포넌트 _cast) → 끝 검사 → 떼기 · 효과(FinishCast).
@@ -23,7 +24,7 @@
 //   게임 로직이 한 스레드라 검사와 떼기 사이에 끼어드는 일이 없다. 재료가 생겨도 같은 자리에서 뗀다.
 //
 // [계층 경계]
-//  CCharacter·CZone(넘겨받아 전투에 건넬 뿐)·스킬 표·CCombatSystem·CBuffSystem·CGameMonitor 를 안다. 세션·패킷·CGameServer 는 모른다.
+//  CCharacter·CZone(넘겨받아 전투에 건네고, 이동 스킬의 갈 자리만 묻는다 — CheckLanding · 12-16)·스킬 표·CCombatSystem·CBuffSystem·CGameMonitor 를 안다. 세션·패킷·CGameServer 는 모른다.
 //  객체는 CGameServer 가 멤버로 든다 — CCombatSystem·CBuffSystem 을 참조로 받으므로 그 뒤에 선언한다(멤버는 선언 순서로 세워진다).
 // ==========================================================================
 #pragma once
@@ -34,6 +35,7 @@
 
 #include "BuildConfig.h"   // USE_SKILL — 안 읽으면 아래 #if 가 조용히 0 이 된다
 #include "CharacterComponents.h"   // CAttackComponent::SkillBookEntry — CheckCaster 가 기술 목록 항목을 돌려준다(중첩 타입은 앞선 선언으로 못 쓴다)
+#include "SkillTable.h"            // MoveSpot — 이동 스킬이 갈 자리를 값으로 든다(_moveSpot) · Direction(OnSkillMove)
 
 #if USE_SKILL
 
@@ -60,6 +62,7 @@ enum class SkillReject : uint8_t
     LOW_MP,      // 마력이 비용보다 적다(몬스터는 마력이 0 이라 마력 드는 스킬이면 늘 여기 — 그래서 몬스터 스킬 표 읽기가 costMp 0 만 받는다)
     OUT_OF_RANGE,// 대상 지정 기술의 대상이 사거리 밖이다(11-03)
     NO_TARGET,   // 맞을 상대가 없다(사람이 쓰면 몬스터만, 몬스터가 쓰면 사람만 맞는다)
+    BLOCKED,     // 갈 자리가 못 가는 칸이다 — 이동 스킬만(CheckMoveSpot · 12-16). 대상을 고른 뒤에 본다(「뒤」는 대상이 있어야 정해진다)
     COUNT
 };
 
@@ -105,6 +108,10 @@ public:
     //   몬스터를 끈 빌드에선 받는 쪽이 아무것도 안 한다(되살리기 줄은 user=monster 라 몬스터가 없으면 아무도 안 쓴다).
     virtual void OnRevive(CZone* zone, CCharacter* caster, int32_t monsterId) = 0;
 
+    // 옮겨라 — 효과 MOVE(시전 알림 뒤 · 12-16 검사 이동기). 자리 · 바라볼 쪽은 이 층이 정했고 갈 수 있는지도 봤다(CheckMoveSpot).
+    //   옮기기 · 저장 표시 · 알림은 받는 쪽(CPlayerPlacement::MoveWithinZone) — 이 층은 배치를 모른다([계층 경계]). 시전자는 사람뿐이다(표 읽기가 막는다)
+    virtual void OnSkillMove(CZone* zone, CCharacter* caster, const SkillDef& def, float x, float y, Direction face) = 0;
+
     // 피해가 없는 효과가 이 대상에게 났다(회복 · 남에게 건 버프) → 대상 주변에 S2C_SKILL_EFFECT. 자기에게만 거는 버프는 안 온다.
     virtual void OnSkillEffect(CZone* zone, CCharacter* caster, const SkillDef& def, CCharacter* target) = 0;
 
@@ -116,7 +123,10 @@ class CSkillSystem
 {
 public:
     // 표는 게임 서버가 든 것을 참조한다 — 기동 때 LoadGameDataFiles 가 채운 뒤에만 부른다.
-    CSkillSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor, CCombatSystem& combat, CBuffSystem& buff, ISkillEvents& events);
+    CSkillSystem(const CGameDataFiles& tables, CGameMonitor& gameMonitor, CCombatSystem& combat, CBuffSystem& buff, ISkillEvents& events, const int64_t& nowMs);
+
+    // 몬스터의 기술 선택과 실제 시전이 같은 시각으로 쿨타임을 판정한다.
+    int64_t NowMs() const { return _nowMs; }
 
     // 스킬 한 번 — 통과면 COUNT(비용을 떼고 효과까지 냈다), 아니면 거절 사유(아무것도 안 바뀌었다).
     //   skillId 는 와이어에서 온 값 그대로 넣어도 된다(표에 없으면 BAD_SKILL). frame = CGameServer::_frameCount.
@@ -139,7 +149,7 @@ private:
     //    뗄 마력은 표 값 그대로(SkillDef::costMp)라 따로 돌려주지 않는다.
     //    시전자의 컴포넌트(체력·공격)은 UseSkill 이 입구에서 한 번 꺼내 넘긴다. 공격 컴포넌트가 const 가 아닌 까닭은 항목을 돌려주려고다(검사는 아무것도 안 바꾼다).
     SkillReject CheckCaster(const CHealthComponent& health, CAttackComponent& attack,
-                            int32_t skillId, uint64_t frame, const SkillDef*& outDef,
+                            int32_t skillId, const SkillDef*& outDef,
                             CAttackComponent::SkillBookEntry*& outEntry, int32_t& outHpCost) const;
 
     // 3~6) 통과한 시전의 뒤 절반 — 시전 전 체력 → 떼기 · 쿨타임 → 시전 알림 → 효과. 바로 나가는 스킬(UseSkill)과 다 외운 주문(FinishCast)이 같이 쓴다.
@@ -149,6 +159,11 @@ private:
 
     // 2) 대상 축 — _targets 를 채운다. 하나도 없으면 NO_TARGET, 있으면 COUNT.
     SkillReject SelectTargets(CZone* zone, CCharacter* caster, const SkillDef& def, ActorId targetActorId);
+
+    // 2-1) 갈 자리 — 효과 MOVE 만(다른 효과는 바로 COUNT). 고른 대상의 뒤(BehindTarget)를 세어 존에 묻고(CZone::CheckLanding)
+    //   못 가면 BLOCKED(까닭은 지표 _moveBlocked 칸마다), 가면 _moveSpot 에 적고 COUNT. 대상을 고른 뒤 · 비용 전 — 거절이면 아무것도 안 뗀다.
+    //   시작 검사(UseSkill)와 끝 검사(FinishCast)가 같이 부른다 — 외우는 동안 대상이 움직였으면 끝에서 그때 자리로 다시 잰다.
+    SkillReject CheckMoveSpot(CZone* zone, CCharacter* caster, const SkillDef& def);
 
     // 6) 효과 축 — _targets 에 효과를 내고 버퍼를 비운다. hpBefore = 비용을 떼기 전 체력(피해 식의 바탕).
     void ApplyEffect(CZone* zone, CCharacter* caster, const SkillDef& def, int32_t hpBefore, uint64_t frame);
@@ -161,10 +176,17 @@ private:
     CCombatSystem&        _combat;   // 대상 찾기(FindFrontTarget · CollectCandidates)와 맞힌 뒤 처리(ApplyHit)를 일반 공격과 같이 쓴다
     CBuffSystem&          _buff;     // 지속 효과 걸기(Apply) — 효과 축 BUFF_* 가 부른다. 스탯 다시 세우기·알림은 그쪽 몫
     ISkillEvents&         _events;
+    const int64_t&        _nowMs;   // 게임 루프의 단조 시각
 
     // 대상 버퍼 — 다 고른 뒤 하나씩 적용한다(섹터 목록을 도는 중에 맞히면 죽은 몬스터가 목록에서 빠져 순회가 깨진다).
     //   멤버로 두고 재사용한다(시전마다 할당하지 않게). 적용 뒤 비운다 — 해제된 몬스터를 가리키는 칸을 남기지 않는다.
     std::vector<CCharacter*> _targets;
+
+    // 이동 스킬이 갈 자리 — CheckMoveSpot 이 적고 ApplyEffect(MOVE)가 쓰고 지운다. 한 호출(UseSkill · FinishCast) 안에서만 산다 —
+    //   한 틱에 여러 사람이 시전하면 덮이므로 틱 너머로 들지 않는다(외우기 시작 · FinishCast 첫머리에서 지운다).
+    //   그래서 끝 검사에서 CheckMoveSpot 을 빠뜨리면 「안 옮겨짐 + 오류 로그」로 드러난다(ApplyEffect).
+    MoveSpot _moveSpot{};
+    bool     _moveSpotSet = false;
 };
 
 #endif // USE_SKILL

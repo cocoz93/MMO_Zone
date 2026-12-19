@@ -1,7 +1,7 @@
 {
   "//": "있어야 할 봇 테스트 — CMakeLists.txt 의 add_bot_test 에서 줄이 빠지면 실행기가 실패로 끝낸다. 테스트를 새로 등록하면 여기에도 더한다",
   "smoke": ["bot_enter_move", "bot_tables"],
-  "critical": ["bot_save_reconnect", "bot_pickup", "bot_shop", "bot_trade", "bot_mail", "bot_character", "bot_item_discard", "bot_storage", "bot_bag_sort"],
-  "other": ["bot_zone_move", "bot_room_reward", "bot_whisper", "bot_db_upgrade", "bot_web_bag_sort"],
+  "critical": ["bot_save_reconnect", "bot_pickup", "bot_shop", "bot_trade", "bot_mail", "bot_character", "bot_item_discard", "bot_storage", "bot_bag_sort", "bot_item_enhance", "bot_equip_parts"],
+  "other": ["bot_zone_move", "bot_room_reward", "bot_whisper", "bot_db_upgrade", "bot_web_bag_sort", "bot_kiln_cave_snake", "bot_map36", "bot_skill_blink", "bot_web_skill_blink", "bot_web_item_enhance", "bot_friend", "bot_web_friend", "bot_duel", "bot_web_duel", "bot_web_equip_parts"],
   "qa": ["bot_dummy_qa"]
 }

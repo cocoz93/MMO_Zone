@@ -1,4 +1,5 @@
 ﻿#include "BuffSystem.h"
+#include "CombatTime.h"
 
 #if USE_COMBAT
 
@@ -39,7 +40,7 @@ void CBuffSystem::RemoveFromList(CCharacter* c)
     _buffed.erase(std::remove(_buffed.begin(), _buffed.end(), c), _buffed.end());
 }
 
-void CBuffSystem::Apply(CCharacter* target, int32_t buffId, uint64_t frame)
+void CBuffSystem::Apply(CCharacter* target, int32_t buffId, int64_t nowMs)
 {
     const BuffDef* def = _tables.Buffs().Find(buffId);
     assert(def != nullptr && "표에 없는 버프 — 거는 쪽의 표 읽기(스킬 표 ⑸)가 번호를 대조했다");
@@ -48,12 +49,12 @@ void CBuffSystem::Apply(CCharacter* target, int32_t buffId, uint64_t frame)
 
     CBuffComponent& buffs = BuffsOf(target);
     auto& m = _gameMonitor._buff;
-    const uint64_t expireFrame = frame + def->durationFrames;
+    const int64_t expireAtMs = nowMs + CombatTime::DurationMs(def->durationFrames);
 
     if (ActiveBuff* active = buffs.Find(buffId))
     {
         m._refreshed[def->index].Inc();   // 되감기 — 같은 번호를 다시 걸면 시간만 다시
-        active->expireFrame = expireFrame;
+        active->expireAtMs = expireAtMs;
     }
     else
     {
@@ -61,7 +62,7 @@ void CBuffSystem::Apply(CCharacter* target, int32_t buffId, uint64_t frame)
             _buffed.push_back(target);
         m._applied[def->index].Inc();
         m._active.Inc();
-        buffs._activeBuffs.push_back(ActiveBuff{ buffId, expireFrame });
+        buffs._activeBuffs.push_back(ActiveBuff{ buffId, expireAtMs });
     }
 
     RecalcAndNotifyMotion(target);   // 바탕 + 장비 뒤에 수정 항목 — 체력·마력은 최대치만 맞춘다
@@ -79,7 +80,7 @@ void CBuffSystem::RecalcAndNotifyMotion(CCharacter* target)
         _events.OnRooted(target);
 }
 
-void CBuffSystem::Tick(uint64_t frame)
+void CBuffSystem::Tick(int64_t nowMs)
 {
     if (_buffed.empty())
         return;
@@ -96,7 +97,7 @@ void CBuffSystem::Tick(uint64_t frame)
         // 뒤엣것과 바꿔치기로 제거 — 순서가 뜻을 갖지 않는 목록이다. k 는 안 올린다(방금 당겨온 것을 아직 안 봤다)
         for (size_t k = 0; k < list.size(); )
         {
-            if (frame < list[k].expireFrame)
+            if (nowMs < list[k].expireAtMs)
             {
                 ++k;
                 continue;
@@ -156,9 +157,9 @@ void CBuffSystem::ClearAll(CCharacter* target)
         _events.OnBuffChanged(target, cleared[k]);
 }
 
-bool CBuffSystem::Restore(CCharacter* target, const BuffDef& def, uint64_t remainFrames, uint64_t frame)
+bool CBuffSystem::Restore(CCharacter* target, const BuffDef& def, int64_t expireAtMs)
 {
-    assert(remainFrames > 0 && "남은 틱 0 은 이미 끝난 항목이다 — 호출부가 지난 항목을 거른다");
+    assert(expireAtMs != 0 && "호출부가 만료 항목을 거른다");
     CBuffComponent& buffs = BuffsOf(target);
     if (buffs.Find(def.buffId) != nullptr)
         return false;
@@ -168,7 +169,7 @@ bool CBuffSystem::Restore(CCharacter* target, const BuffDef& def, uint64_t remai
     _gameMonitor._buff._restored[def.index].Inc();
     _gameMonitor._buff._active.Inc();
 
-    buffs._activeBuffs.push_back(ActiveBuff{ def.buffId, frame + remainFrames });
+    buffs._activeBuffs.push_back(ActiveBuff{ def.buffId, expireAtMs });
     return true;   // 스탯·알림은 호출부 몫(헤더 주석 ⑴)
 }
 

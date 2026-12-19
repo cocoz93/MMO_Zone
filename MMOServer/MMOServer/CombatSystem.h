@@ -5,6 +5,8 @@
 //  - 공격 한 번의 처음부터 끝까지: 쿨타임 판정 → 대상 찾기(섹터 훑기) → 피해 → 죽음 필드
 //  - 대상 찾기(FindFrontTarget · CollectCandidates)와 맞힌 뒤 처리(ApplyHit)는 따로 열어 둔다 — 스킬도 같은 것을 부른다
 //  - 맞지 않고 쓰러뜨리기(Kill — 운영자 /die) — 죽음은 맞아 죽을 때와 같은 한 길(Die)로 간다
+//  - 결투(USE_DUEL) — 서로 결투 상대인 두 사람 사이의 한 대가 체력을 0 으로 만들려 하면 1 에서 멈추고 결투 규칙(CDuelSystem::Defeated)에 알린다(Die 로 안 간다).
+//    결투 상대 한 사람은 파티 거르기를 건너뛴다. 그 밖의 타격은 이 처리를 안 지난다(IsDuelPair — Player.h)
 //  - 그 과정에서 정한 것을 지표(CGameMonitor)로 센다 — 무엇을 정했는지는 여기서만 안다
 //  - 송신·죽은 목록·보상은 하지 않는다 — 일이 생기면 ICombatEvents 로 알리고, 받는 쪽(CCombatHandler)이 한다
 //
@@ -29,6 +31,9 @@
 class CZone;
 class CCharacter;
 class CGameMonitor;
+#if USE_DUEL
+class CDuelSystem;
+#endif
 
 // 공격 흐름이 일이 생길 때 부르는 알림 — CCombatHandler 가 구현한다(패킷 조립·송신·죽은 목록·보상 부르기 — 게임 서버 나누기 9 단계).
 //   "패킷을 보내라"가 아니라 "무슨 일이 있었다"로 알린다 — 패킷 조립 함수는 CCombatHandler(CombatHandler.cpp) 안에 있고,
@@ -58,7 +63,12 @@ public:
 class CCombatSystem
 {
 public:
+#if USE_DUEL
+    // duelSystem = 결투 규칙(빌린 것) — 바닥에서 멈춘 직후 Defeated 를 부른다. 규칙끼리 직접 부르고, 보내기는 결투 규칙이 자기 알림으로 한다
+    CCombatSystem(CGameMonitor& gameMonitor, ICombatEvents& events, CDuelSystem& duelSystem);
+#else
     CCombatSystem(CGameMonitor& gameMonitor, ICombatEvents& events);
+#endif
 
     // 공격 한 번 — 플레이어(RecvAttack)와 몬스터(CMonsterManager::Think)가 같이 쓴다.
     //   frame 은 CGameServer::_frameCount — 쿨타임과 죽은 프레임의 기준.
@@ -120,6 +130,9 @@ private:
 
     CGameMonitor&  _gameMonitor;
     ICombatEvents& _events;
+#if USE_DUEL
+    CDuelSystem&   _duel;   // 결투 규칙 — 빌린 것(게임 서버가 이것보다 먼저 세운다)
+#endif
 };
 
 #endif // USE_COMBAT

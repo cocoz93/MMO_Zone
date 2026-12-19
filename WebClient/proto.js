@@ -73,7 +73,15 @@
     // 창고 (USE_STORAGE) — 창고 NPC 앞에서 가방 ↔ 창고 20칸. 1122~1129 는 비워 둔다(Protocol.h 와 같은 번호)
     C2S_STORAGE_OPEN:1130, S2C_STORAGE_LIST:1131, C2S_STORAGE_PUT:1132, C2S_STORAGE_TAKE:1133, S2C_STORAGE_FAIL:1134,
     // 가방 정리 (USE_INVENTORY) — 요청 하나에 세 탭. 답은 바뀐 칸의 S2C_INVENTORY_SLOT 뿐. 1135~1139 는 비워 둔다(Protocol.h 와 같은 번호)
-    C2S_INVENTORY_SORT:1140
+    C2S_INVENTORY_SORT:1140,
+    // 장비 강화 (USE_ENHANCE) — 대장장이 앞에서 장비 한 칸을 +1. 답은 요청마다 결과 한 장(성공이면 그 앞에 칸 · 돈 패킷). 1141~1149 는 비워 둔다(Protocol.h 와 같은 번호)
+    C2S_ITEM_ENHANCE:1150, S2C_ITEM_ENHANCE_RESULT:1151,
+    // 친구 목록 (USE_FRIEND) — 이름으로 추가 · 삭제. 접속 여부는 상대도 나를 추가했을 때만 보인다. 1152~1159 는 비워 둔다(Protocol.h 와 같은 번호)
+    C2S_FRIEND_ADD:1160, C2S_FRIEND_REMOVE:1161, S2C_FRIEND_LIST:1162, S2C_FRIEND_UPDATE:1163, S2C_FRIEND_FAIL:1164,
+    // 1:1 결투 (USE_DUEL) — 신청 · 수락하면 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 결투가 끝난다. 1165~1169 는 비워 둔다(Protocol.h 와 같은 번호)
+    C2S_DUEL_REQUEST:1170, C2S_DUEL_ANSWER:1171, S2C_DUEL_ASK:1172, S2C_DUEL_ASK_END:1173, S2C_DUEL_START:1174, S2C_DUEL_END:1175, S2C_DUEL_FAIL:1176,
+    // 존 서버 업데이트 — 채널 이동을 전후한 안내와 응답 (UpdateWire.h)
+    S2C_UPDATE:1180, C2S_UPDATE_REPLY:1181, C2S_UPDATE_ROOM:1182
   };
   // 파티 — Protocol.h PartyAskKind · PartyNotice 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const PARTY_ASK_KIND = ['INVITE','APPLY','SUGGEST'];
@@ -96,13 +104,13 @@
     'BAD_SLOT','ALREADY_OFFERED','NOT_TRADABLE','BAD_COUNT','ITEMS_FULL','NOT_ENOUGH_MONEY','NOT_HERE','ITEM_CHANGED'];
   const TRADE_END = ['DONE','CANCELLED','DECLINED','EXPIRED','LEFT','DEAD','NOT_IN_REACH','BAG_FULL','MONEY_FULL','CHANGED','SAVE_DELAY'];
   const TRADE_MAX_ITEMS = 20;       // Protocol.h TRADE_MAX_ITEMS — 거래창 한쪽 줄 수 상한
-  const TRADE_SIDE_BYTES = 210;     // Protocol.h TradeSide = money i64 · closed u8 · count u8 · 칸 줄(10B) × TRADE_MAX_ITEMS
+  const TRADE_SIDE_BYTES = 230;     // Protocol.h TradeSide = money i64 · closed u8 · count u8 · 칸 줄(11B — 강화 단계 포함) × TRADE_MAX_ITEMS
   // 우편 — Protocol.h MailTab · MailAction · MailResult · MailCountKind 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const MAIL_TAB = { CHARACTER:0, ACCOUNT:1 };
   const MAIL_ACTION = ['LIST','READ','SEND','TAKE','ACC_TAKE','ERASE','ACC_ERASE','RESUME'];
   const MAIL_RESULT = ['OK','BUSY','NOT_HERE','DEAD','NO_CHARACTER','DB_ERROR','BAD_NAME','BAD_TEXT','BAD_MONEY','BAD_SLOT','BAD_COUNT',
     'NOT_TRADABLE','NOT_ENOUGH_MONEY','NO_TARGET','SELF','TARGET_DELETED','TARGET_FULL','BAG_CHANGED','GONE','NO_ATTACH','CANNOT_DELETE',
-    'ITEM_UNKNOWN','BAG_FULL','MONEY_FULL','ACC_OFFLINE','ACC_TIMEOUT','OTHER_CHARACTER'];
+    'ITEM_UNKNOWN','BAG_FULL','MONEY_FULL','ACC_OFFLINE','ACC_TIMEOUT','OTHER_CHARACTER','ENHANCED'];
   const MAIL_COUNT_KIND = ['UNKNOWN','EXACT','ARRIVED'];
   // 퀘스트 — Protocol.h QuestState · QuestFail 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
   const QUEST_STATE = ['NONE','ACTIVE','DONE'];
@@ -114,7 +122,18 @@
   const WHISPER_MAX_LEN = 100;      // Protocol.h WHISPER_MAX_LEN — 귓속말 말 칸
   const WHISPER_DIR = ['RECEIVED','SENT'];                              // Protocol.h WhisperDir — 0 받음 · 1 보냄 확인
   const WHISPER_FAIL = ['','NO_TARGET','SELF','EMPTY','NO_WORLD'];   // Protocol.h WhisperFail — 값이 곧 자리(0 은 안 쓴다)
-  const DISCARD_FAIL = ['DEAD','BAD_SLOT','IN_TRADE','NOT_DROPPABLE','BAD_COUNT','ITEM_CHANGED'];   // Protocol.h DiscardFail 순서 그대로
+  const DISCARD_FAIL = ['DEAD','BAD_SLOT','IN_TRADE','NOT_DROPPABLE','BAD_COUNT','ITEM_CHANGED','ENHANCED'];   // Protocol.h DiscardFail 순서 그대로
+  // 장비 강화 — Protocol.h EnhanceResult 순서 그대로(값이 와이어에 실린다). 0 성공 · 1 실패(돈만 잃음) · 2 이상은 거절(서버 판정 순서). 한글 문구는 live.html 이 이름으로 고른다
+  const ENHANCE_RESULT = ['SUCCESS','FAILED','DEAD','NO_NPC','NOT_IN_REACH','NOT_SMITH','BAD_SLOT','ITEM_CHANGED','LEVEL_CHANGED','NOT_EQUIP','IN_TRADE','MAX_LEVEL','NOT_ENOUGH_MONEY'];
+  const ENHANCE_LEVEL_CAP = 20;     // Protocol.h ENHANCE_LEVEL_CAP — 단계 상한(와이어 u8 · 강화 표 줄 수 상한)
+  // 친구 목록 — Protocol.h FriendChange · FriendFail · FriendListStatus 순서 그대로(값이 와이어에 실린다). 한글 문구는 live.html 이 이름으로 고른다
+  const FRIEND_MAX = 50;            // Protocol.h FRIEND_LIST_MAX — 한 사람의 친구 상한(목록 줄 수 상한)
+  const FRIEND_ROW_BYTES = 21;      // Protocol.h FriendEntry = characterId i64 · name u16×6 · online u8
+  const FRIEND_CHANGE = ['ADDED','REMOVED','ONLINE','OFFLINE','REFRESH'];
+  const FRIEND_FAIL = ['','NOT_FOUND','SELF','ALREADY','FULL','NOT_FRIEND','BAD_NAME','BUSY','DB_ERROR','NO_CHARACTER'];   // 값이 곧 자리(0 은 안 쓴다)
+  const FRIEND_STATUS = ['UNKNOWN','KNOWN'];
+  const DUEL_FAIL = ['NO_TARGET','SELF','DEAD','TARGET_DEAD','SELF_BUSY','TARGET_BUSY','NO_REQUEST'];   // Protocol.h DuelFail 순서 그대로
+  const DUEL_END = ['DEFEATED','DECLINED','EXPIRED','LEFT','DEAD'];                                       // Protocol.h DuelEnd 순서 그대로
   const STORAGE_FAIL = ['DEAD','NO_NPC','NOT_IN_REACH','NOT_STORAGE','BAD_SLOT','IN_TRADE','BAD_COUNT','STORAGE_FULL','BAG_FULL','ITEM_CHANGED'];   // Protocol.h StorageFail 순서 그대로
   const STORAGE_SLOT_FIRST = 500, STORAGE_SLOTS = 20;   // Protocol.h — 창고 칸 번호 500~519(가방 탭과 착용 칸 900 사이). 칸 패킷이 이 구간이면 창고 칸이다
   const MAIL_BODY_MAX = 200;        // Protocol.h MAIL_BODY_MAX — 본문 칸(줄바꿈도 1칸)
@@ -123,12 +142,14 @@
   // 가방 탭 구간 — Protocol.h INV_TAB_RANGES 사본(InvTab 순서: 장비·소비·기타). 칸 번호가 곧 DB 열쇠라
   //   한쪽만 고치면 웹이 엉뚱한 탭에 그린다 — Protocol.h 와 나란히 볼 것.
   const INV_TAB_RANGES = [ { first:0, n:20 }, { first:100, n:20 }, { first:200, n:20 } ];
-  // 착용 칸 — Protocol.h EQUIP_SLOT_FIRST + EquipSlot 사본(지금은 무기 하나). 가방 탭과 따로 세고, 가방과 같은 칸 목록(S2C_INVENTORY)에 실려 온다
-  const EQUIP_SLOT = { WEAPON: 900 };
+  // 착용 칸 — Protocol.h EQUIP_SLOT_FIRST + EquipSlot 사본(12-17 부위 다섯). 가방 탭과 따로 세고, 가방과 같은 칸 목록(S2C_INVENTORY)에 실려 온다
+  const EQUIP_SLOT = { WEAPON:900, HEAD:901, BODY:902, FEET:903, ACC:904 };
+  // 부위 글자 — 아이템 표 slot 칸 · EquipSlot 순서(색인 i = 칸 900+i) · 서버 지표 라벨 part 와 같은 글자
+  const EQUIP_PARTS = ['weapon','head','body','feet','acc'];
   // 끼우기·빼기 거절 사유 — Protocol.h EquipFail 순서 그대로(값이 와이어에 실린다)
-  const EQUIP_FAIL = ['BAD_SLOT','EMPTY','NOT_EQUIPPABLE','DEAD','COOLDOWN','TAB_FULL','IN_TRADE','ITEM_CHANGED'];
+  const EQUIP_FAIL = ['BAD_SLOT','EMPTY','NOT_EQUIPPABLE','DEAD','COOLDOWN','TAB_FULL','IN_TRADE','ITEM_CHANGED','WRONG_JOB','LEVEL_TOO_LOW'];
   // 스킬 거절 사유 — Protocol.h SkillFail 순서 그대로(값이 와이어에 실린다). 거절이면 체력·마력·쿨타임이 그대로다
-  const SKILL_FAIL = ['BAD_SKILL','DEAD','COOLDOWN','LOW_HP','NO_TARGET','LOW_MP','OUT_OF_RANGE','CASTING'];
+  const SKILL_FAIL = ['BAD_SKILL','DEAD','COOLDOWN','LOW_HP','NO_TARGET','LOW_MP','OUT_OF_RANGE','CASTING','BLOCKED'];
   // 주문이 끊긴 까닭 — Protocol.h SkillCancel 순서 그대로(12-09). 맞는 것으로는 안 끊긴다
   const SKILL_CANCEL = ['MOVE','ATTACK','DEAD','END_CHECK'];
   // 맵 이동 실패 사유 — Protocol.h MSG_S2C_ZONE_CHANGE_FAIL 의 reason 주석 순서 그대로(존 이동 요청 · 포털 공통)
@@ -167,6 +188,10 @@
     for (let i = 0; i < n; i++) { const c = dv.getUint16(o+i*2,true); if (!c) break; s += String.fromCharCode(c); }
     return s;
   }
+  // 친구 줄 — Protocol.h FriendEntry 21B. characterId 는 문자열로 든다(파티 characterId 와 같은 까닭 — 53비트를 넘는다)
+  function readFriendRow(dv, o) {
+    return { characterId: dv.getBigInt64(o,true).toString(), name: readName(dv, o+8), online: dv.getUint8(o+20) !== 0 };
+  }
   // 글자 칸 쓰기 — n 칸까지(넘치면 자른다 · 남은 칸은 ArrayBuffer 의 0 그대로). 대리쌍을 반으로 자르면 서버가 BAD_TEXT 로 거절한다
   function writeCells(d, o, str, n) {
     const s = String(str||'');
@@ -198,11 +223,11 @@
   function readPartyMember(dv, o) {
     return { ...readPartyPerson(dv, o), hp:dv.getInt32(o+30,true), maxHp:dv.getInt32(o+34,true), mapId:dv.getInt32(o+38,true), visibleChannel:dv.getUint16(o+42,true), online:dv.getUint8(o+44)!==0 };
   }
-  // 거래창 한쪽 — Protocol.h TradeSide 210B. 칸 줄은 가방 칸과 같은 꼴(slot u16 · itemId i32 · count i32). count 는 상한으로 한 번 더 막는다
+  // 거래창 한쪽 — Protocol.h TradeSide 230B. 칸 줄은 가방 칸과 같은 꼴(slot u16 · itemId i32 · count i32 · enhance u8 = 11B). count 는 상한으로 한 번 더 막는다
   function readTradeSide(dv, o) {
     let count = dv.getUint8(o+9); if (count > TRADE_MAX_ITEMS) count = TRADE_MAX_ITEMS;
     const items = [];
-    for (let i=0;i<count;i++){ const e=o+10+i*10; items.push({ slot:dv.getUint16(e,true), itemId:dv.getInt32(e+2,true), count:dv.getInt32(e+6,true) }); }
+    for (let i=0;i<count;i++){ const e=o+10+i*11; items.push({ slot:dv.getUint16(e,true), itemId:dv.getInt32(e+2,true), count:dv.getInt32(e+6,true), enhance:dv.getUint8(e+10) }); }
     return { money:Number(dv.getBigInt64(o,true)), closed:dv.getUint8(o+8)!==0, items };
   }
 
@@ -309,18 +334,18 @@
         p.exp=Number(dv.getBigInt64(o+4,true));
         p.levelBaseExp=Number(dv.getBigInt64(o+12,true));
         p.nextLevelExp=Number(dv.getBigInt64(o+20,true)); break;
-      // ---- 인벤토리 (USE_INVENTORY) — 칸 한 개 = slot u16 + itemId i32 + count i32 = 10B (pack(1)) ----
+      // ---- 인벤토리 (USE_INVENTORY) — 칸 한 개 = slot u16 + itemId i32 + count i32 + enhance u8 = 11B (pack(1) · 12-16 강화 단계) ----
       //   전체 목록은 빈 칸을 안 싣는다. count 는 header.size 로 한 번 더 막는다(서버 이상 시 넘겨 읽지 않게).
       case MSG.S2C_INVENTORY: {
         let count = dv.getUint16(o, true);
-        const avail = Math.floor((size - 6) / 10); if (count > avail) count = avail;
+        const avail = Math.floor((size - 6) / 11); if (count > avail) count = avail;
         p.count = count; p.entries = [];
         let e = o + 2;
-        for (let i=0;i<count;i++){ p.entries.push({ slot:dv.getUint16(e,true), itemId:dv.getInt32(e+2,true), count:dv.getInt32(e+6,true) }); e += 10; }
+        for (let i=0;i<count;i++){ p.entries.push({ slot:dv.getUint16(e,true), itemId:dv.getInt32(e+2,true), count:dv.getInt32(e+6,true), enhance:dv.getUint8(e+10) }); e += 11; }
         break;
       }
-      case MSG.S2C_INVENTORY_SLOT:               // 칸의 최종값 — itemId 0 = 비었다
-        p.slot=dv.getUint16(o,true); p.itemId=dv.getInt32(o+2,true); p.count=dv.getInt32(o+6,true); break;
+      case MSG.S2C_INVENTORY_SLOT:               // 칸의 최종값(15B) — itemId 0 = 비었다 · enhance = 강화 단계(장비 아님 · 빈 칸 = 0)
+        p.slot=dv.getUint16(o,true); p.itemId=dv.getInt32(o+2,true); p.count=dv.getInt32(o+6,true); p.enhance=dv.getUint8(o+10); break;
       case MSG.S2C_USE_ITEM_FAIL:                // 성공은 따로 안 온다 — 칸 갱신과 S2C_ACTOR_STATS(마력 물약이면 S2C_ACTOR_MP)가 곧 결과다
         p.slot=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=USE_FAIL[p.reason] || ('?'+p.reason); break;
       // ---- 땅의 아이템 (USE_DROP) — pack(1) 이라 int32·float 뒤 uint8 이 곧바로 붙는다 ----
@@ -483,19 +508,58 @@
       case MSG.S2C_ITEM_DISCARD_FAIL:
         p.slot=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=DISCARD_FAIL[p.reason] || ('?'+p.reason); break;
       // ---- 창고 ----
-      //   STORAGE_LIST 가변 = count u16 · 칸(slot u16 · itemId i32 · count i32 = 10B) × count — 찬 칸만 실린다(빠진 창고 칸은 비었다)
+      //   STORAGE_LIST 가변 = count u16 · 칸(slot u16 · itemId i32 · count i32 · enhance u8 = 11B) × count — 찬 칸만 실린다(빠진 창고 칸은 비었다)
       //   count 는 header.size 와 STORAGE_SLOTS 로 한 번 더 막는다(서버 이상 시 넘겨 읽지 않게 — S2C_INVENTORY 와 같은 꼴)
       case MSG.S2C_STORAGE_LIST: {
         let count = dv.getUint16(o, true);
-        const avail = Math.min(STORAGE_SLOTS, Math.floor((size - 6) / 10)); if (count > avail) count = avail;
+        const avail = Math.min(STORAGE_SLOTS, Math.floor((size - 6) / 11)); if (count > avail) count = avail;
         p.count = count; p.entries = [];
         let e = o + 2;
-        for (let i=0;i<count;i++){ p.entries.push({ slot:dv.getUint16(e,true), itemId:dv.getInt32(e+2,true), count:dv.getInt32(e+6,true) }); e += 10; }
+        for (let i=0;i<count;i++){ p.entries.push({ slot:dv.getUint16(e,true), itemId:dv.getInt32(e+2,true), count:dv.getInt32(e+6,true), enhance:dv.getUint8(e+10) }); e += 11; }
         break;
       }
       //   STORAGE_FAIL 7B = slot u16(요청에 실려 온 칸 · 열기는 0) · reason u8 (STORAGE_FAIL)
+      case MSG.S2C_UPDATE:
+        p.kind=dv.getUint8(o); p.wave=Number(dv.getBigInt64(o+1,true));
+        p.deadline=Number(dv.getBigInt64(o+9,true)); p.target=dv.getInt32(o+17,true); break;
       case MSG.S2C_STORAGE_FAIL:
         p.slot=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=STORAGE_FAIL[p.reason] || ('?'+p.reason); break;
+      // ---- 장비 강화 (USE_ENHANCE) ----
+      //   ITEM_ENHANCE_RESULT 8B = slot u16(요청의 칸 그대로) · result u8 (ENHANCE_RESULT) · level u8(처리 뒤 그 칸의 단계 · 가방 · 착용 칸이 아니거나 빈 칸이면 0)
+      case MSG.S2C_ITEM_ENHANCE_RESULT:
+        p.slot=dv.getUint16(o,true); p.result=dv.getUint8(o+2); p.level=dv.getUint8(o+3); p.resultName=ENHANCE_RESULT[p.result] || ('?'+p.result); break;
+      // ---- 친구 목록 (USE_FRIEND) ----
+      //   줄 21B = characterId i64(문자열로 — 53비트를 넘는다) · name u16×6 · online u8(1 = 접속 중이고 상대도 나를 추가함)
+      //   FRIEND_LIST 가변 = status u8 (FRIEND_STATUS) · count u8 · 줄 × count — count 는 header.size 와 FRIEND_MAX 로 한 번 더 막는다
+      case MSG.S2C_FRIEND_LIST: {
+        p.status=dv.getUint8(o); p.statusName=FRIEND_STATUS[p.status] || ('?'+p.status);
+        let count=dv.getUint8(o+1);
+        const avail=Math.min(FRIEND_MAX, Math.floor((size-6)/FRIEND_ROW_BYTES)); if (count > avail) count = avail;
+        p.rows=[]; for(let i=0;i<count;i++) p.rows.push(readFriendRow(dv, o+2+i*FRIEND_ROW_BYTES));
+        break;
+      }
+      //   FRIEND_UPDATE 26B = change u8 (FRIEND_CHANGE) · 줄 21B
+      case MSG.S2C_FRIEND_UPDATE:
+        p.change=dv.getUint8(o); p.changeName=FRIEND_CHANGE[p.change] || ('?'+p.change); p.row=readFriendRow(dv, o+1); break;
+      //   FRIEND_FAIL 17B = reason u8 (FRIEND_FAIL) · name u16×6(요청에 적힌 이름 그대로)
+      case MSG.S2C_FRIEND_FAIL:
+        p.reason=dv.getUint8(o); p.reasonName=FRIEND_FAIL[p.reason] || ('?'+p.reason); p.who=readName(dv, o+1); break;
+      // ---- 1:1 결투 (USE_DUEL) ----
+      //   DUEL_ASK 42B = requestId u32 · from PartyPerson(30) · remainMs u32 — 받는 사람에게만(TRADE_ASK 와 같은 읽기)
+      case MSG.S2C_DUEL_ASK:
+        p.requestId=dv.getUint32(o,true); p.from=readPartyPerson(dv, o+4); p.remainMs=dv.getUint32(o+34,true); break;
+      //   DUEL_ASK_END 9B = requestId u32 · reason u8 (DUEL_END — EXPIRED · LEFT · DEAD). 창을 닫는다
+      case MSG.S2C_DUEL_ASK_END:
+        p.requestId=dv.getUint32(o,true); p.reason=dv.getUint8(o+4); p.reasonName=DUEL_END[p.reason] || ('?'+p.reason); break;
+      //   DUEL_START 34B = opponent PartyPerson(30)
+      case MSG.S2C_DUEL_START:
+        p.opponent=readPartyPerson(dv, o); break;
+      //   DUEL_END 9B = reason u8 (DUEL_END) · actorId i32 (거절한 · 진 · 떠난 · 쓰러진 사람 · 시간 지남은 0)
+      case MSG.S2C_DUEL_END:
+        p.reason=dv.getUint8(o); p.reasonName=DUEL_END[p.reason] || ('?'+p.reason); p.actorId=dv.getInt32(o+1,true); break;
+      //   DUEL_FAIL 5B = reason u8 (DUEL_FAIL)
+      case MSG.S2C_DUEL_FAIL:
+        p.reason=dv.getUint8(o); p.reasonName=DUEL_FAIL[p.reason] || ('?'+p.reason); break;
       default: break; // ADMIN_* etc. — not needed for the view
     }
     return p;
@@ -530,6 +594,7 @@
     // ticket = 캐릭터 서버가 준 입장 번호(64바이트) — 없으면 0 칸 그대로(개발용 입장. ArrayBuffer 가 0 으로 채워져 나온다)
     enterGame(devCharacterId, ticket){ const {b,d}=hdr(76,MSG.C2S_ENTER_GAME); d.setBigInt64(4, BigInt(devCharacterId||0), true); if(ticket) new Uint8Array(d.buffer, d.byteOffset+12, 64).set(ticket.subarray(0,64)); return b; },
     // C2S_CHANNEL_LIST_REQ: header(4) + mapId i32 = 8B
+    updateReply(kind,wave){ const {b,d}=hdr(13,MSG.C2S_UPDATE_REPLY); d.setUint8(4,kind); d.setBigInt64(5,BigInt(wave),true); return b; },
     channelListReq(mapId){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_LIST_REQ); d.setInt32(4, mapId, true); return b; },
     // C2S_CHANNEL_MOVE_REQ: header(4) + visibleNo i32 = 8B
     channelMoveReq(visibleNo){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_MOVE_REQ); d.setInt32(4, visibleNo, true); return b; },
@@ -549,17 +614,21 @@
     useItem(slot, itemId){ const {b,d}=hdr(10,MSG.C2S_USE_ITEM); d.setUint16(4, slot, true); d.setInt32(6, itemId, true); return b; },
     // C2S_INVENTORY_SORT: 몸 없음 = 4B — 세 탭을 다 정리한다(합치기 · 순서는 서버가 정한다)
     inventorySort(){ const {b}=hdr(4,MSG.C2S_INVENTORY_SORT); return b; },
+    // C2S_ITEM_ENHANCE 15B = header(4) · npcActorId i32 · slot u16(가방 칸 · 착용 칸 900) · itemId i32 · level u8(그 칸의 지금 단계라고 보는 값)
+    //   level 이 서버의 칸 단계와 다르면 LEVEL_CHANGED(돈을 안 뗀다) — 두 번 눌러도 돈은 한 번
+    itemEnhance(npcActorId, slot, itemId, level){ const {b,d}=hdr(15,MSG.C2S_ITEM_ENHANCE); d.setInt32(4, npcActorId, true); d.setUint16(8, slot, true); d.setInt32(10, itemId, true); d.setUint8(14, level & 0xFF); return b; },
     // C2S_PICKUP: 바디 없음 — 서버가 2칸 안에서 주울 수 있는 가장 가까운 것 하나를 고른다
     pickup(){ return hdr(4, MSG.C2S_PICKUP).b; },
     // C2S_EQUIP: header(4) + slot u16 + itemId i32 = 10B — 가방 칸(장비 탭)
     equip(slot, itemId){ const {b,d}=hdr(10,MSG.C2S_EQUIP); d.setUint16(4, slot, true); d.setInt32(6, itemId, true); return b; },
-    // C2S_UNEQUIP: header(4) + slot u16 = 6B — 착용 칸(EQUIP_SLOT). 번호를 안 싣는다(칸이 하나뿐 · 정리가 안 건드린다)
+    // C2S_UNEQUIP: header(4) + slot u16 = 6B — 착용 칸(EQUIP_SLOT 900~904). 번호를 안 싣는다(칸 번호가 곧 부위 · 정리가 안 건드린다)
     unequip(slot){ const {b,d}=hdr(6,MSG.C2S_UNEQUIP); d.setUint16(4, slot, true); return b; },
     // C2S_USE_SKILL: header(4) + targetActorId i32 + skillId u16 = 10B — 대상 지정 기술만 고른 몬스터 번호, 나머지는 0(서버가 안 본다). 판정은 서버
     // C2S_CHOOSE_JOB: header(4) + jobId u16 = 6B — 답은 언제나 S2C_MY_JOB(거절이면 지금 값 그대로)
     chooseJob(jobId){ const {b,d}=hdr(6,MSG.C2S_CHOOSE_JOB); d.setUint16(4, jobId, true); return b; },
     useSkill(skillId, targetActorId=0){ const {b,d}=hdr(10,MSG.C2S_USE_SKILL); d.setInt32(4, targetActorId, true); d.setUint16(8, skillId, true); return b; },
     // C2S_PORTAL_USE: header(4) + portalId i32 = 8B — 어디로 가는지는 서버 포털 표가 정한다(클라는 번호만)
+    updateRoom(portalId,deadline){ const {b,d}=hdr(16,MSG.C2S_UPDATE_ROOM); d.setInt32(4,portalId,true); d.setBigInt64(8,BigInt(deadline),true); return b; },
     portalUse(portalId){ const {b,d}=hdr(8,MSG.C2S_PORTAL_USE); d.setInt32(4, portalId, true); return b; },
     // ---- 파티 (USE_PARTY) ----
     // C2S_PARTY_REQUEST: header(4) + targetId i32 = 8B — 화면에서 누른 캐릭터. 무엇이 갈지는 서버가 가린다
@@ -616,6 +685,14 @@
     moveStop(dir,x,y){ const {b,d}=hdr(13,MSG.C2S_MOVE_STOP); d.setUint8(4,dir); d.setFloat32(5,x,true); d.setFloat32(9,y,true); return b; },
     // C2S_WHISPER 216B = header(4) · toName u16×6 · message u16×100 — 넘치면 자른다
     whisper(toName, text){ const {b,d}=hdr(216,MSG.C2S_WHISPER); writeCells(d, 4, toName, NAME_CELLS); writeCells(d, 16, text, WHISPER_MAX_LEN); return b; },
+    // ---- 친구 목록 (USE_FRIEND) ----
+    // C2S_FRIEND_ADD · REMOVE 16B = header(4) · name u16×6 — 넘치면 자른다. 삭제는 목록에 적힌 이름 그대로 보낸다(서버가 글자 그대로 비교)
+    friendAdd(name){ const {b,d}=hdr(16,MSG.C2S_FRIEND_ADD); writeCells(d, 4, name, NAME_CELLS); return b; },
+    friendRemove(name){ const {b,d}=hdr(16,MSG.C2S_FRIEND_REMOVE); writeCells(d, 4, name, NAME_CELLS); return b; },
+    // ---- 1:1 결투 (USE_DUEL) ----
+    // C2S_DUEL_REQUEST: header(4) + targetId i32 = 8B · ANSWER: + requestId u32 + accept u8 = 9B
+    duelRequest(targetId){ const {b,d}=hdr(8,MSG.C2S_DUEL_REQUEST); d.setInt32(4, targetId, true); return b; },
+    duelAnswer(requestId, accept){ const {b,d}=hdr(9,MSG.C2S_DUEL_ANSWER); d.setUint32(4, requestId>>>0, true); d.setUint8(8, accept?1:0); return b; },
     // C2S_CHAT: header + wchar_t[] UTF-16LE, 널 종단 포함, (len+1)*2 바이트만 전송 (서버가 header.size로 역산)
     chat(str){
       const s = (str||'').slice(0,511);            // 버퍼 512(널포함) 안으로
@@ -627,13 +704,15 @@
     }
   };
 
-  const API = { MSG, NAME, DIR, MOVE, INV_TAB_RANGES, EQUIP_SLOT, USE_FAIL, EQUIP_FAIL, SKILL_FAIL, SKILL_CANCEL, ZONE_FAIL, GROUND_APPEAR, GROUND_GONE, PICKUP_FAIL,
+  const API = { MSG, NAME, DIR, MOVE, INV_TAB_RANGES, EQUIP_SLOT, EQUIP_PARTS, USE_FAIL, EQUIP_FAIL, SKILL_FAIL, SKILL_CANCEL, ZONE_FAIL, GROUND_APPEAR, GROUND_GONE, PICKUP_FAIL,
                 PARTY_ASK_KIND, PARTY_NOTICE, PARTY_MAX_MEMBERS, DISPLAY_MONSTER, DISPLAY_NPC, CREATE_ENTRY_BYTES, SHOP_FAIL,
                 TRADE_FAIL, TRADE_END, TRADE_MAX_ITEMS,
                 MAIL_TAB, MAIL_ACTION, MAIL_RESULT, MAIL_COUNT_KIND, MAIL_MAX_ITEMS, MAIL_TITLE_MAX, MAIL_BODY_MAX, MAIL_LINE_READ, MAIL_LINE_CLAIMING,
                 QUEST_STATE, QUEST_FAIL, QUEST_MAX_ACTIVE, QUEST_GOAL_SLOTS,
                 WHISPER_MAX_LEN, WHISPER_DIR, WHISPER_FAIL,
-                DISCARD_FAIL,
+                DISCARD_FAIL, ENHANCE_RESULT, ENHANCE_LEVEL_CAP,
+                FRIEND_MAX, FRIEND_CHANGE, FRIEND_FAIL, FRIEND_STATUS,
+                DUEL_FAIL, DUEL_END,
                 STORAGE_FAIL, STORAGE_SLOT_FIRST, STORAGE_SLOTS,
                 decodePacket, Reassembler, enc };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

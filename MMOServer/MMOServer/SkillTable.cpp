@@ -20,7 +20,7 @@ namespace
 {
     // 파일 글자 — SkillTarget · SkillEffect 순서 그대로. 줄 수가 모자라면 아래 단언이 컴파일을 막는다.
     constexpr const char* TARGET_NAMES[] = { "front", "shape", "self", "around", "around_ally", "target" };
-    constexpr const char* EFFECT_NAMES[] = { "damage", "buff", "damage_attack", "heal", "revive" };
+    constexpr const char* EFFECT_NAMES[] = { "damage", "buff", "damage_attack", "heal", "revive", "move" };
     constexpr const char* USER_NAMES[]   = { "player", "monster" };
     static_assert(sizeof(TARGET_NAMES) / sizeof(TARGET_NAMES[0]) == static_cast<size_t>(SkillTarget::COUNT),
                   "TARGET_NAMES 는 SkillTarget 마다 한 줄이어야 한다");
@@ -166,7 +166,7 @@ bool CSkillTable::Load(const std::string& path, const CLevelTable& levels, const
         const SkillEffect effect = ParseName<SkillEffect>(cell[3], EFFECT_NAMES);
         if (effect == SkillEffect::COUNT)
         {
-            SLOG_ERROR("[SkillTable] {}줄: 모르는 effect \"{}\" — damage · buff · damage_attack · heal · revive 중 하나여야 합니다 (스킬 {})", dl.fileLine, cell[3], skillId);
+            SLOG_ERROR("[SkillTable] {}줄: 모르는 effect \"{}\" — damage · buff · damage_attack · heal · revive · move 중 하나여야 합니다 (스킬 {})", dl.fileLine, cell[3], skillId);
             return false;
         }
 
@@ -283,6 +283,26 @@ bool CSkillTable::Load(const std::string& path, const CLevelTable& levels, const
             if (user != SkillUser::MONSTER)
             {
                 SLOG_ERROR("[SkillTable] {}줄: revive 는 user monster 여야 합니다 — 사람은 몬스터를 되살리지 않습니다 (스킬 {})", dl.fileLine, skillId);
+                return false;
+            }
+            break;
+
+        case SkillEffect::MOVE:
+            // 위력 = 대상 몸 가장자리에서 몇 칸 뒤 — 1~MAX_MOVE_GAP(12-16). 「뒤」는 고른 대상이 있어야 정해진다 — 대상은 target 만.
+            //   쓰는 쪽은 사람만 — 몬스터 AI 에 순간 이동 상태가 없다(몬스터 이동기는 그때 연다). 아래 셋의 문구는 bot_skill_blink T15 가 로그에서 찾는다
+            if (power < 1 || power > MAX_MOVE_GAP)
+            {
+                SLOG_ERROR("[SkillTable] {}줄: move 의 power(대상 몸 뒤 칸 수) {} 는 1~{} 이어야 합니다 (스킬 {})", dl.fileLine, power, MAX_MOVE_GAP, skillId);
+                return false;
+            }
+            if (target != SkillTarget::TARGET)
+            {
+                SLOG_ERROR("[SkillTable] {}줄: move 는 target target 이어야 합니다 — \"{}\" (스킬 {})", dl.fileLine, cell[2], skillId);
+                return false;
+            }
+            if (user != SkillUser::PLAYER)
+            {
+                SLOG_ERROR("[SkillTable] {}줄: move 는 user player 여야 합니다 — 몬스터는 순간 이동하지 않습니다 (스킬 {})", dl.fileLine, skillId);
                 return false;
             }
             break;

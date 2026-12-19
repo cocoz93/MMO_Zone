@@ -369,6 +369,12 @@ MailResult CMailSystem::BeginSend(CPlayer* p, const MSG_C2S_MAIL_SEND& form)
         if (def == nullptr || !def->tradable)
             return MailResult::NOT_TRADABLE;
     }
+    // 6-2 — 칸마다: 강화하지 않은 칸 — 첨부 형식(MailAttach · MailItemEntry)에 단계 자리가 없어 보내면 +0 으로 도착한다(12-16 장비 강화 설계 2절)
+    for (int i = 0; i < itemCount; ++i)
+    {
+        if (inv.At(index[i]).enhance > 0)
+            return MailResult::ENHANCED;
+    }
     // 7 — 칸마다: 개수 1 ~ 그 칸 개수(일부만 보내기 됨)
     for (int i = 0; i < itemCount; ++i)
     {
@@ -448,6 +454,12 @@ MailResult CMailSystem::FinishSend(CPlayer* p, const DBMailReply& found)
             if (it.itemId != d.items[i].itemId || it.count < d.items[i].count)
             {
                 r = MailResult::BAG_CHANGED;
+                break;
+            }
+            // 같은 아이템 · 개수는 맞는데 왕복 사이에 강화됐다 — 보내면 단계를 잃는다(BeginSend 6-2 와 같은 까닭)
+            if (it.enhance > 0)
+            {
+                r = MailResult::ENHANCED;
                 break;
             }
         }

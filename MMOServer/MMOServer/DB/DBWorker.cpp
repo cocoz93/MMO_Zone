@@ -1,4 +1,5 @@
 ﻿#include "DBWorker.h"
+#include <Deployment/Rollout.h>
 
 #if USE_DB_WORKER
 
@@ -310,12 +311,47 @@ bool CDBWorker::EnqueueMail(const DBMailJob& job)
 #endif
 }
 
-void CDBWorker::SwapOutResults(std::vector<DBResult>& loads, std::vector<DBSaveReply>& saves, std::vector<DBMailReply>& mails)
+void CDBWorker::PushFriendReply(const DBFriendReply& reply)
 {
     std::lock_guard<std::mutex> lk(_results.mutex);
-    loads.swap(_results.items);   // 셋 다 비어 있어야 한다 — 그 빈 벡터(용량 보존)가 회신 큐의 새 몸이 된다
+    _results.friends.push_back(reply);
+}
+
+bool CDBWorker::EnqueueFriend(const DBFriendJob& job)
+{
+#if !USE_FRIEND
+    (void)job;
+    SLOG_ERROR("[DB] friend job in a build without USE_FRIEND — refused");
+    return false;
+#else
+    DBWorkerSlot& slot = *_workers[SlotIndex(job.characterId)];   // 그 사람의 저장·불러오기와 같은 슬롯 — 채널 이동의 확정 저장보다 앞에 선다
+
+    {
+        std::lock_guard<std::mutex> lk(slot.mutex);
+        // 우편 잡과 같은 꼴 — 잡끼리 센 수로 같은 상한(swap-out 때 0 으로 되돌아간다)
+        if (slot.friendJobCount >= static_cast<size_t>(_queueMax))
+        {
+            SLOG_ERROR("[DB] backpressure — friend job refused (worker={}, character={}, op={}, max={})",
+                       slot.index, job.characterId, static_cast<int>(job.op), _queueMax);
+            return false;
+        }
+        slot.queue.push_back(DBJob::Friend(job));
+        ++slot.friendJobCount;
+    }
+
+    slot.cv.notify_one();
+    return true;
+#endif
+}
+
+void CDBWorker::SwapOutResults(std::vector<DBResult>& loads, std::vector<DBSaveReply>& saves, std::vector<DBMailReply>& mails,
+                               std::vector<DBFriendReply>& friends)
+{
+    std::lock_guard<std::mutex> lk(_results.mutex);
+    loads.swap(_results.items);   // 넷 다 비어 있어야 한다 — 그 빈 벡터(용량 보존)가 회신 큐의 새 몸이 된다
     saves.swap(_results.saves);
     mails.swap(_results.mails);
+    friends.swap(_results.friends);
 }
 
 void CDBWorker::WorkerThread(int idx)
@@ -343,6 +379,7 @@ void CDBWorker::WorkerThread(int idx)
             slot.loadCount = 0;           // 큐를 통째로 가져왔으므로 큐에 든 불러오기도 0 (EnqueueLoad 의 상한 기준)
             slot.bundleCount = 0;         // 같은 이유 — 저장 묶음 상한(EnqueueSave)의 기준
             slot.mailJobCount = 0;        // 같은 이유 — 우편 잡 상한(EnqueueMail)의 기준
+            slot.friendJobCount = 0;      // 같은 이유 — 친구 잡 상한(EnqueueFriend)의 기준
         }
 
         // 배치 처리 전 — 커넥션이 끊겨 있으면 재연결 1회 시도.
@@ -378,7 +415,7 @@ void CDBWorker::WorkerThread(int idx)
 
         _counters._queueDepth[idx].Store(static_cast<int64_t>(local.size()));  // 워커별 게이지
 
-        static_assert(DB_JOB_KIND_COUNT == 3, "DBJobKind 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
+        static_assert(DB_JOB_KIND_COUNT == 4, "DBJobKind 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
         for (size_t j = 0; j < local.size(); ++j)
         {
             const DBJob& job = local[j];
@@ -423,7 +460,7 @@ void CDBWorker::WorkerThread(int idx)
                     mails[h] = (heads[h]->mailCount > 0) ? &localMails[heads[h]->mailBegin] : nullptr;
                 }
                 const DBSaveResult result = ExecBundle(slot, heads, rows, quests, mails, n, reconnectFailedThisBatch);
-                static_assert(static_cast<int>(DBSaveResult::COUNT) == 3, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
+                static_assert(static_cast<int>(DBSaveResult::COUNT) == 4, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
                 for (int h = 0; h < n; ++h)
                 {
                     const DBSaveBundle& b = *heads[h];
@@ -437,6 +474,7 @@ void CDBWorker::WorkerThread(int idx)
                         if (b.parts & SAVE_PART_CHAR_ROW)
                             _counters._saveCharRows.Inc();
                         break;
+                    case DBSaveResult::CONTENDED:
                     case DBSaveResult::FAILED:
                         _counters._failedJobs.Inc();
                         break;
@@ -457,6 +495,15 @@ void CDBWorker::WorkerThread(int idx)
                 DBMailReply reply;
                 ExecMailJob(slot, job.mail, reply, reconnectFailedThisBatch);
                 PushMailReply(std::move(reply));
+                break;
+            }
+
+            case DBJobKind::FRIEND:
+            {
+                // 친구 잡 — 우편 잡과 같다(회신을 반드시 하나 · 사람별 「하는 중」이 이 회신으로 풀린다)
+                DBFriendReply reply;
+                ExecFriendJob(slot, job.friendJob, reply, reconnectFailedThisBatch);
+                PushFriendReply(reply);
                 break;
             }
 
@@ -570,6 +617,7 @@ static constexpr DbColumn kInvColumns[] = {
     DB_COL(DBInvRowBuf, DBInvRow, slot,    slot,   true),
     DB_COL(DBInvRowBuf, DBInvRow, item_id, itemId, false),
     DB_COL(DBInvRowBuf, DBInvRow, count,   count,  false),
+    DB_COL(DBInvRowBuf, DBInvRow, enhance, enhance, false),   // 강화 단계(12-16) — USE_ENHANCE 와 상관없이 가방을 따른다(끈 빌드가 저장하며 단계를 0 으로 덮지 않게)
 };
 static constexpr int kInvColCount = static_cast<int>(sizeof(kInvColumns) / sizeof(kInvColumns[0]));
 #endif
@@ -992,6 +1040,85 @@ static bool BindMailFindMoved(MYSQL_STMT* st, DBWorkerSlot& slot)
 }
 #endif // USE_MAIL
 
+#if USE_FRIEND
+// ── 친구 문장 (12-16 친구 목록 설계 4절 · schema.sql character_friend) ─────────────────────────────────────
+//   열 표를 안 쓴다(우편과 같은 까닭 — 문장마다 열 조합이 다르다). ? 수와 결과 열 수는 바인딩 때 문장에서 읽어 대조한다(FriendBindCounts).
+//   이름 파라미터는 STRING(열 비교 규칙을 탄다 — 대소문자만 다른 이름도 찾는다) · 이름 결과는 BLOB(바이트 그대로 · 게임 스레드가 푼다)
+static_assert(DB_FRIEND_MAX_ROWS == 64, "불러오기 문장의 LIMIT 글자도 같이 고칠 것");
+static const char* const kFriendSelectSql =
+    "SELECT f.friend_id, r.name FROM character_friend f JOIN character_roster r ON r.character_id=f.friend_id "
+    "WHERE f.character_id=? AND f.active=1 AND r.deleted_at IS NULL ORDER BY f.friend_id LIMIT 64";
+static const char* const kFriendFindSql =
+    "SELECT character_id, deleted_at IS NOT NULL, name FROM character_roster WHERE name=?";
+static const char* const kFriendUpsertSql =
+    "INSERT INTO character_friend (character_id,friend_id,active) VALUES (?,?,1) ON DUPLICATE KEY UPDATE active=1";
+// 지우기 = 표시만(DB 계정에 DELETE 권한이 없다 · 다시 추가하면 위 UPSERT 가 1 로 되돌린다)
+static const char* const kFriendDeactivateSql =
+    "UPDATE character_friend SET active=0 WHERE character_id=? AND friend_id=?";
+
+template <size_t N>
+static void BindFriendBytes(MYSQL_BIND& b, DBBytes<N>& v, enum_field_types type)
+{
+    b.buffer_type   = type;
+    b.buffer        = v.data;
+    b.buffer_length = static_cast<unsigned long>(N);
+    b.length        = &v.len;
+}
+static void BindFriendI64(MYSQL_BIND& b, int64_t& v) { b.buffer_type = MYSQL_TYPE_LONGLONG; b.buffer = &v; }
+
+static bool FriendBindCounts(MYSQL_STMT* st, unsigned long params, unsigned int fields)
+{
+    if (mysql_stmt_param_count(st) == params && mysql_stmt_field_count(st) == fields)
+        return true;
+    SLOG_ERROR("[DB] friend stmt bind count mismatch (params {}/{}, fields {}/{})",
+               mysql_stmt_param_count(st), params, mysql_stmt_field_count(st), fields);
+    return false;
+}
+
+// 불러오기 — ? 주인 · 결과는 줄마다 친구 번호 · 이름
+static bool BindFriendSelect(MYSQL_STMT* st, DBWorkerSlot& slot)
+{
+    if (!FriendBindCounts(st, 1, 2))
+        return false;
+    MYSQL_BIND p[1] = {};
+    BindFriendI64(p[0], slot.bFriendLoad.characterId);
+    if (mysql_stmt_bind_param(st, p) != 0)
+        return false;
+    MYSQL_BIND r[2] = {};
+    BindFriendI64(r[0], slot.bFriendLoad.friendId);
+    BindFriendBytes(r[1], slot.bFriendLoad.name, MYSQL_TYPE_BLOB);
+    return mysql_stmt_bind_result(st, r) == 0;
+}
+
+// 이름 찾기 — ? 이름 · 결과 번호 · 지움 표시 · 정식 이름
+static bool BindFriendFind(MYSQL_STMT* st, DBWorkerSlot& slot)
+{
+    if (!FriendBindCounts(st, 1, 3))
+        return false;
+    DBFriendJobBuf& j = slot.bFriend;
+    MYSQL_BIND p[1] = {};
+    BindFriendBytes(p[0], j.name, MYSQL_TYPE_STRING);
+    if (mysql_stmt_bind_param(st, p) != 0)
+        return false;
+    MYSQL_BIND r[3] = {};
+    BindFriendI64(r[0], j.foundId);
+    r[1].buffer_type = MYSQL_TYPE_LONG; r[1].buffer = &j.deleted;
+    BindFriendBytes(r[2], j.foundName, MYSQL_TYPE_BLOB);
+    return mysql_stmt_bind_result(st, r) == 0;
+}
+
+// UPSERT · 지우기 — ? 주인 · 친구(둘 다 같은 순서)
+static bool BindFriendPair(MYSQL_STMT* st, DBWorkerSlot& slot)
+{
+    if (!FriendBindCounts(st, 2, 0))
+        return false;
+    MYSQL_BIND p[2] = {};
+    BindFriendI64(p[0], slot.bFriend.characterId);
+    BindFriendI64(p[1], slot.bFriend.friendId);
+    return mysql_stmt_bind_param(st, p) == 0;
+}
+#endif // USE_FRIEND
+
 // DBStmt 순서 그대로 — 인덱스가 곧 문장이다. 문장은 열 표(kCharColumns · kInvColumns)에서 조립.
 static const StmtDesc kStmts[] = {
     /* CHAR_UPSERT */ { "char_upsert", kSaveSql.c_str(),     BindPositionParams },
@@ -1018,6 +1145,12 @@ static const StmtDesc kStmts[] = {
     /* MAIL_ERASE           */ { "mail_erase",         kMailEraseSql,        BindMailIdOwner },
     /* MAIL_COUNT_PENDING   */ { "mail_count_pending", kMailCountPendingSql, BindMailCountPending },
     /* MAIL_FIND_MOVED      */ { "mail_find_moved",    kMailFindMovedSql,    BindMailFindMoved },
+#endif
+#if USE_FRIEND
+    /* FRIEND_SELECT     */ { "friend_select",     kFriendSelectSql,     BindFriendSelect },
+    /* FRIEND_FIND       */ { "friend_find",       kFriendFindSql,       BindFriendFind },
+    /* FRIEND_UPSERT     */ { "friend_upsert",     kFriendUpsertSql,     BindFriendPair },
+    /* FRIEND_DEACTIVATE */ { "friend_deactivate", kFriendDeactivateSql, BindFriendPair },
 #endif
 };
 static_assert(sizeof(kStmts) / sizeof(kStmts[0]) == DB_STMT_COUNT,
@@ -1060,6 +1193,12 @@ static int MailStmtIndex(DBMailStmtKind kind)
     }
     return -1;
 }
+#endif
+#if USE_FRIEND
+static constexpr int kFriendSelectIdx     = static_cast<int>(DBStmt::FRIEND_SELECT);
+static constexpr int kFriendFindIdx       = static_cast<int>(DBStmt::FRIEND_FIND);
+static constexpr int kFriendUpsertIdx     = static_cast<int>(DBStmt::FRIEND_UPSERT);
+static constexpr int kFriendDeactivateIdx = static_cast<int>(DBStmt::FRIEND_DEACTIVATE);
 #endif
 
 // 주인 열 잠금 읽기 — 값은 slot.bOwner 에, 행이 있나는 found 에. false = 실패(오류는 st 에 남아 있다 — 부르는 쪽이 유실·그 밖을 가른 뒤 결과를 닫는다).
@@ -1173,22 +1312,46 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadOnce(DBWorkerSlot& slot, const DBLoadJo
         return LoadOutcome::QUERY_ERROR;
     };
 
+    // 같은 캐릭터는 ReadOwnerLocked가 직렬화한다. 다른 캐릭터의 첫 입장끼리
+    // zone_lease의 빈 키 범위를 함께 잠갔다가 INSERT에서 교착하지 않도록 이번 불러오기에만 적용한다.
+    if (Rollout::Enabled() && mysql_query(m, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED") != 0)
+        return classifyConn("load isolation");
+
     if (mysql_real_query(m, "START TRANSACTION", static_cast<unsigned long>(strlen("START TRANSACTION"))) != 0)
         return classifyConn("start");
 
-    const LoadOutcome outcome = RunLoadBody(slot, job, out);
+    LoadOutcome outcome = Rollout::Halted() ? LoadOutcome::QUERY_ERROR : RunLoadBody(slot, job, out);
+    if (outcome == LoadOutcome::FOUND && !Rollout::CompleteLoad(m, ToInt(job.characterId)))
+        outcome = CDbConnection::IsConnectionLostErrno(mysql_errno(m)) ? LoadOutcome::CONNECTION_LOST : LoadOutcome::QUERY_ERROR;
     if (outcome == LoadOutcome::CONNECTION_LOST)
         return outcome;   // 열린 트랜잭션은 DB 가 되돌린다 — ExecLoad 가 커넥션을 버린다
 
     // 읽기에 실패하면 되돌린다 — 주인을 바꾼 채 못 들어온 사람을 남기지 않는다. 되돌리기도 안 되면 커넥션을 버린다(저장 묶음의 실패 가르기와 같은 까닭).
     const bool read = (outcome == LoadOutcome::FOUND || outcome == LoadOutcome::NOT_FOUND);
+#if USE_DB_FAULT_INJECT
+    const bool loseLoad=outcome==LoadOutcome::FOUND && _faultKind==FaultKind::LOAD_COMMIT_LOST && TakeFault(job.characterId);
+    if (loseLoad && _faultArg==2)
+    {
+        SLOG_WARN("[fault] load lost before commit (character={})",job.characterId);
+        return LoadOutcome::COMMIT_UNKNOWN;
+    }
+#endif
     if ((read ? mysql_commit(m) : mysql_rollback(m)) != 0)
     {
         const LoadOutcome e = classifyConn(read ? "commit" : "rollback");
+        if (outcome==LoadOutcome::FOUND && Rollout::Enabled() && e==LoadOutcome::CONNECTION_LOST)
+            return LoadOutcome::COMMIT_UNKNOWN;
         if (e != LoadOutcome::CONNECTION_LOST)
             DropConnection(slot);
         return e;
     }
+#if USE_DB_FAULT_INJECT
+    if (loseLoad)
+    {
+        SLOG_WARN("[fault] load commit reply lost (character={})",job.characterId);
+        return LoadOutcome::COMMIT_UNKNOWN;
+    }
+#endif
     return outcome;
 }
 
@@ -1208,10 +1371,11 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadBody(DBWorkerSlot& slot, const DBLoadJo
     }
     out.ownerZone = ToInt(_zoneServerId);
     out.ownerSeq  = 0;
+    out.arriving = false;
     if (ownerRow)
     {
         out.ownerSeq = slot.bOwner.ownerSeq;
-        if (slot.bOwner.ownerZone != out.ownerZone)
+        if (Rollout::Enabled() || slot.bOwner.ownerZone != out.ownerZone)
         {
             ++out.ownerSeq;
             slot.bOwnerSet = DBOwnerBuf{ ToInt(job.characterId), out.ownerZone, out.ownerSeq };
@@ -1221,6 +1385,9 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadBody(DBWorkerSlot& slot, const DBLoadJo
         }
     }
 
+    if (Rollout::Enabled() && (!ownerRow || !Rollout::Claim(slot.mysql, ToInt(job.characterId),
+        ToInt(job.sessionId), slot.bOwner.ownerSeq, out.ownerSeq, out.arriving)))
+        return LoadOutcome::QUERY_ERROR;
     MYSQL_STMT* st = static_cast<MYSQL_STMT*>(slot.stmt[kLoadIdx]);
     slot.bLoad.characterId = ToInt(job.characterId);
 
@@ -1289,6 +1456,17 @@ CDBWorker::LoadOutcome CDBWorker::RunLoadBody(DBWorkerSlot& slot, const DBLoadJo
         const LoadOutcome quest = RunQuestLoad(slot, job, out);
         if (quest != LoadOutcome::FOUND)
             return quest;
+    }
+#endif
+
+#if USE_FRIEND
+    // 넷째 문장 — 친구 목록. 퀘스트와 같은 규칙(행이 없어도 읽는다 · 실패하면 전체가 실패 — 빈 목록으로 들여보내면 사람이 다시 추가하게 된다).
+    //   번호를 안 들고 온 입장(부하 더미)은 건너뛴다 — 이번에 처음 뽑은 번호라 줄이 있을 수 없고 DB 왕복이 그대로여야 한다
+    if (job.readFriends && (outcome == LoadOutcome::FOUND || outcome == LoadOutcome::NOT_FOUND))
+    {
+        const LoadOutcome friends = RunFriendLoad(slot, job, out);
+        if (friends != LoadOutcome::FOUND)
+            return friends;
     }
 #endif
 
@@ -1396,6 +1574,41 @@ CDBWorker::LoadOutcome CDBWorker::RunQuestLoad(DBWorkerSlot& slot, const DBLoadJ
 }
 #endif
 
+#if USE_FRIEND
+CDBWorker::LoadOutcome CDBWorker::RunFriendLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out)
+{
+    // 재시도로 두 번 돌 수 있다 — 매번 비우고 시작한다(가방 · 퀘스트와 같은 까닭)
+    out.friends.clear();
+
+    MYSQL_STMT* st = static_cast<MYSQL_STMT*>(slot.stmt[kFriendSelectIdx]);
+    if (st == nullptr)
+        return LoadOutcome::QUERY_ERROR;   // PrepareStmt 가 캐릭터 문장과 함께 세우므로 닿지 않는다 — 닿으면 실패로
+    slot.bFriendLoad.characterId = ToInt(job.characterId);
+
+    if (mysql_stmt_execute(st) != 0)
+        return ClassifyStmtError(st, "load friend execute", job.characterId);
+
+    // 줄 여럿 — 끝까지 다 읽어야 다음 명령이 안 꼬인다. LIMIT 이 울타리(DB_FRIEND_MAX_ROWS)를 지킨다
+    for (;;)
+    {
+        const int rc = mysql_stmt_fetch(st);
+        if (rc == MYSQL_NO_DATA)
+            break;
+        if (rc != 0 && rc != MYSQL_DATA_TRUNCATED)   // 잘린 이름은 len 이 칸보다 커서 게임 스레드가 그 줄을 불량으로 본다(소유 표 이름과 같다)
+        {
+            const LoadOutcome e = ClassifyStmtError(st, "load friend fetch", job.characterId);
+            if (e != LoadOutcome::CONNECTION_LOST)
+                mysql_stmt_free_result(st);
+            return e;
+        }
+        if (static_cast<int>(out.friends.size()) < DB_FRIEND_MAX_ROWS)
+            out.friends.push_back(DBFriendRow{ slot.bFriendLoad.friendId, slot.bFriendLoad.name });
+    }
+    mysql_stmt_free_result(st);
+    return LoadOutcome::FOUND;   // 줄이 0 이어도 성공 — "친구가 없다"는 사실이다
+}
+#endif
+
 CDBWorker::LoadOutcome CDBWorker::RunRosterLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out)
 {
     // 재시도로 두 번 돌 수 있다 — 매번 비우고 시작한다.
@@ -1495,7 +1708,7 @@ void CDBWorker::ExecLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out
     out.invOverflow = 0;
 #endif
 
-    // 읽기는 멱등이라 두 번 해도 안전하다 → 커넥션이 없거나 도중에 죽으면 그 자리에서 재연결해 본다.
+    // 무점검 모드의 저장 권한 인수는 커밋 결과를 대조한 뒤 재시도한다. 일반 읽기는 재연결 후 다시 읽는다.
     //   노는 커넥션은 MySQL 이 끊는다(wait_timeout). 서버를 밤새 켜 두면 아침 첫 접속이 여기에 걸리는데,
     //   다시 해 보지 않으면 그 사람이 영문 없이 튕긴다. 저장 묶음(ExecBundle)도 같은 규칙이다.
     //
@@ -1513,14 +1726,20 @@ void CDBWorker::ExecLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out
 
     LoadOutcome outcome = RunLoadOnce(slot, job, out);
 
-    if (outcome == LoadOutcome::CONNECTION_LOST)
+    if (outcome == LoadOutcome::CONNECTION_LOST || outcome == LoadOutcome::COMMIT_UNKNOWN)
     {
-        // 살아 있던 커넥션이 이 작업 중에 죽었다 → 재연결하고 "한 번만" 더.
+        // 동일 작업의 out에는 첫 트랜잭션에서 읽은 캐릭터와 인수 단계가 그대로 남아 있다.
         DropConnection(slot);
         if (TryReconnectForLoad(slot, reconnectFailedThisBatch))
         {
-            outcome = RunLoadOnce(slot, job, out);
-            if (outcome == LoadOutcome::CONNECTION_LOST)
+            const auto receipt = outcome == LoadOutcome::COMMIT_UNKNOWN
+                ? Rollout::CheckLoad(slot.mysql, ToInt(job.characterId), ToInt(job.sessionId), out.ownerSeq)
+                : Rollout::LoadReceipt::Retry;
+            if (receipt == Rollout::LoadReceipt::Confirmed)
+                outcome = LoadOutcome::FOUND;
+            else if (receipt == Rollout::LoadReceipt::Retry)
+                outcome = RunLoadOnce(slot, job, out);
+            if (outcome == LoadOutcome::CONNECTION_LOST || outcome == LoadOutcome::COMMIT_UNKNOWN)
                 DropConnection(slot);
         }
     }
@@ -1531,6 +1750,11 @@ void CDBWorker::ExecLoad(DBWorkerSlot& slot, const DBLoadJob& job, DBResult& out
     case LoadOutcome::NOT_FOUND:        out.code = DBResultCode::NOT_FOUND; break;
     case LoadOutcome::QUERY_ERROR:      out.code = DBResultCode::FAILED;    break;
     case LoadOutcome::CONNECTION_LOST:  out.code = DBResultCode::FAILED;    break;
+    case LoadOutcome::COMMIT_UNKNOWN:
+        SLOG_ERROR("[DB] unresolved load commit (character={})",job.characterId);
+        Rollout::Trip();
+        out.code = DBResultCode::FAILED;
+        break;
     }
 }
 
@@ -1570,6 +1794,27 @@ void CDBWorker::ExecMailJob(DBWorkerSlot& slot, const DBMailJob& job, DBMailRepl
     }
     out.ok = (outcome == LoadOutcome::FOUND);   // FOUND = 성공(행이 없어도 — found 가 가른다)
 #endif
+}
+
+// 우편·친구 행을 기다리던 중 긴급점검에 들어가면 쓰기를 되돌린다.
+template<class Action>
+CDBWorker::LoadOutcome CDBWorker::RunGuardedWrite(DBWorkerSlot& slot, Action body)
+{
+    if (!Rollout::Enabled()) return body();
+    if (Rollout::Halted()) return LoadOutcome::QUERY_ERROR;
+    auto* db = static_cast<MYSQL*>(slot.mysql);
+    const auto error = [db]() { return CDbConnection::IsConnectionLostErrno(mysql_errno(db))
+        ? LoadOutcome::CONNECTION_LOST : LoadOutcome::QUERY_ERROR; };
+    if (mysql_query(db, "START TRANSACTION")) return error();
+    auto outcome = body();
+    if (outcome == LoadOutcome::CONNECTION_LOST) return outcome;
+    if (outcome == LoadOutcome::FOUND)
+    {
+        if (Rollout::CanWrite(db) && !mysql_commit(db)) return outcome;
+        outcome = error();
+    }
+    if (mysql_rollback(db)) return LoadOutcome::CONNECTION_LOST;
+    return outcome;
 }
 
 #if USE_MAIL
@@ -1632,6 +1877,15 @@ CDBWorker::LoadOutcome CDBWorker::RunMailList(DBWorkerSlot& slot, const DBMailJo
 }
 
 CDBWorker::LoadOutcome CDBWorker::RunMailOnce(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out)
+{
+    if (Rollout::Halted()) return LoadOutcome::QUERY_ERROR;
+    if (job.op != DBMailOp::READ_BODY && job.op != DBMailOp::ERASE)
+        return RunMailBody(slot, job, out);
+
+    return RunGuardedWrite(slot, [&] { return RunMailBody(slot, job, out); });
+}
+
+CDBWorker::LoadOutcome CDBWorker::RunMailBody(DBWorkerSlot& slot, const DBMailJob& job, DBMailReply& out)
 {
     // 재연결 뒤 한 번 더 돌 수 있다 — 결과 칸을 매번 비우고 시작한다(앞선 시도의 반쪽 줄이 섞이지 않게)
     out.found = false;
@@ -1740,6 +1994,119 @@ CDBWorker::LoadOutcome CDBWorker::RunMailOnce(DBWorkerSlot& slot, const DBMailJo
 #endif // USE_MAIL
 
 // ==========================================================================
+// 친구 잡 — 추가 · 삭제(12-16 친구 목록 설계 4-2절). 트랜잭션 없이 문장 하나 또는 둘(이름 찾기 → UPSERT)이다.
+//   이름 찾기는 읽기, UPSERT(active=1) · UPDATE(active=0)는 두 번 써도 같다 → 우편 잡과 같은 재연결 규칙(도중에 끊기면 재연결 뒤 처음부터 한 번 더).
+//   없음 · 지움 · 나 자신이면 쓰지 않고 돌려준다 — 판정 결과(found · deleted · self)는 게임 스레드가 사유로 바꾼다.
+// ==========================================================================
+void CDBWorker::ExecFriendJob(DBWorkerSlot& slot, const DBFriendJob& job, DBFriendReply& out, bool& reconnectFailedThisBatch)
+{
+    out.op          = job.op;
+    out.sessionId   = job.sessionId;
+    out.characterId = job.characterId;
+    out.friendId    = job.friendId;
+    out.ok          = false;
+#if !USE_FRIEND
+    (void)slot; (void)reconnectFailedThisBatch;
+    SLOG_ERROR("[DB] friend job in a build without USE_FRIEND (character={}, op={})", job.characterId, static_cast<int>(job.op));
+#else
+    if (slot.mysql == nullptr || slot.stmt[kFriendFindIdx] == nullptr)
+    {
+        DropConnection(slot);   // 반쪽 상태는 PrepareStmt 가 안 만들지만 짝을 맞춰 비운다(ExecLoad 와 같다)
+        if (!TryReconnectForLoad(slot, reconnectFailedThisBatch))
+            return;             // 즉시 실패 — 매달리지 않는다
+    }
+
+    const auto write = [&] { return RunFriendOnce(slot, job, out); };
+    LoadOutcome outcome = RunGuardedWrite(slot, write);
+    if (outcome == LoadOutcome::CONNECTION_LOST)
+    {
+        DropConnection(slot);
+        if (TryReconnectForLoad(slot, reconnectFailedThisBatch))
+        {
+            outcome = RunGuardedWrite(slot, write);
+            if (outcome == LoadOutcome::CONNECTION_LOST)
+                DropConnection(slot);
+        }
+    }
+    out.ok = (outcome == LoadOutcome::FOUND);   // FOUND = 성공(이름이 없어도 — found 가 가른다)
+#endif
+}
+
+#if USE_FRIEND
+CDBWorker::LoadOutcome CDBWorker::RunFriendOnce(DBWorkerSlot& slot, const DBFriendJob& job, DBFriendReply& out)
+{
+    // 재연결 뒤 한 번 더 돌 수 있다 — 결과 칸을 매번 비우고 시작한다
+    out.found = false;
+    out.deleted = false;
+    out.self = false;
+    out.foundId = 0;
+    out.name.len = 0;
+
+    slot.bFriend = DBFriendJobBuf{};   // 값만 비운다 — 바인딩은 멤버 자리를 가리키므로 그대로다
+    slot.bFriend.characterId = ToInt(job.characterId);
+
+    static_assert(static_cast<int>(DBFriendOp::COUNT) == 2, "DBFriendOp 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
+    switch (job.op)
+    {
+    case DBFriendOp::ADD:
+    {
+        slot.bFriend.name = job.name;
+        MYSQL_STMT* stFind = static_cast<MYSQL_STMT*>(slot.stmt[kFriendFindIdx]);
+        if (mysql_stmt_execute(stFind) != 0)
+            return ClassifyStmtError(stFind, "friend find", job.characterId);
+        // 이름은 UNIQUE 라 결과는 많아야 한 줄 — switch 인 까닭은 RunLoadOnce 와 같다(오류가 「없음」에 삼켜지면 안 된다)
+        LoadOutcome outcome = LoadOutcome::FOUND;
+        switch (mysql_stmt_fetch(stFind))
+        {
+        case 0:
+        case MYSQL_DATA_TRUNCATED:   // 정식 이름이 칸보다 길다 — len 에 원래 길이가 남아 게임 스레드가 불량으로 본다
+            out.found = true;
+            break;
+        case MYSQL_NO_DATA:
+            break;
+        default:
+            outcome = ClassifyStmtError(stFind, "friend find fetch", job.characterId);
+            break;
+        }
+        if (outcome == LoadOutcome::CONNECTION_LOST)
+            return outcome;
+        mysql_stmt_free_result(stFind);   // 안 닫으면 같은 커넥션의 다음 명령이 "Commands out of sync" 로 실패한다
+        if (outcome != LoadOutcome::FOUND || !out.found)
+            return outcome;   // 못 읽음 · 없음 — 쓰지 않는다
+
+        out.foundId = slot.bFriend.foundId;
+        out.deleted = (slot.bFriend.deleted != 0);
+        out.self    = (slot.bFriend.foundId == ToInt(job.characterId));
+        out.name    = slot.bFriend.foundName;
+        if (out.deleted || out.self)
+            return LoadOutcome::FOUND;   // 지운 캐릭터 · 나 자신 — 쓰지 않는다(게임 스레드가 NOT_FOUND · SELF 로 답한다)
+
+        slot.bFriend.friendId = out.foundId;
+        MYSQL_STMT* stUp = static_cast<MYSQL_STMT*>(slot.stmt[kFriendUpsertIdx]);
+        if (mysql_stmt_execute(stUp) != 0)
+            return ClassifyStmtError(stUp, "friend upsert", job.characterId);
+        return LoadOutcome::FOUND;
+    }
+
+    case DBFriendOp::REMOVE:
+    {
+        slot.bFriend.friendId = job.friendId;
+        MYSQL_STMT* st = static_cast<MYSQL_STMT*>(slot.stmt[kFriendDeactivateIdx]);
+        if (mysql_stmt_execute(st) != 0)
+            return ClassifyStmtError(st, "friend deactivate", job.characterId);
+        out.found = (mysql_stmt_affected_rows(st) > 0);   // 이미 0 이었으면 0 — 목록은 존이 정한다(그 줄은 있었다)
+        return LoadOutcome::FOUND;
+    }
+
+    case DBFriendOp::COUNT:
+        break;   // 값이 아니라 개수 표시
+    }
+    SLOG_ERROR("[DB] bad friend op {} (character={})", static_cast<int>(job.op), job.characterId);
+    return LoadOutcome::QUERY_ERROR;
+}
+#endif // USE_FRIEND
+
+// ==========================================================================
 // 저장 묶음 — 묶음 하나 = 트랜잭션 하나 (save-unify-plan.md 「워커」)
 //   쓰는 것은 켜진 덩어리만 — 캐릭터 행은 parts 에 SAVE_PART_CHAR_ROW 가 있을 때만, 칸은 slotCount 줄(save-skip-row-plan.md).
 //   늘 START TRANSACTION → 주인 잠금 읽기(머리마다) → (캐릭터 행 UPSERT) → 칸 UPSERT × N → COMMIT. 칸 줄은 최종값이라 두 번 써도 같다.
@@ -1778,6 +2145,16 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
         return SaveOutcome::QUERY_ERROR;
     };
 
+    // 배포 장부의 NOWAIT 거절만 별도 재시도한다. 결과 불명·소유권 오류는 기존 경로를 따른다.
+    const auto denied = [&](const char* step, const char* reason) {
+        const auto err=mysql_errno(m);
+        if (err!=3572 || Rollout::Halted()) return fail(err,step,reason);
+        if (!mysql_rollback(m)) return SaveOutcome::CONTENDED;
+        SLOG_ERROR("[DB] rollback after {} lock failed (character={})",step,b.row.characterId);
+        DropConnection(slot);
+        return SaveOutcome::QUERY_ERROR;
+    };
+
 #if USE_DB_FAULT_INJECT
     // k 번째 문장 뒤 — 오류면 위 실패 가르기를 그대로 타고(ROLLBACK), 끊김이면 커넥션을 버린다(진짜 끊김과 같은 뒤처리)
     auto injectAfter = [&](int stmtNo, SaveOutcome& out) -> bool
@@ -1807,7 +2184,9 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
     // 주인 맞춰 보기 — 머리 전부를 쓰기 앞에 본다. 짝이면 한쪽이라도 다르면 묶음 전체를 되감는다(남은 사람 메모리에 거래 결과가 남으면 복제다).
     //   작은 번호부터 잠근다 — 두 존 서버의 짝 묶음이 같은 사람을 반대 순서로 잡아 서로 기다리지 않게.
     //   행이 없으면 통과한다 — 개발용 입장의 새 번호뿐이다(world-server-plan.md 2절 10번).
+    if (Rollout::Halted()) return fail(0, "maintenance", "write stopped");
     bool rowMissing[MAX_BUNDLE_HEADS] = {};
+    bool confirmed[MAX_BUNDLE_HEADS] = {};
     MYSQL_STMT* stOwner = static_cast<MYSQL_STMT*>(slot.stmt[kOwnerSelectIdx]);
     const int first = (n > 1 && heads[1]->row.characterId < heads[0]->row.characterId) ? 1 : 0;
     for (int i = 0; i < n; ++i)
@@ -1822,6 +2201,19 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
             if (!CDbConnection::IsConnectionLostErrno(err))
                 mysql_stmt_free_result(stOwner);
             return fail(err, "owner", msg.c_str());
+        }
+        if (Rollout::Enabled() && (hb.transferWave || hb.sessionId==NO_OWNER_SESSION))
+        {
+            if (!ownerRow) { Rollout::Trip(); return fail(0, "release", "missing owner"); }
+            const auto release=Rollout::RecordRelease(m,hb.row.characterId,hb.ownerSeq,hb.transferWave);
+            if (release==Rollout::ReleaseResult::Error)
+                return fail(mysql_errno(m), "release", mysql_error(m));
+            if (release==Rollout::ReleaseResult::Confirmed)
+            {
+                // 이전 커밋 뒤 응답만 유실됐다. 새 소유자의 값에 이전 묶음을 덮지 않는다.
+                confirmed[h]=true;
+                continue;
+            }
         }
         if (!ownerRow)
         {
@@ -1846,6 +2238,7 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
     int stmtNo = 0;
     for (int h = 0; h < n; ++h)
     {
+        if (confirmed[h]) continue;
         const DBSaveBundle& hb = *heads[h];
         if (hb.parts & SAVE_PART_CHAR_ROW)
         {
@@ -1874,7 +2267,7 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
         const DBInvRow* hr = rows[h];
         for (int i = 0; i < hb.slotCount; ++i)
         {
-            slot.bItem = DBInvRowBuf{ hb.row.characterId, hr[i].slot, hr[i].itemId, hr[i].count };
+            slot.bItem = DBInvRowBuf{ hb.row.characterId, hr[i].slot, hr[i].itemId, hr[i].count, hr[i].enhance };   // ★ 단계를 빠뜨려도 컴파일은 된다(늘 0 저장) — 열 표의 enhance 와 같이 볼 것
             if (mysql_stmt_execute(stItem) != 0)
                 return fail(mysql_stmt_errno(stItem), "slot row", mysql_stmt_error(stItem));
             ++stmtNo;
@@ -1915,6 +2308,8 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
         if (hb.mailCount > 0)
         {
             assert(hb.mailCount == 1 && mails != nullptr && mails[h] != nullptr);
+            if (mails[h]->kind==DBMailStmtKind::SEND_INSERT && !Rollout::CanDeliver(m,mails[h]->characterId))
+                return denied("mail receiver", "deployment stopped");
             const int mi = MailStmtIndex(mails[h]->kind);
             if (mi < 0)
                 return fail(0, "mail stmt", "bad mail stmt kind");
@@ -1935,6 +2330,17 @@ CDBWorker::SaveOutcome CDBWorker::RunBundleOnce(DBWorkerSlot& slot, const DBSave
     }
 
     // COMMIT 도중 끊기면 됐는지 모른다 — 끊김으로 돌려 묶음째 다시 쓴다(최종값이라 두 번 써도 같다)
+    if (Rollout::Enabled())
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            if (confirmed[i]) continue;
+            const auto& head = *heads[i];
+            if (!Rollout::Save(m, head.row.characterId, head.ownerSeq, head.transferWave, head.sessionId == NO_OWNER_SESSION))
+                return fail(mysql_errno(m), "lease", mysql_error(m));
+        }
+        if (!Rollout::CanSave(m)) return denied("maintenance", "write stopped");
+    }
     if (mysql_commit(m) != 0)
         return fail(mysql_errno(m), "commit", mysql_error(m));
 #if USE_DB_FAULT_INJECT
@@ -2011,6 +2417,7 @@ DBSaveResult CDBWorker::ExecBundle(DBWorkerSlot& slot, const DBSaveBundle* const
     {
     case SaveOutcome::OK:     return DBSaveResult::OK;
     case SaveOutcome::FENCED: return DBSaveResult::FENCED;   // 실패가 아니다 — 로그는 RunBundleOnce 가 남겼다
+    case SaveOutcome::CONTENDED: return DBSaveResult::CONTENDED;
     case SaveOutcome::QUERY_ERROR:
     case SaveOutcome::CONNECTION_LOST:
         break;
@@ -2057,6 +2464,7 @@ void CDBWorker::LoadFaultPlan()
                 else if (key == "lost")    { kind = FaultKind::LOST_AFTER;  arg = std::stoi(val); }
                 else if (key == "down")    { kind = FaultKind::DOWN;        arg = std::stoi(val); }
                 else if (key == "delay")   { kind = FaultKind::DELAY;       arg = std::stoi(val); }
+                else if (key == "loadcommitlost") { kind = FaultKind::LOAD_COMMIT_LOST; arg = std::stoi(val); }
                 else if (key == "commitlost") { kind = FaultKind::COMMIT_LOST; arg = 0; }   // 값은 안 쓴다 — arg 0 이라 문장 뒤 주입(injectAfter)에 안 걸린다
                 else if (key == "character") { character = std::stoll(val); }
                 else if (key == "times")   { times = std::stoi(val); }

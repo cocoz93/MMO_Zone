@@ -16,6 +16,7 @@
 #                heal = give each target "power" % of that target's own max hp (target self or around_ally). A target at full hp still costs the caster.
 #                revive = bring back the dead monsters of kind "power" in the caster's zone - one per empty spawn spot of that kind, born at the
 #                         server tick after the cast (target self, user monster only). A monster casts it only while at least one is dead (MonsterSkill.csv).
+#                move = teleport the caster behind the one target (target must be target, user player). Behind = past the target on the line from the caster to the target, turned to the nearest of the 4 directions; the caster lands (target body radius + caster body radius + power) tiles from the target's centre and faces the target. Refused as BLOCKED when that spot is outside the map, on a blocked cell, or the line from the target to it crosses a blocked cell - nothing is paid.
 #   costHpPct  : % of the CURRENT hp paid on cast, rounded down, at least 1 when above 0. 0..99.
 #                Refused (LOW_HP) when it would leave hp below 1 - your own skill never kills you.
 #   power      : damage = % of the hp BEFORE the cost. damage needs power >= costHpPct (the hit is never smaller than the cost).
@@ -23,6 +24,7 @@
 #                heal = % of the target's max hp, 1..100.
 #                damage_attack = % of the caster's attack (100 = the same value as a normal attack), 1..1000. The target's defense is subtracted afterwards (at least 1).
 #                revive = the monsterId to bring back (MonsterTable.csv) - not a boss, and born in every map the caster is born in (checked at startup).
+#                move = tiles behind the target's body edge, 1..3.
 #   cooldownMs : rounded UP to server ticks (40ms) - 480 = 12 ticks, the same as a normal attack.
 #   The cost (hp, mana, cooldown) is paid only after every check passes, target included - a refused cast changes nothing.
 #   costMp     : mana paid on cast, a fixed amount (not %). 0..the largest maxMp in LevelTable.csv - above it no level could ever cast.
@@ -59,6 +61,7 @@
 #     41 Forepaw Slam (forest boss 129) = around 180% radius 3, 8s - the same as the taoist Thunder Burst 23 (the lightest around damage row in this table).
 #     42 Sweep (cave boss 139 and ruins boss 149) = around 150% radius 4, 6s - a little wider and weaker than 41. A boss normal hit is already 2 bites (MonsterTable.csv note).
 #     43 / 44 Revive minions = revive 138 (goblin lackey) / 148 (ghost soldier), 20s - the same cooldown as the Snake King's 6.
+#   9 (2026-12-15) = the swordsman's movement skill of the 2026-12-08 job concept ("one movement skill - goes behind the enemy"). JobTable still has the old four jobs, so it sits on melee job 1 for now - move the job cell when the swordsman row exists. power 1 = one tile behind the body edge, range 6 = Thunder Bolt 21, cooldown 8000 and costMp 10 are placeholders, castMs 0 (only the taoist has a chant picture - skill-cast-time-plan decision 2).
 skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job,castMs
 1,백호참,front,damage,50,100,480,10,,player,1
 2,어검술,shape,damage,50,50,20000,10,1:0;2:-1;2:0;2:1,player,1
@@ -67,6 +70,7 @@ skillId,name,target,effect,costHpPct,power,cooldownMs,costMp,area,user,job,castM
 5,격노,self,buff,0,2,30000,0,,monster
 6,되살리기,self,revive,0,4,20000,0,,monster
 8,붕격,shape,damage,50,60,8000,10,1:-1;1:0;1:1;2:-1;2:0;2:1,player,1
+9,배후 이동,target,move,0,1,8000,10,6,player,1
 11,쌍인,front,damage_attack,0,150,480,5,,player,2
 12,삼연,front,damage_attack,0,220,3000,10,,player,2
 13,섬영,shape,damage_attack,0,180,6000,10,1:0;2:0,player,2

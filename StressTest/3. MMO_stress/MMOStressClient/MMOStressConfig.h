@@ -34,6 +34,34 @@ struct MMOStressConfig
     int         discardProbability      = 0;   // 버리기꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
     int         sortEveryN              = 0;   // 더미 번호 % N == N / 4 가 정리꾼(제자리에서 가방을 정리 · 흩뜨리기 · 거래 올리기 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
     int         sortProbability         = 0;   // 정리꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
+    int         huntEveryN              = 0;   // 더미 번호 % N == N × 3 / 4 가 사냥꾼(상자 안 몬스터를 잡고 드롭을 줍는다 · 무작위로 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
+    int         huntMonsterId           = 0;   // 사냥꾼이 노릴 몬스터 번호(등장 엔트리의 defId) — 0 = 사냥꾼 없음
+    int         huntDropItemId          = 0;   // 그 몬스터가 떨어뜨려야 할 아이템 — 다른 것 · 1개가 아닌 더미를 주우면 「이상한 아이템」으로 센다
+    int         huntX0                  = 0;   // 사냥꾼이 움직일 수 있는 상자(칸 · 양끝 포함) — 막힌 칸이 없는 볼록한 네모여야 그 안의 직선 걷기가 벽에 안 닿는다
+    int         huntY0                  = 0;
+    int         huntX1                  = 0;   //   X1 = 0 이면 상자 없음(맵 전체)
+    int         huntY1                  = 0;
+    int         portalEveryN            = 0;   // 더미 번호 % N == N − 1 이 포털꾼(두 포털을 오가며 누른다 · 무작위로 안 걷는다) — 0 = 없음. 더미 QA 가 켠다
+    int         portalProbability       = 0;   // 포털꾼이 도착 자리에 선 동안 틱마다 다음 걸음(걷기 · 일부러 틀린 누르기)을 굴리는 몫(%)
+    int         portalGo                = 822; // 포털꾼이 오갈 포털 한 쌍(PortalTable.csv portalId) — 실행 파일 옆 표에서 두 줄을 읽는다
+    int         portalBack              = 823;
+    int         blinkEveryN             = 0;   // 더미 번호 % N == N − 2 가 배후꾼(멈춘 몬스터 뒤로 이동 스킬을 쓴다 · 무작위로 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16)
+    int         blinkProbability        = 0;   // 배후꾼이 쿨타임이 끝난 뒤 틱마다 다음 시전을 굴리는 몫(%)
+    int         blinkSkillId            = 0;   // 이동 스킬 번호(SkillTable.csv effect move) — 0 = 배후꾼 없음
+    int         blinkCooldownMs         = 0;   // 그 스킬의 cooldownMs — 시전 방송을 받은 뒤 이만큼(+ 틈) 지나야 다음을 보낸다
+    int         blinkRange              = 0;   // 그 스킬의 사거리(area 칸) — 고를 대상의 거리 기준
+    int         blinkLandGapX100        = 0;   // 대상 중심에서 내려설 자리까지(대상 몸 반지름 + power) × 100 — INI 는 정수만 읽는다
+    int         enhanceEveryN           = 0;   // 더미 번호 % N == N × 3 / 4 가 강화꾼(대장장이 앞에서 장비를 강화 · 가끔 정리 · 끼우기 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16)
+    int         enhanceProbability      = 0;   // 강화꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
+    int         friendEveryN            = 0;   // 더미 번호 % N == N − 4 가 친구꾼(고리 이웃 둘 · 남 하나를 이름으로 추가 · 삭제 · 일부러 틀림 · 다시 접속 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16).
+                                               //   5 미만이면 친구꾼이 없다(N − 4 가 창고꾼 자리 0 과 겹친다)
+    int         friendProbability       = 0;   // 친구꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
+    int         duelEveryN              = 0;   // 더미 번호 % N == 3 이 결투꾼(둘씩 짝 · 앞 사람이 신청하는 도전자 · 원거리 평타로 짝만 때림 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-16).
+                                               //   4 미만이면 결투꾼이 없다(끝자리 3 이 없다). 설계는 N × 3 / 4 였으나 그 자리(끝자리 7)는 강화꾼이 먼저 썼다
+    int         duelProbability         = 0;   // 도전자가 결투 · 신청이 없을 때 틱마다 다음 신청을 굴리는 몫(%)
+    int         equipEveryN             = 0;   // 더미 번호 % N == 4 가 장착꾼(가방 칸과 착용 칸 다섯 사이로 장비를 끼우고 빼고 가끔 일부러 틀린다 · 안 걷는다) — 0 = 없음. 더미 QA 가 켠다(12-17 보호구 · 장신구).
+                                               //   5 이하면 장착꾼이 없다(끝자리 4 가 다른 일꾼과 안 겹치게 N > 4 만 받는다)
+    int         equipProbability        = 0;   // 장착꾼이 답을 받은 뒤 틱마다 다음 요청을 굴리는 몫(%)
 
     // ── [Monitor] ───────────────────────────────────────────────
     int         monitorPort         = 9101;
@@ -46,6 +74,13 @@ struct MMOStressConfig
     int         storageForSec       = 0;   // 입장 뒤 이 초 동안만 창고 요청(0 = 끝없이) — 귓속말과 같은 까닭
     int         discardForSec       = 0;   // 입장 뒤 이 초 동안만 버린다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라진다)
     int         sortForSec          = 0;   // 입장 뒤 이 초 동안만 정리한다(0 = 끝없이) — 그 뒤엔 열린 거래를 취소하고 땅에 둔 것을 줍고 쉰다
+    int         huntForSec          = 0;   // 입장 뒤 이 초 동안만 공격한다(0 = 끝없이) — 그 뒤엔 줍기만 해 땅을 비운다(땅의 것은 60초 뒤 사라져 개수가 샌다)
+    int         portalForSec        = 0;   // 입장 뒤 이 초 동안만 새로 걷기 · 누르기를 한다(0 = 끝없이) — 걷던 것은 포털까지 가서 누르고 도착 자리에 선다
+    int         blinkForSec         = 0;   // 입장 뒤 이 초 동안만 배후 이동을 쓴다(0 = 끝없이) — 끝나기 전에 멈춰 대조를 읽을 때 길 위에 하나도 없게
+    int         enhanceForSec       = 0;   // 입장 뒤 이 초 동안만 새 요청을 보낸다(0 = 끝없이) — 그 뒤엔 기다리던 답만 받는다(대조를 읽을 때 길 위에 하나도 없게)
+    int         friendForSec        = 0;   // 입장 뒤 이 초 동안만 친구 요청 · 다시 접속(0 = 끝없이) — 귓속말과 같은 까닭 · 멈춘 뒤 8초에 매니저가 끝 상태를 한 번 견준다
+    int         duelForSec          = 0;   // 입장 뒤 이 초 동안만 결투 신청 · 일부러 끊기(0 = 끝없이) — 열린 결투는 바닥까지 마저 친다. 대조를 읽을 때 열린 결투 · 신청이 0 이 되게
+    int         equipForSec         = 0;   // 입장 뒤 이 초 동안만 끼우기 · 빼기 요청(0 = 끝없이) — 그 뒤엔 기다리던 답만 받는다(대조를 읽을 때 길 위에 하나도 없게)
 
     // 실행 파일 경로 기준으로 MMOStressConfig.ini 로드
     bool Load()
@@ -113,6 +148,31 @@ struct MMOStressConfig
         discardProbability      = GetPrivateProfileIntW(L"Scenario", L"DiscardProbability", discardProbability, path);
         sortEveryN              = GetPrivateProfileIntW(L"Scenario", L"SortEveryN", sortEveryN, path);
         sortProbability         = GetPrivateProfileIntW(L"Scenario", L"SortProbability", sortProbability, path);
+        huntEveryN              = GetPrivateProfileIntW(L"Scenario", L"HuntEveryN", huntEveryN, path);
+        huntMonsterId           = GetPrivateProfileIntW(L"Scenario", L"HuntMonsterId", huntMonsterId, path);
+        huntDropItemId          = GetPrivateProfileIntW(L"Scenario", L"HuntDropItemId", huntDropItemId, path);
+        huntX0                  = GetPrivateProfileIntW(L"Scenario", L"HuntX0", huntX0, path);
+        huntY0                  = GetPrivateProfileIntW(L"Scenario", L"HuntY0", huntY0, path);
+        huntX1                  = GetPrivateProfileIntW(L"Scenario", L"HuntX1", huntX1, path);
+        huntY1                  = GetPrivateProfileIntW(L"Scenario", L"HuntY1", huntY1, path);
+        portalEveryN            = GetPrivateProfileIntW(L"Scenario", L"PortalEveryN", portalEveryN, path);
+        portalProbability       = GetPrivateProfileIntW(L"Scenario", L"PortalProbability", portalProbability, path);
+        portalGo                = GetPrivateProfileIntW(L"Scenario", L"PortalGo", portalGo, path);
+        portalBack              = GetPrivateProfileIntW(L"Scenario", L"PortalBack", portalBack, path);
+        blinkEveryN             = GetPrivateProfileIntW(L"Scenario", L"BlinkEveryN", blinkEveryN, path);
+        blinkProbability        = GetPrivateProfileIntW(L"Scenario", L"BlinkProbability", blinkProbability, path);
+        blinkSkillId            = GetPrivateProfileIntW(L"Scenario", L"BlinkSkillId", blinkSkillId, path);
+        blinkCooldownMs         = GetPrivateProfileIntW(L"Scenario", L"BlinkCooldownMs", blinkCooldownMs, path);
+        blinkRange              = GetPrivateProfileIntW(L"Scenario", L"BlinkRange", blinkRange, path);
+        blinkLandGapX100        = GetPrivateProfileIntW(L"Scenario", L"BlinkLandGapX100", blinkLandGapX100, path);
+        enhanceEveryN           = GetPrivateProfileIntW(L"Scenario", L"EnhanceEveryN", enhanceEveryN, path);
+        enhanceProbability      = GetPrivateProfileIntW(L"Scenario", L"EnhanceProbability", enhanceProbability, path);
+        friendEveryN            = GetPrivateProfileIntW(L"Scenario", L"FriendEveryN", friendEveryN, path);
+        friendProbability       = GetPrivateProfileIntW(L"Scenario", L"FriendProbability", friendProbability, path);
+        duelEveryN              = GetPrivateProfileIntW(L"Scenario", L"DuelEveryN", duelEveryN, path);
+        duelProbability         = GetPrivateProfileIntW(L"Scenario", L"DuelProbability", duelProbability, path);
+        equipEveryN             = GetPrivateProfileIntW(L"Scenario", L"EquipEveryN", equipEveryN, path);
+        equipProbability        = GetPrivateProfileIntW(L"Scenario", L"EquipProbability", equipProbability, path);
 
         // [Monitor]
         monitorPort         = GetPrivateProfileIntW(L"Monitor", L"MonitorPort", monitorPort, path);
@@ -128,6 +188,13 @@ struct MMOStressConfig
         storageForSec       = GetPrivateProfileIntW(L"Test", L"StorageForSec", storageForSec, path);
         discardForSec       = GetPrivateProfileIntW(L"Test", L"DiscardForSec", discardForSec, path);
         sortForSec          = GetPrivateProfileIntW(L"Test", L"SortForSec", sortForSec, path);
+        huntForSec          = GetPrivateProfileIntW(L"Test", L"HuntForSec", huntForSec, path);
+        portalForSec        = GetPrivateProfileIntW(L"Test", L"PortalForSec", portalForSec, path);
+        blinkForSec         = GetPrivateProfileIntW(L"Test", L"BlinkForSec", blinkForSec, path);
+        enhanceForSec       = GetPrivateProfileIntW(L"Test", L"EnhanceForSec", enhanceForSec, path);
+        friendForSec        = GetPrivateProfileIntW(L"Test", L"FriendForSec", friendForSec, path);
+        duelForSec          = GetPrivateProfileIntW(L"Test", L"DuelForSec", duelForSec, path);
+        equipForSec         = GetPrivateProfileIntW(L"Test", L"EquipForSec", equipForSec, path);
 
         wprintf(L"[Config] Loaded from MMOStressConfig.ini\n");
         PrintConfig();
@@ -182,6 +249,25 @@ private:
         wprintf(L"  DiscardProbab     : %d\n", discardProbability);
         wprintf(L"  SortEveryN        : %d\n", sortEveryN);
         wprintf(L"  SortProbab        : %d\n", sortProbability);
+        wprintf(L"  HuntEveryN        : %d\n", huntEveryN);
+        wprintf(L"  HuntMonsterId     : %d\n", huntMonsterId);
+        wprintf(L"  HuntDropItemId    : %d\n", huntDropItemId);
+        wprintf(L"  HuntBox           : %d,%d - %d,%d\n", huntX0, huntY0, huntX1, huntY1);
+        wprintf(L"  PortalEveryN      : %d\n", portalEveryN);
+        wprintf(L"  PortalProbab      : %d\n", portalProbability);
+        wprintf(L"  PortalGo          : %d\n", portalGo);
+        wprintf(L"  PortalBack        : %d\n", portalBack);
+        wprintf(L"  BlinkEveryN       : %d\n", blinkEveryN);
+        wprintf(L"  BlinkProbab       : %d\n", blinkProbability);
+        wprintf(L"  BlinkSkill        : %d (cooldown %d ms · range %d · land gap x100 %d)\n", blinkSkillId, blinkCooldownMs, blinkRange, blinkLandGapX100);
+        wprintf(L"  EnhanceEveryN     : %d\n", enhanceEveryN);
+        wprintf(L"  EnhanceProbab     : %d\n", enhanceProbability);
+        wprintf(L"  FriendEveryN      : %d\n", friendEveryN);
+        wprintf(L"  FriendProbab      : %d\n", friendProbability);
+        wprintf(L"  DuelEveryN        : %d\n", duelEveryN);
+        wprintf(L"  DuelProbab        : %d\n", duelProbability);
+        wprintf(L"  EquipEveryN       : %d\n", equipEveryN);
+        wprintf(L"  EquipProbab       : %d\n", equipProbability);
         wprintf(L"  ── Monitor ──\n");
         wprintf(L"  MonitorPort       : %d\n", monitorPort);
         wprintf(L"  ── Test ──\n");
@@ -192,5 +278,12 @@ private:
         wprintf(L"  StorageForSec     : %d\n", storageForSec);
         wprintf(L"  DiscardForSec     : %d\n", discardForSec);
         wprintf(L"  SortForSec        : %d\n", sortForSec);
+        wprintf(L"  HuntForSec        : %d\n", huntForSec);
+        wprintf(L"  PortalForSec      : %d\n", portalForSec);
+        wprintf(L"  BlinkForSec       : %d\n", blinkForSec);
+        wprintf(L"  EnhanceForSec     : %d\n", enhanceForSec);
+        wprintf(L"  FriendForSec      : %d\n", friendForSec);
+        wprintf(L"  DuelForSec        : %d\n", duelForSec);
+        wprintf(L"  EquipForSec       : %d\n", equipForSec);
     }
 };

@@ -281,8 +281,44 @@ enum class MsgType : uint16_t
     //--------------------------------------------------
     // 가방 정리 (USE_INVENTORY) — 탭마다 같은 아이템을 합치고 아이템 번호 순서로 앞 칸부터 채운다
     //   1135~1139 는 비워 둔다(다른 작업이 창고 뒤에 잇는 자리) — 번호를 못박는다
+    //   1141~1149 는 비워 둔다(다른 작업이 정리 뒤에 잇는 자리) — 번호를 못박는다
     //--------------------------------------------------
-    C2S_INVENTORY_SORT = 1140    // 클라이언트 → 서버: 가방을 정리한다 (몸 없음 — 답은 바뀐 칸마다 S2C_INVENTORY_SLOT. 거절이 없고, 바뀐 칸이 없으면 답도 없다)
+    C2S_INVENTORY_SORT = 1140,   // 클라이언트 → 서버: 가방을 정리한다 (몸 없음 — 답은 바뀐 칸마다 S2C_INVENTORY_SLOT. 거절이 없고, 바뀐 칸이 없으면 답도 없다)
+
+    //--------------------------------------------------
+    // 장비 강화 (USE_ENHANCE) — 대장장이 앞에서 돈을 내고 장비 한 칸을 +1(확률)
+    //--------------------------------------------------
+    C2S_ITEM_ENHANCE = 1150,     // 클라이언트 → 서버: 이 NPC 앞에서 이 칸의 장비를 +1 강화한다
+    S2C_ITEM_ENHANCE_RESULT,     // 1151 — 서버 → 클라이언트: 강화 요청 하나에 반드시 한 장(성공 · 실패 · 거절)
+
+    //--------------------------------------------------
+    // 친구 목록 (USE_FRIEND) — 이름으로 추가 · 삭제 · 접속 여부 · 들어옴 · 나감 알림. 접속 여부는 상대도 나를 추가했을 때만 보인다
+    //   1152~1159 는 비워 둔다(다른 작업이 강화 뒤에 잇는 자리) — 번호를 못박는다(12-16 친구 목록 설계 · 1150 무리는 장비 강화가 먼저 썼다)
+    //--------------------------------------------------
+    C2S_FRIEND_ADD = 1160,       // 클라이언트 → 서버: 이 이름을 내 친구 목록에 더한다 (답은 S2C_FRIEND_UPDATE(ADDED) 또는 S2C_FRIEND_FAIL)
+    C2S_FRIEND_REMOVE,           // 1161 — 클라이언트 → 서버: 내 목록의 이 이름(목록에 적힌 그대로)을 뺀다 (답은 S2C_FRIEND_UPDATE(REMOVED) 또는 S2C_FRIEND_FAIL)
+    S2C_FRIEND_LIST,             // 1162 — 서버 → 클라이언트: 내 친구 목록 전체 + 접속 여부를 아는지(입장 · 월드 답 · 월드 끊김)
+    S2C_FRIEND_UPDATE,           // 1163 — 서버 → 클라이언트: 목록 한 줄의 바뀜(내 요청의 답 · 들어옴 · 나감 알림 · 알림 없는 갱신)
+    S2C_FRIEND_FAIL,             // 1164 — 서버 → 클라이언트: 추가 · 삭제 거절 + 사유 (아무것도 안 바뀌었다)
+
+    //--------------------------------------------------
+    // 1:1 결투 (USE_DUEL) — 신청 · 수락하면 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 결투가 끝난다(진 쪽은 죽음 처리를 안 탄다).
+    //   맵 · 채널 이동 · 끊김 · 쓰러짐으로도 끝난다. 다른 사람 · 몬스터와의 전투 규칙은 그대로
+    //   1165~1169 는 비워 둔다(다른 작업이 친구 목록 뒤에 잇는 자리) — 번호를 못박는다
+    //   (12-16 결투 설계 · 돌려보냄 메모 — 1150 무리는 장비 강화, 1160 무리는 친구 목록이 먼저 썼다. 설계의 차례 그대로 +20)
+    //--------------------------------------------------
+    C2S_DUEL_REQUEST = 1170,     // 클라이언트 → 서버: 이 사람(액터 번호)에게 결투를 신청한다 (답은 받는 사람에게 S2C_DUEL_ASK 또는 나에게 S2C_DUEL_FAIL)
+    C2S_DUEL_ANSWER,             // 1171 — 클라이언트 → 서버: 받은 결투 신청에 답한다(수락 1 · 거절 0)
+    S2C_DUEL_ASK,                // 1172 — 서버 → 받는 사람: 결투 신청이 왔다(신청 번호 · 신청한 사람 · 남은 ms)
+    S2C_DUEL_ASK_END,            // 1173 — 서버 → 받는 사람: 그 신청이 무효가 됐다(EXPIRED · LEFT · DEAD — 창을 닫는다)
+    S2C_DUEL_START,              // 1174 — 서버 → 두 사람: 결투가 열렸다(상대)
+    S2C_DUEL_END,                // 1175 — 서버 → 결투 단계면 두 사람 · 신청 단계면 신청한 사람: 끝남 + 사유 + 그 사람
+    S2C_DUEL_FAIL,               // 1176 — 서버 → 본인: 신청 · 답 거절 + 사유 (아무것도 안 바뀌었다)
+
+    // 존 서버 교체 — 공지와 응답, 유예 중 던전 입장 확인 (UpdateWire.h · proto.js)
+    S2C_UPDATE = 1180,
+    C2S_UPDATE_REPLY,
+    C2S_UPDATE_ROOM
 };
 
 // 패킷 헤더(MsgHeader · EchoMsgHeader)는 NetHeader.h 로 분리했다 — 전송 계층이
@@ -883,27 +919,34 @@ static_assert(InvTabRangesAreValid(), "탭 구간이 겹치거나 칸 수의 합
 // 착용 칸 (USE_EQUIP) — 가방 탭과 따로 센다. 칸 번호 = EQUIP_SLOT_FIRST + EquipSlot 이고, 가방과 같은 DB 테이블에 같은 열쇠(캐릭터, 칸)로 들어간다.
 //   ★ 탭(InvTab)으로 넣지 않는 이유 — InvTab 은 "아이템이 어느 가방 탭에 들어가나"라 아이템 표의 글자(equip·use·etc)와 묶여 있다.
 //     착용 칸을 탭으로 넣으면 아이템 표가 "착용" 탭을 받게 된다.
-//   부위는 지금 무기 하나 — 장비 아이템은 전부 무기 칸에 간다. 둘째 부위가 생기는 날 아이템 표의 부위 칸과 여기 enum 을 같이 늘린다.
+//   부위 다섯(12-17 보호구 · 장신구) — 장비 아이템은 아이템 표 slot 칸(weapon · head · body · feet · acc)의 부위 칸으로 간다.
+//     ★ 순서 = 칸 번호 900~904 = DB 열쇠라 바꾸지 않는다. 아이템 표 slot 글자 순서(ItemTable.cpp PART_NAMES)와 같다. 새 부위는 COUNT 앞에만 붙인다.
 //   ★ WebClient/proto.js 에 같은 값을 옮겨 둔다.
 enum class EquipSlot : uint8_t
 {
-    WEAPON,
+    WEAPON,   // 900
+    HEAD,     // 901
+    BODY,     // 902
+    FEET,     // 903
+    ACC,      // 904 장신구
     COUNT
 };
 constexpr uint16_t EQUIP_SLOT_FIRST     = 900;
 constexpr int      INVENTORY_WORN_SLOTS = static_cast<int>(EquipSlot::COUNT);
 constexpr int      INVENTORY_ALL_SLOTS  = INVENTORY_TOTAL_SLOTS + INVENTORY_WORN_SLOTS;   // 가방 + 착용 — 전체 목록 패킷의 최대 칸 수
+static_assert(INVENTORY_WORN_SLOTS == 5, "proto.js EQUIP_SLOT 와 맞출 것");
 
 static_assert(EQUIP_SLOT_FIRST >= INV_TAB_RANGES[static_cast<unsigned>(InvTab::COUNT) - 1].firstSlot +
                                   INV_TAB_RANGES[static_cast<unsigned>(InvTab::COUNT) - 1].slotCount,
               "착용 칸 번호가 가방 탭 구간과 겹친다");
 
-// 가방 한 칸 (10B, pack(1))
+// 가방 한 칸 (11B, pack(1)) — 칸 상태 전부(무엇 · 몇 개 · 강화 단계). 거래창 한쪽(TradeSide)과 창고 목록도 같은 줄을 쓴다
 struct InventoryEntry
 {
     uint16_t slot;     // 칸 번호 (위 구간 안)
     int32_t  itemId;   // 아이템 번호 (Run/bin/ItemTable.csv). 0 = 빈 칸 — 전체 목록에는 안 실린다
     int32_t  count;    // 개수 (1 ~ 그 아이템의 maxStack)
+    uint8_t  enhance;  // 강화 단계 (0 ~ ENHANCE_LEVEL_CAP) — 빈 칸은 0 · 장비가 아니면 늘 0(12-16 장비 강화)
 };
 
 // S2C: 가방 전체 — 입장 때 한 번.
@@ -921,16 +964,21 @@ struct MSG_S2C_INVENTORY
 };
 
 // S2C: 가방 한 칸이 바뀜 — 넣기·쓰기 모두 이것 하나로 알린다. 칸의 "최종값"이다(증감 아님).
+//   강화 단계도 이 한 장에 실린다(15B) — 뒤따르는 패킷으로 따로 보내면 보내는 길마다 그 패킷을 기억해야 한다(ActorSnapshot 위 주석과 같은 까닭)
 struct MSG_S2C_INVENTORY_SLOT
 {
     static constexpr MsgType TYPE = MsgType::S2C_INVENTORY_SLOT;
     MsgHeader header;
-    uint16_t  slot;
-    int32_t   itemId;   // 0 = 이 칸이 비었다
-    int32_t   count;
+    uint16_t  slot;      // @4
+    int32_t   itemId;    // @6 — 0 = 이 칸이 비었다
+    int32_t   count;     // @10
+    uint8_t   enhance;   // @14 — 강화 단계(빈 칸 · 장비 아님 = 0)
 
-    MSG_S2C_INVENTORY_SLOT() : header{ sizeof(*this), TYPE }, slot(0), itemId(0), count(0) {}
+    MSG_S2C_INVENTORY_SLOT() : header{ sizeof(*this), TYPE }, slot(0), itemId(0), count(0), enhance(0) {}
 };
+static_assert(sizeof(InventoryEntry) == 11, "가방 칸 한 줄은 11B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_INVENTORY_SLOT) == 15 && offsetof(MSG_S2C_INVENTORY_SLOT, enhance) == 14,
+              "S2C_INVENTORY_SLOT 은 15B · 단계 @14 (proto.js 와 맞출 것)");
 
 // 아이템 쓰기 거절 사유 — 서버는 위에서부터 차례로 보고 먼저 걸린 하나로 답한다(순서가 곧 확인 순서).
 //   ★ 값이 와이어에 실린다 — 중간에 끼우지 말고 끝(COUNT 앞)에만 붙인다. WebClient/proto.js 에 같은 순서로 옮겨 둔다.
@@ -1070,7 +1118,7 @@ static_assert(sizeof(MSG_S2C_PICKUP_FAIL)        == 9,  "PICKUP_FAIL 은 9B (pro
 //==================================================
 
 // S2C: 내 최종 공격력·방어력 — 본인에게만. 입장·레벨업·끼우기·빼기 때 보낸다(존 이동 때는 값이 안 바뀌어 안 보낸다).
-//   "최종" = 레벨 표 + 착용 장비. 클라는 합을 계산하지 않는다 — 무기가 얼마를 보태는지는 아이템 표로 보여 주기만 한다.
+//   "최종" = 레벨 표 + 착용 칸 mods 합(+ 무기 칸 강화 몫) + 버프. 클라는 합을 계산하지 않는다 — 장비가 얼마를 보태는지는 아이템 표로 보여 주기만 한다.
 //   ★ 부하 더미도 입장 때 반드시 한 장 받는다 — 더미가 이 타입을 몰라서는 안 된다.
 struct MSG_S2C_MY_STATS
 {
@@ -1095,10 +1143,12 @@ enum class EquipFail : uint8_t
     TAB_FULL,         // 빼기: 장비 탭에 빈 칸이 없다 — 아무것도 안 바뀐다
     IN_TRADE,         // 끼우기: 거래창에 올린 칸 — ★ 끝에 붙였지만 서버는 EMPTY 바로 뒤에 본다(서버 EquipReject 순서 · ItemSystem.h)
     ITEM_CHANGED,     // 끼우기: 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 EMPTY 바로 뒤 · IN_TRADE 앞에 본다
+    WRONG_JOB,        // 끼우기: 그 직업 전용 장비다(직업을 아직 안 고른 사람 포함) — ★ 끝에 붙였지만 서버는 NOT_EQUIPPABLE 바로 뒤에 본다
+    LEVEL_TOO_LOW,    // 끼우기: 레벨이 아이템 표 reqLevel 보다 낮다 — ★ 끝에 붙였지만 서버는 WRONG_JOB 바로 뒤에 본다
     COUNT
 };
 
-// C2S: 이 가방 칸의 장비를 끼운다
+// C2S: 이 가방 칸의 장비를 끼운다 — 그 아이템 부위(아이템 표 slot)의 착용 칸과 맞바꾼다
 struct MSG_C2S_EQUIP
 {
     static constexpr MsgType TYPE = MsgType::C2S_EQUIP;
@@ -1112,7 +1162,7 @@ struct MSG_C2S_UNEQUIP
 {
     static constexpr MsgType TYPE = MsgType::C2S_UNEQUIP;
     MsgHeader header;
-    uint16_t  slot;   // 착용 칸 번호 (EQUIP_SLOT_FIRST~)
+    uint16_t  slot;   // 착용 칸 번호 (900~904 · EQUIP_SLOT_FIRST + EquipSlot)
 };
 
 // S2C: 끼우기·빼기 거절 — 성공은 따로 안 알린다(칸 갱신 둘과 S2C_MY_STATS 가 곧 결과다)
@@ -1149,6 +1199,7 @@ enum class SkillFail : uint8_t
     LOW_MP,      // 마력이 비용보다 적다 — 판정은 LOW_HP 다음, NO_TARGET 앞이다(와이어 값만 끝에 붙였다)
     OUT_OF_RANGE, // 대상 지정 기술의 대상이 사거리 밖이다(11-03)
     CASTING,     // 다른 주문을 외우는 중이다 — 시전 시간이 있는 스킬(SkillTable.csv castMs)을 외우는 동안 다른 스킬은 거절(12-09)
+    BLOCKED,     // 갈 자리가 못 가는 칸이다(맵 밖 · 막힌 칸 · 대상과 그 자리 사이에 막힌 칸) — 이동 스킬(effect move). 판정은 NO_TARGET 다음(와이어 값만 끝에)
     COUNT
 };
 
@@ -1651,7 +1702,7 @@ enum class TradeEnd : uint8_t
     COUNT
 };
 
-// 거래창 한쪽 (210B, pack(1)) — 올린 순서대로 count 줄(그 뒤 줄은 0). 칸 한 줄은 가방 칸과 같은 꼴(InventoryEntry —
+// 거래창 한쪽 (230B, pack(1)) — 올린 순서대로 count 줄(그 뒤 줄은 0). 칸 한 줄은 가방 칸과 같은 꼴(InventoryEntry —
 //   slot = 그 사람 가방의 칸 번호 · 웹은 내 쪽 칸 번호로 가방 그림에 「올림」 표시를 하고 상대 쪽 칸 번호는 안 쓴다).
 struct TradeSide
 {
@@ -1769,7 +1820,7 @@ struct MSG_S2C_TRADE_FAIL
     MSG_S2C_TRADE_FAIL() : header{ sizeof(*this), TYPE }, reason(0) {}
 };
 
-static_assert(sizeof(TradeSide)              == 210, "TradeSide 는 210B (proto.js TRADE_SIDE_BYTES 와 맞출 것)");
+static_assert(sizeof(TradeSide)              == 230, "TradeSide 는 230B (proto.js TRADE_SIDE_BYTES 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_REQUEST)  == 8,   "C2S_TRADE_REQUEST 는 8B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_ANSWER)   == 9,   "C2S_TRADE_ANSWER 는 9B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_TRADE_OFFER)    == 14,  "C2S_TRADE_OFFER 는 14B (proto.js 와 맞출 것)");
@@ -1778,7 +1829,7 @@ static_assert(sizeof(MSG_C2S_TRADE_COMMIT)   == 4,   "C2S_TRADE_COMMIT 은 헤�
 static_assert(sizeof(MSG_C2S_TRADE_CANCEL)   == 4,   "C2S_TRADE_CANCEL 은 헤더뿐");
 static_assert(sizeof(MSG_S2C_TRADE_ASK)      == 42,  "TRADE_ASK 는 42B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_TRADE_ASK_END)  == 9,   "TRADE_ASK_END 는 9B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_S2C_TRADE_STATE)    == 458, "TRADE_STATE 는 458B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_TRADE_STATE)    == 498, "TRADE_STATE 는 498B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_TRADE_END)      == 9,   "TRADE_END 는 9B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_TRADE_FAIL)     == 5,   "TRADE_FAIL 은 5B (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_TRADE_REQUEST) == 1065, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
@@ -1985,6 +2036,7 @@ enum class MailResult : uint8_t
     ACC_OFFLINE,       // 계정 우편 — 월드 서버 연결이 없다(UseServerLink=0 포함)
     ACC_TIMEOUT,       // 계정 우편 — 시한 안에 답을 못 받았다(처리 중일 수 있다 — 다시 열면 이어진다)
     OTHER_CHARACTER,   // 계정 우편 — 다른 캐릭터가 받는 중이다(name 에 그 이름 · 그 캐릭터로 들어가면 이어진다)
+    ENHANCED,          // 강화된 장비는 우편으로 못 보냄 — 보낼 때 이미 강화됨 · 이름을 찾는 왕복 사이에 강화됨(첨부 형식에 단계 자리가 없다 · 12-16 장비 강화)
     COUNT
 };
 
@@ -2406,6 +2458,7 @@ enum class DiscardFail : uint8_t
     NOT_DROPPABLE = 3,   // 거래 불가 아이템(땅에 놓으면 남이 주워 거래를 우회한다) · 표에서 사라진 번호
     BAD_COUNT     = 4,   // 개수가 1..그 칸 개수 밖
     ITEM_CHANGED  = 5,   // 그 칸의 아이템이 요청의 itemId 와 다르다 — ★ 끝에 붙였지만 서버는 BAD_SLOT 바로 뒤 · IN_TRADE 앞에 본다(ItemSystem.h DiscardReject)
+    ENHANCED      = 6,   // 강화된 장비는 못 버림 — 땅 아이템이 단계를 못 싣는다(12-16 장비 강화). 서버는 NOT_DROPPABLE 바로 뒤에 본다
     COUNT
 };
 
@@ -2531,7 +2584,7 @@ struct MSG_S2C_STORAGE_FAIL
 
 static_assert(sizeof(MSG_C2S_STORAGE_OPEN) == 8,   "C2S_STORAGE_OPEN 은 머리 4B + NPC 액터 4B (proto.js 와 맞출 것)");
 static_assert(offsetof(MSG_S2C_STORAGE_LIST, entries) == 6, "STORAGE_LIST 머리는 머리 4B + 개수 2B (proto.js 와 맞출 것)");
-static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 206, "S2C_STORAGE_LIST 는 머리 4B + 개수 2B + 칸 10B x 20 (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_STORAGE_LIST) == 226, "S2C_STORAGE_LIST 는 머리 4B + 개수 2B + 칸 11B x 20 (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_STORAGE_PUT)  == 18,  "C2S_STORAGE_PUT 은 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B + 아이템 4B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_C2S_STORAGE_TAKE) == 18,  "C2S_STORAGE_TAKE 는 머리 4B + NPC 액터 4B + 칸 2B + 개수 4B + 아이템 4B (proto.js 와 맞출 것)");
 static_assert(sizeof(MSG_S2C_STORAGE_FAIL) == 7,   "S2C_STORAGE_FAIL 은 머리 4B + 칸 2B + 사유 1B (proto.js 와 맞출 것)");
@@ -2556,5 +2609,295 @@ struct MSG_C2S_INVENTORY_SORT
 
 static_assert(sizeof(MSG_C2S_INVENTORY_SORT) == 4, "C2S_INVENTORY_SORT 는 헤더뿐 (proto.js 와 맞출 것)");
 static_assert(static_cast<uint16_t>(MsgType::C2S_INVENTORY_SORT) == 1140, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 장비 강화 (USE_ENHANCE) — 대장장이(NPC 표 enhance 1) 앞에서 돈을 내고 장비 한 칸을 +1. 확률로 성공 · 실패(12-16 장비 강화 설계)
+//==================================================
+//   비용 · 확률 · 단계별 공격력은 강화 표(Run/bin/EnhanceTable.csv · 서버 CEnhanceTable · 웹 serve.js /data/EnhanceTable.csv)가 정한다.
+//   실패하면 낸 돈만 잃는다 — 단계와 아이템은 그대로다. 단계는 칸 상태의 일부라 칸 패킷 · 입장 목록 · 창고 목록 · 거래창에 같이 실린다(InventoryEntry).
+//   한 요청의 답이 오는 차례:
+//     성공 — 칸 패킷 한 장(새 단계) → S2C_MONEY → RESULT(SUCCESS). 착용 칸이었으면 그 틱 끝에 S2C_MY_STATS(CStatSync)
+//     실패 — S2C_MONEY → RESULT(FAILED). 칸 패킷은 없다
+//     거절 — RESULT(사유) 한 장뿐. 칸 · 돈 패킷은 없다
+//   성공에도 결과 패킷을 따로 보내는 까닭 — 실패도 돈 패킷만 와서, 화면 · 봇 · 더미가 「끝났다 · 성공인가」를 가를 수 없다(우편 MailResult OK 와 같은 꼴).
+
+constexpr int ENHANCE_LEVEL_CAP = 20;   // 단계 상한 — 와이어 u8 · 강화 표 줄 수 상한 · 불러오기가 받는 상한(웹 칸에 「+20」까지 들어간다)
+
+// 강화 결과 — 값이 와이어에 실린다. 끝(COUNT 앞)에만 붙인다. 2 이상은 서버 판정 순서 그대로(겹치면 먼저 걸린 하나 · EnhanceSystem.h EnhanceReject)
+enum class EnhanceResult : uint8_t
+{
+    SUCCESS          = 0,  // 돈을 냈고 단계 +1
+    FAILED           = 1,  // 돈을 냈고 확률에 졌다 — 단계 · 아이템 그대로
+    DEAD             = 2,  // 쓰러져 있다
+    NO_NPC           = 3,  // 주변에 그 번호가 없다 · NPC 가 아니다
+    NOT_IN_REACH     = 4,  // 그 NPC 의 손 닿는 범위 밖
+    NOT_SMITH        = 5,  // 강화를 안 하는 NPC(NpcTable enhance 0)
+    BAD_SLOT         = 6,  // 가방 칸 · 착용 칸이 아니다(범위 밖 · 창고 칸 500~) · 빈 칸
+    ITEM_CHANGED     = 7,  // 그 칸 아이템 ≠ 요청 itemId
+    LEVEL_CHANGED    = 8,  // 그 칸 단계 ≠ 요청 level(화면이 옛것 · 두 번 누름) — 돈을 안 뗀다
+    NOT_EQUIP        = 9,  // 무기가 아니다(물약 칸 · 보호구 · 장신구 등 — 12-17 뜻을 넓힘 · 값 그대로)
+    IN_TRADE         = 10, // 거래창에 올린 칸
+    MAX_LEVEL        = 11, // 이미 표의 마지막 단계(또는 그 위)
+    NOT_ENOUGH_MONEY = 12, // 비용 > 쓸 수 있는 돈(가진 돈 − 거래창에 잠근 돈)
+    COUNT
+};
+
+// C2S: 이 NPC 앞에서 이 칸의 장비를 +1 강화한다
+struct MSG_C2S_ITEM_ENHANCE
+{
+    static constexpr MsgType TYPE = MsgType::C2S_ITEM_ENHANCE;
+    MsgHeader header;
+    int32_t   npcActorId;   // @4 — 등장 엔트리의 playerId(NPC 표 번호 아님 · 상점 · 창고와 같은 꼴)
+    uint16_t  slot;         // @8 — 가방 칸(0~ · 100~ · 200~) 또는 착용 칸 900
+    int32_t   itemId;       // @10 — 그 칸에 있다고 보는 아이템(MSG_C2S_USE_ITEM 위 주석)
+    uint8_t   level;        // @14 — 그 칸의 지금 단계라고 보는 값(같지 않으면 LEVEL_CHANGED — 돈을 안 뗀다 · 두 번 누름 막기)
+
+    MSG_C2S_ITEM_ENHANCE() : header{ sizeof(*this), TYPE }, npcActorId(0), slot(0), itemId(0), level(0) {}
+};
+
+// S2C: 강화 결과 — 요청 하나에 반드시 한 장(본인)
+struct MSG_S2C_ITEM_ENHANCE_RESULT
+{
+    static constexpr MsgType TYPE = MsgType::S2C_ITEM_ENHANCE_RESULT;
+    MsgHeader header;
+    uint16_t  slot;     // @4 — 요청의 칸 번호 그대로
+    uint8_t   result;   // @6 — EnhanceResult
+    uint8_t   level;    // @7 — 처리 뒤 그 칸의 단계. 칸 번호가 가방 · 착용 칸이고 찬 칸이면 그 칸 값, 아니면 0
+
+    MSG_S2C_ITEM_ENHANCE_RESULT() : header{ sizeof(*this), TYPE }, slot(0), result(0), level(0) {}
+};
+
+static_assert(ENHANCE_LEVEL_CAP <= 255, "단계가 와이어 u8 에 들어가야 한다");
+static_assert(sizeof(MSG_C2S_ITEM_ENHANCE) == 15, "C2S_ITEM_ENHANCE 는 머리 4B + NPC 액터 4B + 칸 2B + 아이템 4B + 단계 1B (proto.js 와 맞출 것)");
+static_assert(offsetof(MSG_C2S_ITEM_ENHANCE, itemId) == 10 && offsetof(MSG_C2S_ITEM_ENHANCE, level) == 14, "C2S_ITEM_ENHANCE 칸 자리 (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_ITEM_ENHANCE_RESULT) == 8, "S2C_ITEM_ENHANCE_RESULT 는 머리 4B + 칸 2B + 결과 1B + 단계 1B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_ITEM_ENHANCE)        == 1150, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_ITEM_ENHANCE_RESULT) == 1151, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 친구 목록 (USE_FRIEND) — 12-16 친구 목록 설계
+//==================================================
+//   한쪽 목록 — 추가에는 상대 동의가 없다(내 목록은 나 혼자 정한다). 대신 접속 여부와 들어옴 · 나감 알림은 상대도 나를 추가했을 때만 보인다
+//   (상대가 나를 추가한 것을 곧 동의로 본다 — 규칙은 월드 서버 WorldServer/FriendWatch.h). 상대가 나를 안 추가했으면 그 줄은 늘 「접속 안 함」이다.
+//   「상대가 나를 추가했나」는 화면에 안 싣는다 — 그 값을 주면 상대가 접속한 동안에만 값이 바로잡혀 그 자체로 접속이 샌다(설계 0절).
+//   목록은 DB(character_friend)에 남는다. 다른 존 서버(채널)의 친구도 월드 서버가 찾는다 — 같은 존 서버 친구도 월드를 거친다.
+//   한 요청의 답: 추가 = UPDATE(ADDED) 또는 FAIL · 삭제 = UPDATE(REMOVED) 또는 FAIL. 요청은 한 번에 하나(앞 요청의 DB 답 전에 온 요청은 BUSY).
+//   입장 때 목록 한 장(줄이 있으면 UNKNOWN · 월드 답이 오면 KNOWN 한 장 더). 월드가 끊기면 UNKNOWN 한 장 · 다시 붙으면 KNOWN 한 장(알림 없이).
+
+constexpr int FRIEND_LIST_MAX = 50;   // 한 사람의 친구 상한 — 목록 한 장 6 + 50 × 21 = 1,056B ≤ 코어 상한 1,458B. 줄에 4B 칸(레벨 등)을 더해도 6 + 50 × 25 = 1,256B 라 맞도록 50(설계 0절)
+
+// 목록 한 줄 — 21B
+struct FriendEntry
+{
+    int64_t  characterId;
+    ChatChar name[CHAR_NAME_MAX_LEN];   // DB 의 정식 표기(삭제 요청은 이 글자 그대로 보낸다)
+    uint8_t  online;                    // 1 = 접속 중이고 상대도 나를 추가함 · 0 = 그 밖(접속 안 함 · 상대가 나를 안 추가함 · 모름)
+};
+
+// 목록의 접속 여부를 아는지 — UNKNOWN 이면 online 은 전부 0 이다(월드 확인 전 · 월드 연결 없음)
+enum class FriendListStatus : uint8_t
+{
+    UNKNOWN = 0,
+    KNOWN   = 1,
+};
+
+// 한 줄의 바뀜 — ADDED · REMOVED = 내 요청의 성공 답 · ONLINE · OFFLINE = 들어옴 · 나감 알림(화면에 알림 줄) · REFRESH = 알림 없이 줄만 갱신
+//   (값이 서버 간 패킷 LinkFriendChange 와 같다 — FriendHandler.cpp 가 static_assert 로 맞춘다)
+enum class FriendChange : uint8_t
+{
+    ADDED   = 0,
+    REMOVED = 1,
+    ONLINE  = 2,
+    OFFLINE = 3,
+    REFRESH = 4,
+};
+
+// 거절 사유 — 0 은 안 쓴다(귓속말과 같은 꼴). 추가는 아래 차례로 본다(먼저 걸린 하나 · FriendHandler.cpp)
+enum class FriendFail : uint8_t
+{
+    NOT_FOUND    = 1,   // 그 이름의 캐릭터가 없다(지운 캐릭터 포함)
+    SELF         = 2,   // 내 이름(대소문자만 다른 것 포함)
+    ALREADY      = 3,   // 이미 목록에 있다
+    FULL         = 4,   // 목록이 FRIEND_LIST_MAX 명
+    NOT_FRIEND   = 5,   // 삭제 — 목록에 그 이름이 없다(글자 그대로 비교)
+    BAD_NAME     = 6,   // 이름 규칙(2~6글자 한글 · 영문 · 숫자) 밖 · 빈 이름
+    BUSY         = 7,   // 앞 요청을 처리하는 중 · DB 큐가 가득
+    DB_ERROR     = 8,   // DB 를 못 읽었다 · 못 썼다
+    NO_CHARACTER = 9,   // 이름 없는 입장(자동 번호 개발용 입장 · 소유 행 없음) — 목록을 쓸 수 없다
+};
+
+// C2S: 이 이름을 친구로 — 이름 칸은 첫 0 뒤를 서버가 0 으로 다시 채운다
+struct MSG_C2S_FRIEND_ADD
+{
+    static constexpr MsgType TYPE = MsgType::C2S_FRIEND_ADD;
+    MsgHeader header;
+    ChatChar  name[CHAR_NAME_MAX_LEN];
+
+    MSG_C2S_FRIEND_ADD() : header{ sizeof(*this), TYPE }, name{} {}
+};
+
+// C2S: 내 목록의 이 이름을 뺀다 — 목록에 적힌 이름 그대로(서버는 글자 그대로 비교한다 · 웹이 목록에서 대소문자를 무시하고 골라 그 이름을 보낸다)
+struct MSG_C2S_FRIEND_REMOVE
+{
+    static constexpr MsgType TYPE = MsgType::C2S_FRIEND_REMOVE;
+    MsgHeader header;
+    ChatChar  name[CHAR_NAME_MAX_LEN];
+
+    MSG_C2S_FRIEND_REMOVE() : header{ sizeof(*this), TYPE }, name{} {}
+};
+
+// S2C: 목록 전체 — 가변(머리 6B + 줄 21B × count). status 가 count 앞이다(봇 시험 WireSize.h 의 COUNTED 꼴)
+struct MSG_S2C_FRIEND_LIST
+{
+    static constexpr MsgType TYPE = MsgType::S2C_FRIEND_LIST;
+    MsgHeader   header;
+    uint8_t     status;                  // FriendListStatus
+    uint8_t     count;
+    FriendEntry entries[FRIEND_LIST_MAX];     // 앞 count 줄만 보낸다
+};
+
+// S2C: 한 줄의 바뀜
+struct MSG_S2C_FRIEND_UPDATE
+{
+    static constexpr MsgType TYPE = MsgType::S2C_FRIEND_UPDATE;
+    MsgHeader   header;
+    uint8_t     change;   // FriendChange
+    FriendEntry entry;    // REMOVED 면 뺀 줄 그대로(online 0)
+
+    MSG_S2C_FRIEND_UPDATE() : header{ sizeof(*this), TYPE }, change(0), entry{} {}
+};
+
+// S2C: 거절 — 요청에 적힌 이름 그대로 돌려준다(웹이 「누구를 못 더했다」를 적는다)
+struct MSG_S2C_FRIEND_FAIL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_FRIEND_FAIL;
+    MsgHeader header;
+    uint8_t   reason;                    // FriendFail
+    ChatChar  name[CHAR_NAME_MAX_LEN];
+
+    MSG_S2C_FRIEND_FAIL() : header{ sizeof(*this), TYPE }, reason(0), name{} {}
+};
+
+static_assert(sizeof(FriendEntry) == 21, "친구 줄은 번호 8B + 이름 12B + 접속 1B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_FRIEND_ADD) == 16, "C2S_FRIEND_ADD 는 머리 4B + 이름 12B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_FRIEND_REMOVE) == 16, "C2S_FRIEND_REMOVE 는 머리 4B + 이름 12B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_FRIEND_LIST) == 1056, "S2C_FRIEND_LIST 는 머리 4B + 상태 1B + 줄 수 1B + 줄 21B × 50 (proto.js 와 맞출 것)");
+static_assert(offsetof(MSG_S2C_FRIEND_LIST, entries) == 6, "S2C_FRIEND_LIST 줄은 6B 뒤부터 (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_FRIEND_LIST) <= 1458, "목록 한 장이 코어 패킷 상한(IOCPServer.h)을 넘는다");
+static_assert(sizeof(MSG_S2C_FRIEND_UPDATE) == 26, "S2C_FRIEND_UPDATE 는 머리 4B + 바뀜 1B + 줄 21B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_FRIEND_FAIL) == 17, "S2C_FRIEND_FAIL 은 머리 4B + 사유 1B + 이름 12B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_FRIEND_ADD)  == 1160, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_FRIEND_FAIL) == 1164, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+
+//==================================================
+// 1:1 결투 (USE_DUEL) — 12-16 결투 설계 4절
+//   신청 → 수락 → 결투 → 끝. 「신청 · 답 · 신청 무효 · 끝 · 거절」 틀은 거래(위 TRADE)를 본떴다
+//   봇 시험 bot_duel 이 구현 전에 이 정의를 먼저 넣었다 — 구현 단계는 번호 · 크기를 바꾸지 않고 쓴다(바꾸면 시험도 같이 바뀌어 대조가 무의미)
+//   사유 값은 와이어에 실린다 — 새 값은 끝(COUNT 앞)에만 붙인다(웹 사본 proto.js · Tests/BotTest/WireReasons.h 와 같은 차례)
+//==================================================
+enum class DuelFail : uint8_t
+{
+    NO_TARGET   = 0,   // 대상을 못 찾음 — 0 · 없는 번호 · 몬스터 · NPC · 다른 존(내 화면 = 주변 9섹터의 사람만)
+    SELF        = 1,   // 나 자신에게 신청
+    DEAD        = 2,   // 내가 쓰러져 있다
+    TARGET_DEAD = 3,   // 상대가 쓰러져 있다
+    SELF_BUSY   = 4,   // 내가 보낸 신청 · 받은 신청 · 결투 중 하나라도 있다
+    TARGET_BUSY = 5,   // 상대가 그렇다
+    NO_REQUEST  = 6,   // 답 — 그 번호가 나에게 온 신청이 아니다
+    COUNT
+};
+
+enum class DuelEnd : uint8_t
+{
+    DEFEATED = 0,   // actorId(진 사람)의 체력이 1 에서 멈췄다 — 죽음 처리를 안 탄다
+    DECLINED = 1,   // actorId 가 신청을 거절했다 (신청한 사람에게)
+    EXPIRED  = 2,   // 신청에 답이 없어 시간이 지났다 (actorId 0)
+    LEFT     = 3,   // actorId 가 존에서 빠졌다(맵 · 채널 이동 · 끊김 · 마을로 부활)
+    DEAD     = 4,   // actorId 가 쓰러졌다(끼어든 사람 · 몬스터 · /die)
+    COUNT
+};
+
+// C2S: 이 사람과 결투하자 — 화면에서 누른 캐릭터
+struct MSG_C2S_DUEL_REQUEST
+{
+    static constexpr MsgType TYPE = MsgType::C2S_DUEL_REQUEST;
+    MsgHeader header;
+    int32_t   targetId;   // 누른 액터 번호
+};
+
+// C2S: 받은 결투 신청에 답한다
+struct MSG_C2S_DUEL_ANSWER
+{
+    static constexpr MsgType TYPE = MsgType::C2S_DUEL_ANSWER;
+    MsgHeader header;
+    uint32_t  requestId;  // S2C_DUEL_ASK 의 번호 그대로
+    uint8_t   accept;     // 1 = 수락 · 0 = 거절
+};
+
+// S2C: 결투 신청이 왔다 — 받는 사람에게만
+struct MSG_S2C_DUEL_ASK
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_ASK;
+    MsgHeader   header;
+    uint32_t    requestId;
+    PartyPerson from;       // 신청한 사람
+    uint32_t    remainMs;   // 답할 수 있는 남은 시간
+
+    MSG_S2C_DUEL_ASK() : header{ sizeof(*this), TYPE }, requestId(0), from{}, remainMs(0) {}
+};
+
+// S2C: 그 신청이 무효가 됐다 — 받는 사람에게만(창을 닫는다). 받은 사람이 답해서 끝난 신청에는 안 온다
+struct MSG_S2C_DUEL_ASK_END
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_ASK_END;
+    MsgHeader header;
+    uint32_t  requestId;
+    uint8_t   reason;     // DuelEnd — EXPIRED · LEFT · DEAD
+
+    MSG_S2C_DUEL_ASK_END() : header{ sizeof(*this), TYPE }, requestId(0), reason(0) {}
+};
+
+// S2C: 결투가 열렸다 — 두 사람에게(각자 상대)
+struct MSG_S2C_DUEL_START
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_START;
+    MsgHeader   header;
+    PartyPerson opponent;
+
+    MSG_S2C_DUEL_START() : header{ sizeof(*this), TYPE }, opponent{} {}
+};
+
+// S2C: 신청 · 결투가 끝났다 — 결투 단계면 두 사람에게, 신청 단계면 신청한 사람에게(DECLINED · EXPIRED · LEFT · DEAD)
+//   바닥에서 멈춘 타격의 DAMAGE(주변 방송)보다 먼저 도착할 수 있다 — 받는 쪽은 둘의 차례에 기대지 않는다
+struct MSG_S2C_DUEL_END
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_END;
+    MsgHeader header;
+    uint8_t   reason;     // DuelEnd
+    int32_t   actorId;    // 거절한 · 진 · 떠난 · 쓰러진 사람(EXPIRED 면 0)
+
+    MSG_S2C_DUEL_END() : header{ sizeof(*this), TYPE }, reason(0), actorId(0) {}
+};
+
+// S2C: 요청 거절 — 본인에게만. 아무것도 안 바뀌었다
+struct MSG_S2C_DUEL_FAIL
+{
+    static constexpr MsgType TYPE = MsgType::S2C_DUEL_FAIL;
+    MsgHeader header;
+    uint8_t   reason;     // DuelFail
+
+    MSG_S2C_DUEL_FAIL() : header{ sizeof(*this), TYPE }, reason(0) {}
+};
+
+// 단언 문구에 긴 줄표를 쓰지 않는다 — 콘솔 클라가 이 파일을 CP949 로 읽어 C4566 경고가 난다(위 S2C_EQUIP_FAIL 번호 단언 줄의 주석)
+static_assert(sizeof(MSG_C2S_DUEL_REQUEST) == 8,  "C2S_DUEL_REQUEST 는 머리 4B + 대상 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_C2S_DUEL_ANSWER)  == 9,  "C2S_DUEL_ANSWER 는 머리 4B + 신청 번호 4B + 수락 1B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_ASK)     == 42, "S2C_DUEL_ASK 는 머리 4B + 신청 번호 4B + 사람 30B + 남은 ms 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_ASK_END) == 9,  "S2C_DUEL_ASK_END 는 머리 4B + 신청 번호 4B + 사유 1B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_START)   == 34, "S2C_DUEL_START 는 머리 4B + 사람 30B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_END)     == 9,  "S2C_DUEL_END 는 머리 4B + 사유 1B + 사람 4B (proto.js 와 맞출 것)");
+static_assert(sizeof(MSG_S2C_DUEL_FAIL)    == 5,  "S2C_DUEL_FAIL 은 머리 4B + 사유 1B (proto.js 와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::C2S_DUEL_REQUEST) == 1170, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
+static_assert(static_cast<uint16_t>(MsgType::S2C_DUEL_FAIL)    == 1176, "새 타입 번호가 밀렸다 (proto.js 번호표와 맞출 것)");
 
 #pragma pack(pop)

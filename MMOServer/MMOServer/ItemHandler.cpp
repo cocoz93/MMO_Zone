@@ -90,6 +90,8 @@ namespace
         case EquipReject::ITEM_CHANGED:   return EquipFail::ITEM_CHANGED;
         case EquipReject::IN_TRADE:       return EquipFail::IN_TRADE;
         case EquipReject::NOT_EQUIPPABLE: return EquipFail::NOT_EQUIPPABLE;
+        case EquipReject::WRONG_JOB:      return EquipFail::WRONG_JOB;
+        case EquipReject::LEVEL_TOO_LOW:  return EquipFail::LEVEL_TOO_LOW;
         case EquipReject::DEAD:           return EquipFail::DEAD;
         case EquipReject::COOLDOWN:       return EquipFail::COOLDOWN;
         case EquipReject::TAB_FULL:       return EquipFail::TAB_FULL;
@@ -104,13 +106,14 @@ namespace
     // ── 인벤토리 (USE_INVENTORY) ──
     //   필드 순서는 Protocol.h 의 InventoryEntry·MSG_S2C_INVENTORY_SLOT 와 글자 그대로 같아야 한다.
 
-    CSerialBuffer* MakeInventorySlot(uint16_t slot, int32_t itemId, int32_t count)
+    CSerialBuffer* MakeInventorySlot(uint16_t slot, int32_t itemId, int32_t count, uint8_t enhance)
     {
         CSerialBuffer* buf = CSerialBuffer::Alloc();
         BeginPacket(buf, MSG_S2C_INVENTORY_SLOT::TYPE);
         *buf << static_cast<uint16_t>(slot);
         *buf << static_cast<int>(itemId);
         *buf << static_cast<int>(count);
+        *buf << static_cast<uint8_t>(enhance);   // 강화 단계 — 칸 상태 한 장에 같이(Protocol.h MSG_S2C_INVENTORY_SLOT)
         FinalizePacket(buf);
         assert(buf->GetDataSize() == sizeof(MSG_S2C_INVENTORY_SLOT));
         return buf;
@@ -162,6 +165,7 @@ namespace
         case DiscardReject::ITEM_CHANGED:  return DiscardFail::ITEM_CHANGED;
         case DiscardReject::IN_TRADE:      return DiscardFail::IN_TRADE;
         case DiscardReject::NOT_DROPPABLE: return DiscardFail::NOT_DROPPABLE;
+        case DiscardReject::ENHANCED:      return DiscardFail::ENHANCED;
         case DiscardReject::BAD_COUNT:     return DiscardFail::BAD_COUNT;
         case DiscardReject::COUNT:         break;
         }
@@ -216,7 +220,7 @@ void CItemHandler::FlushInventory(CPlayer* player)
         // 칸의 "최종값"을 보낸다 — 증감이 아니라서 같은 칸이 두 번 가도 결과가 같다
         const Item& s = inv.At(index);
         const uint16_t slotNo = CInventory::SlotNumberOf(index);
-        _sessionHub.SendPacket(player, MakeInventorySlot(slotNo, s.itemId, s.count));
+        _sessionHub.SendPacket(player, MakeInventorySlot(slotNo, s.itemId, s.count, s.enhance));
         _gameMonitor._inventory._slotUpdatesSent.Inc();
     });
 
@@ -290,6 +294,9 @@ void CItemHandler::RecvUnequip(CPlayer* player, CSerialBuffer* pMsg)
 
 void CItemHandler::ApplyEquip(CPlayer* player, uint16_t slot, int32_t itemId, bool unequip)
 {
+    // 바뀌기 전 — 무기 칸(겉모습)과 속도(move_speed 장비)를 적어 두고 성공 뒤에 견준다
+    const int32_t weaponBefore = player->_inventory.At(WornIndexOf(EquipSlot::WEAPON)).itemId;
+    const int32_t speedBefore  = player->_speed;
     const EquipReject reject = _itemSystem.Equip(player, slot, itemId, unequip, _frameCount);
     if (reject != EquipReject::COUNT)
     {
@@ -303,8 +310,19 @@ void CItemHandler::ApplyEquip(CPlayer* player, uint16_t slot, int32_t itemId, bo
 
     // 겉모습 — 주변에(본인 빼고 — 본인은 위 칸 패킷으로 안다). 벗어서 맨몸이 돼도 보낸다(0 — 받는 쪽이 무기를 지운다 · Protocol.h 겉모습 절)
     //   남에게 처음 보일 때의 겉모습은 보이기 함수들이 등장 바로 뒤에 붙인다(SightBroadcaster.cpp 「보이기」) — 여기는 바뀔 때뿐
+    //   ★ 무기 칸이 바뀔 때만 — 남의 화면에 그리는 것은 무기뿐이라 보호구 · 장신구를 끼울 때 보내면 같은 값을 다시 보내는 셈이다(설계 3절 7)
+    // 속도 — move_speed 장비로 속도가 바뀌면 주변에(본인 포함 — 본인 화면의 걸음도 이 값을 따른다 · /gm 과 같은 한 줄 · 설계 3절 2)
+    const bool lookChanged  = player->_inventory.At(WornIndexOf(EquipSlot::WEAPON)).itemId != weaponBefore;
+    const bool speedChanged = player->_speed != speedBefore;
+    if (!lookChanged && !speedChanged)
+        return;
     if (CZone* zone = _mapManager.GetZone(player->_zoneId))
-        _sightBroadcaster.BroadcastAroundSector(zone, player, MakeActorLook(player, LookOf(player)), true);
+    {
+        if (lookChanged)
+            _sightBroadcaster.BroadcastAroundSector(zone, player, MakeActorLook(player, LookOf(player)), true);
+        if (speedChanged)
+            _sightBroadcaster.BroadcastAroundSector(zone, player, MakeActorSpeed(player->_actorId, player->_speed), false);
+    }
 }
 #endif // USE_EQUIP
 

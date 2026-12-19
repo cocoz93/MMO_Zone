@@ -1,4 +1,8 @@
 ﻿#include "GameServer.h"
+#include <Process/ShutdownWait.h>
+#include <Deployment/Rollout.h>
+#include <Protocol/UpdateWire.h>
+#include <Config/LocalListener.h>
 #include "Player.h"
 #include "MonsterAI.h"   // USE_MONSTER — 몬스터 표 속도 대조의 상한(MAX_SPEED)
 #include <Protocol/Protocol.h>
@@ -41,8 +45,9 @@ bool CGameServer::Init(ServerMode mode, int port, int maxClients,
         return false;
     }
 
-    _network = std::make_unique<NetIoModel>(port, maxClients, ServerModeName(_mode), _monitor,
+    _network = std::make_unique<NetIoModel>(LocalListener::DefaultPort(port), maxClients, ServerModeName(_mode), _monitor,
                                             workerThreads, sendWorkers, rioWorkers, completionBatch, sendDepth);
+    if (!LocalListener::AddWeb(*_network, port)) return false;
 
     // 모드별 네트워크 구성 — 코어는 모드를 모른다(자르기 부품 · 받은 것 넘길 곳을 여기서 골라 넘긴다)
     switch (_mode)
@@ -130,8 +135,25 @@ bool CGameServer::LoadGameDataFiles(const std::string& dir)
     return true;
 }
 
+#ifndef MMO_ZONE_BUILD
+#define MMO_ZONE_BUILD 1
+#endif
 bool CGameServer::Start()
 {
+    if (!Rollout::Start(_zoneLink.ServerId(), MMO_ZONE_BUILD)) return false;
+    if (Rollout::Enabled())
+    {
+        // 전환 중 모든 동행 인원은 항상 열려 있는 첫 채널을 쓴다.
+        // 전체 접속 정원만큼 그 채널에 들어갈 수 없는 구성은 이 모드로 기동하지 않는다.
+        bool fits=true;
+        _mapManager.ForEachFieldMap([&](MapId, CFieldMap& field)
+        {
+            if (field.GetConfig().maxPlayersPerChannel<_zoneLink.Capacity()) fits=false;
+        });
+        if (!fits) { SLOG_ERROR("[Rollout] insufficient base channel capacity"); return false; }
+        _entryHandler.SetAllowDevEnter(false);
+        _commandHandler.SetAllowDevAdmin(false);
+    }
     if (!_network->Start())
         return false;
 
@@ -153,12 +175,18 @@ bool CGameServer::Start()
 #if USE_PARTY
                 _partyHandler.OnWorldUp();
 #endif
+#if USE_FRIEND
+                _friendHandler.OnWorldUp();     // 등록 · 명단 뒤 — 목록이 있는 사람을 RESYNC 대기열에(틱마다 나눠 보낸다)
+#endif
             },
             [this]()
             {
                 _channelListFlow.OnWorldDown();
 #if USE_PARTY
                 _partyHandler.OnWorldDown();
+#endif
+#if USE_FRIEND
+                _friendHandler.OnWorldDown();   // 접속 여부를 「모름」으로 — 목록 한 장(UNKNOWN)
 #endif
 #if USE_MAIL
                 _accountMailClient.OnWorldDown();
@@ -171,7 +199,12 @@ bool CGameServer::Start()
         _zoneLink.SetHandoffCallbacks(
             [this]() { _channelMoveFlow.OnCharacterDown(); },
             [this](const LINK_HANDOFF_ACK& ack) { _channelMoveFlow.OnHandoffAck(ack, CEnterGate::NowMs()); });
+        _channelMoveFlow.SetEntry(_entryHandler);
         _characterStore.SetHandoffSaved([this](CPlayer* player, bool ok) { _channelMoveFlow.OnSaved(player, ok); });
+#if USE_FRIEND
+        // 채널 이동으로 내보내기 직전 — 월드에 「옮겨 가는 중」(그동안 나감 알림을 미룬다 · 친구 목록 설계 2-5)
+        _channelMoveFlow.SetHandoffNotice([this](CPlayer* player, int ttlSec) { _friendHandler.OnHandoff(player, ttlSec); });
+#endif
 #if USE_INVENTORY && USE_DROP
         // 버리기 잠금 — 저장 확정(OK 회신)마다 그 번호가 덮는 땅 아이템을 남도 줍게(CItemHandler::RecvDiscard 가 걸었다)
         _characterStore.SetSaveConfirmed([this](CPlayer* player, uint32_t bundleNo) { _itemHandler.OnSaveConfirmed(player, bundleNo); });
@@ -197,6 +230,7 @@ void CGameServer::Stop()
 
     if (_gameThread.joinable())
         _gameThread.join();
+    Rollout::Stop();
 
 #if USE_DB_WORKER
     // 게임 스레드 종료 후(단일 스레드 시점) 전원 최종 저장 → 드레인 → 워커 종료 — 캐릭터 저장소(CCharacterStore::Shutdown)
@@ -253,9 +287,50 @@ void CGameServer::GameLoopThread()
 
     auto prevTime = Clock::now();
 
+    bool frozen = false;
+    int slowFrames = 0, recentTickUs = 0;
     while (_running)
     {
-        auto frameStart = Clock::now();
+#if USE_DB_WORKER
+        if (Rollout::Halted())
+        {
+            if (!frozen)
+            {
+                frozen=true;
+                _channelMoveFlow.Emergency();
+                _network->FlushPendingSends();
+                SLOG_ERROR("[Rollout] emergency freeze - no logout or shutdown saves");
+            }
+            // 사용자 연결 종료가 퇴장 저장이나 게임 상태 변경을 일으키지 않게 한다.
+            _network->SwapOutNetworkEvents(_localEvents);
+            while (!_localEvents.empty())
+            {
+                auto& event = _localEvents.front();
+                if (event.pMsg) event.pMsg->SubRef();
+                else if (event.type==NetworkEvent::Type::CONNECTED) _network->RequestDisconnectSession(event.sessionId);
+                _localEvents.pop();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(FRAME_INTERVAL_MS));
+            continue;
+        }
+        const auto& deployment=Rollout::Current();
+        if (Rollout::Enabled() && deployment.phase==Rollout::Finished && deployment.source==Rollout::Role()
+            && _monitor._sessionCount.Load()==0 && _enterGate.LiveCount()==0 && !_characterStore.Outstanding()
+            && !_channelMoveFlow.InProgress() && !_linkRequests.PendingCount())
+        {
+            CShutdownWait::Signal();
+            break;
+        }
+#endif
+        const auto frameStart = Clock::now();
+#if USE_COMBAT
+        _combatTime.nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(frameStart.time_since_epoch()).count();
+        _combatTime.utcMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        // 만료된 효과가 같은 틱의 공격·이동·스킬 입력에 적용되지 않게 먼저 걷는다.
+        // 존 공통 목록에서 버프가 걸린 캐릭터만 확인한다.
+        _buffSystem.Tick(_combatTime.nowMs);
+#endif
 
         // deltaTime 계산
         float deltaTime = std::chrono::duration<float>(frameStart - prevTime).count();
@@ -300,10 +375,6 @@ void CGameServer::GameLoopThread()
         // 3-2) 부활 대기자 훑기 (게임 로직 페이즈에 계상 — 브로드캐스트를 동반한다)
         //   플레이어만 — 몬스터는 되살리지 않는다(죽는 순간 지우고, 스폰이 새로 채운다 — 1-1).
         _combatHandler.TickRespawn();
-
-        // 3-2b) 지속 효과 만료 — 효과가 걸린 캐릭터 목록만 훑는다(비면 그 자리에서 끝). 풀리면 알림(OnBuffChanged)으로 본인에게 간다.
-        //   존마다 돌지 않는다 — 목록이 게임 서버에 하나라 존을 옮긴 사람도 그대로 따라온다(BuffSystem.h [왜 따로인가]).
-        _buffSystem.Tick(_frameCount);
 #endif
 
 #if USE_SKILL
@@ -318,9 +389,19 @@ void CGameServer::GameLoopThread()
         _partyHandler.Tick();
 #endif
 
+#if USE_FRIEND
+        // 3-2c2) 친구 — 월드와 다시 붙은 뒤 RESYNC 를 틱마다 몇 명씩(대기열이 비면 바로 끝난다 · 부하 시험엔 목록이 없다)
+        _friendHandler.Tick();
+#endif
+
 #if USE_TRADE
         // 3-2d) 거래 — 신청 시간 지남 · 쓰러짐 · 저장을 기다리던 맞바꾸기. 신청·거래창이 없으면 바로 끝난다(부하 시험엔 거래가 없다).
         _tradeSystem.Tick(_frameCount);
+#endif
+
+#if USE_DUEL
+        // 3-2e) 결투 — 신청 시간 지남 · 쓰러짐(끼어든 사람 · 몬스터 · /die). 신청 · 결투가 없으면 바로 끝난다(부하 시험엔 결투가 없다).
+        _duelSystem.Tick(_frameCount);
 #endif
 
 #if USE_DROP
@@ -341,6 +422,13 @@ void CGameServer::GameLoopThread()
 
         // 4-1) 동접 게이지(_enter._inGame — 존 정원 카운터의 합, 약 0.5초마다) — CEntryHandler. 위 순회에 얹혀 있던 자리 그대로(게임 서버 나누기 14 단계)
         _entryHandler.TickInGameGauge();
+#if USE_DB_WORKER
+        if (Rollout::Enabled())
+            Rollout::Tick({static_cast<int>(_monitor._sessionCount.Load()), _enterGate.LiveCount(),
+                           _characterStore.Outstanding(), _zoneLink.Capacity(),
+                           _channelMoveFlow.Blocked(), _channelMoveFlow.InProgress(), slowFrames>=5 ? 1 : 0,
+                           recentTickUs, _channelMoveFlow.SaveDelayMs()});
+#endif
         _zoneLink.Tick();   // 서버 간 하트비트 — 꺼져 있으면 바로 돌아온다
         _worldLink.Tick();
         {
@@ -365,7 +453,9 @@ void CGameServer::GameLoopThread()
 
         // 구간별 시간 기록 (마이크로초 누적)
         _monitor._gameLoop._phaseNetworkUs.Add(std::chrono::duration_cast<std::chrono::microseconds>(phaseT2 - phaseT1).count());
-        _monitor._gameLoop._phaseGameLogicUs.Add(std::chrono::duration_cast<std::chrono::microseconds>(phaseT3 - phaseT2).count());
+        // 입력 전 만료 처리도 게임 로직 시간에 포함한다.
+        const auto gameLogicTime = (phaseT1 - frameStart) + (phaseT3 - phaseT2);
+        _monitor._gameLoop._phaseGameLogicUs.Add(std::chrono::duration_cast<std::chrono::microseconds>(gameLogicTime).count());
         _monitor._gameLoop._phaseBroadcastSyncUs.Add(std::chrono::duration_cast<std::chrono::microseconds>(phaseT4 - phaseT3).count());
 
         // [계측] 비용종류별 — 틱 내 누적분을 1회씩 원자 반영 후 리셋 (송신은 flush 구간 직접 측정)
@@ -402,6 +492,12 @@ void CGameServer::GameLoopThread()
         // 6) Tick 시간 기록 + 프레임 제한
         auto frameEnd = Clock::now();
         double tickMs = std::chrono::duration<double, std::milli>(frameEnd - frameStart).count();
+        if (Rollout::Enabled())
+        {
+            slowFrames = tickMs > FRAME_INTERVAL_MS ? slowFrames + 1 : 0;
+            // 150ms 간격으로 읽는 제어 작업자가 한 프레임의 지연도 볼 수 있게 천천히 낮춘다.
+            recentTickUs=(std::max)(recentTickUs*7/8,static_cast<int>((std::min)(tickMs,60000.0)*1000));
+        }
         _monitor._gameLoop.RecordTickTime(tickMs);
 
         int sleepMs = FRAME_INTERVAL_MS - static_cast<int>(tickMs);
@@ -482,6 +578,13 @@ void CGameServer::OnDisconnected(SessionId sessionId)
 #endif
         return;
     }
+#if USE_DB_WORKER
+    if (Rollout::Enabled() && player->_listIndex < 0 && player->_moveOp != CPlayer::ChannelMoveOp::IDLE)
+    {
+        _placement.HandOffGame(player);
+        return;
+    }
+#endif
     _placement.LeaveGame(player);
 }
 
@@ -506,6 +609,11 @@ void CGameServer::OnLeavingZone(CCharacter* player)
     if (CPlayer* p = As<CPlayer>(player))
         _tradeSystem.OnLeavingZone(p);
 #endif
+#if USE_DUEL
+    // 결투도 존을 안 넘는다 — 맵 · 채널 이동 · 끊김 · 마을로 부활이 다 여기를 지나 낀 신청 · 결투를 끝낸다(LEFT). 몬스터는 결투에 없다
+    if (CPlayer* p = As<CPlayer>(player))
+        _duelSystem.OnLeavingZone(p);
+#endif
     (void)player;   // 전투·거래를 끈 빌드엔 할 일이 없다
 }
 
@@ -513,8 +621,12 @@ void CGameServer::OnLeavingZone(CCharacter* player)
 void CGameServer::OnLeavingGame(CPlayer* player)
 {
     // 캐릭터 서버의 게임 중 장부 — 같은 계정 끊기는 LeaveGame 을 동기로 불러 이 알림이 새 입장 알림보다 먼저 간다
+#if USE_DB_WORKER
+    if (Rollout::Enabled()) _channelMoveFlow.OnExit(player);
+#endif
     _zoneLink.NotifyLeave(player->_characterId);
-    _worldLink.NotifyLeave(player->_characterId);   // 월드 서버의 접속 장부
+    if (!Rollout::Enabled() || player->_moveOp==CPlayer::ChannelMoveOp::IDLE || player->_moveOp==CPlayer::ChannelMoveOp::ARRIVING)
+        _worldLink.NotifyLeave(player->_characterId);   // 월드 서버의 접속 장부
 
 #if USE_COMBAT
     // 부활 대기열 회수 — 끊김 길에서는 RemoveFromZone 이 이미 하지만, 존을 못 찾은 분기는 그걸 건너뛴다.
@@ -544,9 +656,19 @@ void CGameServer::OnLeavingGame(CPlayer* player)
     _tradeSystem.Forget(player);
 #endif
 
+#if USE_DUEL
+    // 신청 · 결투도 같은 까닭으로 — 존에서 빠질 때 이미 지웠지만, 존을 못 찾은 분기는 그걸 건너뛴다(두 번 불러도 무해)
+    _duelSystem.Forget(player);
+#endif
+
 #if USE_INVENTORY && USE_DROP && USE_DB_WORKER
     // 버리기 잠금 — 확정을 못 본 채 나가면 그 덩이는 안 푼다(남은 끝까지 못 줍고 수명이 다하면 사라진다). 세기만 한다
     _itemHandler.OnLeavingGame(player);
+#endif
+
+#if USE_FRIEND
+    // 친구 — 월드 패킷의 받는 사람 표에서 뺀다(손넘김도 이 길을 지난다). 친구에게 가는 나감 알림은 위 퇴장 알림(3008)이 월드에서 일으킨다
+    _friendHandler.OnLeaving(player);
 #endif
     (void)player;   // 전투·파티를 다 끈 빌드엔 할 일이 없다
 }
@@ -624,7 +746,8 @@ void CGameServer::OnReceived(SessionId sessionId, CSerialBuffer* pMsg)
     }
 
     // 다른 존 서버로 넘어가는 중 — 저장 뒤에 바뀐 값은 사라지므로 입력을 안 받는다(CChannelMoveFlow)
-    if (player->_moveOp != CPlayer::ChannelMoveOp::IDLE)
+    if (player->_moveOp != CPlayer::ChannelMoveOp::IDLE &&
+        !(player->_moveOp == CPlayer::ChannelMoveOp::ARRIVING && header.type == UpdateWire::Reply))
     {
         pMsg->SubRef();
         return;
@@ -651,6 +774,11 @@ bool CGameServer::RegisterRoutes()
     // 귓속말 — 클라 패킷 하나 + 월드 서버 패킷 둘(CWhisperHandler · 토글 없음 — 월드 연결이 없으면 NO_WORLD 로 답한다)
     ok &= _whisperHandler.RegisterRoutes(_routes);
     ok &= _whisperHandler.RegisterWorldRoutes();
+#if USE_FRIEND
+    // 친구 목록 — 클라 패킷 둘 + 월드 서버 패킷 둘(CFriendHandler). 끄면 크기 줄도 없어 요청이 등록 안 된 번호로 버려진다
+    ok &= _friendHandler.RegisterRoutes(_routes);
+    ok &= _friendHandler.RegisterWorldRoutes();
+#endif
     // 존 이동 · 포털 · 입장 요청(USE_LOGIN — 끄면 크기만) — CEntryHandler 가 자기 줄을 등록한다(CEntryHandler::RegisterRoutes · 게임 서버 나누기 12 단계)
     ok &= _entryHandler.RegisterRoutes(_routes);
     // 채널 목록 — CChannelListFlow 가 자기 줄을 등록한다
@@ -681,6 +809,10 @@ bool CGameServer::RegisterRoutes()
     // 창고 열기 · 맡기기 · 찾기 — CStorageHandler 가 자기 줄을 등록한다(CStorageHandler::RegisterRoutes · phase2-c3-storage-design.md). 끄면 크기 줄도 없어 요청이 조용히 버려진다
     ok &= _storageHandler.RegisterRoutes(_routes);
 #endif
+#if USE_ENHANCE
+    // 장비 강화 — CEnhanceHandler 가 자기 줄을 등록한다(CEnhanceHandler::RegisterRoutes). 끄면 크기 줄도 없어 요청이 조용히 버려진다
+    ok &= _enhanceHandler.RegisterRoutes(_routes);
+#endif
 #if USE_QUEST
     // 퀘스트 받기 · 완료 · 포기 — CQuestHandler 가 자기 줄을 등록한다(CQuestHandler::RegisterRoutes · 퀘스트 플랜 3절). 끄면 크기 줄도 없어 요청이 조용히 버려진다
     ok &= _questHandler.RegisterRoutes(_routes);
@@ -688,6 +820,10 @@ bool CGameServer::RegisterRoutes()
 #if USE_TRADE
     // 거래 요청 여섯 — CTradeHandler 가 자기 줄을 등록한다(CTradeHandler::RegisterRoutes · trade-plan.md). 끄면 크기 줄도 없어 요청이 조용히 버려진다
     ok &= _tradeHandler.RegisterRoutes(_routes);
+#endif
+#if USE_DUEL
+    // 결투 요청 둘 — CDuelHandler 가 자기 줄을 등록한다(CDuelHandler::RegisterRoutes). 끄면 크기 줄도 없어 요청이 등록 안 된 번호로 버려진다
+    ok &= _duelHandler.RegisterRoutes(_routes);
 #endif
 #if USE_MAIL
     // 우편 요청 여섯 — CMailHandler 가 자기 줄을 등록한다(CMailHandler::RegisterRoutes · mail-plan.md 3단계). 끄면 크기 줄도 없어 요청이 조용히 버려진다

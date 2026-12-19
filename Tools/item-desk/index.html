@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>아이템 툴</title>
+<!--
+  아이템 툴 — Run/bin/ItemTable.csv 를 그림(인벤토리 · 원화 · 게임 속)과 함께 보고, 고친 값을 그 파일에 바로 쓴다(2026-12-15).
+    쓰는 법 = 이 파일을 크롬 · 엣지로 연다 → 「MMO_Zone 폴더 열기」 → 「수정 허용」. 서버 · 설치 없음(브라우저 기본 기능 File System Access)
+    정본은 CSV 하나다. 이 툴은 고치는 창일 뿐이고, 저장할 때 주석 · 줄 순서 · 인코딩 · 줄끝을 그대로 두고 고친 칸만 바꾼다 → git diff 에 고친 줄만 나온다
+    읽는 것 = Run/bin 의 ItemTable · DropTable · MonsterTable · QuestTable · ShopTable · NpcTable · WebClient/assets/items.js(아이콘 시트)
+              · Tools/item-desk/art-map.json(아이템 → 원화) · art-catalog.json(고를 수 있는 원화 목록) · preview/<번호>.webp|.png(게임 속 그림, 있으면 — png 는 .gitignore 에 걸려 커밋이 안 되니 webp 권장)
+    쓰는 것 = ItemTable.csv · art-map.json 둘뿐
+    뽑아 둔 32px 가방 아이콘은 따로 연결하지 않고 원화 경로에서 바로 찾는다(iconOf) — 사냥 전리품 art/<번호>-<a|b>.webp → <번호>-<a|b>-32.png · 장비 시안 <묶음>/art/NN.png → <묶음>/icons/NN.png. 원화를 바꾸면 아이콘도 따라온다
+    드랍은 보여 주기만 한다 — 사냥터 몬스터(100번대)의 드랍 줄은 Tools/balance/hunt_curves.js 가 만들어서, 여기서 고치면 다음 대본 실행 때 지워진다
+    짜임 = 얇은 목록 + 오른쪽 상세 칸(12-15 시안 ⑥). 색 · 네 겹 테 · 모서리 구름무늬 · 갈무리 글꼴은 WebClient/live.html 의 H2 · panel() · H2_ORN · uiFont 값 그대로 — 게임 창을 바꾸면 여기도 같이
+    갈무리 글꼴은 제목 · 아이템 이름 · 단추에만(숫자 · 설명은 작은 글자가 뭉개져 맑은 고딕). 줄 크기 막대 값은 브라우저(localStorage)에 기억
+    값 검사는 서버가 켤 때 하는 검사(MMOServer/MMOServer/ItemTable.cpp Load ⑴~⑼ · BuffTable.cpp ParseStatMods · ServerCommon/Data/GameDataCsv.cpp)를 옮긴 것이다 — 서버 쪽이 바뀌면 check() 도 같이 고친다
+-->
+<style>
+:root{--bg:#0c0e15;--panel:#161924;--head:#12151f;--line:#484238;--fg:#eceae2;--dim:#9a9480;--gold:#f0c55a;--bad:#f04038;--btn:#1e1f26;--btnLine:#786544;--main:#b07a2a;--onMain:#fff6d8;--cell:#1e1f26;--cellLine:#786544;--well:#1e1f26;--frame:#786544;--chgBg:#252e24;--newBg:#1c2236;--badBg:#341e27;--ok:#96cc20;--okText:#b8e05a;--tagBg:#24324d;--tagFg:#a8ccff;--faint:#6a6656;--zero:#45423a;--hover:#1d2029;--sel:#35322f;--hoverLine:#786544;--chipBg:#3a3018;--del:#f07068;--chg:#96cc20;--goldLine:#6a5838}
+button.main{color:var(--onMain)}
+
+*{border-radius:0!important}
+h1,#det .dh b{font:700 calc(28px*var(--z,1)) Galmuri11,"Malgun Gothic",sans-serif;color:#f8e498}
+#t td input.name{font:calc((var(--fs,18px) + 1px)*var(--z,1)) Galmuri14,"Malgun Gothic",sans-serif}
+thead th{background:var(--panel)}
+button{font:calc(16px*var(--z,1)) Galmuri14,"Malgun Gothic",sans-serif}
+header{box-shadow:none}
+.tbox,#det{position:relative;background:var(--panel);border:none;box-shadow:0 0 0 1px var(--goldLine);margin-top:14px}
+.tbox{padding:4px 6px}
+.tbox table{margin-top:0}
+.tbox::before,#det::before,dialog::before{content:'';position:absolute;left:-6px;right:-6px;top:-6px;height:13px;background:var(--ornTL) left top no-repeat,var(--ornTR) right top no-repeat;pointer-events:none;z-index:4}
+.tbox::after,#det::after,dialog::after{content:'';position:absolute;left:-6px;right:-6px;bottom:-6px;height:13px;background:var(--ornBL) left bottom no-repeat,var(--ornBR) right bottom no-repeat;pointer-events:none;z-index:4}
+#t .ic{border:1px solid transparent;background-color:transparent}#det .slot{border:1px solid rgba(201,163,94,.55);background-color:#1e1f26}
+#t tr.sel .ic{border-color:transparent}
+.tabs button[aria-pressed=true]{background:#2a2418}
+
+*{box-sizing:border-box}
+html{scrollbar-color:#786544 var(--bg)}
+.grid,.diff,#det .dIn{scrollbar-width:thin;scrollbar-color:#786544 transparent}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:calc(17px*var(--z,1))/1.4 "Malgun Gothic",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--head);border-bottom:1px solid var(--goldLine);padding:10px 16px}
+h1{display:inline;font-size:calc(25px*var(--z,1));margin:0 12px 0 0}
+#src{color:var(--dim)}
+button{background:var(--btn);color:var(--fg);border:1px solid var(--btnLine);border-radius:5px;padding:7px 14px;font:inherit;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--gold)}
+button:disabled{opacity:.4;cursor:default}
+button.main{background:var(--main);border-color:var(--gold)}
+#bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+#top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}#top h1{margin:0 4px 0 0}
+#save{margin-left:auto;display:flex;gap:8px;align-items:center}   /* 저장 묶음은 첫 줄 오른쪽 — 둘째 줄이 1280 에서도 한 줄에 들어가게 */
+#bar #msg{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}   /* 긴 알림은 줄이고 전문은 마우스를 대면 */
+.tabs button[aria-pressed=true]{border-color:var(--gold);color:var(--gold)}
+input,select{background:var(--cell);color:var(--fg);border:1px solid var(--cellLine);border-radius:4px;padding:3px 5px;font:inherit}
+#q{width:11em}
+#state{color:var(--dim)}#state b{color:var(--fg)}#state .bad{color:var(--bad)}
+#msg{margin-left:10px}#msg.ok{color:var(--okText)}#msg.bad{color:var(--bad)}
+main{padding:0 16px 20px}
+table{width:100%;border-collapse:collapse;margin-top:10px}
+thead th{position:sticky;top:var(--hh,96px);background:var(--head);color:var(--dim);font-weight:normal;text-align:left;padding:6px 5px;border-bottom:1px solid var(--line);z-index:2;white-space:nowrap}
+td{border-bottom:1px solid var(--well);padding:5px;vertical-align:top}
+tr.chg td{background:var(--chgBg)}
+tr.new td{background:var(--newBg)}
+td.id{color:var(--dim);font-variant-numeric:tabular-nums}
+.ic{width:64px;height:64px;background-size:1024px 1024px;image-rendering:pixelated;border:1px solid var(--frame);border-radius:4px;background-color:var(--well)}
+.pic{width:80px;height:80px;border:1px solid var(--frame);border-radius:4px;background:var(--well);display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:calc(15px*var(--z,1));cursor:pointer;overflow:hidden}
+.pic img{max-width:100%;max-height:100%}
+.pic.none{border-style:dashed}
+.pic.prev{cursor:default}
+td input.n{width:64px;text-align:right}
+td input.name{width:150px;font-weight:bold}
+td input.look{width:70px}
+td select{width:86px}
+.bad{border-color:var(--bad)!important;background:var(--badBg)}
+.cg{outline:1px solid var(--ok)}
+.refs{max-width:280px;color:var(--dim);font-size:calc(16px*var(--z,1))}
+.refs div{margin-bottom:3px}.refs summary{cursor:pointer;color:var(--fg)}.refs b{color:var(--fg);font-weight:normal}
+.tag{display:inline-block;font-size:calc(14px*var(--z,1));padding:0 4px;border-radius:3px;background:var(--tagBg);color:var(--tagFg);margin-left:3px}
+.err{color:var(--bad);font-size:calc(15px*var(--z,1));margin-top:3px}
+dialog{background:var(--panel);color:var(--fg);border:none;box-shadow:0 0 0 1px rgba(5,7,12,.6),0 0 0 2px #b07a2a,0 0 0 3px #f0c55a,0 0 0 4px #05070c;max-width:1100px;width:92vw;max-height:86vh;padding:16px 18px;overflow:visible}
+dialog::backdrop{background:#000a}
+dialog h2{margin:0 0 12px;font:700 calc(25px*var(--z,1)) Galmuri11,"Malgun Gothic",sans-serif;color:#f8e498}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px;max-height:62vh;overflow:auto;margin-top:10px}
+.grid a{display:flex;flex-direction:column;background:var(--cell);border:1px solid var(--frame);border-radius:5px;padding:5px;cursor:pointer;color:inherit;text-decoration:none}
+.grid a:hover,.grid a.on{border-color:var(--gold)}
+.grid img{width:100%;aspect-ratio:1;object-fit:contain;background:var(--btn);border-radius:3px}
+.grid b{font-size:calc(16px*var(--z,1));margin-top:3px}.grid small{color:var(--dim);font-size:calc(14px*var(--z,1))}
+.diff{font:calc(16px*var(--z,1))/1.6 Consolas,monospace;white-space:pre-wrap;max-height:60vh;overflow:auto;background:var(--head);padding:10px;border-radius:5px}
+.diff .o{color:var(--del)}.diff .w{color:var(--okText)}.diff mark{background:var(--main);color:var(--onMain)}
+.hint{color:var(--dim);font-size:calc(16px*var(--z,1))}
+#start{padding:60px 16px;color:var(--dim);font-size:calc(20px*var(--z,1));line-height:1.8}
+
+/* ── 시안: 얇은 목록 + 오른쪽 상세 칸 ── */
+#wrap{display:grid;grid-template-columns:minmax(min-content,1fr) clamp(320px,23vw,440px);gap:16px;align-items:start}
+thead th{vertical-align:bottom}
+thead th small{display:block;font-size:calc(15px*var(--z,1));color:var(--faint);margin-top:1px}
+#t td{padding:3px 4px;vertical-align:middle;border-bottom:0}
+#t thead th{border-bottom:1px solid var(--goldLine)}   /* 구분선은 뜻이 갈리는 곳만 금색 한 줄 — 머리 줄 아래 · 표 머리 아래 · 상세 칸 그림과 얻는 곳 사이 */
+#t tbody tr{cursor:pointer}
+#t tbody tr:hover td{background:var(--hover)}
+#t tbody tr.sel td{background:var(--sel)}
+#t tr.chg td:first-child{box-shadow:inset 3px 0 var(--ok)}
+#t tr.haserr td:first-child{box-shadow:inset 3px 0 var(--bad)}
+#t tr.haserr td{background:var(--badBg)}
+#t .ic{width:var(--ic,48px);height:var(--ic,48px);border-radius:3px;border:none}
+#t td{font-size:calc(var(--fs,18px)*var(--z,1))}
+#t td input.name{width:calc(12em + 12px)}
+.rs{color:var(--dim)}.rs input{vertical-align:middle;width:110px;accent-color:var(--gold)}
+#t td input,#t td select{border:1px solid transparent;background:transparent}
+#t tr:hover td input,#t tr.sel td input,#t tr:hover td select,#t tr.sel td select{border-color:var(--hoverLine)}
+#t td input:focus,#t td select:focus{border-color:var(--gold);background:var(--cell);outline:none}
+#t td input.z{color:var(--zero)}
+#t td input.n{width:calc(4ch + 12px)}#t td input.k-maxStack,#t td input.k-price,#t td input.look{width:calc(6ch + 12px)}#t td input.k-trade,#t td input.k-reqLevel{width:calc(2ch + 12px)}#t td input.mods{width:100%;min-width:calc(13ch + 12px)}   /* 폭 = 자릿수 — maxStack 돈 100000 · healHp 9999 · trade 0/1 · look dagger · mods 는 남는 폭(좁으면 하나까지 보이고 전문은 마우스를 대면) */
+#t td select{width:auto}
+#t td.short{color:var(--dim);font-size:calc(16px*var(--z,1));min-width:7em;line-height:1.3}
+@media (max-width:1899px){#t th.refs,#t td.short{display:none}}
+@media (max-width:1444px){main{padding:0 12px 20px}#wrap{gap:12px}}   /* 1280 · 줄 크기 72 에서도 표가 상세 칸 자리를 밀어내지 않게 */   /* 좁은 화면 — 얻는 곳 요약은 상세 칸에도 있으니 뺀다 */
+#t td.empty{padding:28px 12px;color:var(--dim);text-align:center;font-size:calc(17px*var(--z,1))}
+#det{position:sticky;top:calc(var(--hh) + 14px)}
+#det .dIn{padding:14px 16px;max-height:calc(100vh - var(--hh) - 36px);overflow:hidden auto;display:flex;flex-direction:column}
+#det .dIn > *{flex-shrink:0}#det .dIn > .big{flex-shrink:1;min-height:140px}
+#det > .hint{padding:14px 16px;margin:0}
+#det .dh{display:flex;align-items:baseline;gap:8px;margin-bottom:10px}
+#det .dh .did{color:var(--dim)}#det .dh b{font-size:calc(25px*var(--z,1))}
+#det .chip{font-size:calc(15px*var(--z,1));padding:1px 6px;border-radius:3px;background:var(--chipBg);color:var(--gold)}
+#det .big{width:100%;aspect-ratio:1;background:var(--well);border-radius:6px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--faint);overflow:hidden}
+#det .big img{max-width:100%;max-height:100%}
+#det .row3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+#det figure{margin:0}#det .nw{white-space:nowrap}
+#det figcaption{font-size:calc(15px*var(--z,1));color:var(--dim);margin-top:4px;text-align:center;line-height:1.3}
+#det .slot{aspect-ratio:1;border:1px solid var(--frame);border-radius:5px;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:calc(16px*var(--z,1));background:var(--well)}
+#det .slot.none{border-style:dashed;background:none}
+#t .ic.none{display:flex;align-items:center;justify-content:center;border:1px dashed var(--frame);color:var(--faint);font-size:calc(14px*var(--z,1))}
+#det .slot .ic32{width:64px;height:64px;image-rendering:pixelated}
+.grid a{position:relative}.grid .i32{position:absolute;right:9px;top:9px;width:32px;height:32px;image-rendering:pixelated;background:rgba(12,14,21,.8);outline:1px solid var(--frame)}
+#det .slot .ic{width:64px;height:64px;background-size:1024px 1024px;border:none}
+#det .slot img{max-width:100%;max-height:100%}
+#det h4{margin:14px 0 6px;font-size:calc(16px*var(--z,1));color:var(--dim);font-weight:normal}
+#det .row3 + h4{border-top:1px solid var(--goldLine);padding-top:12px}
+#det .refs{max-width:none}
+#det .err{margin-top:10px}
+/* 글자를 키운 뒤 좁은 화면에서 표가 상세 칸 밑으로 밀리지 않게 칸 여백부터 줄이고, 1444px 아래만 표 글자 1px · 상세 칸 280px · 머리 줄 출처 글자를 줄인다. 키 760px 아래는 큰 원화가 먼저 줄어든다 */
+@media (max-width:1600px){#t td{padding:3px 3px}}
+@media (max-width:1444px){#t td{padding:3px 2px;font-size:calc((var(--fs,18px) - 1px)*var(--z,1))}#t td input.name{font-size:calc(var(--fs,18px)*var(--z,1))}#t thead th{padding-left:3px;padding-right:3px}thead th small{font-size:calc(14px*var(--z,1))}#src{font-size:calc(15px*var(--z,1))}#wrap{grid-template-columns:minmax(min-content,1fr) 280px}}
+@media (max-height:760px){#det .dIn > .big{min-height:80px}}
+#bar input[type=checkbox]{width:calc(16px*var(--z,1));height:calc(16px*var(--z,1));vertical-align:-3px;margin:0 4px 0 0;accent-color:#b07a2a}
+:root{--z:1.15}
+#det .dIn{word-break:keep-all;overflow-wrap:anywhere}   /* 상세 칸 글은 낱말 중간에서 줄을 바꾸지 않는다(「황구/렁이」) */   /* 글자 배율 하나로 전체 크기를 정한다 — 화면 폭마다 열두 칸 + 상세 칸이 가로로 넘치지 않는 가장 큰 값(헤드리스로 재서 고름) */
+@media (max-width:1899px){:root{--z:1.1}}
+@media (max-width:1799px){:root{--z:1.05}}
+@media (max-width:1680px){:root{--z:1}}
+@media (max-width:1529px){:root{--z:.92}}
+@media (max-width:1444px){:root{--z:.88}}   /* 노트북 화면은 글자 전체를 한 단계 낮춘다 — 열두 칸 + 상세 칸이 한 화면에 들어가는 한계 */
+</style>
+</head>
+<body>
+<header id="hd">
+  <div id="top"><h1>아이템 툴</h1><span id="src">폴더를 아직 안 열었습니다</span>
+  <button id="open" class="main">MMO_Zone 폴더 열기</button>
+  <button id="reopen" hidden>지난 폴더 다시 열기</button>
+  <button id="reload" hidden>다시 불러오기</button><span id="msg"></span>
+  <span id="save" hidden><span id="state"></span><button id="diff">바뀐 줄 보기</button><button id="undo">고친 것 버리기</button><button id="apply" class="main">CSV에 적용</button></span></div>
+  <div id="bar" hidden>
+    <span class="tabs"><button data-t="">전체</button><button data-t="equip">장비</button><button data-t="use">소비</button><button data-t="etc">기타</button><button data-t="money">돈</button></span>
+    <input id="q" placeholder="이름 · 번호로 찾기">
+    <label><input type="checkbox" id="gaps"> 그림 빈칸만</label>
+    <label title="끄면 지금 게임이 쓰는 아이콘(items.js 시트 · icon 칸 번호)"><input type="checkbox" id="draft"> 뽑아 둔 아이콘으로</label>
+    <label class="rs" title="줄 높이 · 아이콘 · 글자 크기">줄 크기 <input type="range" id="rsz" min="32" max="72" step="8"></label>
+    <button id="add">새 아이템</button>
+  </div>
+</header>
+<main>
+  <div id="start">
+    「MMO_Zone 폴더 열기」를 눌러 리포 폴더(<code>…/MyGit/MMO_Zone</code>)를 고르고 「수정 허용」을 누르세요.<br>
+    고친 값은 「CSV에 적용」을 눌러야 파일에 들어갑니다. 게임 반영은 서버를 다시 켜야 합니다(서버는 켤 때 한 번 읽음). 커밋은 따로 합니다.
+  </div>
+  <div id="wrap" hidden>
+    <div class="tbox"><table id="t"><thead id="th"></thead><tbody id="tb"></tbody></table></div>
+    <aside id="det"></aside>
+  </div>
+</main>
+
+<dialog id="dlgArt">
+  <h2 id="artTitle">원화 고르기</h2>
+  <input id="artQ" placeholder="이름 · 묶음으로 찾기" style="width:260px">
+  <button id="artNone">연결 끊기</button>
+  <button id="artOpen">지금 원화 원본 보기</button>
+  <button id="artClose">닫기</button>
+  <div class="grid" id="artGrid"></div>
+</dialog>
+<dialog id="dlgDiff">
+  <h2>바뀐 줄 — 「CSV에 적용」을 누르면 이대로 들어갑니다</h2>
+  <div class="diff" id="diffBody"></div>
+  <p class="hint">빨강 = 지금 파일 · 초록 = 적용 뒤. 노란 칸 = 바뀐 값. 적용 뒤에는 <code>git diff Run/bin/ItemTable.csv</code> 로 한 번 더 확인하세요.</p>
+  <button id="diffClose">닫기</button>
+</dialog>
+
+<script>
+'use strict';
+// ── 파일 ─────────────────────────────────────────────────────────────
+const P = {
+  item:'Run/bin/ItemTable.csv', drop:'Run/bin/DropTable.csv', mon:'Run/bin/MonsterTable.csv', quest:'Run/bin/QuestTable.csv',
+  shop:'Run/bin/ShopTable.csv', npc:'Run/bin/NpcTable.csv', job:'Run/bin/JobTable.csv', sheet:'WebClient/assets/items.js',
+  artMap:'Tools/item-desk/art-map.json', artCat:'Tools/item-desk/art-catalog.json', prev:(id,ext)=>`Tools/item-desk/preview/${id}.${ext}`,   // webp 먼저 — 리포가 *.png 를 무시한다(.gitignore 109)
+};
+let ROOT = null;   // 고른 MMO_Zone 폴더(FileSystemDirectoryHandle)
+async function sub(path){ const parts=path.split('/'); const name=parts.pop(); let d=ROOT; for(const p of parts) d=await d.getDirectoryHandle(p); return [d,name]; }
+async function fileOf(path){ const [d,n]=await sub(path); return (await d.getFileHandle(n)).getFile(); }
+async function readText(path){
+  const b=new Uint8Array(await (await fileOf(path)).arrayBuffer());
+  const bom=b.length>=3 && b[0]===0xEF && b[1]===0xBB && b[2]===0xBF;
+  return { text:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bom?b.subarray(3):b), bom };
+}
+async function writeText(path, text, bom){
+  const body=new TextEncoder().encode(text); const bytes=bom?new Uint8Array([0xEF,0xBB,0xBF,...body]):body;
+  const [d,n]=await sub(path); const w=await (await d.getFileHandle(n,{create:true})).createWritable(); await w.write(bytes); await w.close();
+}
+const urls=new Map();
+function imgURL(path){ if(!urls.has(path)) urls.set(path, fileOf(path).then(f=>URL.createObjectURL(f)).catch(()=>null)); return urls.get(path); }
+
+// 지난 폴더 기억 — 브라우저 안(IndexedDB)에만. 다음엔 「다시 열기」 한 번으로 허용만 묻는다
+const idb=(mode,fn)=>new Promise((ok,no)=>{ const r=indexedDB.open('item-desk',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv');
+  r.onsuccess=()=>{ const t=r.result.transaction('kv',mode); const q=fn(t.objectStore('kv')); t.oncomplete=()=>ok(q&&q.result); t.onerror=()=>no(t.error); }; r.onerror=()=>no(r.error); });
+
+// ── CSV — 서버와 같은 규칙으로 읽는다(GameDataCsv.cpp ReadDataLines · SplitCsv) ─────────
+//   빈 줄 · # 주석 · 첫 글자가 숫자가 아닌 줄(머리)은 값 줄이 아니다. 칸은 쉼표로 자르고 앞뒤 공백을 턴다.
+//   std::getline 으로 자르므로 줄 끝 쉼표 뒤의 빈 칸은 칸으로 안 센다
+function splitLikeServer(line){ const c=line.split(','); if(c.length>1 && c[c.length-1].trim()==='') c.pop(); return c.map(s=>s.trim()); }
+function parseCsv(text){
+  const nl=text.includes('\r\n')?'\r\n':'\n', endNl=text.endsWith(nl);
+  const lines=(endNl?text.slice(0,-nl.length):text).split(nl), rows=[]; let header=null;
+  lines.forEach((l,i)=>{ const b=l.search(/[^ \t\r]/); if(b<0 || l[b]==='#') return;
+    if(!/[0-9]/.test(l[b])){ if(!header) header=l.split(',').map(s=>s.trim()); return; }
+    rows.push({ i, cells:splitLikeServer(l) }); });
+  return { text, nl, endNl, lines, rows, header };
+}
+
+// ── 값 검사 — ItemTable.cpp Load ⑴~⑼ 를 그대로 ─────────────────────────────
+const MAX_ITEM_ID=10000, MAX_STACK=9999, MAX_MONEY_STACK=100000, MONEY_MAX=100000000;   // ItemTable.h 75~77 · Item.h 30
+const INT=/^[+-]?\d+$/;
+const HEAD='itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,mods';   // 파일 머리 줄 — 다르면 열지 않는다(칸이 밀린 채 고치지 않게)
+const COL={id:0,name:1,tab:2,maxStack:3,healHp:4,icon:5,healMp:6,price:7,trade:8,look:9,slot:10,job:11,reqLevel:12,mods:13}, COLS=14;
+const GEAR=['slot','job','reqLevel','mods'];   // 장비 줄에만 값이 있는 칸 넷 — 「장비」 탭에서만 보이고 고친다
+const SLOTKO={weapon:'무기',head:'머리',body:'몸통',feet:'발',acc:'장신구'};   // ItemTable.cpp PART_NAMES
+const STATS=['attack','defense','max_hp','max_mp','move_speed'], MAX_MODS=4, MAX_ADD=1000000;   // BuffTable.cpp STAT_NAMES(장비는 root 금지) · BuffTable.h
+function modsError(t){   // BuffTable.cpp ParseStatMods + 장비는 add 만
+  if(!t) return '장비는 능력치가 하나 이상 — 예 attack:add:5 (「장비」 탭)';
+  const seen=new Set(), items=t.split(';');
+  for(const it of items){ const m=it.match(/^([^:]*):([^:]*):([+-]?\d+)$/); if(!m) return `「${it}」 은 능력치:add:숫자 꼴이어야 합니다`;
+    if(!STATS.includes(m[1])) return `「${it}」 — 능력치는 ${STATS.join(' · ')}`; if(m[2]!=='add') return `「${it}」 — 장비는 add 만 됩니다`;
+    const v=+m[3]; if(v===0 || Math.abs(v)>MAX_ADD) return `「${it}」 — 값은 0 이 아닌 ±${MAX_ADD}`; if(seen.has(m[1])) return `「${it}」 — 같은 능력치가 겹칩니다`; seen.add(m[1]); }
+  return items.length>MAX_MODS?`능력치는 ${MAX_MODS}개까지`:''; }
+function check(c){
+  const e=[], add=(k,m)=>e.push([k,m]);
+  c.forEach((v,i)=>{ if(/[,\r\n]/.test(v)) add(i,'칸 안에 쉼표 · 줄바꿈을 못 씁니다'); });
+  if(c.length!==COLS) { add(0,`칸이 ${c.length}개 — ${COLS}개까지입니다`); return e; }
+  for(const k of ['id','maxStack','healHp','icon','healMp','price','trade']) if(!INT.test(c[COL[k]])) add(COL[k],`${k} 는 숫자여야 합니다`);
+  if(e.length) return e;
+  const n=k=>parseInt(c[COL[k]],10), id=n('id'), ms=n('maxStack'), hp=n('healHp'), ic=n('icon'), mp=n('healMp'), pr=n('price'), tr=n('trade');
+  const tab=c[COL.tab], money=tab==='money';
+  if(id<=0 || id>MAX_ITEM_ID) add(COL.id,`번호는 1~${MAX_ITEM_ID}`);                                         // ⑴
+  if(!c[COL.name]) add(COL.name,'이름이 비어 있습니다');                                                     // ⑵
+  if(!money && !['equip','use','etc'].includes(tab)) add(COL.tab,'탭은 equip · use · etc · money 중 하나');   // ⑶
+  const smax=money?MAX_MONEY_STACK:MAX_STACK;                                                                // ⑷
+  if(ms<1 || ms>smax) add(COL.maxStack,`maxStack 은 1~${smax}`);
+  if(tab==='equip' && ms!==1) add(COL.maxStack,'장비는 maxStack 1');
+  if(hp<0) add(COL.healHp,'0 이상'); if(mp<0) add(COL.healMp,'0 이상');                                     // ⑸
+  if(hp>0 && mp>0){ add(COL.healHp,'한 물약은 한 효과만'); add(COL.healMp,'한 물약은 한 효과만'); }
+  if(!money && tab!=='use' && (hp||mp)) add(hp?COL.healHp:COL.healMp,'소비가 아니면 healHp · healMp 는 0');
+  if(ic<0) add(COL.icon,'0 이상');                                                                           // ⑹
+  if(pr<0 || pr>MONEY_MAX) add(COL.price,`0~${MONEY_MAX}`);                                                  // ⑻
+  if(money && (hp||mp||pr)) add(COL.price,'돈 줄은 healHp · healMp · price 가 0');
+  if(tr!==0 && tr!==1) add(COL.trade,'0 또는 1');                                                           // ⑻-2
+  if(tab!=='equip'){ for(const k of GEAR){ const v=c[COL[k]]; if(v && !((k==='job'||k==='reqLevel') && /^[+-]?0+$/.test(v))) add(COL[k],`장비가 아니면 ${k} 는 빈칸`); } }   // ⑻-3
+  else {                                                                                                     // ⑻-4
+    const job=c[COL.job], lv=c[COL.reqLevel], me=modsError(c[COL.mods]);
+    if(!SLOTKO[c[COL.slot]]) add(COL.slot,'장비는 부위(slot)가 있어야 합니다 — 「장비」 탭에서 고르기');
+    if(job && !(INT.test(job) && (+job===0 || S.job.has(String(+job))))) add(COL.job,`직업 ${job} 이 JobTable.csv 에 없습니다`);
+    if(!INT.test(lv) || +lv<1 || +lv>99) add(COL.reqLevel,'요구 레벨은 1~99');
+    if(me) add(COL.mods,me); }
+  if(tab==='use' && !(hp>0 || mp>0)) add(COL.healHp,'소비 아이템은 healHp 나 healMp 가 1 이상');             // ⑼
+  return e;
+}
+
+
+// 게임 창 무늬 · 글꼴 — live.html H2_ORN(2914) 을 같은 색(# = 금 f0c55a · o = 테 05070c)으로 찍어 네 모서리용으로 뒤집는다
+(function(){ const O=['...................','....ooooooooooooo..','..ooo#####oo####oo.','.oo###ooo##o#oo##o.','oo###ooooo###ooo#o.','o###ooo#ooo##ooo#o.','o###oo###oo#oo##oo.','o###ooo#ooo#oo##o..','oo###ooooo##oo#oo..','.oo###ooo##oo##o...','..ooo#####oooooo...','....ooooooo........','...................'];
+  const mk=(fx,fy)=>{ const c=document.createElement('canvas'); c.width=O[0].length; c.height=O.length; const g=c.getContext('2d');
+    O.forEach((row,y)=>{ for(let x=0;x<row.length;x++){ const ch=row[x]; if(ch==='.') continue; g.fillStyle=ch==='#'?'#f0c55a':'#05070c'; g.fillRect(fx?row.length-1-x:x, fy?O.length-1-y:y,1,1); } }); return `url(${c.toDataURL()})`; };
+  const r=document.documentElement.style; r.setProperty('--ornTL',mk(0,0)); r.setProperty('--ornTR',mk(1,0)); r.setProperty('--ornBL',mk(0,1)); r.setProperty('--ornBR',mk(1,1)); })();
+async function loadRepoFonts(){   // 폴더를 연 뒤 리포의 갈무리 글꼴을 읽어 붙인다(file:// 에선 @font-face 경로가 막힌다)
+  for(const [fam,file,w] of [['Galmuri11','Galmuri11.woff2','400'],['Galmuri11','Galmuri11-Bold.woff2','700'],['Galmuri14','Galmuri14.woff2','400'],['Galmuri9','Galmuri9.woff2','400']]){
+    try{ const f=new FontFace(fam, await (await fileOf('WebClient/fonts/galmuri/'+file)).arrayBuffer(), {weight:w}); await f.load(); document.fonts.add(f); }catch(e){} } }
+// ── 상태 ─────────────────────────────────────────────────────────────
+const S = { csv:null, bom:false, orig:new Map(), cur:new Map(), order:[], added:new Set(), drop:[], mon:new Map(), job:new Map(), quest:[], shop:[], npc:[],
+            sheet:null, ic32:new Map(), draft:localStorage.getItem('item-desk.draftIcon')!=='0', cat:[], catBy:new Map(), artFile:null, artOrig:{}, art:{}, prev:new Map(), tab:'', q:'', gaps:false };
+const clone=a=>a.slice();
+
+async function loadAll(){
+  const it=await readText(P.item), csv=parseCsv(it.text);
+  if((csv.header||[]).join(',')!==HEAD) throw new Error('ItemTable.csv 의 칸이 이 툴과 다릅니다 — 툴의 COL 을 먼저 맞추세요. 파일: '+(csv.header||[]).join(','));
+  S.csv=csv; S.bom=it.bom;
+  S.orig.clear(); S.cur.clear(); S.added.clear(); S.order=[];
+  for(const r of S.csv.rows){ const c=r.cells; while(c.length<COLS) c.push(''); const id=c[0]; S.orig.set(id,{cells:clone(c),line:r.i}); S.cur.set(id,clone(c)); S.order.push(id); }
+  const t=async p=>parseCsv((await readText(p)).text).rows.map(r=>r.cells);
+  S.drop=await t(P.drop); S.quest=await t(P.quest); S.shop=await t(P.shop); S.npc=await t(P.npc);
+  S.mon=new Map((await t(P.mon)).map(c=>[c[0],c[1]])); S.job=new Map((await t(P.job)).map(c=>[c[0],c[1]]));
+  const js=(await readText(P.sheet)).text, m=js.match(/ITEM_SHEET\s*=\s*"(data:image\/png;base64,[^"]+)"/); S.sheet=m?m[1]:null;
+  S.cat=JSON.parse((await readText(P.artCat)).text); S.catBy=new Map(S.cat.map(x=>[x.art,x]));
+  const am=await readText(P.artMap); S.artFile=JSON.parse(am.text); S.artOrig={...(S.artFile.map||{})}; S.art={...S.artOrig};
+  for(const id of S.order) await loadIcon(S.art[id]);
+  S.prev=new Map(); for(const id of S.order) for(const ext of ['webp','png']){ try{ await fileOf(P.prev(id,ext)); S.prev.set(id,P.prev(id,ext)); break; }catch{} }
+  document.getElementById('src').textContent=`${ROOT.name} · 아이템 ${S.order.length}개 · 원화 목록 ${S.cat.length}장`;
+  ['bar','wrap','reload','save'].forEach(i=>document.getElementById(i).hidden=false); document.getElementById('bar').appendChild(document.getElementById('msg')); document.getElementById('start').hidden=true; await loadRepoFonts();   // 연 뒤 알림은 둘째 줄 남는 자리로
+  document.getElementById('reopen').hidden=true; document.getElementById('open').classList.remove('main');   // 연 뒤엔 「다시 열기」가 필요 없고, 노란 단추는 「CSV에 적용」 하나만
+  render();
+}
+
+// ── 엮인 테이블 ───────────────────────────────────────────────────────
+function refs(id){
+  const got=[], use=[];
+  const drops=S.drop.filter(c=>c[0]===id);
+  if(drops.length){ const by=new Map(), dl=[]; for(const c of drops){ const k=`${c[2]}%`+(c[3]===c[4]?(c[3]!=='1'?` ×${c[3]}`:''):` ×${c[3]}~${c[4]}`); if(!by.has(k)) by.set(k,[]); by.get(k).push(c); }
+    for(const [k,cs] of by){ const gen=cs.some(c=>+c[1]>=100 && +c[1]<200);
+      dl.push(`<div>드랍 <b>${k}</b> — ${cs.map(c=>esc(S.mon.get(c[1])||('몬스터 '+c[1]))).join(' · ')}${gen?'<span class="tag" title="Tools/balance/hunt_curves.js 가 만드는 줄 — 여기서 못 고침">대본</span>':''}</div>`); }
+    got.push(dl.length>3?`<details><summary>드랍 ${dl.length}가지 · 몬스터 ${new Set(drops.map(c=>c[1])).size}종</summary>${dl.join('')}</details>`:dl.join('')); }
+  for(const q of S.quest){ for(const g of [7,10,13]) if(q[g]==='COLLECT' && q[g+1]===id) use.push(`<div>퀘스트 <b>${esc(q[1])}</b> 모으기 ${q[g+2]}개</div>`);
+    if(q[18]===id) got.push(`<div>퀘스트 <b>${esc(q[1])}</b> 보상 ${q[19]}개</div>`); }
+  for(const s of S.shop){ if(s[1]!==id) continue; const who=S.npc.filter(n=>n[8]===s[0]).map(n=>esc(n[5])).join(' · ')||('상점 '+s[0]);
+    if(s[2]==='1') got.push(`<div>상점 <b>${who}</b> 에서 삼</div>`); if(s[3]==='1') use.push(`<div>상점 <b>${who}</b> 에 팜</div>`); }
+  return [got.join('')||'<div>—</div>', use.join('')||'<div>—</div>'];
+}
+const esc=s=>String(s).replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]));
+
+// ── 그리기(시안: 얇은 목록 + 오른쪽 상세 칸) ──────────────────────────
+S.rs=+localStorage.getItem('item-desk.rowSize')||48;
+function applyRs(){ const r=document.documentElement.style; r.setProperty('--ic',S.rs+'px'); r.setProperty('--fs',(15+S.rs/16)+'px'); const el=document.getElementById('rsz'); if(el) el.value=S.rs; }
+const NUM=['maxStack','healHp','healMp','price','trade','icon'];
+const KO={itemId:'번호',name:'이름',tab:'탭',maxStack:'묶음 수',healHp:'체력 회복',healMp:'마력 회복',price:'값(전)',trade:'거래 1=됨',icon:'아이콘 칸',look:'손 모양',slot:'부위',job:'직업',reqLevel:'요구 레벨',mods:'능력치',refs:'얻는 곳 · 쓰는 곳'};
+const TABKO={equip:'장비',use:'소비',etc:'기타',money:'돈'};
+// 한 탭만 볼 때는 그 탭에서 늘 같은 칸을 숨긴다(서버 검사 — 회복은 use 만 · 장비 묶음 수는 1 · look 과 장비 칸 넷은 장비만). 폭이 모자라 전체 탭은 장비 칸 넷, 장비 탭은 trade 를 숨긴다(서로 다른 탭에서 고친다)
+const HIDE={'':GEAR,equip:['maxStack','healHp','healMp','trade'],use:['look',...GEAR],etc:['healHp','healMp','look',...GEAR],money:['healHp','healMp','price','look',...GEAR]};
+function iconStyle(v,px=64){ const n=parseInt(v,10); if(!S.sheet || !(n>=0)) return ''; const k=px/32;
+  return `background-image:url(${S.sheet});background-size:${512*k}px ${512*k}px;background-position:-${(n%16)*px}px -${Math.floor(n/16)*px}px`; }
+function iconOf(art){ if(!art) return null; let m=art.match(/^(.*\/hunting-loot\/art\/\d+-[a-z])\.webp$/); if(m) return m[1]+'-32.png';
+  m=art.match(/^(.*\/equipment\/studies\/[^/]+\/)art\/(\d+)\.png$/); return m?`${m[1]}icons/${m[2]}.png`:null; }
+async function loadIcon(art){ const p=iconOf(art); if(!p) return null; if(!S.ic32.has(p)) S.ic32.set(p, await imgURL(p)); return S.ic32.get(p); }
+const draftURL=id=>{ const p=iconOf(S.art[id]); return p?S.ic32.get(p)||null:null; };
+function changed(id){ const o=S.orig.get(id); if(!o) return true; const c=S.cur.get(id); return c.some((v,i)=>v!==o.cells[i]) || (S.art[id]||'')!==(S.artOrig[id]||''); }
+function isGap(id){ const c=S.cur.get(id); return !S.art[id] || !draftURL(id) || (c[COL.slot]==='weapon' && !S.prev.has(id)); }
+function visible(id){ const c=S.cur.get(id); if(S.tab && c[COL.tab]!==S.tab) return false; if(S.gaps && !isGap(id)) return false;
+  if(S.q && !(c[COL.name].includes(S.q) || id===S.q)) return false; return true; }
+function cellInput(id,k,cls){ const v=S.cur.get(id)[COL[k]];
+  if(k==='slot' || k==='job'){ const o=k==='slot'?Object.entries(SLOTKO):[['0','공용'],...S.job]; if(!o.some(x=>x[0]===v)) o.unshift([v, k==='job'&&!v?'공용':v||'—']);   // 표에 없는 값도 그대로 보여 준다
+    return `<select class="k-${k}" data-id="${id}" data-c="${COL[k]}">${o.map(([x,n])=>`<option value="${esc(x)}"${x===v?' selected':''}>${esc(n)}</option>`).join('')}</select>`; }
+  return `<input class="${cls} k-${k}" data-id="${id}" data-c="${COL[k]}" value="${esc(v)}"${k==='mods'?` title="${esc(v)}"`:''}>`; }
+function refShort(id){ const d=new Set(S.drop.filter(c=>c[0]===id).map(c=>c[1])).size, out=[];
+  if(d) out.push(`드랍 ${d}`); if(S.quest.some(q=>q[18]===id)) out.push('퀘 보상'); if(S.shop.some(s=>s[1]===id && s[2]==='1')) out.push('상점');
+  const u=S.quest.filter(q=>[7,10,13].some(g=>q[g]==='COLLECT' && q[g+1]===id)).length; return (out.join(' · ')||'—')+(u?` → 퀘 ${u}`:''); }
+function render(){
+  const hide=new Set(HIDE[S.tab]), cols=[...GEAR,...NUM,'look'].filter(k=>!hide.has(k));
+  document.getElementById('th').innerHTML=`<tr><th>itemId<small>번호</small></th><th></th><th>name<small>이름</small></th><th>tab<small>탭</small></th>${cols.map(k=>`<th>${k}<small>${KO[k]}</small></th>`).join('')}<th class="refs"><small>${KO.refs}</small></th></tr>`;
+  const ids=[...S.order].sort((a,b)=>+a-+b).filter(visible);
+  if(!ids.includes(S.sel)) S.sel=ids[0]||null;
+  document.getElementById('tb').innerHTML=ids.map(id=>{ const c=S.cur.get(id);
+    const tabSel=`<select data-id="${id}" data-c="2">${['equip','use','etc','money'].map(t=>`<option${t===c[2]?' selected':''}>${t}</option>`).join('')}</select>`;
+    return `<tr data-id="${id}"${id===S.sel?' class="sel"':''}>
+      <td class="id">${id}</td>
+      <td><div class="ic"></div></td>
+      <td>${cellInput(id,'name','name')}</td><td>${tabSel}</td>
+      ${cols.map(k=>`<td>${cellInput(id,k,k==='look'||k==='mods'?k:'n')}</td>`).join('')}
+      <td class="short">${refShort(id)}</td></tr>`; }).join('');
+  if(!ids.length) document.getElementById('tb').innerHTML=`<tr><td class="empty" colspan="${5+cols.length}">맞는 아이템이 없습니다 — 찾는 말 · 탭 · 「그림 빈칸만」을 풀면 다시 보입니다</td></tr>`;
+  for(const id of ids) paintRow(id);
+  paintDetail(); paintState();
+}
+async function paintDetail(){ const box=document.getElementById('det'), id=S.sel; if(!id){ box.innerHTML='<p class="hint">고른 아이템이 없습니다</p>'; return; }
+  const c=S.cur.get(id), [got,use]=refs(id), e=S.art[id]?S.catBy.get(S.art[id]):null, errs=allErrors().filter(x=>x[0]===id);
+  box.innerHTML=`<div class="dIn"><div class="dh"><span class="did">${id}</span><b>${esc(c[1]||'(이름 없음)')}</b><span class="chip">${TABKO[c[2]]||c[2]}</span></div>
+    <div class="big" data-art="${id}" title="눌러서 원화 고르기">${S.art[id]?'':'없음 — 눌러서 원화 고르기'}</div>
+    <figcaption>${e?esc(e.name)+' · '+esc(e.group):'원화'}</figcaption>
+    <div class="row3">
+      <figure><div class="slot"><div class="ic" style="${iconStyle(c[COL.icon],64)}"></div></div><figcaption>가방 아이콘<br>지금 게임<span class="nw">(icon ${esc(c[COL.icon])})</span></figcaption></figure>
+      <figure>${draftURL(id)?`<div class="slot"><div class="ic32" style="background:url(${draftURL(id)}) 0 0/100% 100%"></div></div>`:`<div class="slot none">없음</div>`}<figcaption>가방 아이콘<br>뽑아 둔 32px</figcaption></figure>
+      <figure><div class="slot${S.prev.has(id)?'':' none'}" data-prev="${id}">${S.prev.has(id)?'':'없음'}</div><figcaption>게임 속<br>${c[COL.look]?'look '+esc(c[COL.look]):'look 없음'}</figcaption></figure>
+    </div>
+    <h4>얻는 곳</h4><div class="refs">${got}</div>
+    <h4>쓰는 곳</h4><div class="refs">${use}</div>
+    <div class="err">${errs.map(x=>esc(x[2])).join('<br>')}</div></div>`;
+  box.querySelectorAll('details').forEach(d=>d.open=d.querySelectorAll('div').length<=8);
+  if(S.art[id]){ const u=await imgURL(e?e.art:S.art[id]); const b=box.querySelector('.big'); if(b && S.sel===id) b.innerHTML=u?`<img src="${u}" alt="">`:'파일 없음'; }
+  if(S.prev.has(id)){ const u=await imgURL(S.prev.get(id)); const p=box.querySelector('[data-prev]'); if(p && u) p.innerHTML=`<img src="${u}" alt="">`; } }
+function paintDetailHead(){ const c=S.cur.get(S.sel), b=document.querySelector('#det .dh b'), ch=document.querySelector('#det .chip'), er=document.querySelector('#det .err'); if(!c||!b) return;
+  b.textContent=c[1]||'(이름 없음)'; ch.textContent=TABKO[c[2]]||c[2]; er.innerHTML=allErrors().filter(x=>x[0]===S.sel).map(x=>esc(x[2])).join('<br>');
+  const ic=document.querySelector('#det .slot .ic'); if(ic) ic.setAttribute('style',iconStyle(c[COL.icon],64)); }
+function select(id){ if(S.sel===id) return; S.sel=id; document.querySelectorAll('#tb tr').forEach(tr=>tr.classList.toggle('sel',tr.dataset.id===id)); paintDetail(); }
+function fitGear(id){   // 탭을 바꾸면 장비 칸 넷도 따라 바꾼다 — 장비가 아니면 비우고, 장비가 되면 원래 값이나 첫 값(능력치는 사람이 적는다)
+  const c=S.cur.get(id), o=S.orig.get(id)?.cells, eq=c[COL.tab]==='equip', keep=o && (o[COL.tab]==='equip')===eq;
+  GEAR.forEach((k,i)=>{ c[COL[k]]=keep?o[COL[k]]:(eq?['weapon','0','1',''][i]:''); const el=document.querySelector(`#tb tr[data-id="${id}"] [data-c="${COL[k]}"]`); if(el) el.value=c[COL[k]]; }); }
+function rowErrors(id){ const e=check(S.cur.get(id)); return e; }
+function allErrors(){ const out=[], seen=new Map(); let money=0;
+  for(const id of S.order){ const c=S.cur.get(id); for(const [k,m] of check(c)) out.push([id,k,m]);
+    if(seen.has(c[0])) out.push([id,0,`번호 ${c[0]} 가 겹칩니다`]); seen.set(c[0],id); if(c[2]==='money') money++; }
+  if(money>1) out.push([S.order.find(id=>S.cur.get(id)[2]==='money'),2,'돈(money) 줄은 하나만']);
+  return out; }
+function paintRow(id){ const tr=document.querySelector(`tr[data-id="${id}"]`); if(!tr) return; const c=S.cur.get(id), o=S.orig.get(id);
+  tr.classList.toggle('chg', !!o && changed(id)); tr.classList.toggle('new', !o);
+  const errs=allErrors().filter(x=>x[0]===id); tr.classList.toggle('haserr', errs.length>0); tr.title=errs.map(x=>x[2]).join(' · ');
+  tr.querySelectorAll('[data-c]').forEach(el=>{ const k=+el.dataset.c; el.classList.toggle('bad', errs.some(x=>x[1]===k)); el.classList.toggle('cg', !!o && c[k]!==o.cells[k]); el.classList.toggle('z', c[k]==='0'); });
+  const ic=tr.querySelector('.ic'), u=S.draft?draftURL(id):null;
+  const none=S.draft && !u;   // 그림이 없으면 없다고만 쓴다(다른 그림으로 메우지 않음)
+  ic.setAttribute('style', u?`background-image:url(${u});background-size:100% 100%`:(none?'':iconStyle(c[COL.icon],S.rs))); ic.classList.toggle('none', none); ic.textContent=none?'없음':'';
+  ic.title=u?'뽑아 둔 32px':(none?'뽑아 둔 아이콘 없음':'지금 게임 아이콘 · icon '+c[COL.icon]); }
+function paintState(){ const ch=S.order.filter(changed).length, er=allErrors();
+  document.getElementById('state').innerHTML=`바뀐 아이템 <b>${ch}</b>`+(er.length?` · <span class="bad">오류 ${er.length}</span>`:' · 오류 0');
+  document.getElementById('apply').disabled=!ch || er.length>0; document.getElementById('diff').disabled=!ch; document.getElementById('undo').disabled=!ch; }
+let sayT=0;   // 잘 됐다는 알림은 8초 뒤 지운다(오류는 다음 동작까지 남김)
+function say(t,ok){ const m=document.getElementById('msg'); m.textContent=t; m.title=t; m.className=ok?'ok':'bad'; clearTimeout(sayT); if(ok && t) sayT=setTimeout(()=>{ if(m.textContent===t) m.textContent=''; },8000); }
+
+// ── 저장 ─────────────────────────────────────────────────────────────
+//   지금 파일의 줄을 그대로 두고, 바뀐 아이템 줄만 고친 칸을 갈아 끼운다(안 바뀐 칸은 원래 글자 그대로 — 공백까지).
+//   새 아이템은 번호가 바로 앞인 줄 뒤에 넣는다
+function rawCells(line){ return line.split(','); }
+function newText(){
+  const L=S.csv.lines.slice(), diffs=[];
+  for(const id of S.order){ const o=S.orig.get(id); if(!o) continue; const c=S.cur.get(id); if(!c.some((v,i)=>v!==o.cells[i])) continue;
+    const raw=rawCells(L[o.line]); c.forEach((v,i)=>{ if(v!==o.cells[i]){ while(raw.length<=i) raw.push(''); raw[i]=v; } });
+    const nw=raw.join(','); diffs.push({id,old:L[o.line],nw,lineNo:o.line+1}); L[o.line]=nw; }
+  const adds=S.order.filter(id=>!S.orig.has(id)).sort((a,b)=>+a-+b), ins=[];
+  for(const id of adds){ const c=S.cur.get(id);
+    let after=-1, best=-1; for(const [oid,o] of S.orig) if(+oid<+id && +oid>best){ best=+oid; after=o.line; }
+    if(after<0) after=Math.max(...[...S.orig.values()].map(o=>o.line));
+    ins.push({after,text:c.join(','),id}); }
+  ins.sort((a,b)=>b.after-a.after || +b.id-+a.id).forEach(x=>{ L.splice(x.after+1,0,x.text); diffs.push({id:x.id,old:null,nw:x.text,lineNo:x.after+2}); });
+  return { text:L.join(S.csv.nl)+(S.csv.endNl?S.csv.nl:''), diffs };
+}
+function artChanged(){ const ks=new Set([...Object.keys(S.art),...Object.keys(S.artOrig)]); return [...ks].filter(k=>(S.art[k]||'')!==(S.artOrig[k]||'')); }
+async function apply(){
+  if(allErrors().length){ say('오류가 있어 적용하지 않았습니다', false); return; }
+  const now=await readText(P.item);
+  if(now.text!==S.csv.text || now.bom!==S.bom){ say('툴을 연 뒤 다른 곳에서 ItemTable.csv 가 바뀌었습니다 — 적용하지 않았습니다. 「다시 불러오기」 뒤 다시 고치세요', false); return; }
+  const {text,diffs}=newText(), arts=artChanged();
+  if(diffs.length) await writeText(P.item, text, S.bom);
+  if(arts.length){ const m={}; for(const k of Object.keys(S.art).sort((a,b)=>+a-+b)) if(S.art[k]) m[k]=S.art[k];
+    await writeText(P.artMap, JSON.stringify({...S.artFile, map:m}, null, 1)+'\n', false); }
+  await loadAll();
+  say(`적용했습니다 — ItemTable.csv ${diffs.length}줄${arts.length?` · 원화 연결 ${arts.length}개`:''}. 게임 반영은 서버를 다시 켜야 합니다. git diff 로 확인하세요`, true);
+}
+function showDiff(){ const {diffs}=newText(), arts=artChanged(); const b=document.getElementById('diffBody');
+  const mark=(a,b)=>{ const x=a?a.split(','):[]; return b.split(',').map((v,i)=>v!==x[i]?`<mark>${esc(v)||'∅'}</mark>`:esc(v)).join(','); };
+  b.innerHTML=(diffs.length?diffs.map(d=>`${d.lineNo}줄 (아이템 ${d.id})\n`+(d.old!==null?`<span class="o">- ${esc(d.old)}</span>\n`:'')+`<span class="w">+ ${mark(d.old,d.nw)}</span>`).join('\n\n'):'ItemTable.csv 는 그대로')
+   +(arts.length?'\n\n원화 연결(art-map.json)\n'+arts.map(k=>`  ${k} ${esc(S.cur.get(k)?.[1]||'')}: ${esc(S.artOrig[k]||'없음')} → ${esc(S.art[k]||'없음')}`).join('\n'):'');
+  document.getElementById('dlgDiff').showModal(); }
+
+// ── 원화 고르기 ───────────────────────────────────────────────────────
+let artFor=null;
+function openArt(id){ artFor=id; document.getElementById('artTitle').textContent=`원화 고르기 — ${id} ${S.cur.get(id)[1]}`; document.getElementById('artQ').value=S.cur.get(id)[1]; fillArt(); document.getElementById('dlgArt').showModal(); }
+function fillArt(){ const q=document.getElementById('artQ').value.trim(); const g=document.getElementById('artGrid');
+  const list=S.cat.filter(x=>!q || x.name.includes(q) || x.group.includes(q) || x.caption.includes(q));
+  g.innerHTML=list.map((x,i)=>`<a data-i="${S.cat.indexOf(x)}" class="${S.art[artFor]===x.art?'on':''}"><img alt=""><b>${esc(x.name)}</b><small>${esc(x.group)} · ${esc(x.caption)}</small></a>`).join('')||'<p class="hint">맞는 원화가 없습니다 — 찾는 말을 지우면 전부 보입니다</p>';
+  g.querySelectorAll('a').forEach(async a=>{ const x=S.cat[+a.dataset.i], u=await imgURL(x.thumb); if(u) a.querySelector('img').src=u;
+    const i=await loadIcon(x.art); if(i) a.insertAdjacentHTML('afterbegin',`<span class="i32" title="뽑아 둔 32px" style="background:url(${i}) 0 0/100% 100%"></span>`); }); }
+async function pickArt(path){ if(path) S.art[artFor]=path; else delete S.art[artFor]; await loadIcon(path); document.getElementById('dlgArt').close(); paintRow(artFor); paintDetail(); paintState(); }
+
+// ── 이벤트 ────────────────────────────────────────────────────────────
+const $=id=>document.getElementById(id);
+async function useDir(h){ ROOT=h; try{ await fileOf(P.item); }catch{ ROOT=null; say('고른 폴더에 Run/bin/ItemTable.csv 가 없습니다 — MMO_Zone 폴더를 고르세요', false); return; }
+  try{ await idb('readwrite',s=>s.put(h,'dir')); }catch{} say('',true); try{ await loadAll(); }catch(e){ ROOT=null; say(e.message,false); } }
+window.__useDir=useDir;   // 헤드리스 시험용 — 가짜 폴더를 넣어 읽기 · 저장 길을 돈다(사람이 쓸 일은 없다)
+$('open').onclick=async()=>{ if(!window.showDirectoryPicker){ say('이 브라우저는 폴더 열기를 못 합니다 — 크롬이나 엣지로 여세요', false); return; }
+  try{ await useDir(await showDirectoryPicker({id:'mmo-zone',mode:'readwrite'})); }catch(e){ if(e.name!=='AbortError') say('폴더를 못 열었습니다: '+e.message, false); } };
+$('reopen').onclick=async()=>{ const h=await idb('readonly',s=>s.get('dir')); if(!h) return;
+  if(await h.requestPermission({mode:'readwrite'})==='granted') await useDir(h); else say('허용하지 않아 열지 않았습니다', false); };
+$('reload').onclick=async()=>{ try{ await loadAll(); say('다시 불러왔습니다 — 고친 것은 버렸습니다', true); }catch(e){ say(e.message,false); } };
+document.querySelector('.tabs').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; S.tab=b.dataset.t; document.querySelectorAll('.tabs button').forEach(x=>x.setAttribute('aria-pressed',x===b)); render(); };
+$('q').oninput=e=>{ S.q=e.target.value.trim(); render(); };
+$('gaps').onchange=e=>{ S.gaps=e.target.checked; render(); };
+$('draft').checked=S.draft; $('draft').onchange=e=>{ S.draft=e.target.checked; localStorage.setItem('item-desk.draftIcon',S.draft?'1':'0'); render(); };
+$('tb').addEventListener('input',e=>{ const el=e.target; if(!el.dataset.c) return; const id=el.dataset.id; S.cur.get(id)[+el.dataset.c]=el.value.trim(); if(+el.dataset.c===COL.tab) fitGear(id); for(const x of S.order) paintRow(x); paintState(); if(id===S.sel) paintDetailHead(); });
+$('tb').addEventListener('click',e=>{ const tr=e.target.closest('tr[data-id]'); if(tr) select(tr.dataset.id); });
+$('tb').addEventListener('focusin',e=>{ const tr=e.target.closest('tr[data-id]'); if(tr) select(tr.dataset.id); });
+$('det').addEventListener('click',e=>{ const a=e.target.closest('[data-art]'); if(a) openArt(a.dataset.art); });
+document.addEventListener('keydown',e=>{ if(!['ArrowUp','ArrowDown'].includes(e.key) || /INPUT|SELECT/.test(document.activeElement.tagName) || document.querySelector('dialog[open]')) return;
+  const rows=[...document.querySelectorAll('#tb tr[data-id]')], i=rows.findIndex(r=>r.dataset.id===S.sel), n=rows[Math.max(0,Math.min(rows.length-1,i+(e.key==='ArrowDown'?1:-1)))];
+  if(n){ select(n.dataset.id); n.scrollIntoView({block:'nearest'}); e.preventDefault(); } });
+$('add').onclick=()=>{ const id=String(Math.max(0,...S.order.map(Number))+1); S.order.push(id); S.cur.set(id,[id,'','etc','1','0','0','0','0','1','','','','','']); S.added.add(id); S.sel=id;
+  S.tab=''; S.q=''; S.gaps=false; $('q').value=''; $('gaps').checked=false; render(); const el=document.querySelector(`tr[data-id="${id}"] input.name`); el.scrollIntoView({block:'center'}); el.focus(); };
+$('undo').onclick=()=>{ for(const [id,o] of S.orig) S.cur.set(id,clone(o.cells)); for(const id of [...S.order]) if(!S.orig.has(id)){ S.order.splice(S.order.indexOf(id),1); S.cur.delete(id); }
+  S.added.clear(); S.art={...S.artOrig}; render(); say('고친 것을 버렸습니다', true); };
+$('apply').onclick=()=>apply().catch(e=>say('적용 실패: '+e.message, false));
+$('diff').onclick=showDiff; $('diffClose').onclick=()=>$('dlgDiff').close();
+$('artQ').oninput=fillArt; $('artClose').onclick=()=>$('dlgArt').close(); $('artNone').onclick=()=>pickArt(null);
+$('artOpen').onclick=async()=>{ const p=S.art[artFor]; if(!p) return; const u=await imgURL(p); if(u) window.open(u,'_blank'); };
+$('artGrid').onclick=e=>{ const a=e.target.closest('a'); if(a) pickArt(S.cat[+a.dataset.i].art); };
+new ResizeObserver(()=>document.documentElement.style.setProperty('--hh',$('hd').offsetHeight+'px')).observe($('hd'));
+document.querySelector('.tabs button').setAttribute('aria-pressed','true');
+applyRs(); $('rsz').oninput=e=>{ S.rs=+e.target.value; localStorage.setItem('item-desk.rowSize',S.rs); applyRs(); for(const tr of document.querySelectorAll('#tb tr[data-id]')) paintRow(tr.dataset.id); };
+idb('readonly',s=>s.get('dir')).then(h=>{ if(h) $('reopen').hidden=false; }).catch(()=>{});
+</script>
+</body>
+</html>

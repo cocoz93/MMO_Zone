@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "CharacterDb.h"
+#include <unordered_map>
 #include "ZoneDirectory.h"
 
 class CDbPipeline;
@@ -33,6 +34,8 @@ public:
     CSelectFlow(CIOCPServer& network, CMonitorManager& monitor, CDbPipeline& db, CCharSessionTable& sessions, CZoneDirectory& zones,
                 CLinkPeers& peers, CLinkRequests& requests, CCharacterMetrics& metrics);
 
+    void Tick(int64_t nowMs);
+    void OnRecover(SessionId sessionId, CSerialBuffer* msg);
     void OnSelect(SessionId sessionId, CSerialBuffer* msg);
 
 private:
@@ -49,10 +52,27 @@ private:
         ZoneServerId ownerZone{ 0 };
         std::vector<CZoneDirectory::Zone> candidates;
         size_t      next = 0;         // 다음에 물어볼 후보
+        int64_t retryUntil = 0;
+        bool        reauthenticated = false;
         bool        sawFull = false;  // 후보 중 하나라도 찼다고 답했다 — 끝까지 못 들어가면 ZONE_FULL
     };
 
-    void OnChecked(SessionId sessionId, AccountId accountId, CharacterId characterId, const CCharacterDb::SelectChecked& checked);
+    void Check(Pending p);
+    struct Recovery
+    {
+        AccountId account=NO_ACCOUNT;
+        char key[CHAR_CODE_BYTES]{};
+        int64_t next=0, expires=0;
+        SessionId requester=NO_SESSION;
+    };
+    void ReplyRecovery(const Pending& p, CharSelectResult result);
+    void SendRecovery(Pending p, int64_t wave, int destination, bool confirmed);
+    std::unordered_map<CharacterId, Recovery> _recovery;
+    int64_t _nextSweep=0;
+    std::vector<Pending> _waiting;
+    std::vector<Pending> _checking;
+    int64_t _retryAt = 0;
+    void OnChecked(Pending p, const CCharacterDb::SelectChecked& checked);
     void SendNextNotice(Pending pending);
     void OnNoticeReply(Pending pending, const LINK_ENTER_NOTICE_ACK* ack);
     void Reply(SessionId sessionId, CharSelectResult result, const Pending* granted);

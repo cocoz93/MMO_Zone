@@ -14,17 +14,28 @@
 //   승인 방식(12-15 — 사람이 여섯 번 다 누르지 않게): 단계마다 human(사람이 누름) · auto(통과면 스스로 승인). 기본값은 pipeline.json, 요청마다 바꾼다
 //     auto 도 같은 승인 함수를 거친다 — 거절되면 까닭을 남기고 사람 차례로 멈춘다. 설계 · 재현(fixed)은 늘 사람
 //     스스로 승인했거나 다음 단계가 auto 면 다음 단계를 바로 시작한다 — 사람이 볼 단계 사이는 지금처럼 손으로 누른다
+//     autoStart(구현 · 수정 — 12-17 ③)면 승인 방식이 사람이어도 앞 단계 승인 뒤 바로 시작한다. 기본값이 사람 승인이라 통과하면 QA 전에 멈춘다
 //       AI 단계는 그 실행이 「AI 실제 호출」로 돌았을 때만(미리보기면 사람이 손으로 할 차례)
 //
 //   폴더 밖 지키기(12-15 공정 다지기 조각 2 · guard.js) — 「리포 안만 고쳐라」는 지시만으로는 셸 · node 쓰기를 못 막았다(12-14 시험)
 //     E: AI 는 샌드박스(pipeline.json sandboxCommand) 안에서만 부른다. 부르기 전마다 차단 시험 — 못 켜면 AI 를 안 부르고 단계 실패
 //     D: AI 앞뒤로 원격 브랜치 · HEAD · 설정 파일을 견준다. 바뀐 것 · 못 읽은 것이 있으면 감사 메모 없이는 승인 안 됨(자동 승인도 멈춘다)
+//   AI 시간 상한(12-15 — 설계 AI 가 34분 동안 안 끝났는데 공정은 끝없이 기다리는 짜임이었다 · 멈춤인지 느림인지는 미상): 단계마다 pipeline.json aiLimitMin.
+//     넘기면 샌드박스째(프로세스 나무) 끄고 단계 실패. AI 도구의 출력 꼴에 기대지 않는다(도구를 바꿔도 같다). 차단 시험은 2분
+//
+//   공정 구멍 고치기(12-17 — 다지기 여섯 건에서 드러난 것 · MyDocs PIPELINE_CLOSED.md 8절)
+//     ① 테스트 단계 AI 의 답(고른 번호 · 설계와 다르게 한 것)을 구현 · 수정 지시에 싣는다({testReport}) — 전에는 시험 파일 머리 주석에만 남아 사람이 이어서 지시했다
+//     ② 구현 · 수정 지시 문구는 pipeline.json implRules 한 곳 — 칸 더하기만 허락 · 작업 메모 · 검사는 마지막에 같은 지문
+//     ④ 툴이 꺼져 멈춘 단계는 「중단」(stopped) — 판정 실패(fail)와 가른다
+//     ⑤ 시험을 돌리는 단계는 시작 전에 리포 안 실행 파일로 뜬 프로세스가 있으면 끝날 때까지 기다린다(leftovers)
+//     ⑧ AI 답의 토큰 쓴 양을 단계마다 남긴다(readAi) · ⑨ 시험 직전에 줄 끝 · BOM 을 HEAD 꼴로 맞춘다(eol.js)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { sourceHash, WEB_FILES } = require('../../Tests/BotTest/bot-tool-common.js');
 const guard = require('./guard.js');
+const eol = require('./eol.js');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 const DEF = JSON.parse(fs.readFileSync(path.join(__dirname, 'pipeline.json'), 'utf8'));
@@ -40,7 +51,8 @@ const runs = new Map();
 for (const f of fs.readdirSync(RUNS).filter(f => f.endsWith('.json'))) {
   try {
     const r = JSON.parse(fs.readFileSync(path.join(RUNS, f), 'utf8'));
-    for (const s of r.stages) if (s.status === 'running') { s.status = 'fail'; s.log += '\n(툴이 꺼져 중단됨)\n'; }
+    // 「중단」은 판정이 아니다(④) — 실패로 찍으면 다지기 때 강화 · 친구 · 결투 건에서 판정 실패와 안 갈렸다. 승인은 못 하고 「다시」만 된다
+    for (const s of r.stages) if (s.status === 'running') { s.status = 'stopped'; s.log += '\n(툴이 꺼져 중단됨 — 판정 실패가 아님. AI 가 띄운 시험이 남았을 수 있다 · 폴더를 보고 「다시」)\n'; }
     r.cell = r.cell || '';
     r.checks = Object.assign(emptyChecks(), r.checks);   // 옛 기록에 없는 검사 열쇠(나중에 더한 perf 등)는 미결로 채운다 — 통째로 없을 때만 채우면 checkProblem 이 죽는다
     r.gates = r.gates || Object.fromEntries(r.stages.map(s => [s.key, 'human'])); // 승인 방식이 생기기 전 기록은 전부 사람 — 기본값(auto)으로 읽으면 옛 실행이 저절로 승인된다
@@ -85,8 +97,9 @@ function newRun(line, request, testName, cell, gates) {
   return r;
 }
 
-// 결과를 비운 단계 — 몇 번 돌았나 · 걸린 시간은 남긴다
-const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', note: '', feedback: '', audit: null, auditNote: '' });
+// 결과를 비운 단계 — 몇 번 돌았나 · 걸린 시간 · 쓴 토큰 합(usageTotal)은 남긴다
+//   report = 계획 단계가 아닌 AI 단계의 답(①) · usage = 이번 실행의 AI 쓴 양(⑧)
+const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', report: '', usage: null, note: '', feedback: '', audit: null, auditNote: '' });
 // i 단계부터 뒤를 전부 푼다. why = 화면에 남길 까닭
 function resetFrom(r, i, why) {
   for (const s of r.stages.slice(i)) {
@@ -121,24 +134,41 @@ function setChecks(r, checks) {
   save(r);
 }
 
+// 지시 글 채우기 — {implRules}(구현 · 수정 공통 규칙 · ②)를 먼저 펴고, 그 안의 자리까지 한 번에 채운다. 넣은 값(요청 · 설계)은 다시 훑지 않는다
+const checksText = r => Object.entries(DEF.checks).map(([k, d]) => {
+  const c = r.checks[k];
+  return `- ${d.title}: ` + (c.need === true ? `필요 — ${d.how.replace(/\{testName\}/g, () => r.testName)}` :c.need === false ? `해당 없음(${c.why})` : '안 정함');
+}).join('\n');
 const fill = (s, r) => {
   const plan = (r.stages.find(x => DEF.stages[x.key].plan) || {}).plan || '';
-  return s.replace(/\{(request|testName|cell|plan)\}/g, (m, k) => ({ request: r.request, testName: r.testName, cell: r.cell, plan }[k]));
+  const t = r.stages.find(x => x.key === 'test');
+  const testReport = (t && t.report) || '(테스트 단계 보고 없음 — 사람이 직접 했거나 AI 가 답을 안 남김. 시험 파일 머리 주석을 볼 것)';
+  return s.replace(/\{implRules\}/g, () => DEF.implRules || '')
+    .replace(/\{(request|testName|cell|plan|testReport|checks)\}/g, (m, k) => ({ request: r.request, testName: r.testName, cell: r.cell, plan, testReport, checks: checksText(r) }[k]));
 };
 
 // 명령 하나 — 출력은 단계 기록에 붙인다(끝 64KB 만). 돌려주는 값 = 끝 코드 + 이 명령이 낸 출력(said = 오류 출력을 뺀 것 — 다음 단계로 넘기는 AI 의 답에 경고 줄이 섞이지 않게)
 //   input = 표준 입력으로 넘길 글(AI 지시). 명령줄로 넘기면 윈도 상한 32,767자에 걸린다 — 설계가 29,473자였다(12-14)
-function exec(argv, st, r, input) {
+// 프로세스 나무째 끈다(윈도 taskkill /T) — codex 샌드박스는 자기가 꺼지면 안쪽도 끄지만(12-15 실측 · 그냥 끄기도 안 남음), 다른 상자 · AI 도구가 그러는지는 모른다
+const killTree = p => (process.platform === 'win32' ? spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }) : p.kill('SIGKILL'));
+const span = ms => (ms >= 60000 ? `${+(ms / 60000).toFixed(1)}분` : `${Math.round(ms / 1000)}초`);
+
+// limitMs = 이 시간이 지나도 안 끝나면 끄고 late 로 알린다(0 · 없음 = 기다림)
+// quiet = 표준 출력을 기록에 안 붙인다 — AI 의 JSON 답(⑧)은 한 줄 덩어리라 읽을 수 없어, 풀어 낸 답을 따로 적는다
+function exec(argv, st, r, input, limitMs, quiet = false) {
   return new Promise(res => {
     st.log += `\n$ ${argv.map(a => (/\s/.test(a) ? JSON.stringify(a) : a)).join(' ')}\n`;
     const p = spawn(argv[0], argv.slice(1), { cwd: ROOT, shell: false, windowsHide: true, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] }); // 넘길 글이 없으면 입력을 닫는다 — 안 닫으면 claude -p 가 입력을 3초 기다린다(12-10 확인)
     let out = '', said = '';
     p.stdout.setEncoding('utf8'); p.stderr.setEncoding('utf8'); // 한글이 조각 경계에서 잘려 깨지지 않게
     const add = s => { out = (out + s).slice(-262144); st.log = (st.log + s).slice(-65536); };
-    p.stdout.on('data', d => { said = (said + d).slice(-262144); add(d); });
+    // said 는 8M 자까지 — JSON 답은 앞이 잘리면 못 읽는다(긴 설계 4만 자도 넉넉히 들어간다)
+    p.stdout.on('data', d => { said = (said + d).slice(-8388608); if (quiet) out = (out + d).slice(-262144); else add(d); });
     p.stderr.on('data', add);
-    p.on('error', e => { add('실행 못 함: ' + e.message + '\n'); res({ code: -1, out }); });
-    p.on('close', code => { save(r); res({ code, out, said }); });
+    let late = false;
+    const timer = limitMs ? setTimeout(() => { late = true; add(`\n[시간 넘김] 상한 ${span(limitMs)} 안에 안 끝나 끈다\n`); killTree(p); }, limitMs) : null;
+    p.on('error', e => { clearTimeout(timer); add('실행 못 함: ' + e.message + '\n'); res({ code: -1, out }); });
+    p.on('close', code => { clearTimeout(timer); save(r); res({ code, out, said, late }); });
     if (input !== undefined) { p.stdin.on('error', () => {}); p.stdin.end(input); } // 먼저 죽으면 끝 코드로 안다
   });
 }
@@ -162,6 +192,78 @@ async function runTests(argv, st, r, want) {
 // 구현(수정) 단계 — 그 뒤 단계가 같은 소스인지 견줄 기준
 const baseOf = r => r.stages.find(s => DEF.stages[s.key].base);
 
+// AI 답 읽기(⑧ — 다지기 여섯 건의 토큰 칸이 비었다). aiCommand 가 --output-format json 이면 claude -p 가 끝에 JSON 한 덩어리를 낸다
+//   읽는 칸 = result(답) · is_error · subtype · num_turns · total_cost_usd · usage(input · cache_creation_input · cache_read_input · output 토큰) — 12-17 claude -p 를 불러 꼴을 봄
+//   JSON 이 아니면(다른 AI 도구 · json 을 뺀 설정) 출력 그대로를 답으로 쓰고 쓴 양은 「모름」
+function readAi(out) {
+  try {
+    const j = JSON.parse(out.trim());
+    if (j && typeof j.result === 'string') {
+      const u = j.usage || {}, n = v => (typeof v === 'number' ? v : 0);
+      return { text: j.result, error: j.is_error ? String(j.subtype || 'is_error') : '',
+        usage: { input: n(u.input_tokens), cacheWrite: n(u.cache_creation_input_tokens), cacheRead: n(u.cache_read_input_tokens), output: n(u.output_tokens), costUsd: n(j.total_cost_usd), turns: n(j.num_turns) } };
+    }
+  } catch (e) { /* JSON 이 아님 */ }
+  return { text: out, error: '', usage: null };
+}
+const USAGE_KEYS = ['input', 'cacheWrite', 'cacheRead', 'output', 'costUsd', 'turns'];
+const usageLine = u => `토큰 입력 ${u.input} · 캐시 쓰기 ${u.cacheWrite} · 캐시 읽기 ${u.cacheRead} · 출력 ${u.output} · ${u.turns}턴 · $${u.costUsd.toFixed(4)}`;
+function addUsage(st, u) {
+  const t = st.usageTotal || (st.usageTotal = Object.assign({ calls: 0 }, Object.fromEntries(USAGE_KEYS.map(k => [k, 0]))));
+  t.calls += 1;
+  for (const k of USAGE_KEYS) t[k] += u[k];
+}
+
+// 남은 프로세스(⑤ — 결투 건: 공정 서버가 꺼져도 AI 가 격리 상자 안에서 띄운 서버 · 봇은 남고 밖에서 못 껐다. 2분쯤 뒤 스스로 끝남)
+//   리포 안 실행 파일(Run/bin · build-vs/Release 의 exe — 서버 · 봇 시험 출력 자리) 이름으로 먼저 거르고(tasklist), 걸린 것만 경로를 읽어 이 리포 것인지 본다
+//   격리 상자의 프로세스는 권한이 달라 경로를 못 읽을 수 있다 — 경로가 비었으면 이름이 같으니 이 리포 것으로 친다(다른 워크트리의 같은 이름 서버는 경로가 읽혀 빠진다)
+//   끄지는 않는다 — 누가 띄웠는지 모르고, 격리 상자 것은 밖에서 못 끈다
+const execFileP = (cmd, argv) => new Promise(res => require('child_process').execFile(cmd, argv, { windowsHide: true, maxBuffer: 16 << 20 }, (e, out) => res(e ? null : out)));
+function repoExeNames() {
+  const names = new Set();
+  for (const d of ['Run/bin', 'build-vs/Release']) { try { for (const f of fs.readdirSync(path.join(ROOT, d))) if (/\.exe$/i.test(f)) names.add(f.toLowerCase()); } catch (e) { /* 폴더 없음 */ } }
+  return names;
+}
+// 돌려주는 값 = { names 본 이름 수 · left [{pid, name, path}] · note 못 본 까닭 }
+async function leftovers() {
+  if (process.platform !== 'win32') return { names: 0, left: [], note: '윈도가 아니라 안 봄' };
+  const names = repoExeNames();
+  if (!names.size) return { names: 0, left: [], note: '' };
+  const list = await execFileP('tasklist', ['/FO', 'CSV', '/NH']);
+  if (list === null) return { names: names.size, left: [], note: 'tasklist 를 못 읽음' };
+  const pids = [];
+  for (const line of list.split(/\r?\n/)) { const m = line.match(/^"([^"]+)","(\d+)"/); if (m && names.has(m[1].toLowerCase())) pids.push(Number(m[2])); }
+  if (!pids.length) return { names: names.size, left: [], note: '' };
+  const ps = await execFileP('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process -Filter "${pids.map(p => 'ProcessId=' + p).join(' OR ')}" | Select-Object ProcessId,Name,ExecutablePath | ConvertTo-Json -Compress`]);
+  let rows = null;
+  try { rows = [].concat(JSON.parse(ps) || []); } catch (e) { /* 못 읽음 — 이름만 맞은 것을 다 남은 것으로 */ }
+  if (!rows) return { names: names.size, left: pids.map(pid => ({ pid, name: '?', path: '' })), note: '경로를 못 읽어 이름으로만 봄' };
+  const root = ROOT.toLowerCase() + path.sep;
+  return { names: names.size, note: '', left: rows.filter(x => !x.ExecutablePath || String(x.ExecutablePath).toLowerCase().startsWith(root)).map(x => ({ pid: x.ProcessId, name: x.Name, path: x.ExecutablePath || '' })) };
+}
+// 기다림 — 상한(pipeline.json leftoverWaitMin)까지 안 끝나면 까닭을 돌려준다
+async function waitLeftovers(st, r) {
+  const limit = (DEF.leftoverWaitMin || 0) * 60000, t0 = Date.now(), poll = Math.min(5000, Math.max(1000, limit / 4));
+  const show = l => l.map(x => `pid ${x.pid} ${x.name}${x.path ? '' : '(경로 못 읽음)'}`).join(' · ');
+  for (let first = true; ; first = false) {
+    const v = await leftovers();
+    if (first) st.log += `남은 프로세스 — 리포 안 실행 파일 ${v.names}종 · 떠 있는 것 ${v.left.length}${v.note ? ` · ${v.note}` : ''}${v.left.length ? `: ${show(v.left)} — 끝날 때까지 기다림(상한 ${span(limit)})` : ''}\n`;
+    if (!v.left.length) { if (!first) st.log += `남은 프로세스 끝남 — ${span(Date.now() - t0)} 기다림\n`; save(r); return null; }
+    if (Date.now() - t0 >= limit) return `남은 프로세스가 상한 ${span(limit)} 안에 안 끝남: ${show(v.left)} — 끝났나 보고 다시(격리 상자 것은 밖에서 못 끈다)`;
+    save(r);
+    await new Promise(z => setTimeout(z, poll));
+  }
+}
+
+// 줄 끝 · BOM(⑨) — 시험 직전에 HEAD 꼴로 맞춘다. 돌려주는 값 = 못 고친 것이 있으면 까닭
+function eolStep(st) {
+  let v;
+  try { v = eol.run(ROOT, { fix: true }); } catch (e) { return '줄 끝 · BOM 점검을 못 함 — ' + e.message; }
+  st.log += eol.summary(v) + '\n' + v.problems.map(p => `  ${v.fixed.includes(p.file) ? '고침' : '못 고침'} ${p.file} — ${p.what}\n`).join('');
+  if (v.fixed.length) st.log += '  고친 파일이 있어 소스 지문이 바뀜 — 이 단계 AI 가 그 전에 뜬 검사 기록(변이 · 웹 · 기능 끈 빌드)은 무효, eol.js --fix 뒤에 다시 뜰 것\n';
+  return v.left.length ? `줄 끝 · BOM 을 못 맞춘 파일: ${v.left.map(p => p.file).join(' · ')}` : null;
+}
+
 // feedback = 사람이 승인하지 않고 돌려보내며 적은 고칠 것. 지난 답(설계 · 재현)과 함께 AI 에 넘긴다 — 없으면 처음과 같은 지시라 같은 답이 또 나온다
 async function runStage(r, i, liveAi, feedback = '') {
   const st = r.stages[i];
@@ -182,34 +284,51 @@ async function runStage(r, i, liveAi, feedback = '') {
   let bad = [];
   let manual = false; // 미리보기로 AI 를 안 불렀고 기계 확인도 없음 → 「사람이 직접」(통과로 세지 않는다)
   try {
-    if (def.who === 'ai') {
+    // 시험을 돌리는 단계(AI 단계면 AI 도 서버를 띄운다)는 앞 실행이 남긴 서버 · 봇이 끝난 뒤에 시작한다(⑤)
+    const left = def.check || def.cmd ? await waitLeftovers(st, r) : null;
+    if (left) bad.push(left);
+    else if (def.who === 'ai') {
       const prompt = fill(def.prompt, r) + (!feedback ? '' : (plan ? `\n\n지난번 답:\n${plan}` : '\n\n지난번에 한 것은 폴더에 그대로 있다.')
         + `\n\n사람이 승인하지 않고 돌려보냈다. 아래를 반영해 다시 하고, 안 바뀐 부분도 빼지 말고 전부 다시 적는다.\n${feedback}`);
       if (liveAi) {
         st.log += `\n[AI 에 보낸 글 ${prompt.length}자]\n${prompt}\n`;
         const g = guard.wrap(DEF, ROOT);   // 샌드박스 · AI 실행 파일을 못 찾으면 던진다 → 단계 실패
-        const why = guard.probeProblem(await exec(g.probeArgv, st, r), g);
+        const why = guard.probeProblem(await exec(g.probeArgv, st, r, undefined, 120000), g);
         if (why) bad.push(`폴더 밖 쓰기 차단을 못 켬 — ${why} — AI 를 안 불렀다`);
         else {
           const before = await guard.snapshot(ROOT, DEF.audit);
-          const a = await exec(g.argv, st, r, prompt);
+          const limit = (def.aiLimitMin || 0) * 60000;
+          const a = await exec(g.argv, st, r, prompt, limit, true);
           st.audit = guard.compare(before, await guard.snapshot(ROOT, DEF.audit));
+          const ans = readAi(a.said || '');
+          st.log += `\n[AI 답]\n${ans.text}\n`;
+          st.usage = ans.usage;
+          if (ans.usage) addUsage(st, ans.usage);
+          st.log += `\nAI 쓴 양 — ${ans.usage ? usageLine(ans.usage) : '모름(답이 JSON 이 아님 — aiCommand 에 --output-format json 이 없거나 AI 가 끝까지 안 감)'}\n`;
           st.log += '\n' + guard.auditLine(st.audit) + '\n';
-          if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
-          else if (def.plan) st.plan = a.said.trim();
+          if (a.late) bad.push(`AI 가 상한 ${span(limit)} 안에 안 끝나 껐다 — 멈춘 것일 수 있다. 다시 돌릴 것(상한은 pipeline.json aiLimitMin)`);
+          else if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
+          else if (ans.error) bad.push(`AI 가 오류로 끝남(${ans.error})`);
+          else if (def.plan) st.plan = ans.text.trim();
+          else st.report = ans.text.trim();   // 테스트 단계 답 → 구현 · 수정 지시의 {testReport}(①)
         }
       } else {
         st.log += `[미리보기] AI 를 부르지 않았다. 보낼 명령: ${[...(DEF.sandboxCommand || []).map(a => a.replace(/\{root\}/g, ROOT)), ...DEF.aiCommand].join(' ')} <아래 글>\n${prompt}\n(사람이 직접 했으면 「승인」 · AI 에 시키려면 「AI 실제 호출」을 켜고 「다시」)\n`;
         manual = !def.check;
       }
       if (!bad.length && def.check) {
+        const eolBad = eolStep(st);   // ⑨ — 시험 · 지문보다 먼저(고치면 지문이 바뀐다)
         // repeat = 같은 시험을 N번(4-D 흔들림) — 결과 파일의 repeat 도 대조해 실행기가 정말 N번 돌렸는지 본다(옛 실행기는 그 인자를 모른다)
         bad = await runTests(['node', 'Tests/BotTest/run-bot-tests.js', '--test', r.testName, '--cell', r.cell, '--expect', def.check, '--no-clients', ...(def.repeat ? ['--repeat', String(def.repeat)] : [])], st, r,
           { test: r.testName, cell: r.cell, expect: def.check, repeat: def.repeat || 1 });
+        if (eolBad) bad.push(eolBad);
         if (st.key === 'test' && st.result) st.log += '\n' + coverageLine(coverage(r, st)) + '\n';
+        for (const n of numberChecks(st)) st.log += n.line + '\n';
       }
     } else {
-      bad = await runTests(def.cmd, st, r, {});
+      // QA · 주요는 묶음을 여러 판(12-17 조각 9 — 한 판이라 뱀 건의 흔들리는 QA 칸 · bot_trade 「2 전제」를 못 봤다). 결과의 판 수도 대조한다(옛 실행기는 묶음 반복을 거절)
+      bad = await runTests(def.repeat ? [...def.cmd, '--repeat', String(def.repeat)] : def.cmd, st, r, def.repeat ? { repeat: def.repeat } : {});
+      if (def.repeat && st.result && (st.result.rounds || []).length !== def.repeat) bad.push(`결과의 판이 ${(st.result.rounds || []).length}개 (기대 ${def.repeat})`);
       const b = baseOf(r);
       if (st.result && b && st.result.sourceHash !== b.sourceHash) bad.push(`구현 단계와 소스가 다름(${b.sourceHash} → ${st.result.sourceHash}) — 구현 단계부터 다시`);
       if (st.key === 'qa' && st.result) st.log += '\n' + countLine(r, st) + '\n';
@@ -237,7 +356,7 @@ function startNext(r, i, by) {
   const nx = r.stages[i];
   if (!nx || nx.status !== 'ready') return;
   const d = DEF.stages[nx.key];
-  if (by !== 'auto' && r.gates[nx.key] !== 'auto') return;
+  if (by !== 'auto' && r.gates[nx.key] !== 'auto' && !d.autoStart) return;
   if (d.who === 'ai' && !r.liveAi) return;
   runStage(r, i, !!r.liveAi).catch(e => { nx.log += `(자동 시작 못 함 — ${e.message})\n`; save(r); });
 }
@@ -262,7 +381,7 @@ function checkProblem(r, key) {
     return null;
   }
   if (x.kind !== key) return `${title}: 다른 검사의 결과(${x.kind})`;
-  if (!x.ok) return `${title}: 실패한 결과(끝 코드 ${x.exit})`;
+  if (!x.ok) return `${title}: 실패한 결과(끝 코드 ${x.exit}${x.runBin && !x.runBin.restored ? ' · Run/bin 을 못 되돌림' : ''})`;
   if (key === 'web' && x.webHash !== sourceHash(ROOT, WEB_FILES)) return `${title}: 그 뒤에 웹 파일이 바뀜`;
   return null;
 }
@@ -309,12 +428,59 @@ function movesGoods(r) {
   const m = ((d && d.plan) || '').match(/아이템\s*·\s*돈이\s*오감\s*\**\s*[:：]\s*\**\s*(예|아니오)/);
   return m ? m[1] === '예' : null;
 }
-const countCells = (r, st) => ((st.result && st.result.cases) || []).flatMap(c => [...(c.oks || []), ...(c.fails || [])]).filter(l => l.includes(`[개수 ${r.testName}]`)).length;
+// 여러 판이면 판마다 센다(12-17 조각 9 — 판을 합치면 같은 칸이 판 수만큼 세어진다). 돌려주는 값 = 가장 적은 판의 칸 수(한 판이라도 0 이면 0)
+const countCells = (r, st) => {
+  const by = new Map();
+  for (const c of (st.result && st.result.cases) || []) by.set(c.round || 1, (by.get(c.round || 1) || 0) + [...(c.oks || []), ...(c.fails || [])].filter(l => l.includes(`[개수 ${r.testName}]`)).length);
+  return by.size ? Math.min(...by.values()) : 0;
+};
 function countLine(r, st) {
   const g = movesGoods(r);
   return g === null ? 'QA 개수 대조 — 설계에 「아이템 · 돈이 오감」 줄이 없어 건너뜀(이 규칙 전의 옛 설계)'
     : !g ? 'QA 개수 대조 — 아이템 · 돈이 안 오가는 기능(설계)이라 건너뜀' : `QA 개수 대조 — [개수 ${r.testName}] 칸 ${countCells(r, st)}개`;
 }
+
+// 번호 겹침(12-16 공정 다지기 8 — 설계 AI 는 다른 건의 설계를 몰라, 여섯 건 중 다섯이 봇 시험 캐릭터 번호 TEST_NO 15 를, 셋이 패킷 번호 1150~ 를 골랐다)
+//   테스트 단계 = 시험 번호(Tests/BotTest/*.cpp 의 TEST_NO) · 구현(수정) 단계 = 시험 번호 + 패킷 번호(Protocol.h MsgType — 웹 시험 · QA 칸도 구현 단계가 만든다)
+//   겹치면 승인 거절. 읽은 개수를 기록에 남긴다(0 은 「없었다」와 「못 읽었다」를 안 가른다). 파일이 없는 리포(도구 자체 시험의 가짜 리포 일부)는 건너뛴다고 적는다
+//   컴파일러는 enum 값 겹침을 안 막고, 캐릭터 번호가 겹친 두 시험은 같은 캐릭터 줄을 쓴다(Db.h TestCharacterId — 시험마다 1000칸 대역) — 사람이 매번 기억할 일이 아니다
+const PROTOCOL_H = 'Shared/Protocol/Protocol.h';
+const groupDup = pairs => { const by = new Map(); for (const [v, who] of pairs) (by.get(v) || by.set(v, []).get(v)).push(who); return [...by].filter(([, w]) => w.length > 1); };
+function testNoClash() {
+  const dir = path.join(ROOT, 'Tests', 'BotTest');
+  if (!fs.existsSync(dir)) return { line: '시험 번호 겹침 — Tests/BotTest 없음 · 건너뜀', bad: null };
+  const pairs = [];
+  for (const f of fs.readdirSync(dir).filter(f => f.endsWith('.cpp')).sort())
+    for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/\bTEST_NO\s*=\s*(\d+)/g)) pairs.push([Number(m[1]), f]);
+  const dup = groupDup(pairs);
+  return { line: `시험 번호 겹침 — TEST_NO ${pairs.length}개 읽음 · 겹침 ${dup.length}`,
+    bad: dup.length ? `시험 번호 TEST_NO 가 겹침: ${dup.map(([v, w]) => `${v}(${w.join(' · ')})`).join(' / ')} — 리포에서 비어 있는 다음 번호로 바꿀 것` : null };
+}
+function msgTypeClash() {
+  const p = path.join(ROOT, PROTOCOL_H);
+  if (!fs.existsSync(p)) return { line: `패킷 번호 겹침 — ${PROTOCOL_H} 없음 · 건너뜀`, bad: null };
+  const m = fs.readFileSync(p, 'utf8').match(/enum\s+class\s+MsgType\b[^{]*\{([\s\S]*?)\};/);
+  if (!m) return { line: '패킷 번호 겹침 — MsgType 을 못 찾음', bad: `${PROTOCOL_H} 에서 enum class MsgType 을 못 읽음` };
+  const body = m[1].replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+  if (/^\s*#/m.test(body)) return { line: '패킷 번호 겹침 — MsgType 안에 #if 줄', bad: 'MsgType 안에 전처리 줄(#if 등)이 있어 번호를 못 셈 — 빌드마다 번호가 달라진다' };
+  const pairs = [], val = new Map(), unread = [];
+  let next = 0;
+  for (const t of body.split(',').map(s => s.trim()).filter(Boolean)) {
+    // 이름 · 이름 = 숫자 · 이름 = 앞 이름 (+ 숫자) — 그 밖의 꼴은 못 읽음(번호를 셀 수 없으니 승인 안 함)
+    const e = t.match(/^([A-Za-z_]\w*)(?:\s*=\s*(?:(\d+|0x[0-9a-fA-F]+)|([A-Za-z_]\w*)(?:\s*\+\s*(\d+))?))?$/);
+    if (!e || (e[3] && !val.has(e[3]))) { unread.push(t.split(/\s/)[0]); continue; }
+    const v = e[2] !== undefined ? Number(e[2]) : e[3] ? val.get(e[3]) + Number(e[4] || 0) : next;
+    val.set(e[1], v);
+    pairs.push([v, e[1]]);
+    next = v + 1;
+  }
+  const dup = groupDup(pairs);
+  const bad = [];
+  if (unread.length) bad.push(`MsgType 줄을 못 읽음: ${unread.join(' · ')} — 번호를 숫자로 적을 것`);
+  if (dup.length) bad.push(`패킷 번호 MsgType 이 겹침: ${dup.map(([v, w]) => `${v}(${w.join(' · ')})`).join(' / ')} — 앞 기능 뒤 비어 있는 번호로 바꿀 것`);
+  return { line: `패킷 번호 겹침 — MsgType ${pairs.length}개 읽음 · 겹침 ${dup.length}` + (unread.length ? ` · 못 읽음 ${unread.length}` : ''), bad: bad.join(' / ') || null };
+}
+const numberChecks = st => (st.key === 'test' ? [testNoClash()] : DEF.stages[st.key].base ? [testNoClash(), msgTypeClash()] : []);
 
 // 마지막 단계를 승인하면 기준 DB 를 새로 뜬다(12-15 공정 다지기 4-C) — 이번 건까지 들어간 시험 DB 가 다음 건의 DB 업그레이드 시험(bot_db_upgrade)의 「옛 버전」이 된다
 //   승인은 이미 끝났다 — 못 떠도 승인을 무르지 않고 기록에 남긴다. 뜬 파일(Tests/BotTest/fixtures)은 이번 건 커밋에 같이 넣는다
@@ -353,6 +519,7 @@ function approve(r, i, body, by = 'human') {
     const v = coverage(r, st);
     if (v.missing.length) { bad.push(`설계 시험 목록 중 칸이 없는 번호 ${v.missing.map(n => 'T' + n).join(' · ')} — 시험에 [T번호] 칸을 더할 것`); st.log += `\n승인 못 함 — ${coverageLine(v)}\n`; }
   }
+  for (const n of numberChecks(st)) if (n.bad) { bad.push(n.bad); st.log += `\n승인 못 함 — ${n.line}\n`; }
   if (st.key === 'qa' && movesGoods(r) && !countCells(r, st)) {
     bad.push(`아이템 · 돈이 오가는 기능인데 QA 결과에 [개수 ${r.testName}] 칸이 없음 — 더미가 넣은 · 받은 · 쓴 수를 직접 세어 끝에 DB 와 견주는 칸을 구현 단계에서 넣을 것`);
     st.log += `\n승인 못 함 — ${countLine(r, st)}\n`;

@@ -38,8 +38,10 @@ namespace
         if (const CAttackComponent* a = c.Attack())
         {
             v.attack = a->_attackPower;
+#if USE_SKILL   // 마력 칸은 스킬 토글 소유다(CharacterComponents.h) — 끈 빌드에선 0 그대로(12-16 스킬 끈 빌드가 여기서 안 지어졌다)
             v.mp     = a->Mp();
             v.maxMp  = a->MaxMp();
+#endif
         }
         return v;
     }
@@ -176,19 +178,41 @@ void CStatSystem::BuildStats(CCharacter* character, bool refill)
             attack._attackPower = CPlayer::GM_ATTACK;
         }
 #if USE_SKILL
-        attack.SetMaxMp(table.MaxMp(player->_job, player->_level));   // 장비 몫은 없다 — 마력을 올리는 아이템이 아직 없다
+        attack.SetMaxMp(table.MaxMp(player->_job, player->_level));   // 장비 몫(max_mp)은 아래 USE_EQUIP 블록이 더한다
 #endif
 
 #if USE_EQUIP
-        // 착용 칸의 몫 — 칸마다 아이템 표의 attack 을 더한다(지금은 무기 칸 하나).
+        // 착용 칸의 몫 — 칸 다섯마다 아이템 표 mods(장비는 add 만 · 표 읽기가 막는다)를 능력치마다 합해 바탕에 더한다(12-17 보호구 · 장신구).
         //   표에서 사라진 번호(패치로 지운 아이템)는 더하지 않는다 — 불러오기가 이미 건너뛰므로 평소엔 안 닿는다.
-        for (int w = 0; w < INVENTORY_WORN_SLOTS; ++w)
+        //   합은 int64 로 세고 더한 뒤 자른다(ApplyMods — 공격력 · 방어력 · 최대 마력 0 · 최대 체력 · 속도 1 아래로 안 간다). 음수 add 장비도 표는 받는다.
+        //   이 블록이 아래 2) 지속 효과보다 앞이다 — 순서 = 바탕 → 장비 → 버프(사용자 결정 · 버프 배수가 장비 몫까지 곱한다)
         {
-            const Item& worn = player->_inventory.At(WornIndexOf(static_cast<EquipSlot>(w)));
-            if (worn.itemId == 0)
-                continue;
-            if (const ItemDef* def = _tables.Item().Find(worn.itemId))
-                attack._attackPower += def->attack;
+            static_assert(static_cast<int>(BuffStat::COUNT) == 6, "BuffStat 을 늘렸으면 장비 몫에도 그 스탯의 줄을 넣을 것");
+            StatMods equip[static_cast<int>(BuffStat::COUNT)];   // add 만 쓴다(pct 0 · mul 1 그대로)
+            for (int w = 0; w < INVENTORY_WORN_SLOTS; ++w)
+            {
+                const Item& worn = player->_inventory.At(WornIndexOf(static_cast<EquipSlot>(w)));
+                if (worn.itemId == 0)
+                    continue;
+                if (const ItemDef* def = _tables.Item().Find(worn.itemId))
+                {
+                    for (int32_t m = 0; m < def->modCount; ++m)
+                        equip[static_cast<int>(def->mods[m].stat)].add += def->mods[m].value;
+                }
+#if USE_ENHANCE
+                // 강화 몫 — 무기 칸만(사용자 결정 12-17 · 보호구는 강화가 막히고, DB 를 손으로 고쳐 단계가 붙은 보호구도 여기서 안 더한다).
+                //   가방에 든 장비는 안 더한다(장비 강화 설계 0절). 표의 attack 은 그 단계의 누적값이다(EnhanceTable.h)
+                if (static_cast<EquipSlot>(w) == EquipSlot::WEAPON)
+                    equip[static_cast<int>(BuffStat::ATTACK)].add += _tables.Enhance().AttackAt(worn.enhance);
+#endif
+            }
+            attack._attackPower = ApplyMods(attack._attackPower, equip[static_cast<int>(BuffStat::ATTACK)], 0);
+            health.SetDefense(ApplyMods(health.Defense(), equip[static_cast<int>(BuffStat::DEFENSE)], 0));
+            health.SetMaxHp(ApplyMods(health.MaxHp(), equip[static_cast<int>(BuffStat::MAX_HP)], 1));   // 최대 체력 0 이면 살아 있을 수 없다
+#if USE_SKILL
+            attack.SetMaxMp(ApplyMods(attack.MaxMp(), equip[static_cast<int>(BuffStat::MAX_MP)], 0));
+#endif
+            baseSpeed = ApplyMods(baseSpeed, equip[static_cast<int>(BuffStat::MOVE_SPEED)], 1);   // 속도 바탕에 얹는다 — 바뀌면 끼우기 처리(CItemHandler::ApplyEquip)가 주변에 알린다
         }
 #endif
         break;

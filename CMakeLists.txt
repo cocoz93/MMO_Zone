@@ -150,6 +150,7 @@ add_library(ServerCommonLib STATIC
     ${COMMON_DIR}/Link/ServerLinkConfig.cpp
     ${COMMON_DIR}/Link/LinkPeers.cpp
     ${COMMON_DIR}/Link/LinkRequests.cpp
+    ${COMMON_DIR}/Deployment/Rollout.cpp
     ${COMMON_DIR}/Lobby/LobbyConfig.cpp
     ${COMMON_DIR}/Lobby/LobbyLoop.cpp
     ${COMMON_DIR}/Lobby/PacketTable.cpp
@@ -171,7 +172,8 @@ if(WIN32)
     target_link_directories(ServerCommonLib PUBLIC ${MYSQL_DIR}/lib)
 else()
     target_include_directories(ServerCommonLib PUBLIC /usr/include/mysql)
-    target_link_libraries(ServerCommonLib PUBLIC mysqlclient)
+    find_package(OpenSSL REQUIRED COMPONENTS Crypto)
+    target_link_libraries(ServerCommonLib PUBLIC mysqlclient OpenSSL::Crypto)
 endif()
 
 # ═════════════════════════════════════════════════════════════
@@ -196,7 +198,9 @@ set(GAME_SOURCES
     ${SRV_DIR}/NpcLookup.cpp
     ${SRV_DIR}/ShopHandler.cpp
     ${SRV_DIR}/StorageHandler.cpp
+    ${SRV_DIR}/EnhanceHandler.cpp
     ${SRV_DIR}/TradeHandler.cpp
+    ${SRV_DIR}/DuelHandler.cpp
     ${SRV_DIR}/MailHandler.cpp
     ${SRV_DIR}/AccountMailClient.cpp
     ${SRV_DIR}/MoveHandler.cpp
@@ -210,6 +214,8 @@ set(GAME_SOURCES
     ${SRV_DIR}/JobHandler.cpp
     ${SRV_DIR}/ChatHandler.cpp
     ${SRV_DIR}/WhisperHandler.cpp
+    ${SRV_DIR}/FriendBook.cpp
+    ${SRV_DIR}/FriendHandler.cpp
     ${SRV_DIR}/CommandHandler.cpp
     ${SRV_DIR}/MapManager.cpp
     ${SRV_DIR}/SectorManager.cpp
@@ -231,7 +237,10 @@ set(GAME_SOURCES
     ${SRV_DIR}/ItemSystem.cpp
     ${SRV_DIR}/ShopSystem.cpp
     ${SRV_DIR}/StorageSystem.cpp
+    ${SRV_DIR}/EnhanceSystem.cpp
+    ${SRV_DIR}/EnhanceTable.cpp
     ${SRV_DIR}/TradeSystem.cpp
+    ${SRV_DIR}/DuelSystem.cpp
     ${SRV_DIR}/MailSystem.cpp
     ${SRV_DIR}/SkillSystem.cpp
     ${SRV_DIR}/BuffSystem.cpp
@@ -266,6 +275,8 @@ if(WIN32)
 
 add_executable(MMOServer ${GAME_SOURCES})
 
+set(MMO_ZONE_BUILD "1" CACHE STRING "Positive deployment build number")
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/MMOServer/MMOServer/GameServer.cpp APPEND PROPERTY COMPILE_DEFINITIONS MMO_ZONE_BUILD=${MMO_ZONE_BUILD})
 target_link_libraries(MMOServer PRIVATE ServerCommonLib)
 
 target_include_directories(MMOServer PRIVATE
@@ -290,6 +301,24 @@ if(MSVC)
     # libmysql.lib 는 소스의 #pragma comment(lib)로 자동 링크 → lib 디렉토리만 링크경로에
     target_link_directories(MMOServer PRIVATE ${MYSQL_DIR}/lib)
 endif()
+
+# 배포 시험에서만 쓰는 DB 실패 주입 실행본. 일반 빌드·Run/bin과 분리한다.
+add_executable(rollout_fault_server EXCLUDE_FROM_ALL ${GAME_SOURCES})
+target_link_libraries(rollout_fault_server PRIVATE ServerCommonLib)
+target_include_directories(rollout_fault_server PRIVATE $<TARGET_PROPERTY:MMOServer,INCLUDE_DIRECTORIES>)
+target_compile_definitions(rollout_fault_server PRIVATE USE_DB_FAULT_INJECT=1)
+target_link_directories(rollout_fault_server PRIVATE ${MYSQL_DIR}/lib)
+set_target_properties(rollout_fault_server PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/fault
+)
+
+# 실제 코드가 달라지는 다음 버전 시험 전용. 일반 실행본에는 정의를 전달하지 않는다.
+add_executable(rollout_patch_server EXCLUDE_FROM_ALL ${GAME_SOURCES})
+target_link_libraries(rollout_patch_server PRIVATE ServerCommonLib)
+target_include_directories(rollout_patch_server PRIVATE $<TARGET_PROPERTY:MMOServer,INCLUDE_DIRECTORIES>)
+target_compile_definitions(rollout_patch_server PRIVATE MMO_TEST_ROLL_PATCH=1)
+target_link_directories(rollout_patch_server PRIVATE ${MYSQL_DIR}/lib)
+set_target_properties(rollout_patch_server PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE ${CMAKE_CURRENT_BINARY_DIR}/patch)
 
 # 출력물을 기존 .sln과 동일하게 Run/bin 에 (런타임 DLL·INI가 거기 있음)
 set_target_properties(MMOServer PROPERTIES
@@ -448,6 +477,7 @@ set(WORLD_LOGIC_SOURCES
     ${WORLD_DIR}/ChannelTable.cpp
     ${WORLD_DIR}/PartySystem.cpp
     ${WORLD_DIR}/WorldMetrics.cpp
+    ${WORLD_DIR}/FriendWatch.cpp
 )
 
 set(WORLD_SOURCES
@@ -459,6 +489,7 @@ set(WORLD_SOURCES
     ${WORLD_DIR}/AccountMailRelay.cpp
     ${WORLD_DIR}/MailSignalRelay.cpp
     ${WORLD_DIR}/WhisperRelay.cpp
+    ${WORLD_DIR}/FriendRelay.cpp
 )
 
 if(WIN32)
@@ -529,6 +560,11 @@ add_executable(world_party_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/WorldPartyTest
 target_include_directories(world_party_test PRIVATE ${WORLD_DIR})
 target_link_libraries(world_party_test PRIVATE ServerCommonLib)
 
+# 월드 서버의 친구 규칙 — 동의 규칙 여덟 칸 · 채널 이동 넷 · 다시 붙음 · 늦은 WATCH(12-16 친구 목록 설계 11절). 서버를 안 띄운다 · ctest 밖(구현 단계가 직접 돌린다)
+add_executable(world_friend_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/WorldFriendTest.cpp ${WORLD_DIR}/FriendWatch.cpp ${WORLD_DIR}/WorldPresence.cpp)
+target_include_directories(world_friend_test PRIVATE ${WORLD_DIR})
+target_link_libraries(world_friend_test PRIVATE ServerCommonLib)
+
 # 보이는 채널 번호 · 월드 서버의 채널 표 — 서버를 안 띄운다
 add_executable(channel_test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/ChannelNumberTest.cpp ${WORLD_DIR}/ChannelTable.cpp)
 target_include_directories(channel_test PRIVATE ${WORLD_DIR})
@@ -555,10 +591,11 @@ target_link_libraries(quest_rule_test PRIVATE ServerCommonLib)
 # ────────────────────────────────────────────────────────
 if(WIN32)
     enable_testing()
+    set(BOTTEST_RUNBIN "${CMAKE_CURRENT_SOURCE_DIR}/Run/bin" CACHE PATH "Template for isolated bot tests")
     function(add_bot_test name src labels)
         add_executable(${name} ${CMAKE_CURRENT_SOURCE_DIR}/Tests/BotTest/${src})
         target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Tests ${CMAKE_CURRENT_SOURCE_DIR}/Tests/BotTest)
-        target_compile_definitions(${name} PRIVATE BOTTEST_RUNBIN="${CMAKE_CURRENT_SOURCE_DIR}/Run/bin" NOMINMAX)
+        target_compile_definitions(${name} PRIVATE BOTTEST_RUNBIN="${BOTTEST_RUNBIN}" NOMINMAX)
         target_link_libraries(${name} PRIVATE ServerCommonLib ws2_32)   # 봇 소켓은 코어 송수신 계층을 안 거치고 직접 연다
         add_test(NAME ${name} COMMAND ${name})
         # 한 테스트 8분 상한 — 넘으면 멈춘 것으로 본다. labels 를 비우면 이름표 bot 하나(주변 회귀 — 주요 테스트 · 스모크가 아닌 것)
@@ -586,6 +623,13 @@ if(WIN32)
     add_bot_test(bot_storage StorageTest.cpp "critical")
     # 가방 정리 — 칸을 합치고 옮기는 길이라 틀리면 아이템이 사라지거나 늘고, 옛 화면의 칸 번호로 엉뚱한 아이템을 버리거나 판다(창고 · 거래와 같은 까닭) — 주요로 (12-14 가방 정리)
     add_bot_test(bot_bag_sort BagSortTest.cpp "critical")
+    # 장비 강화 — 돈을 내고 장비 한 칸의 단계를 올리고, 그 단계가 저장 · 거래 · 창고 · 정리를 지나간다. 틀리면 돈이 두 번 빠지거나 강화가 두 벌이 되거나 사라진다(거래 · 창고 · 정리와 같은 까닭) — 주요로 (12-16 장비 강화)
+    #   T16(옛 DB 올리기)이 리포의 schema.sql 을 읽는다 — 리포 뿌리를 넣어 준다
+    add_bot_test(bot_item_enhance ItemEnhanceTest.cpp "critical")
+    target_compile_definitions(bot_item_enhance PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 보호구 · 장신구 착용 칸 — 끼우기 · 빼기가 가방 칸과 착용 칸 다섯 사이에서 아이템을 옮기고, 다섯 칸이 저장 · 다시 접속을 지나간다. 틀리면 아이템이 두 벌이 되거나
+    #   사라지고(맞바꾸기 · 불러오기 부위 불일치) 다시 접속하면 끼운 것이 빠진다(버리기 · 창고와 같은 까닭) — 주요로 (12-17 보호구 · 장신구 착용 칸 설계 5절)
+    add_bot_test(bot_equip_parts EquipPartsTest.cpp "critical")
     # 주변 회귀 — 이름표 bot 만(공정의 주변 회귀 단계가 --except critical 로 돈다)
     add_bot_test(bot_zone_move ZoneMoveTest.cpp "")
     add_bot_test(bot_room_reward RoomRewardTest.cpp "")
@@ -597,6 +641,46 @@ if(WIN32)
     # 가방 정리 웹 화면 진짜 서버 판(12-15 4-E) — 화면 없는 크롬이 중계를 거쳐 이 서버 묶음에 붙는다. 크롬 · WebClient 의 ws 꾸러미가 필요하다
     add_bot_test(bot_web_bag_sort WebBagSortTest.cpp "")
     target_compile_definitions(bot_web_bag_sort PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 폐가마 굴(맵 35) 뱀 — 표 세 줄(몬스터 · 드롭 · 출현 구역) + 진짜 서버에서 태어남 · 반격 · 경험치 · 리젠 · 드롭 200마리 표본 · 줍기(12-16).
+    #   새 돈 길이 없고 줍기 · 드롭 길은 주요 시험 bot_pickup 이 지켜 주변 회귀로 둔다. 200마리라 약 2분 반(12-16 표를 넣은 판 150초 · 구현 전 판 17초)
+    add_bot_test(bot_kiln_cave_snake KilnCaveSnakeTest.cpp "")
+    # 폐가마 굴 2층(맵 36) — 포털 822 · 823 왕복 · 저장 · 막힌 칸 · 출현 · 길 이어짐 (12-15)
+    add_bot_test(bot_map36 Map36Test.cpp "")
+    # 검사 이동기 「배후 이동」(스킬 9 · 효과 move) — 고른 대상의 뒤 칸으로 순간 이동 · 못 가는 자리 거절 · castMs · 표 읽기 거부 (12-16).
+    #   새 돈 · 아이템 길이 없어(자리 · 방향 · 마력 · 쿨타임만 바뀜) 주변 회귀로 둔다. 존 기동 다섯 번(두 판 + 기동 거부 셋) · 몬스터 기다림 포함 2~3분
+    add_bot_test(bot_skill_blink SkillBlinkTest.cpp "")
+    # 배후 이동 웹 화면 진짜 서버 판(12-16) — 화면 없는 크롬이 진짜 Tab · 키 6 · 두 번 클릭으로 누르고 소켓 요청 · 서버 지표 · DB 를 본다. 크롬 · WebClient 의 ws 꾸러미가 필요하다
+    add_bot_test(bot_web_skill_blink WebSkillBlinkTest.cpp "")
+    target_compile_definitions(bot_web_skill_blink PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 장비 강화 웹 화면 · 진짜 서버 판 — 화면에서 대장장이 → 「강화」 줄 → 칸 0 → 「강화」를 진짜 마우스로 누르고, 나간 요청 · 서버 지표 · DB · 화면을 본다(12-16 장비 강화 설계 9절)
+    #   크롬 판 스크립트(WebClient/tools/check-item-enhance-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
+    add_bot_test(bot_web_item_enhance WebItemEnhanceTest.cpp "")
+    target_compile_definitions(bot_web_item_enhance PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 친구 목록 — 이름으로 추가 · 삭제 · 접속 여부(상대도 나를 추가했을 때만) · 들어옴 · 나감 알림 · 다른 존 서버 친구는 월드가 찾음 · 목록은 DB 에 남음 (12-16 친구 목록 설계 10절).
+    #   아이템 · 돈이 안 오가 주변 회귀로 둔다. 서버 다섯 + 월드 다시 띄우기 · 존 2 죽이기 포함
+    add_bot_test(bot_friend FriendTest.cpp "")
+    # 친구 목록 웹 화면 · 진짜 서버 판 — 진짜 키 O · 진짜 마우스로 「추가」 · 「삭제」를 누르고, 나간 요청 · 서버 지표 · DB · 화면 · 나감 알림 줄을 본다(12-16 친구 목록 설계 12절)
+    #   크롬 판 스크립트(WebClient/tools/check-friend-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
+    add_bot_test(bot_web_friend WebFriendTest.cpp "")
+    target_compile_definitions(bot_web_friend PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 1:1 결투 — 신청 · 수락 · 두 사람 사이 평타의 막타가 체력 1 에서 멈추고 끝남(진 쪽은 안 죽음) · 맵 떠남 · 끊김 · 쓰러짐으로 끝 · 파티원 결투 (12-16 결투 설계 10절).
+    #   결투는 체력만 바꾸고 아이템 · 돈 · 경험치가 오가는 길이 없어 주변 회귀로 둔다(주요 = 깨지면 아이템 · 돈 · 캐릭터가 사라지는 시험). 월드 · 존 서버 둘
+    add_bot_test(bot_duel DuelTest.cpp "")
+    # 1:1 결투 웹 화면 · 진짜 서버 판 — 진짜 마우스로 캐릭터 메뉴 「결투」 · 신청 창 「수락」을 누르고, 나간 요청 · 서버 지표 · DB · 화면(결투 상대 · 체력 1 · 안내 줄)을 본다(12-16 결투 설계 11절)
+    #   크롬 판 스크립트(WebClient/tools/check-duel-live.js)를 리포에서 띄운다 — 리포 뿌리를 넣어 준다
+    add_bot_test(bot_web_duel WebDuelTest.cpp "")
+    target_compile_definitions(bot_web_duel PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
+    # 보호구 · 장신구 착용 칸 웹 화면 · 진짜 서버 판 — 진짜 키 I · C · 진짜 마우스로 끼우기(가방 칸 두 번) · 빼기(상태창 칸 두 번) · 설명 올리기 · 거절 둘을 하고,
+    #   나간 요청 · 서버 지표 · DB · 화면을 본다(12-17 착용 칸 설계 6절). 크롬 판 스크립트(WebClient/tools/check-equip-parts-live.js)를 리포에서 띄운다
+    add_bot_test(bot_web_equip_parts WebEquipPartsTest.cpp "")
+    target_compile_definitions(bot_web_equip_parts PRIVATE BOTTEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
     # 더미 QA — 공정의 QA 단계(몇 분 걸림). 회귀 실행기는 이름표 qa 를 따로 돌린다(--only qa)
     add_bot_test(bot_dummy_qa DummyQaTest.cpp "qa")
+endif()
+
+if(WIN32)
+    add_custom_target(rolling_check DEPENDS MMOServer CharacterServer WorldServer AccountServer
+        server_common_test server_link_test enter_gate_test channel_test world_party_test character_unit_test bot_zone_move)
+    add_custom_target(rolling_regression DEPENDS rolling_check bot_enter_move bot_tables bot_save_reconnect
+        bot_pickup bot_shop bot_trade bot_mail bot_character bot_item_discard bot_storage bot_room_reward)
 endif()

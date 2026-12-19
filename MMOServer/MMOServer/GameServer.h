@@ -17,7 +17,8 @@
 //  컨텐츠: _entryHandler(입장·존 이동) · _moveHandler(이동) · _combatHandler(전투 — USE_COMBAT) · _monsterHandler(몬스터 — USE_MONSTER) ·
 //          _rewardHandler(처치 보상 — USE_COMBAT && USE_MONSTER) · _itemHandler(가방·땅 — USE_INVENTORY) · _partyHandler(파티·방 — USE_PARTY) · _chatHandler(채팅·운영) ·
 //          _commandHandler(채팅 명령 — 토글 없음 · 명령 줄만 토글) · _npcHandler(NPC — 토글 없음) · _shopHandler(상점 — USE_SHOP) · _storageHandler(창고 — USE_STORAGE) · _tradeHandler(거래 — USE_TRADE) ·
-//          _mailHandler(우편 — USE_MAIL) · _whisperHandler(귓속말 — 토글 없음 · 이름 찾기는 월드 서버)
+//          _mailHandler(우편 — USE_MAIL) · _whisperHandler(귓속말 — 토글 없음 · 이름 찾기는 월드 서버) · _friendHandler(친구 목록 — USE_FRIEND · 접속 여부는 월드 서버) ·
+//          _duelHandler(1:1 결투 — USE_DUEL · 바닥 멈춤은 공격 흐름 ApplyHit)
 //
 // [모르는 것]
 //  패킷 조립(PacketBuild.h · 각 모듈)과 컨텐츠 규칙. 받은 패킷의 처리기는 여기 하나도 없다.
@@ -42,6 +43,7 @@
 #include "NetIoModel.h"   // 컴파일타임 I/O 모델 별칭 (IOCP/epoll) — IOCPServer.h를 여기서 흡수
 #include <Protocol/Protocol.h>   // 게임 패킷 정의 — 전에는 IOCPServer.h를 통해 딸려왔다
 #include "BuildConfig.h"   // USE_COMBAT 등 실험·컨텐츠 토글 — 간접 포함에 기대지 않고 직접 읽는다
+#include "CombatTime.h"
 #include "MapManager.h"
 #include "Zone.h"          // 존 — 존 이동·존 틱에 쓴다(그 알림 IZoneEvents 는 CSightBroadcaster 가 구현한다 — SightBroadcaster.h)
 #include "Player.h"
@@ -52,6 +54,7 @@
 #include "SkillSystem.h"   // 스킬 규칙 — 멤버로 든다(그 알림 ISkillEvents 는 CCombatHandler 가 구현한다)
 #include "ShopSystem.h"    // 사고팔기 규칙(USE_SHOP) — 멤버로 들고 CShopHandler 에 넘긴다
 #include "StorageSystem.h" // 창고 규칙(USE_STORAGE) — 멤버로 들고 CStorageHandler 에 넘긴다
+#include "EnhanceSystem.h" // 장비 강화 규칙(USE_ENHANCE) — 멤버로 들고 CEnhanceHandler 에 넘긴다
 #include "MonitorManager.h"
 #include "GameMonitor.h"   // 게임 컨텐츠 지표 — 코어(CMonitorManager)와 별개 객체
 #include "ServerMode.h"     // 서버 동작 모드 — 에코 둘 · 게임 서버
@@ -75,9 +78,11 @@
 #include "NpcHandler.h"       // NPC(NPC 틱 · 등장 알림 · 번호 발급 — 토글 없음) — NPC·상점 플랜 4판(C9)
 #include "ShopHandler.h"      // 상점(사기·팔기 요청 · NPC 찾기 · 거절 패킷 — USE_SHOP) — NPC·상점 플랜 4판(C10)
 #include "StorageHandler.h"   // 창고(열기 · 맡기기 · 찾기 요청 · 창고 목록 · 거절 패킷 — USE_STORAGE) — phase2-c3-storage-design.md
+#include "EnhanceHandler.h"   // 장비 강화(요청 · 결과 패킷 — USE_ENHANCE) — 12-16 장비 강화 설계
 #include "QuestSystem.h"      // 퀘스트 규칙(USE_QUEST) — 멤버로 들고 CQuestHandler 에 넘긴다
 #include "QuestHandler.h"     // 퀘스트 진행 내보내기 · 처치 세기 받기(USE_QUEST) — 퀘스트 플랜 조각 4
 #include "TradeHandler.h"     // 거래(거래 요청 여섯 · 거래 알림 · 짝 저장 — USE_TRADE) — trade-plan.md
+#include "DuelHandler.h"      // 1:1 결투(결투 요청 둘 · 결투 알림 · 규칙 CDuelSystem — USE_DUEL) — 12-16 결투 설계
 #include "MoveHandler.h"      // 이동(이동 시작·멈춤 요청 · 좌표 수용 예산 — 토글 없음) — 게임 서버 나누기 11 단계(C2)
 #include "ChannelListFlow.h"  // 채널 목록 — 월드 서버에 채널 줄 알리기 · 목록 요청 답하기
 #include "ChannelMoveFlow.h"  // 다른 존 서버로 채널 바꾸기
@@ -88,6 +93,7 @@
 #include "CommandHandler.h"   // 채팅 명령(명령 표 · 운영자 권한 · /item · /gm · /die — 명령 줄만 토글) — 10-26 CChatHandler 에서 떼어 냄
 #include "ChatHandler.h"      // 채팅·운영(채팅 · '/' 채팅 넘기기) — 게임 서버 나누기 13 단계(C8)
 #include "WhisperHandler.h"   // 귓속말 — 이름 찾기는 월드 서버(CWhisperRelay)
+#include "FriendHandler.h"    // 친구 목록(USE_FRIEND) — 접속 여부 · 알림은 월드 서버(CFriendRelay · FriendWatch.h)
 
 class CSerialBuffer;
 
@@ -157,6 +163,9 @@ public:
         CLinkConnector::WriteMetrics(ss, { _zoneLink.Connector(), _worldLink.Connector() });
         _linkRequests.WriteMetrics(ss);
         _whisperHandler.WriteMetrics(ss);
+#if USE_FRIEND
+        _friendHandler.WriteMetrics(ss);
+#endif
     }
 
     // 플레이어 이동 속도(칸/초) — 0 이면 지금까지의 동작(25~50 무작위). ServerConfig [Game] 참조.
@@ -257,14 +266,22 @@ private:
     CStorageSystem _storageSystem{ _gameDataFiles, _gameMonitor };
 #endif
 
+#if USE_ENHANCE
+    // 장비 강화 규칙 — 강화 표 · 아이템 표를 참조하고 지표를 센다. 끼운 무기가 강화되면 _statSystem 으로 스탯을 다시 세운다. 부르는 쪽은 CEnhanceHandler(_enhanceHandler).
+    //   ★ _gameDataFiles · _gameMonitor · _statSystem 보다 뒤에 선언해야 한다(_storageSystem 과 같은 까닭).
+    CEnhanceSystem _enhanceSystem{ _gameDataFiles, _gameMonitor, _statSystem };
+#endif
+
     // 프레임 진입 시점 이벤트를 스왑해 받는 로컬 큐 (멤버 재사용 → deque 블록 보존으로 매 프레임 재할당 방지)
     std::queue<NetworkEvent> _localEvents;
     int _cleanupFrameCount = 0;
     uint64_t _frameCount = 0;   // 단조 증가 프레임 번호 (이동 예산의 경과 시간 산출용)
 
-    // 본인 알림 — 그 사람 자신의 상태를 그 사람에게만(SelfNotifier.h). 틱 번호는 읽기만 하도록 빌려 준다(남은 시간 계산의 「지금」).
-    //   ★ _sessionHub · _gameMonitor · _gameDataFiles · _frameCount 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
-    CSelfNotifier _selfNotifier{ _sessionHub, _gameMonitor, _gameDataFiles, _frameCount };
+    CombatTime _combatTime;   // 버프·스킬 쿨타임 판정과 저장이 같은 틱 시작 시각을 쓴다.
+
+    // 본인 알림 — 그 사람 자신의 상태를 그 사람에게만(SelfNotifier.h).
+    //   ★ _sessionHub · _gameMonitor · _gameDataFiles · _combatTime 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
+    CSelfNotifier _selfNotifier{ _sessionHub, _gameMonitor, _gameDataFiles, _combatTime.nowMs };
 
     // 시야 방송 — 섹터 바뀜 · 주변 방송 · 틱 지연 송신 묶음 · 땅 아이템 보이기 · 존 알림(IZoneEvents — 존 틱·몬스터 묶음에 이것을 넘긴다)
     //   (SightBroadcaster.h). 주기 동기화 세기 · 프레임 재사용 버퍼 셋 · 섹터 아웃박스 · 방송 계측 다섯이 이 안에 있다.
@@ -279,16 +296,19 @@ private:
 
 #if USE_DB_WORKER
     // 캐릭터 저장소 — DB 워커의 주인 · 저장 계기 넷과 묶음 · 불러오기 요청과 회신 꺼내기(CharacterStore.h). 불러오기 결과는 CEntryHandler(_entryHandler · ICharacterLoadEvents)로 간다.
-    //   ★ _sessionHub · _gameMonitor · _gameDataFiles · _buffSystem · _frameCount 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
+    //   ★ _sessionHub · _gameMonitor · _gameDataFiles · _buffSystem · _combatTime 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
     //     _entryHandler 는 한참 뒤에 선언된다 — 참조만 넘긴다(생성 중엔 부르지 않는다 — 규칙 셋이 CCombatHandler 를 받는 것과 같은 규칙).
     //     우편 회신은 _mailHandler(IMailStoreEvents)로 간다 — 그것도 한참 뒤에 선언된다(_entryHandler 와 같이 참조만 넘긴다 · 우편 3단계).
     CCharacterStore _characterStore{ _sessionHub, _gameMonitor, _gameDataFiles,
 #if USE_COMBAT
                                      _buffSystem,
 #endif
-                                     _frameCount, _entryHandler
+                                     _combatTime, _entryHandler
 #if USE_MAIL
                                      , _mailHandler
+#endif
+#if USE_FRIEND
+                                     , _friendHandler   // 친구 회신(IFriendStoreEvents) — 한참 뒤에 선언된다(참조만 넘긴다 · 우편과 같은 꼴)
 #endif
                                      };
 #endif
@@ -328,6 +348,12 @@ private:
     CStorageHandler _storageHandler{ _sessionHub, _itemHandler, _storageSystem, _mapManager };
 #endif
 
+#if USE_ENHANCE
+    // 장비 강화 — 요청 · NPC 찾기 · 결과 내보내기(돈을 냈으면 CItemHandler 의 FlushInventory 뒤 결과 · 거절은 결과 한 장)(EnhanceHandler.h).
+    //   ★ _sessionHub · _itemHandler · _enhanceSystem · _mapManager 보다 뒤에 선언 — 그 참조를 받는다(멤버는 선언 순서로 세워진다).
+    CEnhanceHandler _enhanceHandler{ _sessionHub, _itemHandler, _enhanceSystem, _mapManager };
+#endif
+
 #if USE_QUEST
     // 퀘스트 — 규칙(받기 · 세기 · 완료 · 포기 · 지표 · QuestSystem.h)과 요청 셋 · 진행 내보내기 · 처치 세기 받기(QuestHandler.h).
     //   ★ _gameDataFiles · _statSystem · _gameMonitor · _sessionHub · _selfNotifier · _itemHandler · _characterStore · _mapManager · _frameCount 보다 뒤,
@@ -355,6 +381,17 @@ private:
     CTradeSystem _tradeSystem{ _gameDataFiles, _gameMonitor, _tradeHandler };
 #endif
 
+#if USE_DUEL
+    // 결투 — 결투 요청 · 결투 알림(IDuelEvents)(DuelHandler.h).
+    //   ★ _sessionHub · _mapManager · _gameMonitor · _frameCount 보다 뒤에 선언 — 그 참조를 받는다.
+    //   _duelSystem 만 거꾸로 이 뒤다 — 그 알림 받는 쪽이 이 클래스라 이것이 먼저 세워져야 한다(거래와 같은 꼴).
+    CDuelHandler _duelHandler{ _sessionHub, _duelSystem, _mapManager, _gameMonitor, _frameCount };
+
+    // 결투 규칙 — 신청 표 · 결투 목록. 신청 · 결투의 주소를 틱 너머로 들므로 「존에서 빠짐」(OnLeavingZone)과 「떠남」(OnLeavingGame)이 지운다.
+    //   ★ _gameMonitor · _duelHandler 보다 뒤, 이것을 빌리는 _combatSystem 보다 앞에 선언해야 한다.
+    CDuelSystem _duelSystem{ _gameMonitor, _duelHandler };
+#endif
+
 #if USE_COMBAT
     // 공격 후보 버퍼는 두지 않는다 — 사거리가 걸치는 섹터의 주민 목록을 참조로 훑어 복사가 없다.
     //   (처음엔 GetAroundPlayers 의 전신이 벡터를 요구해 _attackTargetBuffer 를 뒀었다)
@@ -362,14 +399,19 @@ private:
     // 공격 흐름 — 알림은 CCombatHandler(_combatHandler · ICombatEvents)로 간다.
     //   ★ _gameMonitor 보다 뒤에 선언해야 한다 — 멤버는 선언 순서로 세워지므로, 앞에 두면 아직 안 묶인 참조를 넘긴다.
     //   알림 받는 _combatHandler 는 거꾸로 이 뒤다(그 클래스가 이 규칙의 참조를 받는다) — 참조를 묶기만 하고 생성 중엔 안 부른다.
+    //   결투 규칙(_duelSystem — USE_DUEL)은 이 앞이다 — 바닥에서 멈춘 직후 그것을 부른다.
+#if USE_DUEL
+    CCombatSystem _combatSystem{ _gameMonitor, _combatHandler, _duelSystem };
+#else
     CCombatSystem _combatSystem{ _gameMonitor, _combatHandler };
+#endif
 #endif
 
 #if USE_SKILL
     // 스킬 규칙 — 알림은 CCombatHandler(_combatHandler · ISkillEvents)로 간다.
     //   ★ _combatSystem·_buffSystem 뒤에 선언해야 한다 — 그 참조(대상 찾기·맞힌 뒤 처리 · 지속 효과 걸기)를 받는다. 멤버는 선언 순서로
     //     세워지므로 앞에 두면 아직 안 만들어진 객체의 참조를 넘긴다(위 _combatSystem 주석과 같은 까닭).
-    CSkillSystem _skillSystem{ _gameDataFiles, _gameMonitor, _combatSystem, _buffSystem, _combatHandler };
+    CSkillSystem _skillSystem{ _gameDataFiles, _gameMonitor, _combatSystem, _buffSystem, _combatHandler, _combatTime.nowMs };
 #endif
 
 #if USE_PARTY
@@ -489,6 +531,13 @@ private:
     CMailHandler _mailHandler{ _sessionHub, _selfNotifier, _itemHandler, _characterStore, _mailSystem, _accountMailClient, _worldLink, _gameMonitor };
 #endif
 
+#if USE_FRIEND
+    // 친구 목록 — 요청 둘 · 저장소의 친구 회신(IFriendStoreEvents) · 월드 패킷 둘 · 입장 목록(FriendHandler.h · 12-16 친구 목록 설계).
+    //   ★ _sessionHub · _worldLink · _characterStore 보다 뒤에 선언 — 그 참조를 받는다. 저장소는 거꾸로 이것의 참조를 받는다(묶기만 한다).
+    //   _entryHandler 가 이것의 참조를 받으므로(입장 때 목록) 그보다 앞이다.
+    CFriendHandler _friendHandler{ _sessionHub, _worldLink, _characterStore };
+#endif
+
     CEntryHandler _entryHandler{ _sessionHub, _placement,
 #if USE_DB_WORKER
                                  _characterStore,
@@ -498,6 +547,9 @@ private:
 #endif
 #if USE_PARTY
                                  _partyHandler,
+#endif
+#if USE_FRIEND
+                                 _friendHandler,
 #endif
 #if USE_COMBAT
                                  _statSystem,

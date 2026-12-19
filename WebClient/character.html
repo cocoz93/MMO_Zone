@@ -85,6 +85,7 @@ const RESTORE_TEXT = { NOT_MINE: '내 캐릭터가 아닙니다', EXPIRED: '복�
 const SELECT_TEXT = { DUPLICATE: '이미 접속 중이어서 기존 접속을 끊었습니다. 다시 눌러 주세요', NOT_MINE: '내 캐릭터가 아닙니다', DELETED: '삭제 대기 중인 캐릭터입니다', ZONE_DOWN: '게임 서버가 꺼져 있습니다. 잠시 뒤 다시 눌러 주세요', ZONE_FULL: '게임 서버가 꽉 찼습니다', BUSY: '서버가 바쁩니다. 다시 눌러 주세요', DB_FAIL: '서버가 잠시 저장소를 못 읽었습니다. 다시 눌러 주세요' };
 
 let ws = null, hb = null, rows = [], jobs = new Map(), looks = null, waiting = false, state = 'connecting', lastResult = '', tokenRetried = false;
+let recovery=null;
 let makerSlot = 0, confirmId = null, noticeText = '';
 const pick = { gender: 1, job: 0, skin: 0, hair: 0, top: 0, bottom: 0 };   // skin ~ bottom = 표에서의 순서(번호 아님)
 const images = new Map();
@@ -144,9 +145,14 @@ function onPacket(p) {
     case L.MSG.S2C_CHAR_RESTORE:
       waiting = false; lastResult = p.result; say(p.result === 'OK' ? '' : (RESTORE_TEXT[p.result] || p.result)); render();
       return;
+    case L.MSG.S2C_CHAR_RECOVERY:
+      recovery={id:p.id,key:L.toHex(p.key)};
+      return;
     case L.MSG.S2C_CHAR_SELECT:
       waiting = false; lastResult = p.result;
       if (p.result === 'OK') {
+        sessionStorage.removeItem('mmo.recovery');
+        if(recovery) sessionStorage.setItem('mmo.recovery',JSON.stringify(recovery));
         sessionStorage.setItem(S.enterCode, L.toHex(p.enterCode));
         sessionStorage.setItem(S.zoneWs, p.zoneWs);
         state = 'entering'; mark();

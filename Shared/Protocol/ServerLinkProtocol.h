@@ -73,6 +73,26 @@ struct LINK_ZONE_REGISTER
     char      publicWsAddr[LINK_WS_ADDR_BYTES];
 };
 
+// 배포 모드 양쪽에서만 사용한다. 기존 등록 패킷은 바꾸지 않는다.
+struct LINK_DEPLOY_REGISTER
+{
+    static constexpr uint16_t TYPE = 3049;
+    MsgHeader header;
+    uint64_t deployment;
+    uint64_t boot;
+    uint32_t build;
+    uint32_t protocol;
+    LINK_ZONE_REGISTER zone;
+};
+
+struct LINK_DEPLOY_SYNC
+{
+    static constexpr uint16_t TYPE = 3050;
+    MsgHeader header;
+    uint64_t boot;
+    int32_t count;
+};
+
 // 접속 장부 한 줄 — 3004 · 3007 이 같은 꼴을 쓴다. 캐릭터 서버는 번호 둘만 쓰고(중복 판정 · 삭제 판정),
 //   월드 서버는 전부 쓴다(파티 창 · 이름 찾기). 존 서버는 같은 패킷을 양쪽에 보낸다
 struct LinkOnlineEntry
@@ -100,6 +120,7 @@ enum class EnterNoticeResult : uint8_t
 {
     Ok = 0,
     Full = 1,    // 접속자 + 대기 명단이 정원에 닿았다 → 웹에는 ZONE_FULL
+    Draining = 2,
 };
 
 struct LINK_ENTER_NOTICE_REQ
@@ -642,6 +663,70 @@ struct LINK_WHISPER_RESULT
     char16_t  message[LINK_WHISPER_CHARS];
 };
 
+// ── 친구 목록 (존 서버 ↔ 월드 서버 · 12-16 친구 목록 설계 3-2절) ──
+//   월드가 「누가 누구를 추가했나」를 접속 중인 사람에 한해 든다(WorldServer/FriendWatch.h). 같은 존 서버 친구도 월드를 거친다(귓속말과 같은 문).
+//   접속 여부는 상대도 나를 추가했을 때만 알려 준다 — 나를 추가하지 않은 사람에게는 어떤 패킷도 가지 않는다.
+//   이 파일은 Protocol.h 를 안 포함한다 — 바뀜 값은 따로 정의하고 존 서버가 static_assert 로 FriendChange 와 맞춘다.
+inline constexpr int LINK_FRIEND_MAX = 50;   // 한 사람이 추가한 수 상한 — Protocol.h FRIEND_LIST_MAX 와 같아야 한다(존 서버가 static_assert 로 맞춘다)
+
+enum class LinkFriendWatchMode : uint8_t
+{
+    LOGIN  = 0,   // 들어옴 — 추가한 사람 전부. 월드가 모르던 사람이면 친구에게 들어옴 알림(이미 아는 사람이면 채널 이동이라 조용히)
+    RESYNC = 1,   // 월드와 다시 붙음 — 추가한 사람 전부. 알림 없이 다시 맞춘다
+    ADD    = 2,   // 하나 더함
+    REMOVE = 3,   // 하나 뺌
+    MOVING = 4,   // 다른 존 서버로 옮겨 가는 중 — 줄 없음 + waitSec. 그동안 나감 알림을 미룬다
+    COUNT
+};
+
+enum class LinkFriendChange : uint8_t
+{
+    ONLINE  = 2,   // 들어옴 알림
+    OFFLINE = 3,   // 나감 알림
+    REFRESH = 4,   // 알림 없이 줄만 갱신
+};
+
+// 존 → 월드: 이 사람(characterId)이 추가한 사람들 · 바뀜 · 옮겨 감 — 머리 18B + 번호 8B × count(가변 · 최대 418B)
+struct LINK_FRIEND_WATCH
+{
+    static constexpr uint16_t TYPE = 3046;
+    MsgHeader header;
+    int64_t   characterId;
+    uint8_t   mode;      // LinkFriendWatchMode
+    int32_t   waitSec;   // MOVING — 입장 번호 유효 초(손넘김 답의 ttlSec). 그 밖은 0
+    uint8_t   count;     // LOGIN · RESYNC = 목록 전부 · ADD · REMOVE = 1 · MOVING = 0
+    // int64_t ids[count];
+};
+
+// 접속 여부 한 줄 — 9B
+struct LinkFriendStatusRow
+{
+    int64_t friendId;
+    uint8_t online;   // 1 = 그 친구가 접속 중이고 그 친구도 to 를 추가했다
+};
+
+// 월드 → 존: 이 사람(to)의 친구 접속 여부 — WATCH LOGIN · RESYNC · ADD 의 답(mode 를 되돌려 준다). 머리 14B + 줄 9B × count(가변 · 최대 464B)
+struct LINK_FRIEND_STATUS
+{
+    static constexpr uint16_t TYPE = 3047;
+    MsgHeader header;
+    int64_t   to;
+    uint8_t   mode;    // LinkFriendWatchMode
+    uint8_t   count;
+    // LinkFriendStatusRow rows[count];
+};
+
+// 월드 → 존: to 에게 friendId 의 바뀜 한 줄
+struct LINK_FRIEND_NOTICE
+{
+    static constexpr uint16_t TYPE = 3048;
+    MsgHeader header;
+    int64_t   to;
+    int64_t   friendId;
+    uint8_t   change;   // LinkFriendChange
+    uint8_t   online;
+};
+
 #pragma pack(pop)
 
 static_assert(sizeof(LINK_HEARTBEAT) == 4);
@@ -676,6 +761,12 @@ static_assert(sizeof(LINK_ZONE_KICK_ACCOUNT) == 4 + 8);
 static_assert(sizeof(LINK_WHISPER) == 4 + 8 + 12 + 12 + 200);
 static_assert(sizeof(LINK_WHISPER_DELIVER) == 4 + 8 + 12 + 200);
 static_assert(sizeof(LINK_WHISPER_RESULT) == 4 + 8 + 1 + 12 + 200);
+static_assert(sizeof(LINK_FRIEND_WATCH) == 4 + 8 + 1 + 4 + 1);
+static_assert(sizeof(LinkFriendStatusRow) == 9);
+static_assert(sizeof(LINK_FRIEND_STATUS) == 4 + 8 + 1 + 1);
+static_assert(sizeof(LINK_FRIEND_NOTICE) == 4 + 8 + 8 + 1 + 1);
+static_assert(sizeof(LINK_FRIEND_WATCH) + LINK_FRIEND_MAX * sizeof(int64_t) <= 1458, "코어 패킷 상한(IOCPServer.h)");
+static_assert(sizeof(LINK_FRIEND_STATUS) + LINK_FRIEND_MAX * sizeof(LinkFriendStatusRow) <= 1458, "코어 패킷 상한(IOCPServer.h)");
 static_assert(sizeof(LinkPartyPerson) == 8 + 1 + 1 + 4 + 12);
 static_assert(sizeof(LinkPartyStateRow) == 8 + 4 + 4 + 4 + 4 + 2);
 static_assert(sizeof(LinkPartyMemberRow) == 26 + 4 + 4 + 4 + 2 + 1);

@@ -9,11 +9,11 @@
 //    저장 대상 판정과 「마지막으로 실은 값」 사본(_dbSaved)도 여기서 다룬다
 //  - 불러오기 요청 · 회신 꺼내기(ProcessDbResults) — 저장 회신을 먼저 처리하고, 불러오기 결과는 알림(ICharacterLoadEvents)으로 넘긴다
 //    (누가 어떻게 들여보낼지는 모른다 · 그 캐릭터의 떠난 기록이 확정 전이면 실패로 넘긴다)
-//  - 불러온 행을 캐릭터 칸으로 — 쿨타임·버프 묶음 풀기(실제 시각 → 틱) · 가방 줄 넣기(검사하고 안 맞는 줄은 세고 건너뜀)
+//  - 불러온 행을 캐릭터 칸으로 — 쿨타임·버프 묶음 풀기(UTC → 단조 시각) · 가방 줄 넣기(검사하고 안 맞는 줄은 세고 건너뜀)
 //
 // [경계]
 //  게임 중인 플레이어를 도는 것은 세션 허브(CSessionHub::ForEachPlayer)로 한다. 버프 되살리기는 효과 규칙(CBuffSystem::Restore)에 맡긴다.
-//  틱 번호는 빌려서 읽기만 한다 — 「틱 ↔ 실제 시각」 환산의 「지금」이다.
+//  게임 루프가 틱 시작에 읽은 두 시각으로 UTC와 단조 시각을 변환한다.
 //
 // [모르는 것]
 //  입장 절차(대기표 · 어느 존에 들여보낼지 · 스폰) · 패킷. 불러오기 결과를 받는 쪽은 알림 통로 뒤에 있다(CEntryHandler — 게임 서버 나누기 12 단계).
@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "BuildConfig.h"   // USE_DB_WORKER · USE_COMBAT · USE_INVENTORY — 안 읽으면 아래 #if 가 조용히 0 이 된다
+#include "CombatTime.h"
 #include "DB/DBWorker.h"   // CDBWorker · DBConfig · DBCharRow · DBSaveBundle · DBSaveReply · DBInvRow · DBLoadJob · DBResult
 
 #if USE_DB_WORKER
@@ -71,27 +72,45 @@ public:
 };
 #endif
 
+#if USE_FRIEND
+// 친구의 DB 회신을 넘기는 통로 — 받는 쪽(CFriendHandler)이 사람을 다시 찾아 추가 · 삭제를 끝낸다(12-16 친구 목록 설계 4-2절).
+//   저장소는 친구 규칙을 모른다 — 회신을 꺼낸 차례대로 넘기기만 한다(우편 회신 통로와 같은 꼴).
+class IFriendStoreEvents
+{
+public:
+    virtual ~IFriendStoreEvents() = default;
+    // 친구 잡 회신 1건 — reply 는 이 부름 동안만 살아 있다(회신 큐 원소)
+    virtual void OnFriendDbReply(const DBFriendReply& reply) = 0;
+};
+#endif
+
 class CCharacterStore
 {
 public:
-    // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 것들(세션 허브 · 게임 지표 · 기획 데이터 · 효과 규칙 · 틱 번호)보다 뒤에
+    // ★ 참조만 든다 — 부르는 쪽(CGameServer)은 넘기는 것들(세션 허브 · 게임 지표 · 기획 데이터 · 효과 규칙 · 전투 시각)보다 뒤에
     //   이것을 선언해야 한다(멤버는 선언 순서로 세워진다). 생성 중엔 쓰지 않는다.
     CCharacterStore(CSessionHub& sessionHub, CGameMonitor& gameMonitor, const CGameDataFiles& gameDataFiles,
 #if USE_COMBAT
                     CBuffSystem& buffSystem,
 #endif
-                    const uint64_t& frameCount, ICharacterLoadEvents& loadEvents
+                    const CombatTime& combatTime, ICharacterLoadEvents& loadEvents
 #if USE_MAIL
                     , IMailStoreEvents& mailEvents
+#endif
+#if USE_FRIEND
+                    , IFriendStoreEvents& friendEvents
 #endif
                     )
         : _sessionHub(sessionHub), _gameMonitor(gameMonitor), _gameDataFiles(gameDataFiles)
 #if USE_COMBAT
         , _buffSystem(buffSystem)
 #endif
-        , _frameCount(frameCount), _loadEvents(loadEvents)
+        , _combatTime(combatTime), _loadEvents(loadEvents)
 #if USE_MAIL
         , _mailEvents(mailEvents)
+#endif
+#if USE_FRIEND
+        , _friendEvents(friendEvents)
 #endif
     {}
 
@@ -133,7 +152,7 @@ public:
     void LoadQuestRows(CPlayer* player, const DBResult& result);
 #endif
 
-    // 입장 — 묶음을 풀어 실제 시각 → 틱으로 칸을 채운다(SpawnPlayer).
+    // 입장 — 묶음을 풀어 UTC → 단조 시각으로 칸을 채운다(SpawnPlayer).
     //   cooldownsAndBuffs = 불러온 행(찾음 분기에서만 — nullptr 이면 되살릴 것 없음) · dropBuffs = 죽은 채 저장된 행이라 버프는 버린다
     //   (전에는 입장 배치 구조체(지금 CEntryHandler::EnterPlacement)를 통째로 받았다 — 저장소가 입장 구조체를 모르게 쓰는 두 칸만 받는다, 4 단계).
     void RestoreCooldownsAndBuffs(CPlayer* player, const DBResult* cooldownsAndBuffs, bool dropBuffs);
@@ -141,6 +160,7 @@ public:
 
     // ── 다른 존 서버로 넘기기 ──
     //   넘김 저장의 회신을 받을 곳 — 메인 스레드, Start 전. 인자 = 그 사람 · 확정이면 true
+    int Outstanding() const { return static_cast<int>(_inflightCount + _leaveRecords.size() + _pairs.size()); }
     void SetHandoffSaved(std::function<void(CPlayer*, bool)> handoffSaved) { _handoffSaved = std::move(handoffSaved); }
     //   저장 없이 나갈 때 — 비행 중 묶음의 게이지만 내린다. 회신은 주인 없음으로 떨어진다. 값은 넘김 저장이 이미 확정했다
     void LeaveWithoutSave(CPlayer* player);
@@ -155,11 +175,15 @@ public:
     void SetSaveConfirmed(std::function<void(CPlayer*, uint32_t)> saveConfirmed) { _saveConfirmed = std::move(saveConfirmed); }
 
     // DB 왕복 — 캐릭터 불러오기 (요청은 워커 큐로, 결과는 회신 큐로 돌아와 다음 틱에 꺼낸다)
-    //   readRoster · readQuests = 소유 표 · 퀘스트 진행도 읽나(DBLoadJob 주석 — 둘 다 부하 더미의 DB 왕복을 그대로 두려고 가른다)
-    bool RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests);   // 조회 1건 투입 + 계수. false = 거절됨(결과가 안 온다)
+    //   readRoster · readQuests · readFriends = 소유 표 · 퀘스트 진행 · 친구 목록도 읽나(DBLoadJob 주석 — 셋 다 부하 더미의 DB 왕복을 그대로 두려고 가른다)
+    bool RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests, bool readFriends);   // 조회 1건 투입 + 계수. false = 거절됨(결과가 안 온다)
 #if USE_MAIL
     // DB 왕복 — 우편 잡(읽기·표시). 회신은 다음 틱 이후 _mailEvents 로. false = 워커 없음·거절(회신이 안 온다 — 부르는 쪽이 그 자리에서 닫는다)
     bool RequestMailJob(const DBMailJob& job);
+#endif
+#if USE_FRIEND
+    // DB 왕복 — 친구 잡(추가 · 삭제). 회신은 다음 틱 이후 _friendEvents 로. false = 워커 없음·거절(회신이 안 온다 — 부르는 쪽이 BUSY 로 닫는다)
+    bool RequestFriendJob(const DBFriendJob& job);
 #endif
     void ProcessDbResults();                                           // 틱마다: 회신 큐를 통째로 꺼내 종류별로 넘긴다(불러오기 → _loadEvents · 우편 → _mailEvents)
 
@@ -195,6 +219,7 @@ private:
         DBSaveBundle            head{};
         std::vector<DBInvRow>   rows;
         std::vector<DBQuestRow> quests;            // 진행 줄(최종값) — 칸 줄과 같은 꼴. 퀘스트를 끈 빌드는 늘 비어 있다
+        bool                  lockRetry = false;
         bool                  inFlight = false;
         bool                  paired   = false;   // 짝 고리에 걸려 붙잡힘 — 혼자 안 낸다(짝 묶음의 한쪽으로만 · 고리가 풀리면 혼자)
         std::unique_ptr<DBMailStmt> mail;          // 함께 실을 우편 문장(비행 중이던 것 · 준비된 대기 문장 — mail-plan.md 5절). 없으면 nullptr
@@ -212,6 +237,7 @@ private:
         bool     replied[2]  = {};
         bool     ok          = true;    // 받은 회신이 다 성공인가(트랜잭션 하나라 둘은 같다)
         bool     fenced      = false;   // 받은 회신에 펜스가 있나 — 있으면 다시 싣지 않고 고리를 푼다
+        bool     lockRetry   = false;
         bool     inFlight    = false;
     };
     PairLink* FindPair(CharacterId characterId, int* outSide = nullptr);
@@ -224,9 +250,9 @@ private:
     void FencePairSide(CharacterId characterId, SessionId sessionId);     // 펜스로 풀린 한쪽 — 거래 결과가 든 메모리는 끊고 붙잡힌 기록은 버린다
     void ReleasePairSide(CharacterId characterId, SessionId sessionId);   // 고리가 풀린 한쪽 — 혼자 묶음·붙잡힌 떠난 기록을 다시 흐르게
 
-    // 쿨타임·버프 ↔ DB 묶음(characters.skill_cooldowns · buffs, 형식은 CooldownBuffBlob.h). 게임 안의 시간은 틱이고 DB 는 실제 시각이다.
-    void PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& row) const;      // 저장 — 돌고 있는 칸을 틱 → 실제 시각으로 묶는다(MakeCharRow)
-    static bool CooldownsChanged(const CPlayer* player);                          // 주기 판정 — 쿨타임 칸이 마지막 저장 때 사본(_dbSaved)과 다른가(틱끼리)
+    // 쿨타임·버프 ↔ DB 묶음(characters.skill_cooldowns · buffs, 형식은 CooldownBuffBlob.h). 게임 안은 단조 시각, DB는 UTC다.
+    void PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& row) const;      // 저장 — 돌고 있는 칸을 단조 시각 → UTC으로 묶는다(MakeCharRow)
+    static bool CooldownsChanged(const CPlayer* player);                          // 주기 판정 — 쿨타임 칸이 마지막 저장 때 사본(_dbSaved)과 다른가(단조 시각끼리)
     static void RecordSavedCooldowns(CPlayer* player);                            // 지금 쿨타임 칸을 _dbSaved 사본으로(RecordSaved · 입장)
 
     CSessionHub&          _sessionHub;      // 게임 중인 플레이어 돌기(주기·종료 저장)
@@ -235,10 +261,13 @@ private:
 #if USE_COMBAT
     CBuffSystem&          _buffSystem;      // 버프 되살리기(Restore — 목록·지표는 그쪽이 맡는다)
 #endif
-    const uint64_t&       _frameCount;      // 게임 루프의 틱 번호 — 빌린 것, 읽기만(틱 ↔ 실제 시각 환산의 「지금」)
+    const CombatTime&     _combatTime;      // 틱 시작에 읽은 단조 시각과 UTC
     ICharacterLoadEvents& _loadEvents;      // 불러오기 결과를 받는 쪽
 #if USE_MAIL
     IMailStoreEvents&     _mailEvents;      // 우편 잡 회신 · 우편 문장 확정을 받는 쪽(CMailHandler)
+#endif
+#if USE_FRIEND
+    IFriendStoreEvents&   _friendEvents;    // 친구 잡 회신을 받는 쪽(CFriendHandler)
 #endif
 
     // DB 저장 파이프라인 — 워커(실행기)와 주기 계수
@@ -247,12 +276,14 @@ private:
     int _dbSaveFrameCounter  = 0;    // 이번 틱의 칸 차례(0 ~ 주기 틱 수 - 1)
     int _dbRetryFrames = 0;          // RetrySec × FRAME_PER_SEC (InitDB에서 설정)
     int _dbRetryFrameCounter = 0;
+    bool _lockRetryPending = false;  // 게임 스레드 전용. 배포 행 경합이 없으면 추가 순회를 건너뛴다.
 
     // 회신 큐에서 통째로 꺼내 받는 로컬 버퍼 (멤버 재사용 — 워커 쪽 벡터와 맞바꾸므로 양쪽 용량이 보존된다.
     //   _localEvents 와 같은 방식). 접근은 게임 스레드 단독.
     std::vector<DBResult> _dbResults;
     std::vector<DBSaveReply> _dbSaveReplies;   // 저장 회신 — 위와 같은 맞바꿈 버퍼(한 락에 같이 꺼낸다)
     std::vector<DBMailReply> _dbMailReplies;   // 우편 잡 회신 — 같은 맞바꿈 버퍼(우편을 끈 빌드는 늘 비어 있다)
+    std::vector<DBFriendReply> _dbFriendReplies;   // 친구 잡 회신 — 같은 맞바꿈 버퍼(친구를 끈 빌드는 늘 비어 있다)
 
     // 저장 묶음 — 접근은 게임 스레드 단독(종료 때는 게임 스레드 join 뒤 메인 스레드 단독)
     std::vector<SessionId>                       _retrySessions;     // 되살린 묶음의 주인 — 다음 재시도 때 다시 판정한다

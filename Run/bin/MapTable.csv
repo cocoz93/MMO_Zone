@@ -29,6 +29,8 @@
 #     2026-11-23 (piece 5-c): the props are laid by WebClient/tools/hunt/layout.js and written by tools/hunt/build.js (BlockTable.csv rows + the SpawnRegion.csv rectangles of maps 4-16):
 #     a winding road joins the portals, six clearings beside it = the monster regions, blocking props only outside road, clearings, portals and start area.
 #     Maps 1-2 got blocking props only in a 5-tile edge band, plus a start area (needed once a map has blocked cells): map 1 = 58,64~62,67 on the corridor, map 2 = 38,7~42,10 below the entrance.
+#   2026-12-15 map 36 = 폐가마 굴 2층 (Kiln Cave floor 2) below map 35 - the 48x48 dungeon frame of maps 25-35. Portals 822/823 join the north ends.
+#     Monsters 103 (floor 1's kind) + 104 (one step up), so recommended 8-12 = floor 1's 6-10 moved up two. No web layout - the web draws its plain fallback ground.
 #   [hunt_curves] recLevelMin,recLevelMax of maps 1, 2, 4-16 (2026-11-23, piece 13) are written by Tools/balance/hunt_curves.js monster - the third of the ground level band
 #   [hunt_curves]   whose middle is the floor monster level (field 1-5 · 6-9 · 10-15, snake cave 15-21 · 22-27 · 28-35, ... ruins 75-82 · 83-90 · 91-99).
 #   [hunt_curves]   A last floor ends at the band end, so it shares that level with floor 1 of the next ground - the level-up line of the web points there.
@@ -58,6 +60,7 @@ mapId,width,height,kind,startX0,startY0,startX1,startY1,lockoutSec,recLevelMin,r
 22,84,84,town,41,70,41,70
 23,84,84,town,10,34,10,34
 24,84,84,town,15,75,15,75
+36,48,48,dungeon,24,24,24,24,,8,12
 25,48,48,dungeon,23,24,23,24,,1,10
 26,48,48,dungeon,24,26,24,26,,5,15
 27,48,48,dungeon,21,24,21,24,,15,25

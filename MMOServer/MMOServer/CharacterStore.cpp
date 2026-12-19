@@ -1,4 +1,5 @@
 ﻿#include "CharacterStore.h"
+#include <Deployment/Rollout.h>
 
 #if USE_DB_WORKER
 
@@ -76,22 +77,6 @@ bool CCharacterStore::Init(const DBConfig& dbConfig, int savePeriodSec, int retr
     _dbRetryFrameCounter = 0;
     return true;
 }
-
-#if USE_SKILL || USE_COMBAT   // 쿨타임·버프가 하나도 없는 빌드는 아래 셋을 안 쓴다(쓰지 않는 static 함수 경고)
-// 실제 시각(UTC 밀리초) — 쿨타임·버프를 DB 에 남기고 되살릴 때만 쓴다. 접속하지 않은 동안에도 흘러야 해서 틱으로는 못 센다.
-//   게임 안의 시간은 여전히 틱(_frameCount)이다 — 이 값은 「틱 ↔ 실제 시각」을 바꾸는 기준점일 뿐이다.
-static int64_t WallNowMs()
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
-
-// 틱 ↔ ms — 명목 틱(FRAME_INTERVAL_MS)으로 바꾼다. 접속 중 쿨타임·버프는 틱으로 흐르므로 틱 기준과 맞춘다
-//   (실측 틱이 명목보다 조금 길어도 그 몇 %는 무해 — 저장 사이에 끝 시각이 조금 밀릴 뿐이다).
-//   ms → 틱은 올림이다(쿨타임 표 읽기와 같은 까닭 — 짧아지지 않게).
-static int64_t FramesToMs(uint64_t frames) { return static_cast<int64_t>(frames) * FRAME_INTERVAL_MS; }
-static uint64_t MsToFramesCeil(int64_t ms) { return static_cast<uint64_t>((ms + FRAME_INTERVAL_MS - 1) / FRAME_INTERVAL_MS); }
-#endif
 
 // 형식의 최대 길이가 DB 쪽 버퍼에 들어가야 한다 — 기술 목록·버프 표 상한을 늘리면 여기서 막힌다(DBWorker.h 의 숫자를 올릴 것)
 #if USE_SKILL
@@ -194,49 +179,44 @@ void CCharacterStore::RecordSaved(CPlayer* player, const DBCharRow& row)
     player->_dbSaved.mp      = row.mp;
     player->_dbSaved.money   = row.money;
     player->_dbSaved.job     = row.job;
-    // 쿨타임은 잡의 바이트가 아니라 칸(틱)을 사본으로 남긴다 — 같은 틱에 만든 잡이라 내용은 같다(까닭은 CooldownsAndBuffsChanged)
+    // 쿨타임은 단조 시각으로 비교한다(CooldownsChanged).
     RecordSavedCooldowns(player);
 }
 
 // ── 쿨타임·버프 ↔ DB 묶음 ─────────────────────────────────────────────────
-//   칸은 틱으로 들고(공격 컴포넌트의 기술 목록 _skillBook · 효과 컴포넌트 _slots), DB 엔 실제 시각으로 묶어 넣는다(CooldownBuffBlob.h).
-//   저장 = 돌고 있는 칸만 「끝나는 실제 시각」으로 · 입장 = 지난 것은 버리고 남은 몫을 틱으로.
+//   저장은 만료 전인 칸만 UTC로, 입장 때는 남은 시간을 올림 없이 단조 시각으로 옮긴다.
 
 void CCharacterStore::PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& row) const
 {
     row.skillCooldowns.len = 0;
     row.buffs.len          = 0;
-#if USE_SKILL || USE_COMBAT
-    const int64_t nowMs = WallNowMs();
-#endif
-
 #if USE_SKILL
-    // 다시 쓸 수 있는 틱이 지금보다 뒤인 항목만 — 0(한 번도 안 씀)·지난 항목은 돌고 있지 않다(CSkillSystem 의 판정 frame < ready 와 같은 경계)
+    // 새로 쓸 수 있는 시각이 지금보다 뒤인 항목만 싣는다(CSkillSystem과 같은 경계).
     //   [불변식] 목록 길이 ≤ MAX_SKILL_BOOK — 사람 목록은 공용 줄 + 내 직업 줄이고, 표 읽기가 직업마다 그 수를 막았다(SkillTable.cpp ⑼)
     assert(player->_attack._skillBook.size() <= static_cast<size_t>(MAX_SKILL_BOOK));
     CooldownBuffBlob::Cooldown cooldowns[MAX_SKILL_BOOK];
     int nCooldown = 0;
     for (const CAttackComponent::SkillBookEntry& e : player->_attack._skillBook)
     {
-        if (e.readyFrame <= _frameCount || nCooldown >= MAX_SKILL_BOOK)
+        if (e.readyAtMs <= _combatTime.nowMs || nCooldown >= MAX_SKILL_BOOK)
             continue;
-        cooldowns[nCooldown++] = { static_cast<uint16_t>(e.skillId), nowMs + FramesToMs(e.readyFrame - _frameCount) };
+        cooldowns[nCooldown++] = { static_cast<uint16_t>(e.skillId), _combatTime.ToUtc(e.readyAtMs) };
     }
     row.skillCooldowns.len = static_cast<unsigned long>(
         CooldownBuffBlob::PackCooldowns(cooldowns, nCooldown, row.skillCooldowns.data, sizeof(row.skillCooldowns.data)));
 #endif
 
 #if USE_COMBAT
-    // 끝나는 틱이 지금보다 뒤인 것만 — 이번 틱의 만료 훑기(CBuffSystem::Tick) 전에 이미 끝난 것은 뺀다(Tick 의 경계 frame >= expire)
+    // 틱 시작에 아직 유효한 버프만 싣는다.
     //   [불변식] 목록 길이 ≤ MAX_BUFF_ROWS — 표에 있는 번호만 하나씩 걸린다(Buff.h)
     assert(player->_buffs._activeBuffs.size() <= static_cast<size_t>(MAX_BUFF_ROWS));
     CooldownBuffBlob::Buff buffs[MAX_BUFF_ROWS];
     int nBuff = 0;
     for (const ActiveBuff& active : player->_buffs._activeBuffs)
     {
-        if (active.expireFrame <= _frameCount || nBuff >= MAX_BUFF_ROWS)
+        if (active.expireAtMs <= _combatTime.nowMs || nBuff >= MAX_BUFF_ROWS)
             continue;
-        buffs[nBuff++] = { static_cast<uint16_t>(active.buffId), nowMs + FramesToMs(active.expireFrame - _frameCount) };
+        buffs[nBuff++] = { static_cast<uint16_t>(active.buffId), _combatTime.ToUtc(active.expireAtMs) };
     }
     row.buffs.len = static_cast<unsigned long>(
         CooldownBuffBlob::PackBuffs(buffs, nBuff, row.buffs.data, sizeof(row.buffs.data)));
@@ -245,11 +225,8 @@ void CCharacterStore::PackCooldownsAndBuffs(const CPlayer* player, DBCharRow& ro
     (void)player;
 }
 
-// 쿨타임이 마지막 저장 때 사본(_dbSaved)과 다른가 — 틱 값끼리 견준다.
-//   묶은 바이트(실제 시각)로 견주지 않는 까닭 — 같은 칸이어도 저장할 때마다 환산값이 흔들린다(명목 40ms × 남은 틱 vs 실제로 흐른 시간).
-//   실측 틱이 명목보다 조금 길면 60초 사이 끝 시각이 1초 넘게 밀려, 쿨타임이 남은 사람은 매 주기 헛저장된다.
-//   끝난 쿨타임 칸은 틱 값이 안 바뀌어 저장을 부르지 않는다
-//   — DB 에 지난 항목이 남아도 들어올 때 버려진다(RestoreCooldownsAndBuffs).
+// 저장한 단조 시각과 비교해 같은 쿨타임을 다시 저장하지 않는다.
+// 지난 칸은 다음 입장 때 제외하므로 만료 자체로는 저장하지 않는다.
 bool CCharacterStore::CooldownsChanged(const CPlayer* player)
 {
 #if USE_SKILL
@@ -257,7 +234,7 @@ bool CCharacterStore::CooldownsChanged(const CPlayer* player)
     const std::vector<CAttackComponent::SkillBookEntry>& book = player->_attack._skillBook;
     for (size_t i = 0; i < book.size() && i < static_cast<size_t>(MAX_SKILL_BOOK); ++i)
     {
-        if (book[i].readyFrame != player->_dbSaved.skillReadyFrame[i])
+        if (book[i].readyAtMs != player->_dbSaved.skillReadyAtMs[i])
             return true;
     }
 #endif
@@ -270,7 +247,7 @@ void CCharacterStore::RecordSavedCooldowns(CPlayer* player)
 #if USE_SKILL
     const std::vector<CAttackComponent::SkillBookEntry>& book = player->_attack._skillBook;
     for (size_t i = 0; i < book.size() && i < static_cast<size_t>(MAX_SKILL_BOOK); ++i)
-        player->_dbSaved.skillReadyFrame[i] = book[i].readyFrame;
+        player->_dbSaved.skillReadyAtMs[i] = book[i].readyAtMs;
 #endif
     (void)player;
 }
@@ -323,7 +300,6 @@ void CCharacterStore::RestoreCooldownsAndBuffs(CPlayer* player, const DBResult* 
     {
         const DBResult& row = *cooldownsAndBuffs;
         CGameMonitor::EnterCounters& enter = _gameMonitor._enter;
-        const int64_t nowMs = WallNowMs();
         bool rewrite = false;
 
         // 풀기 결과 한 가지를 센다 — 열마다 같은 규칙. 값이 셋이라 switch(EMPTY 를 OK 나 BAD 에 섞지 않는다)
@@ -367,28 +343,19 @@ void CCharacterStore::RestoreCooldownsAndBuffs(CPlayer* player, const DBResult* 
                     const SkillDef* def = _gameDataFiles.Skill().Find(id);
                     // 표에 없는 번호(패치로 지움) · 이 캐릭터의 기술 목록에 없는 번호(사람 기술이 아니게 된 줄) · 같은 번호가 둘(불량 — 앞 것이 이미 걸었다)
                     CAttackComponent::SkillBookEntry* entry = (def == nullptr) ? nullptr : player->_attack.FindSkill(id);
-                    if (entry == nullptr || entry->readyFrame != 0)
+                    if (entry == nullptr || entry->readyAtMs != 0)
                     {
                         enter._timerSkipped.Inc();
                         rewrite = true;
                         continue;
                     }
-                    // 지난 것부터 거른다 — 그 뒤의 뺄셈은 양수라 넘치지 않는다(망가진 행의 극단값이어도)
-                    if (items[i].readyAtMs <= nowMs)
+                    const int64_t readyAtMs = _combatTime.Restore(items[i].readyAtMs, def->cooldownFrames);
+                    if (readyAtMs == 0)
                     {
-                        enter._timerExpired.Inc();   // 접속하지 않은 동안 다 돌았다(정상)
+                        enter._timerExpired.Inc();   // 접속 중단 동안 만료되거나 표에서 쿨타임이 0이 됐다.
                         continue;
                     }
-                    // 남은 틱은 표의 쿨타임으로 자른다 — 시계가 튀었거나 패치로 쿨타임을 줄였을 때 묶이지 않게.
-                    //   자르기를 바꾸기 앞에 둔다 — 터무니없이 큰 값을 틱으로 바꾸다 넘치지 않게.
-                    const int64_t  remainMs = items[i].readyAtMs - nowMs;
-                    const uint64_t frames   = (remainMs >= FramesToMs(def->cooldownFrames)) ? def->cooldownFrames : MsToFramesCeil(remainMs);
-                    if (frames == 0)
-                    {
-                        enter._timerExpired.Inc();   // 쿨타임 0 인 스킬(표를 고친 패치) — 돌 것이 없다
-                        continue;
-                    }
-                    entry->readyFrame = _frameCount + frames;
+                    entry->readyAtMs = readyAtMs;
                     enter._cooldownRestored.Inc();
                 }
             }
@@ -423,18 +390,14 @@ void CCharacterStore::RestoreCooldownsAndBuffs(CPlayer* player, const DBResult* 
                         rewrite = true;
                         continue;
                     }
-                    // 지난 것부터 거른다 — 그 뒤의 뺄셈은 양수라 넘치지 않는다(쿨타임과 같은 순서)
-                    if (items[i].expireAtMs <= nowMs)
+                    const int64_t expireAtMs = _combatTime.Restore(items[i].expireAtMs, def->durationFrames);
+                    if (expireAtMs == 0)
                     {
                         enter._timerExpired.Inc();
                         continue;
                     }
-                    // 남은 틱은 표의 지속으로 자른다 — 시계가 튀었거나 패치로 지속을 줄였을 때 오래 남지 않게(쿨타임과 같은 규칙).
-                    //   자르기를 바꾸기 앞에 둔다 — 터무니없이 큰 값을 틱으로 바꾸다 넘치지 않게.
-                    const int64_t  remainMs = items[i].expireAtMs - nowMs;
-                    const uint64_t frames   = (remainMs >= FramesToMs(def->durationFrames)) ? def->durationFrames : MsToFramesCeil(remainMs);
                     // 목록·지표(_buff._restored)는 CBuffSystem 이 맡는다. 스탯은 호출부(SpawnPlayer)의 RecalcStats 가 곧 세운다.
-                    if (!_buffSystem.Restore(player, *def, frames, _frameCount))
+                    if (!_buffSystem.Restore(player, *def, expireAtMs))
                     {
                         enter._timerSkipped.Inc();   // 같은 번호가 둘(불량) — 첫 것만 썼다
                         rewrite = true;
@@ -483,17 +446,18 @@ void CCharacterStore::Shutdown()
     // 게임 스레드 종료 후(단일 스레드 시점) 전원 최종 저장 → 드레인 → 마지막 꺼내기 → 워커 종료
     if (_dbWorker)
     {
-        SaveAllPlayers();
+        if (!Rollout::Halted()) SaveAllPlayers();
         _dbWorker->Shutdown(0);
 
         // 마지막 꺼내기 — 드레인이 끝나 회신이 다 들어와 있다. 확정된 떠난 기록을 지우고, 남은 것은 잃음.
         //   불러오기 결과는 버린다(게임 스레드가 이미 끝나 들여보낼 데가 없다 — 전에도 버려졌다).
-        _dbWorker->SwapOutResults(_dbResults, _dbSaveReplies, _dbMailReplies);
+        _dbWorker->SwapOutResults(_dbResults, _dbSaveReplies, _dbMailReplies, _dbFriendReplies);
         for (const DBSaveReply& reply : _dbSaveReplies)
             OnSaveReply(reply);
         _dbSaveReplies.clear();
         _dbResults.clear();
         _dbMailReplies.clear();   // 우편 잡 회신도 버린다 — 읽기·표시라 잃는 값이 없다(받을 사람이 이미 없다)
+        _dbFriendReplies.clear(); // 친구 잡 회신도 버린다 — DB 는 이미 썼다(받을 사람이 없을 뿐 · 다음 입장이 DB 에서 읽는다)
         for (const auto& kv : _leaveRecords)
         {
             SLOG_ERROR("[DB] save LOST at shutdown (character={}, rows={}, quests={}) — DB 가 마지막 묶음을 확정하지 않았다",
@@ -641,6 +605,7 @@ bool CCharacterStore::SendPair(PairLink& link, SaveTrigger trigger)
         link.bundleNo[s] = head[s].bundleNo;
         link.replied[s]  = false;
     }
+    link.lockRetry = false;
     link.ok       = true;
     link.fenced   = false;
     link.inFlight = true;
@@ -663,6 +628,8 @@ void CCharacterStore::OnPairReply(const DBSaveReply& reply)
     {
         // 실패 — 쪽마다 회신 길이 이미 되살렸다(살아 있는 사람 AbortBundle · 떠난 기록 inFlight=false). 고리를 두고 다음 주기에 짝째로.
         link->inFlight = false;
+        link->lockRetry = reply.result == DBSaveResult::CONTENDED;
+        if (link->lockRetry) _lockRetryPending = true;
         return;
     }
 
@@ -750,6 +717,8 @@ void CCharacterStore::PrepareBundle(CPlayer* player, DBSaveBundle& head, std::ve
     head.sessionId = player->_sessionId;
     head.ownerZone = player->_ownerZone;
     head.ownerSeq  = player->_ownerSeq;
+    if (Rollout::Enabled() && f.handoffWanted)
+        head.transferWave = Rollout::Lookup(player->_characterId).wave;
     head.bundleNo  = f.nextNo;
     f.nextNo = (f.nextNo == UINT32_MAX) ? 1 : f.nextNo + 1;   // 0 은 「비행 없음」이라 안 쓴다
 
@@ -768,7 +737,7 @@ void CCharacterStore::PrepareBundle(CPlayer* player, DBSaveBundle& head, std::ve
         if (!f.slots.test(static_cast<size_t>(i)))
             continue;
         const Item& s = player->_inventory.At(i);   // 칸의 최종값 — 빈 칸은 item 0 으로 덮는다(DB 계정에 DELETE 권한이 없다)
-        rows.push_back(DBInvRow{ static_cast<int32_t>(CInventory::SlotNumberOf(i)), s.itemId, s.count });
+        rows.push_back(DBInvRow{ static_cast<int32_t>(CInventory::SlotNumberOf(i)), s.itemId, s.count, s.enhance });   // ★ 단계를 빠뜨려도 컴파일은 된다(늘 0 저장)
         ++head.slotCount;
     }
 #endif
@@ -851,6 +820,8 @@ void CCharacterStore::AbortBundle(CPlayer* player)
 void CCharacterStore::CommitBundle(CPlayer* player, const DBSaveBundle& head, SaveTrigger trigger)
 {
     CPlayer::DbFlight& f = player->_dbFlight;
+    // 다른 저장 계기가 먼저 와도 재시도 목록을 비울 때까지 lockRetry를 보존한다.
+    // 여기서 해제하면 retryListed가 일반 주기까지 남아 이전을 막는다.
     f.bundleNo = head.bundleNo;
     f.again    = false;
     if (f.handoffWanted)
@@ -970,9 +941,12 @@ void CCharacterStore::TickPeriodSaves()
 void CCharacterStore::TickRetrySaves()
 {
     // ② 재시도 — 주기에서 뗐다. 주기가 5분이라 그대로 두면 실패한 저장이 5분을 기다린다. RetrySec 마다 한 번이라 죽은 DB 를 틱마다 두드리지 않는다
-    if (++_dbRetryFrameCounter < _dbRetryFrames)
+    // DB가 취소를 확정한 배포 잠금 경합만 초 단위로 다시 보낸다. 일반 실패의 주기는 유지한다.
+    const bool regular = ++_dbRetryFrameCounter >= _dbRetryFrames;
+    if (!regular && (!_lockRetryPending || _dbRetryFrameCounter % FRAME_PER_SEC != 0))
         return;
-    _dbRetryFrameCounter = 0;
+    if (regular) _dbRetryFrameCounter = 0;
+    _lockRetryPending = false;
     Counter& retried = _gameMonitor._save._retry;
 
     // 되살린 묶음 — 세션 번호로 찾는다(나간 사람은 떠난 기록이 칸을 실었다). 다시 거절되면 SendBundle 이 새 목록에 올린다
@@ -983,7 +957,13 @@ void CCharacterStore::TickRetrySaves()
         CPlayer* player = _sessionHub.FindPlayer(sessionId);
         if (player == nullptr)
             continue;
-        player->_dbFlight.retryListed = false;
+        auto& flight = player->_dbFlight;
+        if (!regular && !flight.lockRetry)
+        {
+            _retrySessions.push_back(sessionId);
+            continue;
+        }
+        flight.retryListed = flight.lockRetry = false;
         if (ShouldSave(player) && SendBundle(player, SaveTrigger::PERIOD))
             retried.Inc();
     }
@@ -992,7 +972,7 @@ void CCharacterStore::TickRetrySaves()
     //   붙잡힌 기록(짝 고리)은 혼자 안 낸다 — 아래 짝 묶음의 한쪽으로 간다.
     for (auto& kv : _leaveRecords)
     {
-        if (!kv.second.inFlight && !kv.second.paired)
+        if (!kv.second.inFlight && !kv.second.paired && (regular || kv.second.lockRetry))
         {
             SendLeaveRecord(kv.second, SaveTrigger::LEAVE);
             retried.Inc();
@@ -1002,8 +982,9 @@ void CCharacterStore::TickRetrySaves()
     // 실패·거절된 짝 다시 싣기 — 짝째로만(두 사람의 지금 값 · 나간 쪽은 붙잡힌 떠난 기록)
     for (PairLink& link : _pairs)
     {
-        if (!link.inFlight)
+        if (!link.inFlight && (regular || link.lockRetry))
         {
+            link.lockRetry = false;
             SendPair(link, SaveTrigger::TRADE);
             retried.Inc();
         }
@@ -1059,7 +1040,7 @@ void CCharacterStore::FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows
         if (!bits.test(static_cast<size_t>(i)))
             continue;
         const Item& s = player->_inventory.At(i);
-        rows.push_back(DBInvRow{ static_cast<int32_t>(CInventory::SlotNumberOf(i)), s.itemId, s.count });
+        rows.push_back(DBInvRow{ static_cast<int32_t>(CInventory::SlotNumberOf(i)), s.itemId, s.count, s.enhance });   // ★ 단계를 빠뜨려도 컴파일은 된다(늘 0 저장)
     }
 #else
     (void)player;
@@ -1070,11 +1051,18 @@ void CCharacterStore::FillFinalRows(CPlayer* player, std::vector<DBInvRow>& rows
 void CCharacterStore::SaveOnLeave(CPlayer* player)
 {
     // 나갈 때 — 판정 없이 늘 쓴다(안전망 · 지금과 같음). 바로 큐에 — 같은 캐릭터 재접속의 불러오기가 이 뒤에 줄 선다.
-    LeaveFinal(player, SaveTrigger::LEAVE);
+    if (!Rollout::Halted()) LeaveFinal(player, SaveTrigger::LEAVE);
 }
 
 void CCharacterStore::LeaveWithoutSave(CPlayer* player)
 {
+    // 이전 저장 회신 전에 연결이 끊기면 살아 있는 세션을 통한 재시도가 사라진다.
+    // 같은 이전 번호로 떠난 기록에 넘긴다. 앞 묶음이 커밋됐다면 DB가 중복으로 판정한다.
+    if (Rollout::Enabled() && player->_moveOp==CPlayer::ChannelMoveOp::SAVING)
+    {
+        if (!Rollout::Halted()) LeaveFinal(player,SaveTrigger::LEAVE);
+        return;
+    }
     CPlayer::DbFlight& f = player->_dbFlight;
     if (f.bundleNo != 0)
     {
@@ -1096,6 +1084,9 @@ void CCharacterStore::LeaveFinal(CPlayer* player, SaveTrigger trigger)
     DBSaveBundle head{};
     head.parts     = SAVE_PART_ALL;   // 판정 없이 다 쓴다(안전망) — ★ 0 은 「안 씀」이라 이 줄이 빠지면 나갈 때 행이 안 써진다
     head.row       = MakeCharRow(player);
+    if (Rollout::Enabled() && (player->_moveOp==CPlayer::ChannelMoveOp::SAVING ||
+                               player->_moveOp==CPlayer::ChannelMoveOp::ASKING))
+        head.transferWave = Rollout::Current().announced;
     head.sessionId = NO_OWNER_SESSION;   // 주인 = 떠난 기록(회신은 캐릭터 번호로 찾는다)
     head.ownerZone = player->_ownerZone;
     head.ownerSeq  = player->_ownerSeq;
@@ -1180,6 +1171,7 @@ void CCharacterStore::PutLeaveRecord(DBSaveBundle head, std::vector<DBInvRow>&& 
 
 void CCharacterStore::SendLeaveRecord(LeaveRecord& rec, SaveTrigger trigger)
 {
+    rec.lockRetry = false;
     // 실을 때마다 새 번호 — 늦게 온 옛 시도의 회신이 새 시도를 확정하지 않게
     if (++_leaveSeq == 0)
         _leaveSeq = 1;
@@ -1202,6 +1194,7 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
 {
     CGameMonitor::SaveCounters& counters = _gameMonitor._save;
 
+    if (reply.result == DBSaveResult::FENCED) Rollout::Trip();
     if (reply.sessionId != NO_OWNER_SESSION)
     {
         // 살아 있는 사람 — 세션 번호 전체 + 캐릭터 + 비행 번호가 다 맞아야 주인이다
@@ -1217,7 +1210,7 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
         const bool handoffReply = f.handoffBundleNo != 0 && f.handoffBundleNo == reply.bundleNo;
         if (handoffReply)
             f.handoffBundleNo = 0;
-        static_assert(static_cast<int>(DBSaveResult::COUNT) == 3, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
+        static_assert(static_cast<int>(DBSaveResult::COUNT) == 4, "DBSaveResult 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
         switch (reply.result)
         {
         case DBSaveResult::OK:
@@ -1244,7 +1237,10 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
             if (_saveConfirmed)
                 _saveConfirmed(player, reply.bundleNo);   // 버리기 잠금 — 이 번호가 덮는 땅 아이템을 남도 줍게. 실패 · 펜스는 안 부른다(안 풀린다)
             break;
+        case DBSaveResult::CONTENDED:
         case DBSaveResult::FAILED:
+            f.lockRetry = reply.result == DBSaveResult::CONTENDED;
+            if (f.lockRetry) _lockRetryPending = true;
             AbortBundle(player);   // 되살림 — 곧바로 다시 안 보낸다(다음 계기에 · 죽은 DB 를 틱마다 두드리지 않게)
             MarkRetry(player);
             f.again = false;
@@ -1300,7 +1296,10 @@ void CCharacterStore::OnSaveReply(const DBSaveReply& reply)
         _leaveRecords.erase(it);
         counters._reply[static_cast<int>(SaveReplyResult::OK)].Inc();
         break;
+    case DBSaveResult::CONTENDED:
     case DBSaveResult::FAILED:
+        it->second.lockRetry = reply.result == DBSaveResult::CONTENDED;
+        if (it->second.lockRetry) _lockRetryPending = true;
         it->second.inFlight = false;   // 다음 주기 · 같은 캐릭터 불러오기 앞에 다시 싣는다
         counters._reply[static_cast<int>(SaveReplyResult::FAILED)].Inc();
         break;
@@ -1320,7 +1319,7 @@ static int64_t SteadyNowNs()
         std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool CCharacterStore::RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests)
+bool CCharacterStore::RequestCharacterLoad(SessionId sessionId, CharacterId characterId, bool readRoster, bool readQuests, bool readFriends)
 {
     DBLoadJob job;
     job.characterId = characterId;
@@ -1328,6 +1327,7 @@ bool CCharacterStore::RequestCharacterLoad(SessionId sessionId, CharacterId char
     job.requestNs = SteadyNowNs();
     job.readRoster = readRoster;     // 소유 표도 읽나(DBLoadJob 주석)
     job.readQuests = readQuests;     // 퀘스트 진행도 읽나(같은 주석)
+    job.readFriends = USE_FRIEND && readFriends;   // 친구 목록도 읽나(같은 주석 — 친구를 끈 빌드는 문장이 없다)
 
     // 그 캐릭터의 떠난 기록이 실패 중이면 먼저 다시 싣는다 — 같은 슬롯 큐라 이 불러오기가 그 뒤에 줄 서서, 성공하면 새 값을 읽는다.
     //   비행 중이면 그대로 둔다(이미 앞에 있다). 확정 전에 온 불러오기 결과는 ProcessDbResults 가 실패로 돌린다.
@@ -1352,8 +1352,8 @@ void CCharacterStore::ProcessDbResults()
     if (!_dbWorker)
         return;
 
-    // 셋 다 직전 틱에 모두 소비되어 비어 있다 — 빈 벡터를 워커 쪽과 맞바꾼다(락 1회 · 저장 회신과 불러오기 결과 · 우편 회신을 같이).
-    _dbWorker->SwapOutResults(_dbResults, _dbSaveReplies, _dbMailReplies);
+    // 넷 다 직전 틱에 모두 소비되어 비어 있다 — 빈 벡터를 워커 쪽과 맞바꾼다(락 1회 · 저장 회신과 불러오기 결과 · 우편 회신 · 친구 회신을 같이).
+    _dbWorker->SwapOutResults(_dbResults, _dbSaveReplies, _dbMailReplies, _dbFriendReplies);
 
     // ★ 저장 회신 먼저 — 같은 캐릭터의 묶음 회신은 뒤 불러오기 결과보다 먼저 들어온다(같은 큐 차례 · 묶음마다 곧바로 회신).
     //   회신을 다 처리한 뒤 불러오기 결과를 보면, 그 캐릭터의 떠난 기록이 확정됐는지 이미 안다(아래 불러오기 차례).
@@ -1367,7 +1367,7 @@ void CCharacterStore::ProcessDbResults()
     // 불러오기 결과 — 비었으면 건너뛴다(우편 회신은 아래에서 따로 본다 — 예전처럼 여기서 돌아가면 우편 회신이 안 꺼내진다)
     const int64_t nowNs = _dbResults.empty() ? 0 : SteadyNowNs();
 
-    static_assert(DB_JOB_KIND_COUNT == 3, "DBJobKind 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
+    static_assert(DB_JOB_KIND_COUNT == 4, "DBJobKind 를 늘렸으면 아래 switch 에도 갈래를 넣을 것");
     for (const DBResult& result : _dbResults)
     {
         switch (result.kind)
@@ -1389,6 +1389,7 @@ void CCharacterStore::ProcessDbResults()
 
         case DBJobKind::SAVE_BUNDLE:     // 저장 묶음의 회신은 저장 회신 목록으로 온다 — 불러오기 결과 목록에 오면 결함
         case DBJobKind::MAIL:            // 우편 잡의 회신은 우편 회신 목록으로 온다 — 같은 까닭
+        case DBJobKind::FRIEND:          // 친구 잡의 회신은 친구 회신 목록으로 온다 — 같은 까닭
         case DBJobKind::COUNT:
             SLOG_ERROR("[DB] unexpected result kind {}", static_cast<int>(result.kind));
             break;
@@ -1405,6 +1406,16 @@ void CCharacterStore::ProcessDbResults()
         SLOG_ERROR("[DB] mail replies in a build without USE_MAIL ({})", _dbMailReplies.size());
 #endif
     _dbMailReplies.clear();
+
+    // 친구 회신 — 우편 뒤. 같은 사람의 불러오기 결과(입장 목록)를 위에서 먼저 처리했다
+#if USE_FRIEND
+    for (const DBFriendReply& reply : _dbFriendReplies)
+        _friendEvents.OnFriendDbReply(reply);
+#else
+    if (!_dbFriendReplies.empty())
+        SLOG_ERROR("[DB] friend replies in a build without USE_FRIEND ({})", _dbFriendReplies.size());
+#endif
+    _dbFriendReplies.clear();
 }
 
 #if USE_MAIL
@@ -1413,6 +1424,15 @@ bool CCharacterStore::RequestMailJob(const DBMailJob& job)
     if (!_dbWorker)
         return false;   // 워커가 없다(띄우기 전·실패·멈춘 뒤) — 부르는 쪽이 그 자리에서 BUSY 로 닫는다(큐 가득과 같은 답 · mail-plan.md 7절 「빠져나오는 길」)
     return _dbWorker->EnqueueMail(job);
+}
+#endif
+
+#if USE_FRIEND
+bool CCharacterStore::RequestFriendJob(const DBFriendJob& job)
+{
+    if (!_dbWorker)
+        return false;   // 워커가 없다 — 부르는 쪽이 그 자리에서 BUSY 로 닫는다(우편과 같은 답)
+    return _dbWorker->EnqueueFriend(job);
 }
 #endif
 
@@ -1429,6 +1449,7 @@ namespace
         {
         case InvLoadResult::WRONG_TAB: return InvLoadSkip::WRONG_TAB;
         case InvLoadResult::BAD_COUNT: return InvLoadSkip::BAD_COUNT;
+        case InvLoadResult::WRONG_PART: return InvLoadSkip::WRONG_PART;   // 처리는 WRONG_TAB 과 같다 — 세고 건너뛰고 로그 한 줄 · DB 줄은 안 지운다
         case InvLoadResult::OK:        break;
         }
         assert(false && "거절이 아닌 결과를 건너뛴 줄로 세려 했다");
@@ -1483,12 +1504,23 @@ void CCharacterStore::LoadInventoryRows(CPlayer* player, const DBResult& result)
             skip(InvLoadSkip::UNKNOWN_ITEM, r);
             continue;
         }
+        // 강화 단계 — 그 아이템에 안 맞으면(음수 · 20 초과 · 장비 아닌 줄에 1 이상) 아이템은 넣고 단계만 0 으로 시작한다(돈 BAD_MONEY 와 같은 규칙).
+        //   깨진 값은 크기도 믿을 수 없어 잘라 넣지 않고, 아이템까지 버리면 사라진 걸 아무도 모른다. 다음 저장이 0 으로 덮으므로 원래 값은 로그에.
+        //   표의 최대 단계(10)를 넘지만 20 이하인 단계(표를 줄인 패치)는 그대로 둔다 — 공격력은 표의 마지막 줄 값 · 강화 요청은 MAX_LEVEL(CEnhanceTable::AttackAt)
+        const bool enhanceOk = CInventory::EnhanceFits(*def, r.enhance);
+        const uint8_t enhance = enhanceOk ? static_cast<uint8_t>(r.enhance) : 0;
         // 탭·개수는 가방 규칙이라 가방이 본다 — 여기는 거절을 지표 라벨로 옮겨 세기만
-        const InvLoadResult loaded = player->_inventory.LoadSlot(index, *def, r.count);
+        const InvLoadResult loaded = player->_inventory.LoadSlot(index, *def, r.count, enhance);
         if (loaded != InvLoadResult::OK)
         {
             skip(ToInvLoadSkip(loaded), r);   // 깎아 넣지 않는다 — 깎으면 사라진 걸 아무도 모른다
             continue;
+        }
+        if (!enhanceOk)
+        {
+            counters._loadSkipped[static_cast<int>(InvLoadSkip::BAD_ENHANCE)].Inc();   // 아이템은 들어갔다 — 단계만 0 으로 시작한 줄을 센다
+            SLOG_ERROR("[INV] load bad_enhance (character={}, slot={}, item={}, enhance={}) — 0 으로 시작 · 다음 저장이 덮는다",
+                       player->_characterId, r.slot, r.itemId, r.enhance);
         }
         counters._loadedSlots.Inc();
     }

@@ -78,6 +78,11 @@ public:
     }
 
     int ZoneCount() const { return static_cast<int>(_zones.size()); }
+    int OnlineOn(int zone) const
+    {
+        auto it=_onlineByZone.find(zone);
+        return it==_onlineByZone.end()?0:it->second;
+    }
     int OnlineCount() const { return static_cast<int>(_people.size()); }
 
     // 패킷의 이름 칸을 글자열로 — 6글자를 꽉 채운 이름은 끝 표시가 없다
@@ -87,6 +92,7 @@ private:
     void ErasePerson(std::unordered_map<int64_t, Person>::iterator it);
 
     std::unordered_map<int64_t, Zone> _zones;     // 세션 번호로 찾는다 — 패킷이 세션으로 온다
-    std::unordered_map<int64_t, Person> _people;  // 캐릭터 번호로 찾는다
+    std::unordered_map<int64_t, Person> _people;
+    std::unordered_map<int, int> _onlineByZone;  // 캐릭터 번호로 찾는다
     std::unordered_map<std::u16string, int64_t> _byName;
 };

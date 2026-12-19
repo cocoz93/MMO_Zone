@@ -58,6 +58,7 @@ struct TradeHalf
         uint16_t slot   = 0;    // 와이어·DB 칸 번호(INV_TAB_RANGES)
         int32_t  itemId = 0;    // 올릴 때의 아이템 — 맞바꾸기 직전에 칸과 다시 견준다(잠근 칸이라 같아야 한다)
         int32_t  count  = 0;    // 올린 개수(1..그 칸 개수)
+        uint8_t  enhance = 0;   // 올릴 때의 강화 단계 — 받는 쪽 넣기(TryAdd)에 넘기고, 맞바꾸기 직전에 칸과 다시 견준다(잠근 칸이라 같아야 한다 · 강화 요청은 IN_TRADE)
     };
     CPlayer*           player = nullptr;
     std::vector<Offer> items;            // 0 ~ TRADE_MAX_ITEMS
@@ -115,6 +116,7 @@ public:
     void Commit(CPlayer* me, uint64_t frame);
     // 그만두기 — 거래창이면 거래를, 아니면 내가 보낸 신청을 거둔다
     void Cancel(CPlayer* me);
+    void CancelUnconfirmed(CPlayer* player);
 
     // 틱마다 1회 — 신청 시간 지남 · 쓰러짐 · 저장을 기다리던 맞바꾸기. 둘 다 비면 바로 끝난다(부하 시험엔 거래가 없다).
     void Tick(uint64_t frame);

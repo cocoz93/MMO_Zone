@@ -58,6 +58,8 @@ public:
 
     struct SelectChecked
     {
+        bool held = false;
+        int64_t recoveryWave = 0;
         CharSelectResult result = CharSelectResult::DB_FAIL;
         ZoneServerId     ownerZone{ 0 };   // characters.owner_zone — 행이 없거나 0 이면 새 캐릭터
     };

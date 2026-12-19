@@ -305,8 +305,10 @@ namespace
         Check(zones.OnlineCount() == 0, "입장 대기는 접속 수에 안 셈");
         zones.Sweep(999);
         Check(zones.EnteringCount() == 1, "만료 전 정리는 그대로");
+        Check(zones.EnteringOn(z1) == 1 && zones.EnteringOn(NO_SESSION) == 0, "tickets by zone");
         zones.Sweep(1000);
         Check(zones.EnteringCount() == 0, "만료 뒤 정리");
+        Check(zones.EnteringOn(z1) == 0, "expired ticket released");
 
         zones.AddEntering(z1, c1, a1, 1000);
         zones.AddEntering(z1, c2, a1, 2000);

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MMO Zone · 교체 현황</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 "Malgun Gothic",system-ui,sans-serif;background:#f1f4f7;color:#183447;font-variant-numeric:tabular-nums;word-break:keep-all}
+main{max-width:1160px;margin:auto;padding:28px}section,header,details{padding:22px;border-radius:16px;background:white;border:1px solid #dbe4e8;margin:0 0 14px}
+header{color:#effffa;background:#113844;border:0}header small{color:#95efcd;letter-spacing:1px}h1{margin:4px 0 8px;font-size:28px}h2{margin:0 0 12px;font-size:18px}p{margin:5px 0}button{font:inherit;cursor:pointer;color:#0d5e5e;border:1px solid #b1ceca;border-radius:9px;padding:8px 13px;background:white}
+button[aria-pressed=true],button:hover{background:#096a64;color:white;border-color:#096a64}nav,.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}nav{margin-bottom:15px}.row{justify-content:space-between}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(425px,100%),1fr));gap:14px}
+b{font-size:24px;letter-spacing:-.8px}small{font-size:13px;color:#546e7a}.status{font-weight:bold;font-size:14px;color:#126457;background:#d6f5ed;padding:5px 11px;border-radius:8px}
+.warning .status,#alert:not(:empty){color:#962e23;background:#fde8de}.warning{border-color:#e5b9a3}#alert:not(:empty){padding:10px 16px;margin-bottom:10px;border-radius:10px}progress{width:100%;height:13px;accent-color:#128874}
+.wrap{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left;white-space:nowrap;font-size:13px}th{background:#edf4f6;color:#425d68}
+th,td{padding:9px;border-bottom:1px solid #e3e8ec}summary{cursor:pointer;font-weight:bold}a{color:#08605d}code{font-size:13px}strong{color:#00695d}
+@media(max-width:620px){main{padding:10px}section,header,details{padding:14px}b,h1{font-size:22px}button{font-size:13px;padding:7px 9px}}
+</style>
+<main><header><small>MMO_ZONE　 /　 존 서버 운영　 /　 조회 전용</small>
+<h1>서버 교체 현황</h1><div id="time"></div></header>
+<nav id="tabs"></nav><div id="alert" role="status"></div><div id="cards"></div>
+<section><h2>저장 및 복구 대조</h2><div id="issues"></div></section>
+<section><h2>실행 이력</h2><div id="history"></div></section>
+<details><summary>실행본과 서버별 처리 상태</summary><div id="nodes"></div></details>
+<small>명령은 별도 운영자 도구에서만 실행할 수 있습니다. 이 화면에서는 서버 상태를 변경할 수 없습니다.</small>
+</main>
+<script>
+const data=__FLEET__,live=__LIVE__;
+const el=id=>document.getElementById(id),text=v=>String(v??'').replace(/[&<>"']/g,ch=>'&#'+ch.charCodeAt(0)+';');
+const fmt=d=>new Date(d).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false});
+const stage=['준비 검사','신규 배정 전환','이전 중','일시정지','긴급점검','종료 승인','묶음 격리'];
+const actions={next:'다음 배포 준비',approve:'확대 승인',start:'이전 시작',pause:'일시정지',resume:'재개',switch:'신규 배정',undo:'배정 취소',reverse:'복귀 준비',finish:'종료 신청',emergency:'긴급점검'};
+const results={prepared:'준비 완료',approved:'승인',ok:'성공',refused:'거절',denied:'검사 거절',pending:'결과 미확정',review:'대조 필요',emergency:'긴급점검'};
+const why={fixed:'고정',steady:'정상',tick:'틱 지연',save:'저장 지연',pending:'DB 대기',arrival:'도착 대기',missing:'측정 누락',health:'상태 확인'};
+function table(cols,rows){
+ return '<div class="wrap"><table><thead><tr>'+cols.map(x=>'<th>'+text(x)+'</th>').join('')+'</tr></thead><tbody>'+
+ rows.map(row=>'<tr>'+row.map(x=>'<td>'+text(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+}
+function draw(d){
+ el('time').textContent=(live?'실시간 조회':'저장된 기록')+'　·　'+fmt(d.at)+'　·　배포 '+d.fleet;
+ el('alert').textContent=d.halted?'전체 긴급점검 중입니다. 저장 기록과 소유권을 대조한 뒤 재개를 판단하세요.':
+ d.groups.some(g=>g.row.phase===6)?'격리된 묶음이 있습니다. 추가 배포가 중단됐습니다.':
+ d.groups.some(g=>g.offline || g.audit.problems.some(v=>v.why==='소유자 소실 또는 불일치'))?
+ '가동 서버와 저장 권한을 확인할 수 없습니다. 표시 중인 단계는 마지막 DB 기록입니다.':'';
+ const issues=[],nodes=[];
+ el('cards').innerHTML=d.groups.map(v=>{
+   const r=v.row,c=v.counts,tag='묶음 '+(v.group.slot+1),n=c.arrived+c.logout,all=c.total;
+   const p=v.pressure.find(x=>x.node===r.source_id);
+   for(const i of v.audit.problems)issues.push([tag,i.id||'전체',i.why]);
+   for(const x of v.nodes)nodes.push([tag,({'-1':'캐릭터','-2':'월드','-3':'계정'})[x.node]||'존 '+x.node,x.build||'공통',x.live?'응답':'확인 필요',x.sessions,x.tickets,x.work,x.transfers]);
+   const pending=r.phase===3?'유예 '+Math.ceil(r.remaining/1000)+'초 남음':r.phase===2?'마감 '+fmt(r.deadline):'단계 번호 '+r.revision;
+   return '<section class="'+(v.offline||r.phase===4||r.phase===6?'warning':'')+'"><div class="row"><h2>'+tag+'　·　존 '+r.source_id+' → '+r.target_id+
+   '</h2><span class="status">'+text(v.offline && r.phase!==4 && r.phase!==6?'응답 확인 필요':stage[r.phase])+'</span></div><small>버전 '+r.source_build+' → '+r.target_build+'　·　'+pending+'</small>'+
+   '<p><b>'+n+' / '+all+'</b>명 처리</p><progress max="'+Math.max(all,1)+'" value="'+n+'"></progress>'+
+   '<p>대기 '+c.waiting+'　이전 중 '+c.moving+'　도착 '+c.arrived+'　퇴장 '+c.logout+'　미확인 '+c.unknown+'</p>'+
+   '<p>신규 접속 중 '+c.newcomers+'명　·　미해결 '+v.audit.problems.length+'건</p>'+
+   '<small>'+(p&&r.phase===2?'시작 한도 '+p.allowance+'명 · '+text(p.fresh?why[p.reason]:'측정 누락')+' · 저장 '+p.save_ms+'ms · 도착 '+p.arrival_ms+'ms':
+     '호환 검사 '+(v.group.compatible_boot===r.target_boot?'통과':'대기')+'　·　확대 승인 '+(v.group.approved_boot===r.target_boot?'완료':'대기'))+'</small></section>';
+ }).join('');
+ el('issues').innerHTML=issues.length?table(['대상','캐릭터 번호','확인 사유'],issues):'<strong>현재 명단에서 대조가 필요한 건은 없습니다.</strong>';
+ el('nodes').innerHTML=table(['대상','서버','빌드','상태','접속','입장권','대기 작업','이전'],nodes);
+ el('history').innerHTML=table(['시각','대상','단계','실행자','명령','결과','사유'],d.history.map(h=>[fmt(h.issued),h.deployment,h.revision,h.actor,actions[h.action]||h.action,results[h.outcome]||h.outcome,h.reason]));
+}
+for(const [title,record] of Object.entries(data)){
+ const b=document.createElement('button');b.textContent=title;b.onclick=()=>{
+   for(const x of el('tabs').children)x.setAttribute('aria-pressed',String(x===b));draw(record);
+ };el('tabs').append(b);
+}
+el('tabs').firstChild.click();
+if(live){
+ el('tabs').hidden=true;
+ const refresh=async()=>{try{
+   const r=await fetch('/state',{cache:'no-store',signal:AbortSignal.timeout(5000)});
+   if(!r.ok)throw Error('unavailable');draw(await r.json());
+ }catch{el('alert').textContent='조회가 중단됐습니다. 마지막으로 확인한 기록입니다.';}
+ finally{setTimeout(refresh,2000);}};
+ refresh();
+}
+</script></html>

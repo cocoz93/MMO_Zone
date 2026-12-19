@@ -1,4 +1,5 @@
 ﻿#include "TradeSystem.h"
+#include <Deployment/Rollout.h>
 
 #if USE_TRADE
 
@@ -108,6 +109,8 @@ void CTradeSystem::Request(CPlayer* me, CPlayer* target, uint64_t frame)
     }
     if (me->_health.IsDead())             { Fail(me, TradeFail::DEAD);         return; }
     if (target->_health.IsDead())         { Fail(me, TradeFail::TARGET_DEAD);  return; }
+    if (Rollout::Enabled() && Rollout::Current().source==Rollout::Role() &&
+        Rollout::Current().phase==Rollout::Moving) { Fail(me, TradeFail::SELF_BUSY); return; }
     if (Busy(me))                         { Fail(me, TradeFail::SELF_BUSY);    return; }
     if (Busy(target))                     { Fail(me, TradeFail::TARGET_BUSY);  return; }
     if (!InReach(me, target))             { Fail(me, TradeFail::NOT_IN_REACH); return; }
@@ -215,7 +218,7 @@ void CTradeSystem::Offer(CPlayer* me, uint16_t slot, int32_t count, int32_t item
     if (half.items.size() >= static_cast<size_t>(TRADE_MAX_ITEMS)) { Fail(me, TradeFail::ITEMS_FULL); return; }
 
     inv.LockSlot(index);
-    half.items.push_back(TradeHalf::Offer{ index, slot, it.itemId, count });
+    half.items.push_back(TradeHalf::Offer{ index, slot, it.itemId, count, it.enhance });   // 단계를 담는다 — 거래창 줄에 실리고 받는 쪽에 그대로 넘어간다
     SendState(*t);
 }
 
@@ -321,6 +324,14 @@ void CTradeSystem::Drop(CPlayer* player, TradeEnd why, bool skipSelf)
     }
     if (TradeSession* t = SessionOf(player))
         EndSession(static_cast<size_t>(t - _sessions.data()), why, player->_actorId, skipSelf ? player : nullptr);
+}
+
+void CTradeSystem::CancelUnconfirmed(CPlayer* player)
+{
+    // 양쪽 모두 확인한 뒤 저장을 기다리는 교환은 Tick에 맡긴다.
+    auto* t=SessionOf(player);
+    if (t && t->side[0].closed && t->side[1].closed) return;
+    Drop(player, TradeEnd::CANCELLED, false);
 }
 
 void CTradeSystem::OnLeavingZone(CPlayer* player)
@@ -447,7 +458,7 @@ TradeEnd CTradeSystem::Swap(TradeSession& t, ActorId& outWho)
         for (const TradeHalf::Offer& o : t.side[s].items)
         {
             const Item& it = inv.At(o.index);
-            same = same && inv.IsLocked(o.index) && it.itemId == o.itemId && it.count >= o.count;
+            same = same && inv.IsLocked(o.index) && it.itemId == o.itemId && it.count >= o.count && it.enhance == o.enhance;
         }
         if (!same)
         {
@@ -478,7 +489,7 @@ TradeEnd CTradeSystem::Swap(TradeSession& t, ActorId& outWho)
                 outWho = give.player->_actorId;
                 return TradeEnd::CHANGED;        // 그새 표에서 사라졌다(재시작 없이는 안 생긴다)
             }
-            const InvAddResult added = copy[s].TryAdd(*def, o.count);
+            const InvAddResult added = copy[s].TryAdd(*def, o.count, o.enhance);   // 단계가 따라간다(Item.h [강화]) — 빠뜨리면 받는 쪽이 +0 을 받는다
             if (added != InvAddResult::OK)
             {
                 outWho = p[s]->_actorId;
