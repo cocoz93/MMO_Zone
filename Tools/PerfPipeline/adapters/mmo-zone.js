@@ -5,7 +5,7 @@
 //     묶음 지문(bundle.json)은 실행 파일 · pdb · 표 · DLL 만 본다 — 설정 사본은 판마다 포트를 넣어 다시 쓰기 때문이다. 암호 파일(DbPassword.local.ini)은 사본만 두고 지문도 안 적는다
 //   설정은 묶음 안의 사본만 고친다 — 바이트를 latin1 로 읽어 [절] 안의 ASCII 열쇠 줄 값만 바꾸고 그대로 쓴다(CP949 본문 · 무BOM · 줄 끝 유지).
 //     리포의 Run/bin/*.ini 는 열기만 하고 쓰지 않는다. 서버에는 --config 로 사본 이름을 넘긴다(main.cpp:42 — 실행 파일 옆의 파일 이름) · 로그는 --log-dir 로 판 폴더에
-//     사본 값 = 시험 DB(gamedb_test — Sandbox.h:147) · 빈 포트 넷(존 · 존 감시 · 더미 감시 · Prometheus) · 혼자 뜨는 존(Run/3. MMO_stress.bat:41 과 같은 Mode · MonitorEnabled · UseServerLink).
+//     사본 값 = 공정 전용 DB(gamedb_perf — 판마다 schema.sql 로 새로 만든다. 봇 시험의 gamedb_test 는 안 건드린다) · 빈 포트 넷(존 · 존 감시 · 더미 감시 · Prometheus) · 혼자 뜨는 존(Run/3. MMO_stress.bat:41 과 같은 Mode · MonitorEnabled · UseServerLink).
 //     저장 주기 SavePeriodSec(MMOServerConfig.ini:70 = 300)는 안 바꾼다(MMO_Zone/CLAUDE.md — 끄지 말 것)
 //   적용 확인 셋(띄운 뒤 · 더미를 붙이기 전) — ① 사본을 다시 읽어 넣은 값인가 ② 존 포트가 띄운 pid 로 열렸나(netstat) ③ MySQL 접속 목록에서 그 pid 의 접속이 시험 DB 인가(가정 — 조각 16 에서 관측해 굳힘)
 //     하나라도 거짓이면 더미를 안 붙이고 끄고 「띄우지 못함」 — 실제 DB 에 쓰는 일을 막는 쪽이 먼저다
@@ -30,7 +30,11 @@ const SERVER_INI = 'MMOServerConfig.ini';
 const STRESS_INI = 'MMOStressConfig.ini';
 const PROM_REL = 'Monitoring/prometheus-3.4.1.windows-amd64/prometheus.exe';
 const MYSQL_DIR = process.env.MYSQL_DIR || 'C:/Program Files/MySQL/MySQL Server 8.0';   // doctor.js 와 같은 기본값
-const TEST_DBS = ['gamedb_test'];
+// 공정 전용 DB — 판마다 지우고 리포의 schema.sql 로 새로 만든다(빈 DB = 원본). 더미는 자동 번호(1부터)로 들어와 앞 판이 남긴 레벨 · 돈 · 맵을 그대로 이어받기 때문이다
+//   (12-17 사냥터 시험 판 — 300명이 다음 판을 맵 5 에서 시작하게 됨: MyDocs/claude-plans/perf-pipeline/hunt-pilot/result.md). 빈 DB 면 모두 1레벨 · 돈 0 · 시작 구역에서 들어온다
+const PERF_DB = 'gamedb_perf';
+const SCHEMA_REL = 'MMOServer/MMOServer/DB/schema.sql';
+const TEST_DBS = [PERF_DB];
 const FAKE = process.env.PERF_MMO_FAKE || '';
 // 묶음 지문에 넣는 것 — 실행 파일 · pdb · 표 · DLL(설정 · 암호 파일은 사본만)
 const BUNDLE_PICK = n => /\.(exe|pdb|csv|dll)$/i.test(n) && !/^(Lan|Echo|Accept|Game|Account|Character|World)/i.test(n);
@@ -64,6 +68,10 @@ const EXTRA = {
   upTo200: 'increase(mmo_tick_duration_seconds_bucket{job="mmo_server",le="0.2"}[$W])',
   dropped: 'sum(increase(mmo_packet_errors_total{job="mmo_server"}[$W]))',
   recv: 'sum(increase(mmo_recv_packets_total{job="mmo_server"}[$W]))',
+  // 맵 사냥꾼(사냥터 장면) — 기록만. hunt_hit_person 은 0 이어야 한다(0 이 아니면 더미끼리 싸운 판이다)
+  hunt_hit: 'sum(increase(mmo_dummy_map_hunt_attack_hit_total{job="stress_client"}[$W]))',
+  hunt_hit_person: 'sum(increase(mmo_dummy_map_hunt_hit_person_total{job="stress_client"}[$W]))',
+  hunt_self_death: 'sum(increase(mmo_dummy_map_hunt_self_death_total{job="stress_client"}[$W]))',
 };
 
 // ── INI 사본 — 바이트 그대로(latin1 = 바이트 하나가 글자 하나). [section] 안의 key= 줄 값만 바꾼다. 못 찾으면 예외(조용히 기본값으로 떨어지지 않게 — Sandbox.h:194)
@@ -105,7 +113,7 @@ function iniPlan(ports, load = null, scene = null) {
     [SERVER_INI, 'Server', 'Port', ports.zone],
     [SERVER_INI, 'Server', 'MonitorPort', ports.zoneMon],
     [SERVER_INI, 'Server', 'MonitorEnabled', 1],
-    [SERVER_INI, 'DB', 'Database', TEST_DBS[0]],
+    [SERVER_INI, 'DB', 'Database', PERF_DB],
     [SERVER_INI, 'Zone', 'UseServerLink', 0],
     [STRESS_INI, 'Connection', 'ServerIp', '127.0.0.1'],
     [STRESS_INI, 'Connection', 'Port', ports.zone],
@@ -163,6 +171,24 @@ function dbOfPid(pid) {
   const dbs = [...new Set(rows.map(c => c[1]))];
   const ok = rows.length > 0 && dbs.every(d => TEST_DBS.includes(d));
   return { ok, conns: mine.length, matched: rows.length, dbs, why: ok ? null : rows.length ? `시험 DB 가 아닌 접속: ${dbs.join(' · ')}` : '접속 목록에 그 pid 의 접속이 없음' };
+}
+
+// 공정 전용 DB 를 새로 만드는 SQL — schema.sql 의 DB 이름만 바꾼다. 게임 계정 권한은 실제 DB 와 같은 셋(읽기 · 넣기 · 고치기)
+function freshDbSql(schema) {
+  const body = schema.replace(/^\uFEFF/, '').replace(/\bgamedb\b/g, PERF_DB);
+  if (!new RegExp(`^USE ${PERF_DB};`, 'm').test(body)) throw new Error(`${SCHEMA_REL} 에 USE gamedb 줄이 없음 — 다른 DB 를 건드릴 수 있어 멈춤`);
+  return `DROP DATABASE IF EXISTS ${PERF_DB};\n${body}\nGRANT SELECT, INSERT, UPDATE ON \`${PERF_DB}\`.* TO \`game_server\`@\`127.0.0.1\`;\n`
+    + `SELECT 'characters', COUNT(*) FROM ${PERF_DB}.characters;\n`;
+}
+// 새로 만들기 — 끝에 캐릭터 줄 수를 다시 읽어 0 인지 본다. { ms, characters }. 못 만들면 예외(앞 판의 흔적이 남은 DB 로 재지 않는다)
+function freshDb(root) {
+  const t0 = Date.now();
+  const r = cp.spawnSync(path.join(MYSQL_DIR, 'bin', 'mysql.exe'), ['--login-path=mmo_root', '--default-character-set=utf8mb4', '-N', '-B'],
+    { input: freshDbSql(fs.readFileSync(path.join(root, SCHEMA_REL), 'utf8')), encoding: 'utf8', windowsHide: true });
+  if (r.status !== 0) throw new Error(`공정 전용 DB ${PERF_DB} 를 못 만듦 — ${r.error ? r.error.message : (r.stderr || '').trim().slice(-300)}`);
+  const m = /^characters\t(\d+)$/m.exec(r.stdout.replace(/\r/g, ''));
+  if (!m || m[1] !== '0') throw new Error(`공정 전용 DB ${PERF_DB} 가 비지 않음 — 캐릭터 ${m ? m[1] : '못 읽음'}줄`);
+  return { db: PERF_DB, characters: 0, ms: Date.now() - t0 };
 }
 
 // ── Prometheus 질의 — 한 값(벡터 하나 · 스칼라). 결과가 비면 null(0 으로 읽지 않는다)
@@ -318,7 +344,7 @@ function create(ctx = {}) {
     promConfig(path.join(out, 'prom'), ports);
     const cmd = commands(bundle, runDir, ports);
     const requested = Object.assign({ scene: scene.name }, cfgs.requested);
-    const check = { ports, copies: { ok: true }, port: null, db: null };
+    const check = { ports, copies: { ok: true }, port: null, db: null, fresh_db: FAKE ? null : freshDb(root) };   // 서버를 띄우기 전 — 판마다 같은 DB 로 시작한다
     const logs = n => [path.join(out, `${n}.txt`), path.join(out, `${n}-err.txt`)];
     spawnRole('prom', cmd.prom[0], cmd.prom.slice(1), {}, logs('prom'));
     const sv = spawnRole('server', cmd.server[0], cmd.server.slice(1).concat(FAKE ? ['--port', String(ports.zone), '--mon', String(ports.zoneMon)] : []), { cwd: out }, logs('server'));
@@ -524,6 +550,8 @@ async function cli(argv) {
     if (held) { fs.rmSync(path.join(dir, secret), { force: true }); console.log(`봇 실행 잠금을 남이 쥠 — pid ${held.pid} · ${held.what}`); return 2; }
     try {
       fs.mkdirSync(path.join(dir, 'run', 'out', 'logs'), { recursive: true });
+      const fresh = freshDb(root);
+      console.log(`공정 전용 DB ${fresh.db} 를 새로 만듦 — 캐릭터 ${fresh.characters}줄 · ${fresh.ms}ms`);
       const sv = cp.spawn(cmds.server[0], cmds.server.slice(1), { cwd: path.join(dir, 'run', 'out'), stdio: 'ignore', windowsHide: true });
       const pidOk = await until(() => (listenerPid(ports.zone) === sv.pid ? true : null), 30000);
       console.log(`확인 ② 포트 ${ports.zone} 을 띄운 pid ${sv.pid} 가 들음 — ${pidOk ? '참' : `거짓(듣는 pid ${listenerPid(ports.zone)})`}`);
@@ -543,4 +571,4 @@ async function cli(argv) {
 }
 
 if (require.main === module) cli(process.argv.slice(2)).then(c => { process.exitCode = c; }, e => { console.error(e); process.exitCode = 2; });
-module.exports = { create, SCENES, setIni, getIni, iniPlan, loadOf };
+module.exports = { create, SCENES, setIni, getIni, iniPlan, loadOf, freshDbSql, PERF_DB };

@@ -411,7 +411,7 @@ section('MMO 연결부', async () => {
   check(['throughput', 'ticks', 'loss', 'latency'].every(k => rq[k] && rq[k].ok === true && 'limit' in rq[k]) && rq.throughput.metric === 'send_pps' && rq.ticks.limit === 6750 && rq.loss.parts.dropped === 0
     && rq.latency.value.over40 === 4 && rq.latency.limit.over40 === 7 && rq.latency.limit.over200 === 0, 'report.json — 필수 조건 넷 값 · 한계(틱 6750 = 300초 ÷ 40ms × 0.9 · 40ms 넘은 틱 ≤ 0.1% · 손실 넷 0)', JSON.stringify(rq).slice(0, 300));
   const req = a.env.requested || {}, app = a.env.applied || {};
-  check(req['server.DB.Database'] === 'gamedb_test' && req['server.DB.SavePeriodSec'] === '300' && req['server.Zone.UseServerLink'] === '0' && Number(req['server.Server.Port']) === (a.chk.ports || {}).zone
+  check(req['server.DB.Database'] === 'gamedb_perf' && req['server.DB.SavePeriodSec'] === '300' && req['server.Zone.UseServerLink'] === '0' && Number(req['server.Server.Port']) === (a.chk.ports || {}).zone
     && Number(req['stress.Connection.Port']) === (a.chk.ports || {}).zone && Object.keys(req).every(k => String(app[k]) === String(req[k])), 'env.json — 사본 설정(시험 DB · 저장 주기 300 그대로 · 혼자 뜨는 존 · 포트 맞춤)을 넘긴 값 = 다시 읽은 값', JSON.stringify(req));
   check(a.env.launched && a.env.launched.matches_bundle === true && a.env.command[0] === path.join(B, 'MMOServer.exe') && a.env.command.includes('--config') && a.env.command.includes('MMOServerConfig.ini'),
     'env.json — 명령줄 = 묶음의 MMOServer.exe --config MMOServerConfig.ini(묶음 지문과 같음)', (a.env.command || []).join(' '));
@@ -424,7 +424,7 @@ section('MMO 연결부', async () => {
   check(unr.r.status === EXIT.unreadable && unr.env.outcome === 'unreadable' && /gameloop_cpu/.test(unr.env.why || ''), '판정 지표가 비면 → 0 으로 안 읽고 「못 읽음」 종료 4', `${unr.r.status} · ${unr.env.outcome} · ${unr.env.why}`);
   // 명령만 찍어 보기 — 아무것도 안 띄우고 명령줄 셋 · 사본 값 · 리포 ini sha256 앞뒤
   const pr = spawnSync(process.execPath, [path.join(TOOL, 'adapters', 'mmo-zone.js'), '--print'], { encoding: 'utf8', env: ENV, windowsHide: true, timeout: 120000 });
-  check(pr.status === EXIT.ok && /명령 server: .*MMOServer\.exe --config MMOServerConfig\.ini --log-dir/.test(pr.stdout) && /명령 prom: .*prometheus\.exe/.test(pr.stdout) && /사본 server\.DB\.Database = gamedb_test/.test(pr.stdout)
+  check(pr.status === EXIT.ok && /명령 server: .*MMOServer\.exe --config MMOServerConfig\.ini --log-dir/.test(pr.stdout) && /명령 prom: .*prometheus\.exe/.test(pr.stdout) && /사본 server\.DB\.Database = gamedb_perf/.test(pr.stdout)
     && /사본 server\.DB\.SavePeriodSec = 300/.test(pr.stdout) && /== mmo_zone_print 참 · 리포 ini \d+개 sha256 앞뒤 같음/.test(lastLine(pr.stdout)) && !/fake-not-secret|Password=/.test(pr.stdout),
     'mmo-zone.js --print — 명령줄 셋 · 사본 값(시험 DB · 저장 주기 300) · 리포 ini 앞뒤 같음 · 암호는 안 찍음', `${pr.status} · ${lastLine(pr.stdout + pr.stderr)}`);
   const ini1 = iniSha();

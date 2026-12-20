@@ -1146,6 +1146,14 @@ section('한계 찾기', async () => {
   const thr = v => { try { M.loadOf({ load: v }); return ''; } catch (e) { return e.message; } };
   check(M.loadOf({ load: 5000 }) === 5000 && M.loadOf({ seq: 1 }) === null && M.loadOf(null) === null && /양의 정수/.test(thr(0)) && /양의 정수/.test(thr('5')) && /양의 정수/.test(thr(1.5)),
     '판 인자 load — 양의 정수만 · 없으면 null · 0 · 글자 · 소수는 예외');
+  // 판마다 새 DB — 진짜 schema.sql 로 만든 SQL 이 공정 전용 DB 만 건드리나(실제 DB 이름이 한 번도 안 남는다) · 이름 줄이 없으면 멈추나
+  const schema = fs.readFileSync(path.join(repoRoot(), 'MMOServer', 'MMOServer', 'DB', 'schema.sql'), 'utf8');
+  const fresh = M.freshDbSql(schema);
+  const names = [...new Set(fresh.match(/\bgamedb\w*/g))], drops = fresh.match(/^\s*DROP\b.*$/gim) || [];
+  check(M.PERF_DB === 'gamedb_perf' && names.join() === 'gamedb_perf' && drops.length === 1 && drops[0] === 'DROP DATABASE IF EXISTS gamedb_perf;' && /^USE gamedb_perf;/m.test(fresh),
+    '판마다 새 DB — SQL 에 나오는 DB 는 gamedb_perf 뿐 · DROP 은 그것 한 줄', `${names.join(' · ')} · ${drops.join(' / ')}`);
+  let noUse = ''; try { M.freshDbSql(schema.replace(/^USE gamedb;/m, '')); } catch (e) { noUse = e.message; }
+  check(/USE gamedb 줄이 없음/.test(noUse), '판마다 새 DB — schema.sql 에 USE 줄이 없으면 예외(지금 접속한 DB 에 쓰지 않게)', noUse);
   const fr = path.join(TMP, 'mmo-load'), fb = path.join(fr, 'Run', 'bin'), bd = path.join(fr, 'bundle');
   fs.mkdirSync(fb, { recursive: true }); fs.mkdirSync(bd, { recursive: true });
   for (const f of ['MMOServerConfig.ini', 'MMOStressConfig.ini']) { fs.copyFileSync(path.join(repoRoot(), 'Run', 'bin', f), path.join(fb, f)); fs.copyFileSync(path.join(fb, f), path.join(bd, f)); }
