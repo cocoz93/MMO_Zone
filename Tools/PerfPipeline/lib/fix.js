@@ -4,13 +4,14 @@
 //   AI 명령 · 샌드박스 · 감사 파일은 Tools/Pipeline/pipeline.json 의 aiCommand · sandboxCommand · audit — 한 곳에서만 고친다
 //   뿌리는 리포 뿌리로 넘긴다 — guard 의 차단 시험 「안쪽」 자리가 <뿌리>/build-vs 로 박혀 있다(guard.js:44)
 //   지시문은 표준 입력으로(Tools/Pipeline/server.js:190-197 과 같게). 바뀐 파일 목록은 AI 의 말이 아니라 앞뒤 바이트를 견줘 만든다(플랜 2.1)
+//   앞서 버린 시도(tried — 반복이 넘긴다)가 있으면 지시문에 끝 판정과 고친 내용(diff)을 싣는다 — 같은 길을 다시 가지 않게(인사이트집 닫기-12). 고친 내용은 되돌리기 전에 떠서 <기록 폴더>/patch.diff 에 남긴다
 //   되돌리기는 AI 를 부르기 전에 떠 둔 작업 폴더 사본(<기록 폴더>/before/)으로 — 되돌린 뒤 파일마다 sha256 이 앞과 같은지 다시 본다
 //   작업 폴더가 git 작업 폴더(바로 아래 .git)면 파일 목록 · 사본 · 되돌리기를 git 목록으로만 한다(lib/srchash.js listFiles — 연결부 작업 폴더가 리포 뿌리일 때
 //   빌드 폴더 · .git · 판 묶음까지 사본으로 뜨거나 걷지 않게). 빈 폴더 정리도 그때는 AI 가 만든 파일의 부모 폴더만 본다
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { pipelineDir, config } = require('./paths');
 const { listFiles } = require('./srchash');
 
@@ -82,8 +83,36 @@ function restoreDir(workDir, backupDir, before) {
   return { ok: left.length === 0, left };
 }
 
-// 지시문 — 후보 표 + 규칙 넷 + 연결부 fixRules(플랜 7절 조각 10)
-function promptOf({ candidate, candidates = [], workDir, adapter }) {
+// 고친 내용 — 앞 사본 → 작업 폴더의 차이를 파일마다(머리 줄은 판마다 다른 절대 경로라 상대 경로로 바꿔 적는다). 줄 끝만 바뀐 것도 보이게 줄 끝 바꾸기를 끈다
+function patchOf(beforeDir, workDir, files) {
+  const NONE = '/dev/null';   // git 이 윈도에서도 「없는 파일」로 읽는 이름
+  return files.map(({ file, change }) => {
+    const a = path.join(beforeDir, file), b = path.join(workDir, file);
+    const r = spawnSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false', 'diff', '--no-index', '--no-color', '--no-ext-diff', '-U2', '--',
+      fs.existsSync(a) ? a : NONE, fs.existsSync(b) ? b : NONE], { encoding: 'utf8', windowsHide: true, maxBuffer: 64 << 20 });
+    const text = String(r.stdout || ''), at = text.search(/^@@ /m);
+    const body = at >= 0 ? text.slice(at).replace(/\r$/gm, '').trimEnd() : r.status === 1 ? '(글자로 못 보여 주는 파일)' : `(차이를 못 냄 — git 끝 코드 ${r.status}${r.error ? ' · ' + r.error.message : ''})`;
+    return `--- ${file} (${change})\n${body}`;
+  }).join('\n');
+}
+
+// 앞서 버린 시도 — 지시문에 싣는 절. 없으면 빈 배열(지시문이 전과 같다). 고친 내용은 같은 후보의 것만 싣고(다른 함수의 것은 한 줄) maxChars 에서 자른다
+//   tried = [{ n(바퀴), function, file, label, why, gain(쌍 차 가운데 값 % · 없으면 null), patch(고친 내용 글자 · 없으면 null) }]
+function triedLines({ candidate, tried = [], changeMethod = false, maxChars }) {
+  if (!tried.length) return [];
+  const one = s => String(s).replace(/\s+/g, ' ').slice(0, 200);
+  const L = ['앞서 해 본 것 — 공정이 재 보고 버린 고침이다(작업 폴더에는 남아 있지 않다). 같은 방향의 변형을 다시 내지 않는다.'];
+  for (const t of tried) {
+    L.push(`- 바퀴 ${t.n} · ${t.function} — ${t.label}${Number.isFinite(t.gain) ? ` · 나아진 폭 ${t.gain.toFixed(2)}%` : ''}${t.why ? ` — ${one(t.why)}` : ''}`);
+    if (!t.patch || t.function !== candidate.function || t.file !== candidate.file) continue;
+    L.push('```diff', t.patch.length > maxChars ? `${t.patch.slice(0, maxChars)}\n(뒤 ${t.patch.length - maxChars}자 줄임)` : t.patch, '```');
+  }
+  if (changeMethod) L.push('버려진 고침이 이어져 방법을 바꾼다 — 위에서 쓴 것과 다른 종류의 방법으로 고친다(예: 한 번의 값을 깎았다면 부르는 횟수 · 다시 쓰기 · 자료가 놓인 자리).');
+  return [...L, ''];
+}
+
+// 지시문 — 후보 표 + 앞서 버린 시도(있을 때만) + 규칙 넷 + 연결부 fixRules(플랜 7절 조각 10)
+function promptOf({ candidate, candidates = [], workDir, adapter, tried = [], changeMethod = false, maxChars = config().fix.triedPatchChars }) {
   const pct = x => (Number.isFinite(x) ? (100 * x).toFixed(1) + '%' : '-');
   const row = c => `| ${c.rank} | ${c.function} | ${pct(c.share)} | ${pct(c.self_share)} | ${c.file || '?'}:${c.line == null ? '?' : c.line} | ${c.caller || '?'} @ ${c.caller_file || '?'}:${c.caller_line == null ? '?' : c.caller_line} |`;
   return [
@@ -99,6 +128,7 @@ function promptOf({ candidate, candidates = [], workDir, adapter }) {
     '',
     `고칠 후보: ${candidate.rank}. ${candidate.function} — ${candidate.file || '?'}:${candidate.line == null ? '?' : candidate.line}${candidate.line_verified === false ? ' (소스 줄 미검증 — 함수 단위로 찾을 것)' : ''}`,
     '',
+    ...triedLines({ candidate, tried, changeMethod, maxChars }),
     '규칙',
     '1. 클라에 나가는 내용과 순서를 바꾸지 않는다 — 고친 뒤 출력이 바이트까지 같아야 한다.',
     '2. 이 후보 하나만 고치고 구조를 키우지 않는다.',
@@ -129,12 +159,12 @@ function exec(argv, { cwd, input, timeoutMs }) {
   });
 }
 
-// 한 번 고치기 — 돌려주는 것 = { kind, label, why, files, probe, audit, ai, prompt, before: { dir, files } }
+// 한 번 고치기 — 돌려주는 것 = { kind, label, why, files, patch: { file, chars }, probe, audit, ai, prompt, before: { dir, files } }
 //   kind: changed · noChange · failed · noGuard · answerVisible · audit · restoreFailed(실패 갈래는 되돌린 뒤에 낸다)
-async function runFix({ root, adapter, workDir, candidate, candidates, recordDir, log = () => {} }) {
+async function runFix({ root, adapter, workDir, candidate, candidates, recordDir, tried = [], changeMethod = false, log = () => {} }) {
   const cfg = config().fix;
   const out = { kind: null, label: null, why: null, work_dir: workDir, candidate: candidate && { rank: candidate.rank, function: candidate.function, file: candidate.file, line: candidate.line },
-    files: [], probe: null, audit: null, ai: null, prompt: null, before: null, restored: null };
+    files: [], patch: null, probe: null, audit: null, ai: null, prompt: null, before: null, restored: null };
   const end = (kind, why) => Object.assign(out, { kind, label: LABEL[kind], why: why || null });
   // 답안이 보이면 안 부른다 — 가짜 수정기의 답안(fixes/) 같은 것. 연결부가 사본을 뜰 때 빼야 하는데 빠지지 않은 것
   const seen = (cfg.hiddenDirs || []).filter(d => fs.existsSync(path.join(workDir, d)));
@@ -160,7 +190,7 @@ async function runFix({ root, adapter, workDir, candidate, candidates, recordDir
   fs.mkdirSync(recordDir, { recursive: true });
   const before = backupWork(workDir, backupDir);
   out.before = { dir: backupDir, files: before.size };
-  const prompt = promptOf({ candidate, candidates, workDir, adapter });
+  const prompt = promptOf({ candidate, candidates, workDir, adapter, tried, changeMethod });
   out.prompt = prompt;
   const snapA = await guard.snapshot(root, def.audit);
   log(`AI 에 보냄 — ${prompt.length}자 · 후보 ${candidate.rank}. ${candidate.function}`);
@@ -172,6 +202,11 @@ async function runFix({ root, adapter, workDir, candidate, candidates, recordDir
   log(out.audit.line);
   const files = diffFiles(before, fileMap(workDir)).map(f => Object.assign(f, { class: classOf(f.file, adapter.allow, adapter.deny) }));
   out.files = files;
+  if (files.length) {   // 되돌리기 전에 — 뒤에는 작업 폴더에 안 남는다
+    const text = patchOf(backupDir, workDir, files);
+    out.patch = { file: path.join(recordDir, 'patch.diff'), chars: text.length };
+    fs.writeFileSync(out.patch.file, text + '\n');
+  }
 
   const back = (kind, why) => {
     const r = restoreDir(workDir, backupDir, before);
@@ -187,7 +222,7 @@ async function runFix({ root, adapter, workDir, candidate, candidates, recordDir
 // 수정기 한 번 + 범위 검사 — perf.js fix 와 한 바퀴(lib/round.js 6·7단계)가 같이 쓴다. 잠금은 부르는 쪽이 쥔다
 //   범위 검사는 수정기가 아니라 실행기 몫이라(플랜 2.1 — 자기 수정을 채점하지 않는다) runFix 밖에서 본다. 걸리면 AI 앞 바이트로 되돌리고 막힘
 //   돌려주는 것 = { code, file(<판 묶음>/fix-<n>.json), result, why }
-async function fixCore({ root, a, runRoot, findFile, rank, workDir, log = () => {}, warn = log }) {
+async function fixCore({ root, a, runRoot, findFile, rank, workDir, tried = [], changeMethod = false, log = () => {}, warn = log }) {
   let fr;
   try { fr = JSON.parse(fs.readFileSync(path.resolve(findFile), 'utf8')); } catch (e) { warn(`원인 찾기 결과를 못 읽음 — ${e.message}`); return { code: 2, why: e.message }; }
   const cands = Array.isArray(fr.candidates) ? fr.candidates : [];
@@ -198,7 +233,7 @@ async function fixCore({ root, a, runRoot, findFile, rank, workDir, log = () => 
   while (fs.existsSync(path.join(runRoot, `fix-${k}.json`))) k++;
   const file = path.join(runRoot, `fix-${k}.json`);
   log(`수정기 — ${a.name} · 후보 ${cand.rank}. ${cand.function} · 작업 폴더 ${workDir}`);
-  const r = await runFix({ root, adapter: a, workDir, candidate: cand, candidates: cands, recordDir: path.join(runRoot, `fix-${k}`), log });
+  const r = await runFix({ root, adapter: a, workDir, candidate: cand, candidates: cands, recordDir: path.join(runRoot, `fix-${k}`), tried, changeMethod, log });
   let scope = null;
   if (r.kind === 'changed') {
     const why = scopeProblem(r.files, a.allow, a.deny);
@@ -219,4 +254,4 @@ async function fixCore({ root, a, runRoot, findFile, rank, workDir, log = () => 
   return { code: exitOfFix(r.kind), file, result: r };
 }
 
-module.exports = { runFix, fixCore, promptOf, scopeProblem, restoreDir, fileMap, copyListed, backupWork, diffFiles, classOf, exitOfFix, LABEL };
+module.exports = { runFix, fixCore, promptOf, patchOf, scopeProblem, restoreDir, fileMap, copyListed, backupWork, diffFiles, classOf, exitOfFix, LABEL };

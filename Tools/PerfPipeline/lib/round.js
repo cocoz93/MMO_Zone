@@ -95,8 +95,9 @@ const sampleSet = (set, ticks) => [...String(set || '').split(',').filter(kv => 
 
 // 한 바퀴 — 돌려주는 것 = { code, file(record.json), final }
 //   ctx = { opt, root, runRoot, a(연결부 — 비교 · 녹음 · 빌드), adapterOf(opt → 연결부 — 표본 판용), cfg, gate, noiseFile, timeoutMs, set, log, warn }
+//     반복(lib/loop.js)이 더 넘기는 것 — tried(앞서 버린 시도) · changeMethod(방법을 바꾸라는 신호). 수정기 지시문에만 들어간다
 async function runRound(ctx) {
-  const { opt, root, runRoot, a, adapterOf, cfg, gate, noiseFile, timeoutMs, set, log = () => {}, warn = log } = ctx;
+  const { opt, root, runRoot, a, adapterOf, cfg, gate, noiseFile, timeoutMs, set, tried = [], changeMethod = false, log = () => {}, warn = log } = ctx;
   const hidden = (config().fix || {}).hiddenDirs || [];
   const scene = opt.scene;
   const k = nextFile(runRoot, 'round-', '');
@@ -182,7 +183,8 @@ async function runRound(ctx) {
 
   // 5. 관측 이름 · 기대 범위 · 지금 값 — 기대 범위 = 0 ~ 후보의 포함 몫(그 함수를 통째로 없애도 그 몫 넘게는 못 줄인다)
   const medians = (() => { try { return JSON.parse(fs.readFileSync(path.join(path.dirname(noiseFile), 'medians.json'), 'utf8')); } catch { return {}; } })();
-  const m0 = medians[`${noiseKey(a, scene, (compareLoad(root, a, cfg, scene) || {}).load)}|${oldB.source || oldB.hash}`];
+  const la = compareLoad(root, a, cfg, scene, oldB.dir) || {};
+  const m0 = medians[`${noiseKey(a, scene, la.load, la.basis)}|${oldB.source || oldB.hash}`];
   const expect = {
     observe: `판정 지표 ${a.metrics.primary.name} 의 쌍 차 가운데 값(새 것이 나은 %) — 장면 ${scene}`,
     range_pct: [0, +(100 * pick.share).toFixed(1)],
@@ -193,10 +195,11 @@ async function runRound(ctx) {
 
   // 6·7. 수정기 · 범위 검사(fixCore 가 범위 밖이면 되돌린다)
   const fixStart = new Date().toISOString();
-  const fx = await fixCore({ root, a, runRoot, findFile, rank: pick.rank, workDir, log, warn });
+  const fx = await fixCore({ root, a, runRoot, findFile, rank: pick.rank, workDir, tried, changeMethod, log, warn });
   const f = fx.result;
   if (!f) return finish('cannotStart', 'fix', fx.why || '수정기를 못 부름');
   R.set('files', f.files);
+  R.set('patch', f.patch);
   R.step('수정기', { ok: f.kind === 'changed', summary: `${f.label}${f.why ? ' — ' + f.why : ''} · ${f.audit ? f.audit.line : '감사 없음'}`, file: fx.file, kind: f.kind, started: fixStart, probe: f.probe });
   if (f.kind === 'changed') pending = { dir: f.before.dir };
   R.step('범위 검사', { ok: !!(f.scope && f.scope.ok), summary: f.scope ? (f.scope.ok ? `허용 경로 안 — ${f.files.map(x => x.file).join(' · ')}` : f.scope.problem) : '안 함(고친 것이 없음)' });

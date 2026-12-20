@@ -103,9 +103,9 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
   if (!sc) return finish('notReady', `모르는 장면: ${scene} (있는 것: ${adapter.scenes.map(s => s.name).join(' · ')})`);
   // 인원 — 판 인자에 없고 연결부가 판마다 인원을 바꿀 수 있으면 한계 기록 × limit.share(커밋 비교 인원 · lib/loadref.js). 못 정하면 띄우지 않는다
   if (adapter.load && (perRun.load === undefined || perRun.load === null)) {
-    const la = loadAt(root, adapter, scene, config().limit.share);
+    const la = loadAt(root, adapter, scene, config().limit.share, bundle.dir);
     if (la.why) return finish('notReady', `인원을 못 정함 — ${la.why}`);
-    perRun = Object.assign({}, perRun, { load: la.load, load_ref: { limit: la.limit, share: la.share } });
+    perRun = Object.assign({}, perRun, { load: la.load, load_ref: { limit: la.limit, share: la.share, basis: la.basis } });
     env.per_run = perRun;
   }
   env.bundle = { dir: bundle.dir, hash: bundle.hash, files: bundle.files, source: bundle.source || null };

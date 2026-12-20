@@ -16,7 +16,7 @@ const path = require('path');
 const { EXIT } = require('./paths');
 const { measureOne } = require('./measure');
 const { nextSeq } = require('./compare');
-const { saveLimit, loadAt } = require('./loadref');
+const { saveLimit, basisOf, loadAt } = require('./loadref');
 
 const writeJson = (file, obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n'); };
 
@@ -85,19 +85,22 @@ async function holdsAt({ adapter, bundle, scene, st, confirmRuns, retries, runRo
 // 돌려주는 것 = { exit, record, file, saved }. record.limit = 버틴 가장 큰 인원(경계일 때만 · 그 밖엔 여기까지 버틴 인원 또는 null)
 async function limitCore({ adapter, bundle, scene, from, to, resolution, confirmRuns, retries, runRoot, root, gate = null, timeoutMs = null, measure = measureOne, log = () => {} }) {
   const record = { at: new Date().toISOString(), adapter: adapter.name, scene, bundle: { dir: bundle.dir, hash: bundle.hash, source: bundle.source || null },
-    unit: adapter.load ? adapter.load.unit : null, from, to, resolution, confirm_runs: confirmRuns, retries, steps: [], limit: null, fail_at: null, reason: null, stop: null, saved: null };
+    unit: adapter.load ? adapter.load.unit : null, from, to, resolution, confirm_runs: confirmRuns, retries, basis: null, steps: [], limit: null, fail_at: null, reason: null, stop: null, saved: null };
   let k = 1;
   while (fs.existsSync(path.join(runRoot, `limit-${k}.json`))) k++;
   const file = path.join(runRoot, `limit-${k}.json`);
   const end = (reason, limit, stop = null) => {
     Object.assign(record, { reason, limit, stop, finished_at: new Date().toISOString() });
-    if (reason === 'boundary') record.saved = saveLimit(root, adapter.name, scene, { limit, fail_at: record.fail_at, scene, bundle: record.bundle, at: record.finished_at, record: file });
+    if (reason === 'boundary') record.saved = saveLimit(root, adapter.name, scene, { limit, fail_at: record.fail_at, scene, basis: record.basis, bundle: record.bundle, at: record.finished_at, record: file });
     writeJson(file, record);
     return { exit: exitOfLimit(reason), record, file, saved: record.saved };
   };
   if (!adapter.load || typeof adapter.load.current !== 'function') return end('cannotStart', null, { outcome: 'notReady', why: '연결부가 판마다 인원을 못 바꿈(load 없음)' });
   const bad = badArgs({ from, to, resolution, confirmRuns, retries });
   if (bad) return end('cannotStart', null, { outcome: 'notReady', why: bad });
+  const bs = basisOf(adapter, scene, bundle.dir);   // 이 한계가 묶인 장면 조건 — 못 내면 판을 안 띄운다(찾아도 못 쓸 기록이 된다)
+  if (bs.why) return end('cannotStart', null, { outcome: 'notReady', why: bs.why });
+  record.basis = bs.basis;
 
   const at = load => { const st = { load, runs: [], verdict: null }; record.steps.push(st); return holdsAt({ adapter, bundle, scene, st, confirmRuns, retries, runRoot, root, gate, timeoutMs, measure, log }); };
   let r = await at(from);
@@ -125,8 +128,8 @@ async function limitCore({ adapter, bundle, scene, from, to, resolution, confirm
 //   돌려주는 것 = { kind: held · failed · noLimit · <판정 못 함 갈래>, ok, complete, label, why, load, limit, share, fails, total, runs }
 async function headroom({ adapter, bundle, scene, cfg, runRoot, root, gate = null, timeoutMs = null, measure = measureOne, log = () => {} }) {
   const share = cfg.limit.headroomShare;
-  const la = loadAt(root, adapter, scene, share);
-  if (la.why) return { kind: 'noLimit', ok: false, complete: false, label: '한계 기록 없음', why: la.why, share, scene, runs: [] };
+  const la = loadAt(root, adapter, scene, share, bundle.dir);
+  if (la.why) return { kind: 'noLimit', ok: false, complete: false, label: '쓸 한계 기록 없음', why: la.why, share, scene, runs: [] };
   log(`여유 판 — ${scene} · 한계 ${la.limit} × ${share} = ${la.load}명`);
   const st = { load: la.load, runs: [], verdict: null };
   const r = await holdsAt({ adapter, bundle, scene, st, confirmRuns: cfg.limit.confirmRuns, retries: cfg.compare.retriesPerSlot, runRoot, root, gate, timeoutMs, measure, log });

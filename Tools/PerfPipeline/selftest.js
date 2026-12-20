@@ -1167,6 +1167,104 @@ section('한계 찾기', async () => {
   check(a.load && a.load.current() === Number(repoCC) && M.getIni(fs.readFileSync(path.join(fb, 'MMOStressConfig.ini'), 'latin1'), 'Connection', 'ClientCount') === repoCC, '연결부 load.current = 리포 값 · 리포 사본은 그대로', `${a.load && a.load.current()}`);
 });
 
+// ── 앞 시도 · 장면 조건(12-20 인사이트집 닫기-12 · 진행-03 · 거르기-02) — 버린 고침을 지시문에 싣나 · 맵이 바뀌면 옛 한계 · 옛 표본을 안 쓰나. 방법 전환의 바퀴 흐름은 answer-test 「반복」이 본다
+section('앞 시도 · 장면 조건', async () => {
+  const { patchOf, promptOf, diffFiles, fileMap } = require('./lib/fix');
+  const LP = require('./lib/loop');
+  const put = (f, s) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, s); };
+  // 고친 내용 — 진짜 파일 넷(바뀜 · 새로 생김 · 지워짐 · 줄 끝만 바뀜)
+  const A = path.join(TMP, 'patch-a'), B = path.join(TMP, 'patch-b');
+  put(path.join(A, 'g/x.cpp'), 'a\nb\nc\n'); put(path.join(B, 'g/x.cpp'), 'a\nB2\nc\n');
+  put(path.join(A, 'g/gone.cpp'), '옛줄\n'); put(path.join(B, 'g/new.cpp'), '새줄\n');
+  put(path.join(A, 'g/eol.cpp'), 'p\n'); put(path.join(B, 'g/eol.cpp'), 'p\r\n');
+  put(path.join(A, 'same.cpp'), 's\n'); put(path.join(B, 'same.cpp'), 's\n');
+  const pt = patchOf(A, B, diffFiles(fileMap(A), fileMap(B)));
+  check((pt.match(/^--- /gm) || []).length === 4 && /--- g\/x\.cpp \(바뀜\)\n@@/.test(pt) && /\n-b\n\+B2\n/.test(pt) && /\(새로 생김\)\n@@[^\n]*\n\+새줄/.test(pt) && /\(지워짐\)\n@@[^\n]*\n-옛줄/.test(pt) && /eol\.cpp \(바뀜\)\n@@/.test(pt) && !pt.includes(TMP) && !pt.includes('same.cpp'),
+    '고친 내용 — 바뀜 · 새로 생김 · 지워짐 · 줄 끝만 바뀜 넷 다 싣고, 안 바뀐 파일 · 절대 경로는 안 실음', pt.replace(/\n/g, '⏎').slice(0, 200));
+  // 지시문 — 앞 시도 없음이면 그 절이 없다 · 같은 후보의 고침만 싣는다 · 자름 · 방법 전환
+  const cand = { rank: 1, function: 'f', file: 'g/x.cpp', line: 3, share: 0.5, self_share: 0.1 };
+  const P = (tried, o = {}) => promptOf(Object.assign({ candidate: cand, candidates: [cand], workDir: 'W', adapter: { allow: ['g/'], deny: [], fixRules: [] }, tried, maxChars: 4000 }, o));
+  const t1 = { n: 1, function: 'f', file: 'g/x.cpp', label: '기각(느려짐)', why: '가운데\n값', gain: -1.5, patch: pt }, t2 = { n: 2, function: 'other', file: 'g/y.cpp', label: '기각(차이 없음)', why: null, gain: null, patch: '+남의고침' };
+  const p0 = P([]), p1 = P([t1, t2]), p2 = P([t1], { maxChars: 20 }), p3 = P([t1], { changeMethod: true });
+  check(!/앞서 해 본 것|바퀴 \d|다른 종류/.test(p0) && P([], { changeMethod: true }) === p0, '앞 시도가 없으면 지시문에 그 절이 없음(방법 전환이 켜져도)');
+  check(/- 바퀴 1 · f — 기각\(느려짐\) · 나아진 폭 -1\.50% — 가운데 값\n```diff\n/.test(p1) && p1.includes('+B2') && /- 바퀴 2 · other — 기각\(차이 없음\)\n/.test(p1) && !p1.includes('남의고침') && !/다른 종류/.test(p1) && p1.indexOf('앞서 해 본 것') < p1.indexOf('\n규칙\n'),
+    '앞 시도 둘 → 끝 판정 · 까닭 · 나아진 폭을 한 줄씩, 고친 내용은 같은 후보의 것만(다른 함수 것은 한 줄)');
+  check(p2.includes(`(뒤 ${pt.length - 20}자 줄임)`) && !p2.includes('새줄') && /다른 종류의 방법/.test(p3), '긴 고친 내용은 잘라 줄인 글자 수를 적음 · 방법 전환이면 「다른 종류의 방법으로」');
+  const same = P([Object.assign({}, t1, { file: 'g/z.cpp' })]);
+  check(!same.includes('```diff'), '이름이 같아도 파일이 다르면 다른 후보 — 고친 내용을 안 실음');
+  // 바퀴 기록 → 앞 시도 한 건
+  const pf = path.join(TMP, 'patch.diff'); put(pf, '--- x\n+q\n');
+  const row = { n: 4, kind: 'rejected', cause: 'slower', why: '왜', candidate: { function: 'f', file: 'g/x.cpp' } };
+  const tr = LP.triedOf(row, { patch: { file: pf }, compare: { fixed: { verdict: { median_gain: -2 } } } }), tn = LP.triedOf(Object.assign({}, row, { kind: 'blocked', cause: 'different' }), {}), tb = LP.triedOf(row, { patch: { file: pf + '.없음' } });
+  check(tr.n === 4 && tr.gain === -2 && tr.patch === '--- x\n+q' && /^기각\(느려짐/.test(tr.label) && tn.patch === null && tn.gain === null && tn.label === '막힘(나가는 결과가 앞과 다름)' && /못 읽음/.test(tb.patch),
+    '바퀴 기록 → 앞 시도 — 끝 판정은 한글 이름 · 고친 내용은 patch.diff 에서 · 없으면 null · 못 읽으면 못 읽었다고', `${tr.label} / ${tn.label}`);
+
+  // 장면 조건 — 한계 기록에 적고, 다르면 안 쓴다
+  const { saveLimit, readLimit, loadAt, basisOf } = require('./lib/loadref');
+  const { limitCore, headroom } = require('./lib/limit');
+  const { noiseKey, compareScene, collectNoise } = require('./lib/compare');
+  const { measureOne } = require('./lib/measure');
+  const { config } = require('./lib/paths');
+  const root = path.join(TMP, 'basis'), nf = path.join(root, 'noise.json'), cfg = config();
+  fs.mkdirSync(root, { recursive: true });
+  // 가짜 지문 = 묶음 폴더 이름(폴더를 안 주면 「지금」)
+  const ad = { name: 'fake', load: { unit: '명', current: () => 1, basis: (sc, dir) => { if (dir === 'BAD') throw new Error('표 없음'); return `${sc}:${dir || '지금'}`; } }, scenes: [{ name: 's', warmup: 1, window: 2, required: true }],
+    metrics: { primary: { name: 'p', better: 'higher' }, secondary: { name: 'q', better: 'higher' } }, ready: async () => [], run: async () => { throw new Error('판을 띄움'); } };
+  let runs = 0;
+  const pass = async ({ perRun }) => { runs++; return { outcome: perRun.load >= 1500 ? 'requiredFail' : 'ok', why: null, runDir: TMP, contam: [] }; };
+  const lim = dir => limitCore({ adapter: ad, bundle: { dir, hash: 'h' }, scene: 's', from: 1000, to: 2000, resolution: 0.02, confirmRuns: 0, retries: 3, runRoot: root, root, measure: pass });
+  const lb = await lim('BAD');
+  check(lb.exit === EXIT.cannotStart && runs === 0 && /표 없음/.test(lb.record.stop.why), '조건 지문을 못 내면 한계 찾기를 시작 안 함 · 판 0', lb.record.stop && lb.record.stop.why);
+  const lo = await lim('M1');
+  check(lo.record.reason === 'boundary' && lo.record.basis === 's:M1' && readLimit(root, 'fake', 's').entry.basis === 's:M1', '한계 기록에 그 묶음의 장면 조건을 같이 적음', JSON.stringify(readLimit(root, 'fake', 's').entry.basis));
+  const ok = loadAt(root, ad, 's', 0.7, 'M1'), stale = loadAt(root, ad, 's', 0.7, 'M2'), bad = loadAt(root, ad, 's', 0.7, 'BAD');
+  check(ok.load === Math.floor(lo.record.limit * 0.7) && ok.basis === 's:M1' && /한계를 잰 때와 다름\(잰 때 s:M1 · 이 묶음 s:M2\)/.test(stale.why) && stale.load === undefined && /표 없음/.test(bad.why),
+    '같은 조건이면 인원을 냄 · 다르면 옛 한계를 안 쓰고 까닭(잰 때 · 이 묶음) · 지문을 못 내면 그 까닭', stale.why);
+  runs = 0;
+  const cnt = async () => { runs++; return { outcome: 'cannotLaunch', why: '-', runDir: TMP, contam: [] }; };
+  const cmp = (o, n) => compareScene({ adapter: ad, scene: 's', oldB: { dir: o, hash: 'o' }, newB: { dir: n, hash: 'n' }, noiseFile: nf, cfg, runRoot: root, root, measure: cnt });
+  const c1 = await cmp('M1', 'M2'), c2 = await cmp('M2', 'M2'), c3 = await cmp('M1', 'M1'), c4 = await cmp('M1', 'BAD');
+  const cn = await collectNoise({ adapter: ad, scene: 's', bundle: { dir: 'M2', hash: 'o' }, pairs: 4, noiseFile: nf, cfg, runRoot: root, root, measure: cnt });
+  const hd = await headroom({ adapter: ad, bundle: { dir: 'M2', hash: 'n' }, scene: 's', cfg, runRoot: root, root, measure: cnt });
+  const ms = await measureOne({ adapter: ad, bundle: { dir: 'M2', hash: 'n', files: {} }, scene: 's', runRoot: root, root, perRun: { seq: 1 } });
+  check(/옛 묶음과 새 묶음의 장면 조건이 다름/.test(c1.verdict.why) && /잰 때와 다름/.test(c2.verdict.why) && c3.verdict.kind === 'insufficient' && /표 없음/.test(c4.verdict.why) && cn.ok === false && /잰 때와 다름/.test(cn.why)
+    && hd.kind === 'noLimit' && /잰 때와 다름/.test(hd.why) && ms.outcome === 'notReady' && /잰 때와 다름/.test(ms.why) && runs === 0,
+    '맵이 바뀐 묶음 → 교대 비교 · 흔들림 표본 · 여유 판 · 판 하나 넷 다 판 0 으로 멈춤(두 묶음이 서로 다른 경우도) · 같은 조건이면 다음 관문(표본 부족)까지 감', `${c1.verdict.kind} ${c2.verdict.kind} ${c3.verdict.kind} ${cn.kind} ${hd.kind} ${ms.outcome} 판 ${runs}`);
+  saveLimit(root, 'fake', 's', { limit: 1000 });
+  check(/조건 지문이 없음/.test(loadAt(root, ad, 's', 0.7, 'M1').why) && loadAt(root, { name: 'fake', load: {} }, 's', 0.7).load === 700 && basisOf({ name: 'x', load: { basis: () => '' } }, 's').why,
+    '지문 없이 적힌 옛 한계는 안 씀 · 지문을 안 내는 연결부는 전과 같음 · 빈 지문은 거부');
+  check(noiseKey(ad, 's', 700, 's:M1') === 'fake|s|p|3|700명|조건 s:M1' && noiseKey(ad, 's', 700, null) === 'fake|s|p|3|700명', '흔들림 표본 열쇠 — 조건을 붙임(인원이 우연히 같아도 옛 조건의 표본을 안 씀) · 없으면 그대로');
+
+  // 존 서버의 장면 조건 — 진짜 표 · 설정의 사본을 한 군데씩 고쳐 어느 장면의 지문이 바뀌나
+  const mz = require('./adapters/mmo-zone').create({});
+  const bin = path.join(TOOL, '..', '..', 'Run', 'bin'), D = path.join(TMP, 'mz-basis');
+  const FILES = ['MapTable.csv', 'BlockTable.csv', 'SpawnRegion.csv', 'MMOStressConfig.ini'];
+  const edit = (f, fn) => { fs.mkdirSync(D, { recursive: true }); for (const n of FILES) fs.copyFileSync(path.join(bin, n), path.join(D, n)); if (f) { const p = path.join(D, f), s = fs.readFileSync(p, 'latin1'), t = fn(s); if (s === t) throw new Error(`시험이 ${f} 를 못 고침`); fs.writeFileSync(p, Buffer.from(t, 'latin1')); } };
+  const bs = () => ['town', 'hunt'].map(s => mz.load.basis(s, D));
+  edit(); const b0 = bs();
+  const now = ['town', 'hunt'].map(s => mz.load.basis(s));
+  check(b0[0] !== b0[1] && b0.every(x => /^[0-9a-f]{12}$/.test(x)) && now.join() === b0.join(), '존 서버 장면 조건 — 마을 · 사냥터가 다르고, 폴더를 안 주면 지금 Run/bin 과 같음', b0.join(' · '));
+  // [고칠 파일, 고치는 법, 바뀌어야 하는 장면, 설명]
+  const lines = (s, fn) => s.split('\r\n').map(fn).join('\r\n');
+  const bump = map => s => { let hit = false; return lines(s, l => (!hit && l.startsWith(`${map},`) ? (hit = true, l.replace(/^(\d+,)(\d+)/, (_, a, b) => a + (Number(b) + 1))) : l)); };
+  const cases = [['SpawnRegion.csv', bump(5), 'hunt', '사냥터 몬스터 자리'], ['SpawnRegion.csv', bump(1), '', '다른 맵 몬스터 자리'], ['BlockTable.csv', bump(5), 'hunt', '사냥터 막힌 칸'], ['BlockTable.csv', bump(0), 'town', '마을 막힌 칸'],
+    ['BlockTable.csv', s => '# 설명 한 줄\r\n' + s.replace(/(\r\n5,[^\r]*,)[^,\r]*(?=\r\n)/, '$1other_note'), '', '주석 · note 칸'],
+    ['SpawnRegion.csv', s => { const a = s.split('\r\n'), i = a.findIndex(l => l.startsWith('5,')), j = a.findIndex((l, k) => k > i && l.startsWith('5,')); [a[i], a[j]] = [a[j], a[i]]; return a.join('\r\n'); }, '', '줄 순서'],
+    ['MMOStressConfig.ini', s => s.replace(/^(MoveProbability=)\d+/m, '$11'), 'town,hunt', '더미 행동'], ['MMOStressConfig.ini', s => s.replace(/^(ClientCount=)\d+/m, '$177'), '', '더미 수'], ['MMOStressConfig.ini', s => s.replace(/^(HuntMapId=)-?\d+/m, '$13'), '', '장면이 덮는 값']];
+  const wrong = [];
+  for (const [f, fn, want, what] of cases) {
+    edit(f, fn);
+    const b = bs(), got = ['town', 'hunt'].filter((s, i) => b[i] !== b0[i]).join();
+    if (got !== want) wrong.push(`${what}: 바뀐 장면 「${got}」 ≠ 「${want}」`);
+  }
+  check(!wrong.length, `존 서버 장면 조건 — 한 군데씩 고친 ${cases.length}칸: 그 장면 맵의 몬스터 · 막힌 칸 · 더미 행동은 바뀌고, 다른 맵 · 주석 · 줄 순서 · 더미 수 · 장면이 덮는 값은 안 바뀜`, wrong.join(' / '));
+  edit('MapTable.csv', s => lines(s, l => (l.startsWith('5,') ? '#' + l : l)));
+  let threw = ''; try { mz.load.basis('hunt', D); } catch (e) { threw = e.message; }
+  edit('MMOStressConfig.ini', () => '');
+  let threw2 = ''; try { mz.load.basis('hunt', D); } catch (e) { threw2 = e.message; }
+  check(/맵 5 줄이 0개/.test(threw) && /못 읽음/.test(threw2), '맵 줄이 없거나 더미 설정이 비면 지문 대신 예외(빈 값끼리 같다고 안 봄)', `${threw} / ${threw2}`);
+});
+
 // ── T10(조각 17) — perf.js verify: 지금 성능 지문으로 통과한 check 결과가 있는가. 가짜 리포(성능 지문 · 컨텐츠 지문이 실제로 셈)에 결과 파일을 하나씩 두고 부른다
 //   연결부 이름은 가짜 리포의 Tools/Pipeline/pipeline.json(checks.perf.adapter = mmo-zone) · 필수 장면은 그 연결부(adapters/mmo-zone.js)의 것
 section('T10 컨텐츠 공정 연결', () => {

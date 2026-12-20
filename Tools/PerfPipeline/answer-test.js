@@ -998,12 +998,18 @@ section('반복', async () => {
     steps: [neu(d => { d.primary.base = 900; d.output = ['다른 줄']; }), neu(d => { d.primary = [900, 600, 880, 950]; })] });
   stopCell(u, EXIT.ok, 'belowShare', 'c1:blocked/different c2:undecided/newNoisy', '반복 — c1 결과 같음 어긋남 → 미결 · c2 새 것만 흔들림 → 미결 · 남은 후보 1% → 「기준 몫 미만」 멈춤 종료 0 · 작업 폴더 원본',
     x => dirHash(x.w).hash === O.hash && !x.j.confirm && Object.values(x.j.candidates || {}).filter(c => c.undecided).length === 2);
-  // 연속 3기각 — c1 은 AI 가 세 번 못 고침 → 미결 · c2 느려짐 → 새 것이 못 버팀(손실) → 느려짐 → 멈춤(종료 0)
-  const r = loop('streak', { find: findOf('streak', [C(1, 'c1', 0.5), C(2, 'c2', 0.3)]),
-    steps: [{}, {}, {}, neu(d => { d.primary.base = 1100; }), neu(d => { d.primary.base = 900; d.required.loss = { value: 3, limit: 0, ok: false }; }), neu(d => { d.primary.base = 1100; })] });
-  stopCell(r, EXIT.ok, 'rejectStreak', 'c1:fixFailed/noChange c1:fixFailed/noChange c1:fixFailed/noChange c2:rejected/slower c2:rejected/newFailed c2:rejected/slower',
-    '반복 — c1 AI 가 세 번 못 고침 → 「3번 실패」 미결 · c2 느려짐 · 새 것이 못 버팀 · 느려짐 → 「연속 기각(3번)」 멈춤 종료 0',
-    x => (x.j.candidates['c1@script.json'] || {}).undecided === '3번 실패' && dirHash(x.w).hash === O.hash);
+  // 연속 3기각 — c1 은 AI 가 세 번 못 고침 → 미결 · c2 느려짐 → 새 것이 못 버팀(손실) → 느려짐 → 끝이 아니라 방법 전환 → c3 느려짐 세 번 → 멈춤(종료 0)
+  const r = loop('streak', { find: findOf('streak', [C(1, 'c1', 0.5), C(2, 'c2', 0.3), C(3, 'c3', 0.2)]),
+    steps: [{}, {}, {}, neu(d => { d.primary.base = 1100; }), neu(d => { d.primary.base = 900; d.required.loss = { value: 3, limit: 0, ok: false }; }), neu(d => { d.primary.base = 1110; }), ...[1120, 1130, 1140].map(b => neu(d => { d.primary.base = b; }))] });
+  stopCell(r, EXIT.ok, 'rejectStreak', 'c1:fixFailed/noChange c1:fixFailed/noChange c1:fixFailed/noChange c2:rejected/slower c2:rejected/newFailed c2:rejected/slower c3:rejected/slower c3:rejected/slower c3:rejected/slower',
+    '반복 — c1 AI 가 세 번 못 고침 → 「3번 실패」 미결 · c2 세 번 기각 → 방법 전환 한 번 → c3 세 번 기각 → 「연속 기각(3번)」 멈춤 종료 0',
+    x => (x.j.candidates['c1@script.json'] || {}).undecided === '3번 실패' && dirHash(x.w).hash === O.hash && same(x.j.switches, [{ after: 6, rounds: [4, 5, 6] }]) && /방법을 1번 바꾼 뒤에도/.test(x.last));
+  // 같은 판의 지시문 아홉(fix-<n>.json prompt) — 앞 시도가 실리나 · 고친 내용은 같은 후보 것만 · 방법 전환 뒤에만 「다른 종류의 방법」
+  const ps = Array.from({ length: 9 }, (_, i) => String((readJson(path.join(r.rr, `fix-${i + 1}.json`)) || {}).prompt || ''));
+  const cntOf = (s, re) => (s.match(re) || []).length;
+  check(same(ps.map(s => cntOf(s, /^- 바퀴 \d+ · /gm)), [0, 1, 2, 3, 4, 5, 6, 7, 8]) && same(ps.map(s => cntOf(s, /^```diff$/gm)), [0, 0, 0, 0, 1, 2, 0, 1, 2]) && same(ps.map(s => /다른 종류의 방법/.test(s)), [false, false, false, false, false, false, true, true, true])
+    && ps[4].includes('1100') && !ps[6].includes('1110') && ps[7].includes('1120') && /c2 — 기각\(/.test(ps[4]),
+    '반복 — 바퀴마다 지시문에 앞 시도가 하나씩 늘고(0 → 8) · 고친 내용은 같은 후보의 것만(0·0·0·0·1·2·0·1·2) · 방법 전환 뒤 셋만 「다른 종류의 방법」', ps.map(s => `${cntOf(s, /^- 바퀴 \d+ · /gm)}/${cntOf(s, /^```diff$/gm)}/${/다른 종류의 방법/.test(s) ? '전환' : '-'}`).join(' '));
   // 막는 쪽이 옮겨 감 — 빨라짐 + 연결부 알림(moved) → 채택하고 멈춤 → 끝에 확정(장시간 판 평평 → 확정)
   const m = loop('moved', { find: findOf('moved', [C(1, 'c1', 0.5)]), steps: [neu(d => { d.primary.base = 900; d.moved = '통신 스레드'; })] });
   const am = readJson(path.join(m.rr, 'adopted', '1.json')) || {};

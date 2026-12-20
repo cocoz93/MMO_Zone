@@ -17,6 +17,7 @@ const fs = require('fs');
 const net = require('net');
 const http = require('http');
 const path = require('path');
+const crypto = require('crypto');
 const cp = require('child_process');
 const { repoRoot, runsDir, config } = require('../lib/paths');
 const { perfHash, fileSha } = require('../lib/srchash');
@@ -47,8 +48,8 @@ const COPY_PICK = n => BUNDLE_PICK(n) || /\.ini$/i.test(n);
 //     사냥터 = 맵 5(100×100 · 권장 레벨 1~5 · 몬스터 52). 더미는 1레벨 새 캐릭터라 맵 1(권장 15~21)에선 죽어 마을에서 되살아난다(CombatHandler.cpp:513)
 //     — MyDocs/claude-plans/perf-pipeline/hunt-scene-plan.md. 두 장면 모두 무작위 존 이동은 끈다(ZoneChangeProbability 0 — 마을 판에 사냥터가 섞이지 않게)
 const SCENES = [
-  { name: 'town', warmup: 300, window: 300, required: true, kind: 'synthetic', stress: { HuntMapId: 0, ZoneChangeProbability: 0 } },
-  { name: 'hunt', warmup: 300, window: 300, required: true, kind: 'synthetic', stress: { HuntMapId: 5, ZoneChangeProbability: 0 } },
+  { name: 'town', warmup: 300, window: 300, required: true, kind: 'synthetic', map: 0, stress: { HuntMapId: 0, ZoneChangeProbability: 0 } },
+  { name: 'hunt', warmup: 300, window: 300, required: true, kind: 'synthetic', map: 5, stress: { HuntMapId: 5, ZoneChangeProbability: 0 } },
 ];
 const LONG_MIN = 60;   // 장시간 판(플랜 4.6 — 사용자 확정 60분)
 
@@ -105,6 +106,36 @@ function getIni(text, section, key) {
 }
 const readLatin1 = f => fs.readFileSync(f, 'latin1');
 const writeLatin1 = (f, s) => fs.writeFileSync(f, Buffer.from(s, 'latin1'));
+
+// 장면 조건 지문 — 한계(몇 명에서 무너지나)가 묶인 조건. 바뀌면 lib/loadref.js 가 옛 한계 · 옛 흔들림 표본을 안 쓴다
+//   넣는 것: 그 장면 맵의 줄(맵 크기 · 시작 구역 · 막힌 칸 · 몬스터 자리와 수와 리젠) + 더미 행동([Timing] · [Scenario]에 장면 값을 덮은 것). 줄 순서와 설명 칸(name · note)은 안 본다
+//   안 넣는 것: 다른 맵의 줄 · 아이템 · 스킬 · 몬스터 능력치 · 서버 소스 · 더미 소스 — 넣으면 컨텐츠를 고칠 때마다 장면당 약 2시간짜리 한계 찾기를 다시 해야 한다.
+//     그 변화는 옛 · 새를 같은 인원으로 견주는 교대 비교가 본다. 이것들로 한계가 크게 옮겨 갔다고 보이면 사람이 perf.js limit 을 다시 부른다
+const BASIS_TABLES = ['MapTable.csv', 'BlockTable.csv', 'SpawnRegion.csv'];
+function sceneBasis(dir, name) {
+  const sc = SCENES.find(s => s.name === name);
+  if (!sc) throw new Error(`모르는 장면: ${name}`);
+  const parts = [];
+  for (const t of BASIS_TABLES) {
+    const rows = fs.readFileSync(path.join(dir, t), 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/).filter(l => l.trim() && !/^\s*#/.test(l)).map(l => l.split(',').map(c => c.trim()));
+    const head = rows.shift() || [], at = head.indexOf('mapId');
+    if (at < 0) throw new Error(`${t} 머리 줄에 mapId 칸이 없음`);
+    const keep = head.map((h, i) => i).filter(i => !['name', 'note'].includes(head[i]));
+    const mine = rows.filter(r => r[at] === String(sc.map));
+    if (t === 'MapTable.csv' && mine.length !== 1) throw new Error(`${t} 에 맵 ${sc.map} 줄이 ${mine.length}개(하나여야 함)`);
+    parts.push(t, keep.map(i => head[i]).join(','), ...mine.map(r => keep.map(i => r[i]).join(',')).sort());
+  }
+  let cur = null;
+  const ini = {};
+  for (const l of readLatin1(path.join(dir, STRESS_INI)).split(/\r?\n/)) {
+    const m = /^\s*\[([^\]]*)\]/.exec(l), kv = /^\s*([A-Za-z0-9_.]+)\s*=\s*([^;]*)/.exec(l);
+    if (m) cur = m[1]; else if (kv && ['Timing', 'Scenario'].includes(cur)) ini[`${cur}.${kv[1]}`] = kv[2].trim();
+  }
+  if (!Object.keys(ini).length) throw new Error(`${STRESS_INI} 에서 [Timing] · [Scenario] 를 못 읽음`);
+  for (const [k, v] of Object.entries(sc.stress)) ini[`Scenario.${k}`] = String(v);
+  parts.push(...Object.keys(ini).sort().map(k => `${k}=${ini[k]}`));
+  return crypto.createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 12);
+}
 
 // 사본에 넣는 값 — [파일, 절, 열쇠, 값]
 function iniPlan(ports, load = null, scene = null) {
@@ -513,7 +544,9 @@ function create(ctx = {}) {
     // 시험 · 명령만 찍어 보기 — 몸통은 안 부른다
     _internal: { writeCopies, commands, pickPorts, setIni, getIni, iniPlan, dbOfPid, listenerPid, collect, repoIni0 },
     // 한계 찾기(lib/limit.js)가 보는 것 — 판 인자 load 를 무엇으로 읽나 · 지금 리포 값
-    load: { unit: '더미 수(MMOStressConfig.ini ClientCount)', current: () => Number(getIni(readLatin1(path.join(bin, STRESS_INI)), 'Connection', 'ClientCount')) },
+    load: { unit: '더미 수(MMOStressConfig.ini ClientCount)', current: () => Number(getIni(readLatin1(path.join(bin, STRESS_INI)), 'Connection', 'ClientCount')),
+      // 한계가 묶인 장면 조건(lib/loadref.js) — dir = 그 판이 쓸 묶음(표 · 설정 사본), 없으면 지금 Run/bin
+      basis: (scene, dir = bin) => sceneBasis(dir, scene) },
   };
 }
 
