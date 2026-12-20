@@ -240,6 +240,7 @@ private:
         WriteCounter(ss, "mmo_dummy_map_hunt_reenter_total", "Arrivals in the hunt map again within the same connection (after dying in town etc.)", _stats.mapHuntReenter);
         WriteCounter(ss, "mmo_dummy_map_hunt_attack_total", "Total attacks the hunters sent", _stats.mapHuntAttackSent);
         WriteCounter(ss, "mmo_dummy_map_hunt_attack_hit_total", "Damage packets whose attacker was the hunter itself", _stats.mapHuntAttackHit);
+        WriteCounter(ss, "mmo_dummy_map_hunt_hit_person_total", "Hits whose victim was not a known monster, i.e. another dummy (hunters use the ranged job, so this should be 0)", _stats.mapHuntHitPerson);
         WriteCounter(ss, "mmo_dummy_map_hunt_target_skip_total", "Targets set aside for a while (could not reach, or missed in a row)", _stats.mapHuntTargetSkip);
         WriteCounter(ss, "mmo_dummy_map_hunt_monster_death_seen_total", "Deaths of known monsters, counted by every hunter that saw them", _stats.mapHuntMonsterDeathSeen);
         WriteCounter(ss, "mmo_dummy_map_hunt_self_death_total", "Deaths of the hunters themselves", _stats.mapHuntSelfDeath);

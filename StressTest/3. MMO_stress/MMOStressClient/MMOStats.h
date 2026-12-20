@@ -136,6 +136,7 @@ struct MMOStats
     std::atomic<int64_t> mapHuntReenter          {0};   // 같은 접속에서 다시 들어감(죽어 마을로 갔다 돌아옴 등)
     std::atomic<int64_t> mapHuntAttackSent       {0};
     std::atomic<int64_t> mapHuntAttackHit        {0};   // 내가 때린 피해(S2C_DAMAGE 의 attackerId = 나)를 받은 수
+    std::atomic<int64_t> mapHuntHitPerson        {0};   // 위 피해 가운데 맞은 쪽이 아는 몬스터가 아닌 것 = 다른 더미를 때림(원거리 직업이라 0 이어야 한다)
     std::atomic<int64_t> mapHuntTargetSkip       {0};   // 다가가지 못했거나 연달아 헛쳐서 그 몬스터를 잠시 제쳐 둠
     std::atomic<int64_t> mapHuntMonsterDeathSeen {0};   // 아는 몬스터의 죽음(S2C_DEATH) — 보는 더미마다 센다
     std::atomic<int64_t> mapHuntSelfDeath        {0};   // 사냥꾼 본인의 죽음
@@ -401,6 +402,7 @@ struct StatsLocal
     int64_t mapHuntReenter          = 0;
     int64_t mapHuntAttackSent       = 0;
     int64_t mapHuntAttackHit        = 0;
+    int64_t mapHuntHitPerson        = 0;
     int64_t mapHuntTargetSkip       = 0;
     int64_t mapHuntMonsterDeathSeen = 0;
     int64_t mapHuntSelfDeath        = 0;
@@ -643,6 +645,7 @@ struct StatsLocal
         if (mapHuntReenter != 0)         g.mapHuntReenter.fetch_add(mapHuntReenter, std::memory_order_relaxed);
         if (mapHuntAttackSent != 0)      g.mapHuntAttackSent.fetch_add(mapHuntAttackSent, std::memory_order_relaxed);
         if (mapHuntAttackHit != 0)       g.mapHuntAttackHit.fetch_add(mapHuntAttackHit, std::memory_order_relaxed);
+        if (mapHuntHitPerson != 0)       g.mapHuntHitPerson.fetch_add(mapHuntHitPerson, std::memory_order_relaxed);
         if (mapHuntTargetSkip != 0)      g.mapHuntTargetSkip.fetch_add(mapHuntTargetSkip, std::memory_order_relaxed);
         if (mapHuntMonsterDeathSeen != 0) g.mapHuntMonsterDeathSeen.fetch_add(mapHuntMonsterDeathSeen, std::memory_order_relaxed);
         if (mapHuntSelfDeath != 0)       g.mapHuntSelfDeath.fetch_add(mapHuntSelfDeath, std::memory_order_relaxed);
@@ -893,6 +896,7 @@ struct StatsLocal
         mapHuntReenter = 0;
         mapHuntAttackSent = 0;
         mapHuntAttackHit = 0;
+        mapHuntHitPerson = 0;
         mapHuntTargetSkip = 0;
         mapHuntMonsterDeathSeen = 0;
         mapHuntSelfDeath = 0;

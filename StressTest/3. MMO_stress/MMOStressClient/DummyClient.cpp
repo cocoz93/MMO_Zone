@@ -60,6 +60,12 @@ namespace
         return dy >= 0.0f ? 2 : 1;       // DOWN : UP
     }
 
+    // 맵 사냥꾼의 직업 — 평타가 원거리인 직업(Run/bin/JobTable.csv 2 도적 · attackRange 5). 원거리는 서버가 요청에 실은 번호의 대상만 맞힌다(CombatSystem.cpp FindChosenTarget).
+    //   근접은 앞쪽에서 가장 가까운 하나를 맞히는데 사냥터는 사람끼리도 맞아서, 몬스터 52마리에 몰린 더미들이 서로를 때렸다(12-17 · 300명 10분에 2,961번 죽음).
+    //   앞이 빌 때만 치고 비켜서게도 해 봤다(12-20 · 300명) — 맞힌 것의 18~55%가 여전히 사람이고, 조일수록 공격 자체가 사라졌다(2분에 9,410 → 290번)
+    constexpr int32_t MAPHUNT_JOB             = 2;
+    constexpr int64_t MAPHUNT_JOB_RETRY_MS    = 2000;   // 직업 답이 없으면 이 간격으로 다시(존 이동 다시 보내기와 같은 값)
+
     // 사냥꾼(더미 QA)
     constexpr int64_t  HUNT_ANSWER_MS     = 5000;
     constexpr int64_t  HUNT_ATTACK_GAP_MS = 500;    // 공격 쿨타임 0.48초(12틱 · CombatSystem.cpp CanAttack) + 한 틱 — 안이면 서버가 말없이 버린다
@@ -182,6 +188,8 @@ void DummyClient::ClearMapHuntSession()
     _mapHuntVisited      = false;
     _mapHuntDead         = false;
     _mapHuntDeadMs       = 0;
+    _mapHuntJob          = 0;
+    _mapHuntJobRetryMs   = 0;
 }
 
 void DummyClient::ClearDiscardSession()
@@ -701,7 +709,10 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             if (mapHunt && reinterpret_cast<const MSG_S2C_DAMAGE*>(packet)->attackerId == _playerId)
             {
                 stats.mapHuntAttackHit += 1;
-                _mapHuntMissStreak = 0;
+                if (MapHuntFind(reinterpret_cast<const MSG_S2C_DAMAGE*>(packet)->targetId) != nullptr)
+                    _mapHuntMissStreak = 0;
+                else
+                    stats.mapHuntHitPerson += 1;
             }
             break;
         case MsgType::S2C_RESPAWN:
@@ -887,6 +898,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleEquipActorStats(stats, packet);
             break;
         case MsgType::S2C_MY_JOB:
+            if (mapHunt)
+                _mapHuntJob = reinterpret_cast<const MSG_S2C_MY_JOB*>(packet)->jobId;
             if (_equipTable != nullptr)
                 _eqJob = reinterpret_cast<const MSG_S2C_MY_JOB*>(packet)->jobId;   // 장착꾼 — 직업 전용 장비 대조(입장 때 한 장)
             break;
@@ -3042,6 +3055,17 @@ bool DummyClient::MapHuntTick(StatsLocal& stats, const MMOStressConfig& config, 
         return true;
     }
 
+    // 3-1) 원거리 직업으로 — 답(S2C_MY_JOB)이 오기 전엔 아무것도 안 친다(근접이면 사람을 때린다). 고르기는 한 번뿐이라 이미 다른 직업인 캐릭터도 되게 운영자 명령으로 바꾼다
+    if (_mapHuntJob != MAPHUNT_JOB)
+    {
+        if (nowMs >= _mapHuntJobRetryMs)
+        {
+            SendCommand(stats, "/job 2");   // MAPHUNT_JOB
+            _mapHuntJobRetryMs = nowMs + MAPHUNT_JOB_RETRY_MS;
+        }
+        return true;
+    }
+
     // 4) 줍기 — 내가 친 몬스터가 곁에서 죽었다(MapHuntOnDeath 가 잡아 둔 때)
     if (_mapHuntPickupAtMs != 0 && nowMs >= _mapHuntPickupAtMs)
     {
@@ -3098,7 +3122,7 @@ bool DummyClient::MapHuntTick(StatsLocal& stats, const MMOStressConfig& config, 
     const float dx = tx - _x;
     const float dy = ty - _y;
 
-    // 6) 닿으면 — 앞으로 돌아서 친다
+    // 6) 닿으면 — 앞으로 돌아서 친다. 원거리 직업이지만 5칸에서 쏘지 않고 붙는다 — 줍기 반경이 2칸이라 멀리서 잡으면 줍기 부하가 준다(4칸에서 쳤더니 2분에 1,250번 · 붙으면 3,600~5,100번 · 300명)
     if (dist <= MAPHUNT_REACH)
     {
         _mapHuntBestDist   = dist;

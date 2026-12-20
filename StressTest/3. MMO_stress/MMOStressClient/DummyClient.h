@@ -510,6 +510,8 @@ private:
     bool        _mapHuntVisited        = false;  // 이번 접속에서 사냥 맵에 들어간 적 있다 — 다음 도착은 재진입
     bool        _mapHuntDead           = false;
     int64_t     _mapHuntDeadMs         = 0;
+    int32_t     _mapHuntJob            = 0;      // 내 직업(S2C_MY_JOB) — 원거리 직업이 되기 전엔 안 친다
+    int64_t     _mapHuntJobRetryMs     = 0;      // 이 시각이 되면 직업 바꾸기를 (다시) 보낸다
 
     // 사냥 — 더미 QA 용. 앞 넷은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearHuntSession)
     bool        _huntWorker      = false;
