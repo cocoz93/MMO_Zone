@@ -10,6 +10,8 @@ const path = require('path');
 const { runsDir } = require('./paths');
 
 const limitFile = root => path.join(runsDir(root), 'limit.json');
+// 부하 크기에 붙이는 말 — 연결부가 load.label 을 내면 그것(방 수로 재는 서버), 없으면 「명」. 화면 글에만 쓴다(흔들림 표본의 열쇠는 안 바꾼다 — 옛 표본이 무효가 된다)
+const unitOf = adapter => (adapter && adapter.load && adapter.load.label) || '명';
 const keyOf = (name, scene) => `${name}|${scene}`;
 
 // 돌려주는 것 = { entry } · 없으면 { none: 까닭 } · 파일이 깨졌으면 { bad: 까닭 } — 「없음」과 「못 읽음」을 가른다
@@ -48,10 +50,10 @@ function loadAt(root, adapter, scene, share, dir) {
   if (now.why) return { why: now.why };
   if (now.basis && now.basis !== r.entry.basis) return { why: `${r.entry.basis ? `장면 조건이 한계를 잰 때와 다름(잰 때 ${r.entry.basis} · 이 묶음 ${now.basis})` : '한계 기록에 장면 조건 지문이 없음'} — 옛 한계를 안 씀. perf.js limit 으로 다시 찾을 것` };
   const load = Math.floor(r.entry.limit * share);
-  if (load < 1) return { why: `한계 ${r.entry.limit} × ${share} 가 1 명 미만` };
+  if (load < 1) return { why: `한계 ${r.entry.limit} × ${share} 가 1${unitOf(adapter)} 미만` };
   return { load, limit: r.entry.limit, share, basis: now.basis };
 }
 // 커밋 비교 인원 — 연결부가 판마다 인원을 못 바꾸면 null(리포 값 그대로 · 시험용 연결부)
 const compareLoad = (root, adapter, cfg, scene, dir) => (adapter && adapter.load ? loadAt(root, adapter, scene, cfg.limit.share, dir) : null);
 
-module.exports = { limitFile, readLimit, saveLimit, basisOf, loadAt, compareLoad };
+module.exports = { unitOf, limitFile, readLimit, saveLimit, basisOf, loadAt, compareLoad };

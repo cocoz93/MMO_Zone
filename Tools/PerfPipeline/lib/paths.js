@@ -7,6 +7,16 @@ const path = require('path');
 
 const TOOL = path.resolve(__dirname, '..');   // Tools/PerfPipeline — 사본이면 사본 폴더
 function repoRoot() { return process.env.PERF_REPO_ROOT ? path.resolve(process.env.PERF_REPO_ROOT) : path.resolve(TOOL, '..', '..'); }
+// 잴 리포 — 실행 묶음 · 결과 폴더 · 소스 지문 · AI 샌드박스가 보는 폴더. --repo <폴더> 로 받고, 없으면 공정이 든 리포(옛 그대로)
+//   위 repoRoot() 는 공정이 든 리포 = 「도구 자리」다 — PC 잠금 · guard.js · pipeline.json · 표본 도구는 늘 거기서 찾는다.
+//   왜 나누나 — 공정 하나로 여러 서버를 잰다. 잠금을 잴 리포에서 찾으면 리포마다 잠금이 따로라 두 서버의 판이 한 PC 에서 겹친다
+function targetRoot(opt = {}) {
+  if (opt.repo === undefined) return repoRoot();
+  if (typeof opt.repo !== 'string') throw new Error('잴 리포를 안 줌 — --repo <폴더>');
+  const dir = path.resolve(opt.repo);
+  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`잴 리포 폴더가 없음: ${dir}`);
+  return dir;
+}
 const runsDir = (root = repoRoot()) => path.join(root, 'build-vs', 'perf-runs');      // 결과물은 전부 여기 — git 무시(.gitignore build-*/)
 const nativeBuildDir = (root = repoRoot()) => path.join(root, 'build-vs', 'perf-native');
 const pipelineDir = (root = repoRoot()) => path.join(root, 'Tools', 'Pipeline');       // 컨텐츠 공정 — guard.js · pipeline.json 을 상대 경로로 읽는다
@@ -42,4 +52,4 @@ function whyOf(dotted) {
   return x && typeof x === 'object' && 'why' in x ? x.why : null;
 }
 
-module.exports = { TOOL, repoRoot, runsDir, nativeBuildDir, pipelineDir, botCommon, EXIT, config, whyOf, CONFIG_FILE };
+module.exports = { TOOL, repoRoot, targetRoot, runsDir, nativeBuildDir, pipelineDir, botCommon, EXIT, config, whyOf, CONFIG_FILE };

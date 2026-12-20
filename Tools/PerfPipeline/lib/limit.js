@@ -16,7 +16,7 @@ const path = require('path');
 const { EXIT } = require('./paths');
 const { measureOne } = require('./measure');
 const { nextSeq } = require('./compare');
-const { saveLimit, basisOf, loadAt } = require('./loadref');
+const { saveLimit, basisOf, loadAt, unitOf } = require('./loadref');
 
 const writeJson = (file, obj) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n'); };
 
@@ -130,14 +130,14 @@ async function headroom({ adapter, bundle, scene, cfg, runRoot, root, gate = nul
   const share = cfg.limit.headroomShare;
   const la = loadAt(root, adapter, scene, share, bundle.dir);
   if (la.why) return { kind: 'noLimit', ok: false, complete: false, label: '쓸 한계 기록 없음', why: la.why, share, scene, runs: [] };
-  log(`여유 판 — ${scene} · 한계 ${la.limit} × ${share} = ${la.load}명`);
+  log(`여유 판 — ${scene} · 한계 ${la.limit} × ${share} = ${la.load}${unitOf(adapter)}`);
   const st = { load: la.load, runs: [], verdict: null };
   const r = await holdsAt({ adapter, bundle, scene, st, confirmRuns: cfg.limit.confirmRuns, retries: cfg.compare.retriesPerSlot, runRoot, root, gate, timeoutMs, measure, log });
   const base = { load: la.load, limit: la.limit, share, scene, runs: st.runs, fails: st.fails === undefined ? null : st.fails, total: st.total === undefined ? null : st.total };
   if (r.stop) return Object.assign(base, { kind: r.stop, ok: false, complete: false, label: '판정 못 함', why: r.why });
   const ok = r.verdict !== 'fail';
   return Object.assign(base, { kind: ok ? 'held' : 'failed', ok, complete: true, label: ok ? '여유 유지' : '여유 줄어듦',
-    why: ok ? null : `한계 ${la.limit}명의 ${Math.round(share * 100)}%(${la.load}명)에서 ${st.total}판 중 ${st.fails}판 실패` });
+    why: ok ? null : `한계 ${la.limit}${unitOf(adapter)}의 ${Math.round(share * 100)}%(${la.load}${unitOf(adapter)})에서 ${st.total}판 중 ${st.fails}판 실패` });
 }
 
 module.exports = { limitCore, holdsAt, headroom, verdictOf, exitOfLimit, badArgs };

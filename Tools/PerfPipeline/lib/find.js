@@ -224,8 +224,8 @@ async function findCore({ opt, root, runRoot, adapterOf, log = () => {}, warn = 
   };
   if (fromFile) return analyzeFile(path.resolve(o.samples), typeof o['self-clock'] === 'string' ? path.resolve(o['self-clock']) : null, typeof o.src === 'string' ? path.resolve(o.src) : a.workDir, {});
 
-  // 표본 판 — 표본 도구는 공정의 도구다(묶음에 안 든다). 없으면 준비물 빠짐
-  const sampler = path.join(nativeBuildDir(root), 'Release', process.platform === 'win32' ? 'perf_sampler.exe' : 'perf_sampler');
+  // 표본 판 — 표본 도구는 공정의 도구다(묶음에 안 들고, 잴 리포가 아니라 도구 자리에 있다). 없으면 준비물 빠짐
+  const sampler = path.join(nativeBuildDir(), 'Release', process.platform === 'win32' ? 'perf_sampler.exe' : 'perf_sampler');
   if (!fs.existsSync(sampler)) { warn(`준비 안 됨 — 표본 도구 없음: ${sampler} (node Tools/PerfPipeline/native/check-sampler.js --build 로 짓는다)`); return { code: EXIT.cannotStart, why: `표본 도구 없음: ${sampler}` }; }
   let gate;
   try { gate = gateFromOptions(a.gateProfile, o, { log, sample: true }); } catch (e) { warn(e.message); return { code: EXIT.cannotStart, why: e.message }; }

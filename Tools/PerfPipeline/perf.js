@@ -1,6 +1,8 @@
 'use strict';
 // 서버 성능 공정 실행기(플랜 2.1) — 순서를 쥔 것은 이것 하나다. 숫자 해석은 판정기, 서버 지식은 연결부 몫이고 이 파일은 서버 이름을 모른다
 //   쓰는 법: node Tools/PerfPipeline/perf.js <명령> [--adapter <이름|파일>] [그 밖의 인자]
+//     --repo <폴더>  어느 명령에나 — 잴 서버의 리포(실행 묶음 · 결과 폴더 · 소스 지문 · AI 샌드박스). 없으면 공정이 든 리포.
+//               잠금 · 차단 부품 · 표본 도구는 늘 공정이 든 리포 것을 쓴다(lib/paths.js targetRoot). check · verify · tidy 는 안 받는다
 //     adapter   연결부 약속 열넷만 검사 — 빠지면 「약속 빠짐: <이름>」 종료 2
 //     hash      성능 지문 — 못 읽으면 값 대신 「지문 읽기 실패」 종료 3
 //     measure   판 하나 — --scene <장면> [--bundle <실행 묶음 폴더>] [--run-root <판 묶음 폴더>] [--set k=v,…] [--timeout-sec <초>] [--load <명>]
@@ -50,7 +52,7 @@
 //   끝 코드 = lib/paths.js 의 EXIT
 const fs = require('fs');
 const path = require('path');
-const { EXIT, repoRoot, runsDir } = require('./lib/paths');
+const { EXIT, repoRoot, targetRoot, runsDir } = require('./lib/paths');
 const { loadAdapter, AdapterError } = require('./lib/adapter');
 const { perfHash } = require('./lib/srchash');
 const lock = require('./lib/lock');
@@ -67,6 +69,7 @@ const { confirmCore } = require('./lib/longrun');
 const runs = require('./lib/runs');
 const { checkCore, verifyCore } = require('./lib/check');
 const { limitCore } = require('./lib/limit');
+const { unitOf } = require('./lib/loadref');
 
 // --키 값 · --깃발(값 없음) · 나머지는 차례 인자
 function parseArgs(argv) {
@@ -84,12 +87,12 @@ const say = s => process.stdout.write(s + '\n');
 const warn = s => process.stderr.write(s + '\n');
 
 function adapterOf(opt, extra = {}) {
-  return loadAdapter(opt.adapter, Object.assign({ root: repoRoot(), opt }, extra));
+  return loadAdapter(opt.adapter, Object.assign({ root: targetRoot(opt), opt }, extra));
 }
 
 // 판 묶음 폴더 · 연결부 · 관문 · 설정을 한 번에 — noise · compare · build 공통
 function setup(opt) {
-  const root = repoRoot();
+  const root = targetRoot(opt);
   const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
   fs.mkdirSync(runRoot, { recursive: true });
   const a = adapterOf(opt, { runRoot });
@@ -131,8 +134,8 @@ const COMMANDS = {
     return bad ? EXIT.cannotStart : EXIT.ok;
   },
   hash(opt) {
-    const root = opt.root ? require('path').resolve(opt.root) : repoRoot();
-    const r = perfHash(root);
+    const root = opt.root ? require('path').resolve(opt.root) : targetRoot(opt);
+    const r = perfHash(root, opt.adapter ? adapterOf(opt).source : null);
     if (!r.ok) { warn(r.why); return EXIT.hashFail; }
     say(`성능 지문 ${r.hash} — 파일 ${r.files}개 (${root})`);
     return EXIT.ok;
@@ -213,10 +216,10 @@ const COMMANDS = {
       }
       say(`한계 찾기 — ${a.name} · ${opt.scene} · 묶음 ${bundle.hash.slice(0, 12)} · 인원 ${args.from}~${args.to} 사이를 반씩 좁힘(버틴 인원의 ${args.resolution * 100}% 안까지) · 실패 인원에서 ${args.confirmRuns}판 더`);
       const r = await limitCore(Object.assign({ adapter: a, bundle, scene: opt.scene, runRoot, root, gate, timeoutMs, log: say }, args));
-      const rec = r.record;
-      const LINE = { boundary: `한계 ${rec.limit}명(${rec.fail_at}명에서 과반 실패) · 기록 ${r.saved} — 이제 커밋 비교 ${Math.floor(rec.limit * cfg.limit.share)}명 · 여유 판 ${Math.floor(rec.limit * cfg.limit.headroomShare)}명`,
-        belowFrom: `시작 인원 ${rec.from}명부터 과반 실패 — --from 을 내려 다시(기록 안 바꿈)`, reachedTo: `끝 인원 ${rec.to}명까지 버팀 — --to 를 올려 다시(기록 안 바꿈)` };
-      if (LINE[rec.reason]) say(LINE[rec.reason]); else warn(`멈춤(${rec.reason}) — ${rec.stop ? rec.stop.why : ''}${rec.limit !== null ? ` · 여기까지 통과 ${rec.limit}명` : ''}`);
+      const rec = r.record, U = unitOf(a);
+      const LINE = { boundary: `한계 ${rec.limit}${U}(${rec.fail_at}${U}에서 과반 실패) · 기록 ${r.saved} — 이제 커밋 비교 ${Math.floor(rec.limit * cfg.limit.share)}${U} · 여유 판 ${Math.floor(rec.limit * cfg.limit.headroomShare)}${U}`,
+        belowFrom: `시작 인원 ${rec.from}${U}부터 과반 실패 — --from 을 내려 다시(기록 안 바꿈)`, reachedTo: `끝 인원 ${rec.to}${U}까지 버팀 — --to 를 올려 다시(기록 안 바꿈)` };
+      if (LINE[rec.reason]) say(LINE[rec.reason]); else warn(`멈춤(${rec.reason}) — ${rec.stop ? rec.stop.why : ''}${rec.limit !== null ? ` · 여기까지 통과 ${rec.limit}${U}` : ''}`);
       say(`결과 파일: ${r.file}`);
       return r.exit;
     } finally {
@@ -301,7 +304,7 @@ const COMMANDS = {
   // 원인 찾기(플랜 2.1 · 2.4) — 표본 판은 판정에 안 쓰는 판이다(관문은 가동 시간만 풂). 표본은 판 폴더의 sample.json, 시계는 그 판의 report.json self_clock
   //   몸은 lib/find.js findCore(한 바퀴와 같이 씀). 잠금은 표본 판 동안만 core 가 쥔다
   async find(opt) {
-    const root = repoRoot();
+    const root = targetRoot(opt);
     const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
     fs.mkdirSync(runRoot, { recursive: true });
     const r = await findCore({ opt, root, runRoot, adapterOf: o => adapterOf(o, { runRoot }), log: say, warn, holdLock: true });
@@ -311,7 +314,7 @@ const COMMANDS = {
   //   빌드 · 결과 같음 · 판정은 한 바퀴(round)가 한다. 공정은 커밋하지 않는다. 몸은 lib/fix.js fixCore(한 바퀴와 같이 씀)
   async fix(opt) {
     if (typeof opt.find !== 'string') { warn('원인 찾기 결과를 안 줌 — --find <find-N.json>'); return EXIT.cannotStart; }
-    const root = repoRoot();
+    const root = targetRoot(opt);
     const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
     fs.mkdirSync(runRoot, { recursive: true });
     const a = adapterOf(opt, { runRoot });
@@ -380,7 +383,7 @@ const COMMANDS = {
     if (typeof opt.scene !== 'string') { warn('장면을 안 줌 — --scene <이름>'); return EXIT.cannotStart; }
     const load = opt.load === undefined ? null : Number(opt.load);
     if (load !== null && !(typeof opt.load === 'string' && Number.isInteger(load) && load > 0)) { warn(`판 인원은 양의 정수 — --load ${opt.load}`); return EXIT.cannotStart; }
-    const root = repoRoot();
+    const root = targetRoot(opt);
     const runRoot = typeof opt['run-root'] === 'string' ? path.resolve(opt['run-root']) : newRunRoot(runsDir(root));
     fs.mkdirSync(runRoot, { recursive: true });
     const a = adapterOf(opt, { runRoot });
@@ -453,6 +456,7 @@ const COMMANDS = {
 };
 // 아직 안 붙은 명령 — 붙는 조각 번호(플랜 7절). 지금은 없음
 const LATER = {};
+const HERE_ONLY = new Set(['check', 'verify', 'tidy']);
 const DISK_CMDS = new Set(['build', 'measure', 'noise', 'limit', 'compare', 'same', 'find', 'fix', 'round', 'loop', 'confirm', 'check']);
 
 async function main() {
@@ -467,9 +471,15 @@ async function main() {
     warn(LATER[cmd] ? `명령 ${cmd} 는 아직 없다 — 플랜 조각 ${LATER[cmd]} 에서 붙는다` : `모르는 명령: ${cmd}`);
     return EXIT.cannotStart;
   }
+  // 잴 리포 — 폴더가 없으면 시작 전에 멈춘다. 머지 전 검사 · 시험 결과 치우기는 공정이 든 리포의 것이라 --repo 를 안 받는다
+  //   (받은 척하고 이 리포를 보면 「통과」가 다른 서버 이야기가 된다)
+  if (opt.repo !== undefined) {
+    if (HERE_ONLY.has(cmd)) { warn(`명령 ${cmd} 는 공정이 든 리포만 본다 — --repo 를 안 받음`); return EXIT.cannotStart; }
+    try { targetRoot(opt); } catch (e) { warn(e.message); return EXIT.cannotStart; }
+  }
   // 디스크 여유 — 빌드 · 판을 띄우는 명령은 시작 전에(도중에 실패하지 않게). 모자라면 드라이브 · 여유 MB 를 찍고 종료 2
   if (DISK_CMDS.has(cmd)) {
-    const g = runs.diskGate({ dir: runsDir(repoRoot()), what: `perf ${cmd}` });
+    const g = runs.diskGate({ dir: runsDir(targetRoot(opt)), what: `perf ${cmd}` });
     if (!g.ok) { warn(g.why); return EXIT.cannotStart; }
   }
   try {

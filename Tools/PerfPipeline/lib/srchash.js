@@ -56,8 +56,15 @@ function sourceHash(root, { dirs, required = [], cut = null } = {}) {
 
 // 성능 지문 — 컨텐츠 공정의 SOURCE_DIRS 에서 컨텐츠마다 반드시 바뀌는 두 자리만 뺀다(플랜 7절 조각 17 「성능 지문」)
 //   폴더 목록은 그 리포의 bot-tool-common.js 가 내보내는 SOURCE_DIRS 를 읽는다. 못 읽으면 실패
-function perfHash(root, opts = {}) {
-  const set = Object.assign({}, config().perfHash, opts);
+//   source = 연결부가 낸 목록 { dirs, required }(선택 칸 · lib/adapter.js) — 그 리포에 SOURCE_DIRS 가 없을 때. 적힌 폴더가 하나라도 없으면 실패한다
+//     (SOURCE_DIRS 는 리포마다 있을 수도 없을 수도 있는 폴더라 있는 것만 세지만, 연결부가 적은 것은 다 있어야 한다 — 빠진 채 세면 그 폴더의 변화를 못 본다)
+function perfHash(root, source = null) {
+  if (source) {
+    const gone = source.dirs.filter(d => !fs.existsSync(path.join(root, d)));
+    if (gone.length) return fail(`연결부가 적은 소스 폴더가 없음: ${gone.join(' · ')} (${root})`);
+    return sourceHash(root, { dirs: source.dirs, required: source.required || source.dirs });
+  }
+  const set = config().perfHash;
   let dirs;
   try { dirs = require(botCommon(root)).SOURCE_DIRS; } catch (e) { return fail(`SOURCE_DIRS 를 못 읽음(${botCommon(root)}) — ${e.message.split('\n')[0]}`); }
   if (!Array.isArray(dirs) || !dirs.length) return fail('SOURCE_DIRS 가 비었음');

@@ -116,7 +116,7 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
   const re = readBundle(bundle.dir);
   if (re.ok && re.changed.length) return finish('wrongBundle', `실행 묶음 파일이 기록과 다름: ${re.changed.join(' · ')}`);
 
-  env.source_before = perfHash(root);
+  env.source_before = perfHash(root, adapter.source);
   // 관문 판 앞 — 어기면(enforce) 띄우지 않는다. record 면 값과 어긴 것만 적고 띄운다
   let g0 = null;
   if (gate) {
@@ -130,7 +130,11 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
   const timeoutMs = Number.isFinite(timeoutOverride) && timeoutOverride > 0 ? timeoutOverride : ((sc.warmup + sc.window) * cfg.timeoutFactor + cfg.timeoutPadSec) * 1000;
   const t0 = Date.now();
   let h;
-  try { h = await adapter.run(bundle, sc, runDir, perRun); } catch (e) { return finish('cannotLaunch', `띄우지 못함 — ${e.message}`); }
+  try { h = await adapter.run(bundle, sc, runDir, perRun); } catch (e) {
+    // 연결부가 「PC 가 안 비어 안 띄웠다」고 알리면(e.contaminated) 판 앞 관문 어김과 같이 — 같은 자리를 다시 잰다
+    if (e.contaminated) return finish('contaminated', `연결부가 오염으로 알림 — ${e.message}`, { contam: [{ check: 'launch', why: e.message }] });
+    return finish('cannotLaunch', `띄우지 못함 — ${e.message}`);
+  }
   env.command = h.command;
   env.pid = h.pid;
   env.requested = h.requested || {};
@@ -148,7 +152,7 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
   const ex = await h.done;
   clearTimeout(timer);
   env.exit = { code: ex.code, signal: ex.signal || null, wall_ms: Date.now() - t0, timeout_ms: timeoutMs };
-  env.source_after = perfHash(root);
+  env.source_after = perfHash(root, adapter.source);
   // 관문 판 뒤 — 판 도중 소스 · 업데이트 기록 · 잔열. 어긴 것은 contam 에 모으고, 정상으로 끝난 판이면 아래에서 contaminated 로 바꾼다
   env.contam = [];
   if (gate) {
@@ -157,7 +161,7 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
     env.gate.would_fail = [...env.gate.would_fail, ...g1.fails.map(f => f.check)];
     if (!g1.ok) env.contam = g1.fails;
   }
-  const contamWhy = () => '관문 판 뒤 어김 — ' + env.contam.map(f => f.why).join(' · ');
+  const contamWhy = () => (env.contam.every(f => f.check === 'report') ? '연결부가 오염으로 알림 — ' : '관문 판 뒤 어김 — ') + env.contam.map(f => f.why).join(' · ');
   if (timedOut) return finish('timeout', `${timeoutMs / 1000}초 안에 안 끝남 — 공정이 멈춤`);
 
   // 보고 — 못 읽거나 지나간 양이 0 이면 「못 읽음」(0 으로 읽지 않는다). 죽은 판도 보고부터 본다(무엇이 남았나 기록)
@@ -165,6 +169,8 @@ async function measureOne({ adapter, bundle, scene, runRoot, root, perRun = { se
   try { rep = await adapter.report(runDir); } catch (e) { rep = { unreadable: e.message }; }
   if (ex.code !== 0) return finish('died', `끝 코드 ${ex.code}${ex.signal ? ' · ' + ex.signal : ''}`, { report_note: rep && rep.unreadable || null });
   if (!rep || rep.unreadable) return finish('unreadable', `보고를 못 읽음 — ${rep ? rep.unreadable : '연결부가 아무것도 안 돌려줌'}`);
+  // 연결부가 「이 판은 재는 쪽이 흐렸다」고 알림(부하 더미가 제때 못 보냄 등) — 관문 어김과 같이 다뤄 같은 자리를 다시 잰다. 「못 읽음」으로 두면 흔들림 표본 · 한계 찾기가 거기서 통째로 멈춘다
+  if (rep.contaminated) env.contam.push({ check: 'report', why: String(rep.contaminated) });
   const passed = Object.entries(rep.passed || {});
   if (!passed.length || passed.some(([, v]) => !(Number(v) > 0))) return finish('unreadable', `지나간 양이 0 이거나 없음 — ${JSON.stringify(rep.passed || {})}`);
 

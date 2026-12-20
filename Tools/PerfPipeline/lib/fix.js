@@ -171,7 +171,7 @@ async function runFix({ root, adapter, workDir, candidate, candidates, recordDir
   if (seen.length) return end('answerVisible', `작업 폴더에 ${seen.join(' · ')} 이 있음 — AI 가 답을 본다(연결부가 사본을 뜰 때 빼야 함)`);
   if (!fs.existsSync(workDir)) return end('noGuard', `작업 폴더가 없음: ${workDir}`);
 
-  const pdir = pipelineDir(root);
+  const pdir = pipelineDir();   // 도구 자리 — 잴 리포(root)에는 컨텐츠 공정이 없을 수 있다
   let guard, def;
   try { guard = require(path.join(pdir, 'guard.js')); def = JSON.parse(fs.readFileSync(path.join(pdir, 'pipeline.json'), 'utf8')); }
   catch (e) { return end('noGuard', `컨텐츠 공정의 guard.js · pipeline.json 을 못 읽음(${pdir}) — ${e.message.split('\n')[0]}`); }

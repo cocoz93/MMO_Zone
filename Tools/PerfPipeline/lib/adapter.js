@@ -4,7 +4,7 @@
 //   이 파일은 서버 이름을 모른다. 찾는 곳 = 이름이면 adapters/<이름>.js, 경로면 그 파일
 const fs = require('fs');
 const path = require('path');
-const { TOOL } = require('./paths');
+const { TOOL, config } = require('./paths');
 
 const isFn = v => typeof v === 'function';
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -88,6 +88,17 @@ const PROMISES = [
   { no: 14, what: '준비 확인', keys: { ready: 'function' } },
 ];
 const KEYS = PROMISES.flatMap(p => Object.keys(p.keys));
+// 선택 칸 — 없어도 되지만 있으면 꼴이 맞아야 한다(틀린 채 두면 판을 다 돌고 나서야 드러난다)
+//   source = { dirs, required } — 판 앞뒤로 소스 지문을 셀 폴더(없으면 공정이 든 리포의 SOURCE_DIRS 규칙)
+const OPTIONAL = {
+  source: v => {
+    const strs = x => Array.isArray(x) && x.length > 0 && x.every(isStr);
+    if (!isObj(v)) return '객체여야 함';
+    if (!strs(v.dirs)) return 'dirs 가 글자 하나 이상의 배열이 아님';
+    if (v.required !== undefined && !strs(v.required)) return 'required 가 글자 하나 이상의 배열이 아님';
+    return null;
+  },
+};
 
 // 문제 목록 — 비었으면 약속을 다 채운 것. 줄마다 「약속 빠짐: <키> (약속 n …)」 또는 「약속 틀림: <키> — 까닭 (약속 n …)」
 function problems(a) {
@@ -100,6 +111,11 @@ function problems(a) {
       const why = SHAPES[shape](a[k]);
       if (why) out.push(`약속 틀림: ${k} — ${why} ${tag}`);
     }
+  }
+  for (const [k, shape] of Object.entries(OPTIONAL)) {
+    if (a[k] === undefined) continue;
+    const why = shape(a[k]);
+    if (why) out.push(`약속 틀림: ${k} — ${why} (선택 칸)`);
   }
   // 방식에 따라 같이 있어야 하는 것(약속 7) — counts 는 최소 종류 수, invariants 는 불변 조건이 하나 이상
   if (a.sameMode === 'counts' && !Number.isInteger(a.minKinds)) out.push('약속 틀림: minKinds — counts 방식은 최소 종류 수가 있어야 함 (약속 7 결과 같음 녹음)');
@@ -121,7 +137,9 @@ function loadAdapter(spec, ctx = {}) {
   if (!fs.existsSync(file)) throw new AdapterError([`연결부를 못 찾음: ${spec} (${file})`]);
   let mod;
   try { mod = require(file); } catch (e) { throw new AdapterError([`연결부를 못 올림: ${file} — ${e.message.split('\n')[0]}`]); }
-  const a = isFn(mod.create) ? mod.create(ctx) : mod;
+  // ctx.lib — 다른 리포에 든 연결부는 ../lib 를 못 부르므로 묶음 쓰기 · 지문 셈을 건네준다(연결부가 따로 짜면 지문 꼴이 어긋난다)
+  const { writeBundle } = require('./measure'), { sourceHash, fileSha } = require('./srchash');
+  const a = isFn(mod.create) ? mod.create(Object.assign({ lib: { writeBundle, sourceHash, fileSha, config } }, ctx)) : mod;
   const bad = problems(a);
   if (bad.length) throw new AdapterError(bad);
   return a;

@@ -156,6 +156,83 @@ section('자기 지문', () => {
   check(real.ok && HEX.test(real.hash) && real.files > 100, `이 리포의 성능 지문이 나옴`, real.ok ? `${real.hash} · 파일 ${real.files}개` : real.why);
 });
 
+// ── 잴 리포 따로 지정(12-20) — --repo 로 준 리포에서 소스 지문 · 결과 폴더를, 공정이 든 리포(도구 자리)에서 차단 부품 · 표본 도구를 찾나
+//   잴 리포 = 컨텐츠 공정 · 봇 시험 폴더가 없는 git 리포(실제로 붙일 서버의 모양). 도구 자리 = 표식을 심은 가짜 리포(PERF_REPO_ROOT)
+//   두 자리를 뒤바꾸면 걸리게 — 차단 부품은 도구 자리에만, 소스는 잴 리포에만 둔다
+section('잴 리포', async () => {
+  const { measureOne } = require('./lib/measure');
+  const { unitOf } = require('./lib/loadref');
+  const tool = path.join(TMP, 'repo-tool'), target = path.join(TMP, 'repo-target');
+  put(path.join(tool, 'Tools', 'Pipeline', 'guard.js'), "module.exports = { wrap: (def, root) => { throw new Error('도구자리표식 뿌리=' + root); } };");
+  put(path.join(tool, 'Tools', 'Pipeline', 'pipeline.json'), '{}');
+  put(path.join(tool, 'Tests', 'BotTest', 'bot-tool-common.js'), fs.readFileSync(path.join(repoRoot(), 'Tests', 'BotTest', 'bot-tool-common.js')));
+  put(path.join(target, 'server', 'a.cpp'), 'int a = 1;\n'); put(path.join(target, 'docs', 'note.md'), 'x\n');
+  const git = a => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'core.autocrlf=false', ...a], { cwd: target, encoding: 'utf8', windowsHide: true });
+  git(['init', '-q']); git(['add', '-A']); git(['commit', '-q', '-m', 'init']);
+  const ad = path.join(TMP, 'repo-adapter.js');
+  const body = extra => FULL_ADAPTER.replace("module.exports = {", "module.exports.create = ctx => ({").replace(/\};\s*$/, '});\n')
+    .replace("name: 'fake'", "name: 'r=' + ctx.root").replace("workDir: 'C:/nowhere'", 'workDir: ctx.root').replace("ready: () => []", "ready: () => ['멈춤표식']" + extra);
+  put(ad, body(", source: { dirs: ['server'] }"));
+  const env = { PERF_REPO_ROOT: tool };
+  const out = x => `${x.status} · ${(x.stdout + x.stderr).trim().split(/\r?\n/).pop()}`;
+
+  const src = { dirs: ['server'] };
+  const h0 = perfHash(target, src);
+  put(path.join(target, 'docs', 'note.md'), 'y\n');
+  const h1 = perfHash(target, src);
+  put(path.join(target, 'server', 'a.cpp'), 'int a = 2;\n');
+  const h2 = perfHash(target, src);
+  check(h0.ok && h0.files === 1 && h0.hash === h1.hash && h2.ok && h2.hash !== h0.hash, '연결부가 적은 폴더만 셈 — 그 안이 바뀌면 다른 값 · 밖이 바뀌면 같은 값', `${h0.hash} · ${h1.hash} · ${h2.hash}`);
+  const g = perfHash(target, { dirs: ['server', 'nodir'], required: ['server'] }), n = perfHash(target);
+  check(!g.ok && /nodir/.test(g.why) && !n.ok && !('hash' in n), '적은 폴더가 하나라도 없으면 실패 · 목록도 SOURCE_DIRS 도 없으면 실패(값을 안 냄)', `${g.why} / ${n.why}`);
+
+  let x = perf(['adapter', '--adapter', ad, '--repo', target], env);
+  check(x.status === EXIT.ok && x.stdout.includes('r=' + target), '--repo → 연결부가 잴 리포를 뿌리로 받음', out(x));
+  x = perf(['adapter', '--adapter', ad], env);
+  check(x.status === EXIT.ok && x.stdout.includes('r=' + tool), '--repo 없음 → 공정이 든 리포 그대로', out(x));
+  x = perf(['hash', '--adapter', ad, '--repo', target], env);
+  check(x.status === EXIT.ok && x.stdout.includes(h2.hash), 'hash — 잴 리포를 연결부 목록으로 셈', out(x));
+
+  // 결과 폴더는 잴 리포에 · 측정기가 판 앞뒤에 세는 지문도 잴 리포 것
+  x = perf(['measure', '--adapter', ad, '--repo', target, '--scene', 'a', '--bundle', path.join(TMP, '없는묶음')], env);
+  const made = d => fs.existsSync(path.join(d, 'build-vs', 'perf-runs'));
+  check(x.status !== EXIT.ok && made(target) && !made(tool), '결과 폴더는 잴 리포에 생김 · 도구 자리에는 안 생김', out(x));
+  const mr = path.join(TMP, 'repo-measure'); fs.mkdirSync(mr);
+  const exe = path.join(mr, 'x.exe'); put(exe, 'x');
+  const sha = require('crypto').createHash('sha256').update('x').digest('hex');
+  const A = { name: 'f', scenes: [{ name: 's', warmup: 0, window: 1, required: true, kind: 'synthetic' }], metrics: { primary: { name: 'p', better: 'lower' }, secondary: { name: 'q', better: 'lower' }, control: [], pick: () => 'p' },
+    ready: async () => [], run: async (b, s, d, p) => ({ pid: 1, command: [exe], requested: {}, done: Promise.resolve({ code: 0 }) }), stop: async () => {}, report: () => null, restore: () => {}, source: src };
+  const m = await measureOne({ adapter: A, bundle: { dir: mr, hash: 'h', files: { 'x.exe': sha } }, scene: 's', runRoot: mr, root: target, perRun: { seq: 1 } });
+  check(m.env.source_before && m.env.source_before.hash === h2.hash && m.env.source_after && m.env.source_after.hash === h2.hash, '판 앞뒤 소스 지문 = 잴 리포의 연결부 목록', JSON.stringify([m.outcome, m.env.source_before, m.env.source_after]));
+
+  // 연결부가 알린 오염 — 필수 조건을 다 채워도 contaminated · 어긴 판이면 requiredFail 에 오염이 붙음(부른 쪽이 다시 잰다)
+  const full = ok => ({ primary: 1, secondary: 1, passed: { n: 1 }, applied: {}, required: Object.fromEntries(['throughput', 'ticks', 'loss', 'latency'].map(k => [k, { ok }])) });
+  const run1 = rep => measureOne({ adapter: Object.assign({}, A, { report: () => rep, selfClock: () => null }), bundle: { dir: mr, hash: 'h', files: { 'x.exe': sha } }, scene: 's', runRoot: mr, root: target, perRun: { seq: 1 } });
+  const c0 = await run1(full(true)), c1 = await run1(Object.assign(full(true), { contaminated: '더미 밀림' })), c2 = await run1(Object.assign(full(false), { contaminated: '더미 밀림' }));
+  check(c0.outcome === 'ok' && !c0.contam.length && c1.outcome === 'contaminated' && /연결부.*더미 밀림/.test(c1.why) && c2.outcome === 'requiredFail' && c2.contam.length === 1, '연결부가 알린 오염 → 다시 재는 갈래로 · 알림이 없으면 그대로', [c0, c1, c2].map(r => `${r.outcome}/${r.contam.length}`).join(' · '));
+
+  const boom = e => measureOne({ adapter: Object.assign({}, A, { run: async () => { throw e; } }), bundle: { dir: mr, hash: 'h', files: { 'x.exe': sha } }, scene: 's', runRoot: mr, root: target, perRun: { seq: 1 } });
+  const b0 = await boom(new Error('고장')), b1 = await boom(Object.assign(new Error('유휴 CPU'), { contaminated: true }));
+  check(b0.outcome === 'cannotLaunch' && b1.outcome === 'contaminated' && b1.contam.length === 1, '띄우기 전 오염(e.contaminated) → 다시 재는 갈래 · 그 밖의 실패는 그대로 못 띄움', `${b0.outcome} · ${b1.outcome}`);
+
+  // 도구 자리에서 찾나 — 차단 부품은 표식을 던지고(뿌리로는 잴 리포를 받음), 표본 도구는 도구 자리 경로로 「없음」이 난다
+  const find = path.join(TMP, 'repo-find.json');
+  const c = { rank: 1, function: 'm!f', phase: null, share: 0.5, self_share: 0.5, file: 'server/a.cpp', line: 1, caller: 'm!g', caller_file: 'server/a.cpp', caller_line: 1, line_verified: true };
+  put(find, JSON.stringify({ kind: 'ok', label: '후보 있음', pick: c, candidates: [c] }));
+  x = perf(['fix', '--adapter', ad, '--repo', target, '--find', find, '--run-root', path.join(TMP, 'repo-fixruns')], env);
+  check(x.status === EXIT.cannotStart && (x.stdout + x.stderr).includes('도구자리표식 뿌리=' + target), '수정기 — 차단 부품은 도구 자리에서 · 샌드박스 뿌리는 잴 리포', out(x));
+  x = perf(['find', '--adapter', ad, '--repo', target, '--scene', 'a'], env);
+  check(x.status === EXIT.cannotStart && x.stderr.includes(path.join(tool, 'build-vs', 'perf-native')), '원인 찾기 — 표본 도구는 도구 자리에서 찾음', out(x));
+
+  // 막는 갈래 — 없는 폴더 · 값 없음 · 이 리포만 보는 명령 셋
+  const bads = [['adapter', '--adapter', ad, '--repo', path.join(TMP, '없는리포')], ['adapter', '--adapter', ad, '--repo'], ...['check', 'verify', 'tidy'].map(k => [k, '--repo', target])].map(a => perf(a, env));
+  check(bads.every(b => b.status === EXIT.cannotStart && /--repo|잴 리포/.test(b.stderr)), '없는 폴더 · 값 없는 --repo · check · verify · tidy 에 준 --repo → 종료 2', bads.map(out).join(' / '));
+  put(ad, body(", source: { dirs: [] }"));
+  x = perf(['adapter', '--adapter', ad, '--repo', target], env);
+  check(x.status === EXIT.cannotStart && /약속 틀림: source/.test(x.stderr), '선택 칸 source 의 꼴이 틀리면 시작을 막음', out(x));
+  check(unitOf({ load: { label: '방' } }) === '방' && unitOf({ load: {} }) === '명' && unitOf({}) === '명', '부하 크기에 붙이는 말 — 연결부가 낸 것 · 없으면 「명」');
+});
+
 // ── 잠금 T17(조각 4) — 진짜 부모 · 자식 프로세스로. TEMP · TMP 를 임시 폴더로 바꿔 진짜 잠금 파일(os.tmpdir())은 안 건드린다
 section('잠금', () => {
   const { botCommon } = require('./lib/paths');

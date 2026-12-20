@@ -20,7 +20,7 @@ const { fixCore, restoreDir, fileMap } = require('./fix');
 const { createRecord } = require('./record');
 const { runGate } = require('./tsan');
 const { headroom } = require('./limit');
-const { compareLoad } = require('./loadref');
+const { compareLoad, unitOf } = require('./loadref');
 
 const LABEL = {
   adopted: '잠정 채택', rejected: '기각', undecided: '미결', fixFailed: '이 후보 실패', noCandidate: '고칠 후보 없음',
@@ -253,7 +253,7 @@ async function runRound(ctx) {
       const hr = await headroom({ adapter: a, bundle: newB, scene: name, cfg, runRoot, root, gate, timeoutMs, log });
       hrs[name] = hr;
       R.set('headroom', hrs);
-      R.step(`여유 판 ${name}`, { ok: hr.ok, kind: hr.kind, summary: `${hr.label}${hr.load ? ` — ${hr.load}명(한계 ${hr.limit} × ${hr.share})` : ''}${hr.why ? ' · ' + hr.why : ''}` });
+      R.step(`여유 판 ${name}`, { ok: hr.ok, kind: hr.kind, summary: `${hr.label}${hr.load ? ` — ${hr.load}${unitOf(a)}(한계 ${hr.limit} × ${hr.share})` : ''}${hr.why ? ' · ' + hr.why : ''}` });
       switch (hr.kind) {
         case 'held': break;
         case 'failed': return finish('rejected', 'headroom', `${name} — ${hr.why}`);
