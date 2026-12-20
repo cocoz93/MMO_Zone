@@ -17,16 +17,16 @@ const { listFiles } = require('./srchash');
 
 const LABEL = {
   changed: '고침', noChange: '수정 없음', failed: 'AI 실패', outOfScope: '범위 밖 — 막힘', noGuard: '폴더 밖 쓰기 차단을 못 켬',
-  answerVisible: '작업 폴더에 답안이 보임', audit: '폴더 밖 감사 걸림', restoreFailed: '되돌리기 실패',
+  answerVisible: '작업 폴더에 답안이 보임', audit: '폴더 밖 감사 걸림', wrongModel: '적힌 모델로 안 돎', restoreFailed: '되돌리기 실패',
 };
 // 수정기 갈래 → 끝 코드. 고침 · 수정 없음 · AI 실패는 0(공정이 다음 시도로 간다 — 8.2 한 후보 3번 실패), 범위 밖 1(막힘),
-//   차단을 못 켬 · 답안이 보임 2(시작 못 함 — 준비물 빠짐), 감사 걸림 · 되돌리기 실패 5(멈춤) — 모르는 갈래는 멈춤
+//   차단을 못 켬 · 답안이 보임 2(시작 못 함 — 준비물 빠짐), 감사 걸림 · 적힌 모델로 안 돎(다시 해도 같다) · 되돌리기 실패 5(멈춤) — 모르는 갈래는 멈춤
 function exitOfFix(kind) {
   switch (kind) {
     case 'changed': case 'noChange': case 'failed': return 0;
     case 'outOfScope': return 1;
     case 'noGuard': case 'answerVisible': return 2;
-    case 'audit': case 'restoreFailed': return 5;
+    case 'audit': case 'wrongModel': case 'restoreFailed': return 5;
     default: return 5;
   }
 }
@@ -160,7 +160,7 @@ function exec(argv, { cwd, input, timeoutMs }) {
 }
 
 // 한 번 고치기 — 돌려주는 것 = { kind, label, why, files, patch: { file, chars }, probe, audit, ai, prompt, before: { dir, files } }
-//   kind: changed · noChange · failed · noGuard · answerVisible · audit · restoreFailed(실패 갈래는 되돌린 뒤에 낸다)
+//   kind: changed · noChange · failed · noGuard · answerVisible · audit · wrongModel · restoreFailed(실패 갈래는 되돌린 뒤에 낸다)
 async function runFix({ root, adapter, workDir, candidate, candidates, recordDir, tried = [], changeMethod = false, log = () => {} }) {
   const cfg = config().fix;
   const out = { kind: null, label: null, why: null, work_dir: workDir, candidate: candidate && { rank: candidate.rank, function: candidate.function, file: candidate.file, line: candidate.line },
@@ -199,7 +199,10 @@ async function runFix({ root, adapter, workDir, candidate, candidates, recordDir
   const v = guard.compare(snapA, snapB);
   out.audit = { line: guard.auditLine(v), problem: guard.auditProblem(v), seen: v.seen, changed: v.changed, unread: v.unread };
   out.ai = { argv: w.argv, code: ai.code, timed_out: !!ai.timedOut, ms: ai.ms, said_tail: String(ai.said || '').slice(-4000), err_tail: String(ai.err || '').slice(-2000) };
+  const model = guard.readModel(def, ai.said);   // 어느 모델로 돌았나 — 컨텐츠 공정과 같은 함수
+  out.ai.model = Object.assign(model, { line: guard.modelLine(model) });
   log(out.audit.line);
+  log(model.line);
   const files = diffFiles(before, fileMap(workDir)).map(f => Object.assign(f, { class: classOf(f.file, adapter.allow, adapter.deny) }));
   out.files = files;
   if (files.length) {   // 되돌리기 전에 — 뒤에는 작업 폴더에 안 남는다
@@ -215,6 +218,8 @@ async function runFix({ root, adapter, workDir, candidate, candidates, recordDir
   };
   if (ai.code !== 0) return back('failed', ai.timedOut ? `AI 가 ${cfg.timeoutSec}초 안에 안 끝남` : `AI 끝 코드 ${ai.code}`);
   if (out.audit.problem) return back('audit', out.audit.problem);
+  const wrongModel = guard.modelProblem(model);
+  if (wrongModel) return back('wrongModel', wrongModel);
   if (!files.length) return end('noChange', '작업 폴더의 바이트가 앞과 같음');
   return end('changed', null);
 }

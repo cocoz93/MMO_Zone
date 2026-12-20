@@ -98,8 +98,8 @@ function newRun(line, request, testName, cell, gates) {
 }
 
 // 결과를 비운 단계 — 몇 번 돌았나 · 걸린 시간 · 쓴 토큰 합(usageTotal)은 남긴다
-//   report = 계획 단계가 아닌 AI 단계의 답(①) · usage = 이번 실행의 AI 쓴 양(⑧)
-const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', report: '', usage: null, note: '', feedback: '', audit: null, auditNote: '' });
+//   report = 계획 단계가 아닌 AI 단계의 답(①) · usage = 이번 실행의 AI 쓴 양(⑧) · model = 이번 실행에 적힌 모델과 실제 모델(guard.js readModel)
+const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', report: '', usage: null, model: null, note: '', feedback: '', audit: null, auditNote: '' });
 // i 단계부터 뒤를 전부 푼다. why = 화면에 남길 까닭
 function resetFrom(r, i, why) {
   for (const s of r.stages.slice(i)) {
@@ -305,10 +305,14 @@ async function runStage(r, i, liveAi, feedback = '') {
           st.usage = ans.usage;
           if (ans.usage) addUsage(st, ans.usage);
           st.log += `\nAI 쓴 양 — ${ans.usage ? usageLine(ans.usage) : '모름(답이 JSON 이 아님 — aiCommand 에 --output-format json 이 없거나 AI 가 끝까지 안 감)'}\n`;
+          st.model = guard.readModel(DEF, a.said);
+          st.log += guard.modelLine(st.model) + '\n';
+          const wrongModel = guard.modelProblem(st.model);
           st.log += '\n' + guard.auditLine(st.audit) + '\n';
           if (a.late) bad.push(`AI 가 상한 ${span(limit)} 안에 안 끝나 껐다 — 멈춘 것일 수 있다. 다시 돌릴 것(상한은 pipeline.json aiLimitMin)`);
           else if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
           else if (ans.error) bad.push(`AI 가 오류로 끝남(${ans.error})`);
+          else if (wrongModel) bad.push(wrongModel);
           else if (def.plan) st.plan = ans.text.trim();
           else st.report = ans.text.trim();   // 테스트 단계 답 → 구현 · 수정 지시의 {testReport}(①)
         }

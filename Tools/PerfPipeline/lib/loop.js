@@ -32,7 +32,7 @@ const STOP = {
 };
 // 오류 멈춤의 까닭 이름 — 기록 끝줄에 열쇠(영어)를 그대로 안 찍게. 교대 비교 · 원인 찾기의 이름을 그대로 쓰고 한 바퀴 몫만 더한다
 const CAUSE = Object.assign({}, FIX_LABEL, COMPARE_LABEL, FIND_LABEL, {
-  notReady: '준비물 빠짐', usage: '사용법이 틀림', buildFailed: '빌드 실패', restoreFailed: '되돌리기 실패', audit: '감사 걸림',
+  notReady: '준비물 빠짐', usage: '사용법이 틀림', buildFailed: '빌드 실패', restoreFailed: '되돌리기 실패', audit: '감사 걸림', wrongModel: '적힌 모델로 안 돎',
   noResult: '원인 찾기 결과 없음', adoptRecord: '채택 기록에 새 묶음 없음',
   different: '나가는 결과가 앞과 다름', headroom: '한계 근처 인원에서 못 버팀', tsanRace: '스레드 경합 경고', tsanCannotCheck: '스레드 경합을 검사 못 함',
 });

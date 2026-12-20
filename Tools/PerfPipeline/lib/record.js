@@ -28,6 +28,7 @@ function toMd(rec) {
       + ` · 보조 ${(c.verdict.secondary_gains || []).map(g => g.toFixed(1)).join(' · ') || '-'} · 띄운 순서 ${(c.launched_order || []).map(r => (r === 'old' ? '옛' : '새')).join(' ') || '-'}`);
     for (const o of rec.compare.others || []) L.push(`- 다른 장면 ${o.scene}: ${o.verdict && o.verdict.label}${o.verdict && o.verdict.why ? ` — ${o.verdict.why}` : ''}`);
   }
+  if (rec.ai_model) L.push(`- ${rec.ai_model.line}`);
   if (rec.files && rec.files.length) L.push(`- 바뀐 파일: ${rec.files.map(x => `${x.file}(${x.change} · ${x.class === 'allow' ? '허용' : x.class === 'deny' ? '금지' : '그 밖'})`).join(' · ')}`);
   if (rec.not_seen && rec.not_seen.length) L.push(`- 결과 같음 — 못 본 것: ${rec.not_seen.join(' · ')}`);
   if (rec.adopted) L.push(`- 잠정 채택 기록: ${rec.adopted} — 커밋 안 함(확정 때만)`);

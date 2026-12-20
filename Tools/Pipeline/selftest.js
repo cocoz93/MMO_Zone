@@ -16,6 +16,7 @@ const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-selftest-'));
 const PORT = 18770, PLAN = path.join(ROOT, 'plan.json');
 const REQ = JSON.parse(fs.readFileSync(path.join(REPO, 'Tests', 'BotTest', 'required-tests.json'), 'utf8'));
 const LINES = JSON.parse(fs.readFileSync(path.join(PIPE_FROM, 'pipeline.json'), 'utf8')).lines;
+const AI_CMD = JSON.parse(fs.readFileSync(path.join(PIPE_FROM, 'pipeline.json'), 'utf8')).aiCommand, MODEL = AI_CMD[AI_CMD.indexOf('--model') + 1];   // 공정에 적힌 모델
 const put = (f, text) => { const p = path.join(ROOT, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
 const copy = (from, to, names) => { for (const f of names) if (fs.existsSync(path.join(from, f))) put(path.join(to, f), fs.readFileSync(path.join(from, f))); };
 let total = 0, bad = 0;
@@ -373,6 +374,15 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   { const s = f.st('design'), u = s.usage || {};   // ⑧ — 가짜 AI 가 JSON 으로 낸 쓴 양(입력 100 · 캐시 쓰기 20 · 캐시 읽기 300 · 출력 40 · 3턴 · $0.0125)
     check(u.input === 100 && u.cacheWrite === 20 && u.cacheRead === 300 && u.output === 40 && u.turns === 3 && u.costUsd === 0.0125 && /AI 쓴 양 — 토큰 입력 100 · 캐시 쓰기 20 · 캐시 읽기 300 · 출력 40 · 3턴 · \$0\.0125/.test(s.log) && !s.log.includes('"usage"'),
       'AI 쓴 양 · JSON 답 → 토큰 네 갈래 · 턴 · 비용을 단계에 남김 · 기록엔 JSON 덩어리 대신 풀어 쓴 줄', JSON.stringify(s.usage)); }
+  check(AI_CMD.includes('--model') && /^claude-[a-z]+-\d/.test(MODEL) && AI_CMD.includes('--effort'), '[모델] 공정 설정에 모델(전체 이름)과 생각 깊이가 적혀 있음', AI_CMD.slice(0, 8).join(' '));
+  { const s = f.st('design'), m = s.model || {};
+    check(m.want === MODEL && m.effort === AI_CMD[AI_CMD.indexOf('--effort') + 1] && (m.used || []).length === 1 && m.used[0].model === MODEL && m.used[0].output === 40 && s.log.includes(`AI 모델 — 적힌 것 ${MODEL}`),
+      '[모델] 적힌 모델 · 생각 깊이 · 실제로 쓴 모델이 단계 기록과 로그에 남음', JSON.stringify(s.model)); }
+  { const g = await Flow.make();
+    await g.run('design', { claudeOut: '다른 모델이 쓴 설계', claudeModel: 'claude-other-1' }, true);
+    check(g.st('design').status === 'fail' && g.st('design').log.includes(`적힌 모델 ${MODEL} 로 안 돌았다 — 실제 claude-other-1`) && g.st('design').plan === '', '[모델] 적힌 것과 다른 모델로 돎 → 단계 실패 · 설계로 안 받음', `${g.st('design').status} · ${g.st('design').plan}`);
+    await g.run('design', { claudeOut: '둘이 쓴 설계', claudeModel: [MODEL, 'claude-other-1'] }, true);
+    check(g.st('design').status === 'pass' && ((g.st('design').model || {}).used || []).length === 2, '[모델] 적힌 모델 + 하위 작업의 다른 모델 → 통과 · 둘 다 기록', JSON.stringify(g.st('design').model)); }
   await f.run('design', { claudeOut: '고친 설계 바사아' }, true, '칸 번호 말고 아이템 번호도');
   check(['AI 가 쓴 설계 라마바', '칸 번호 말고 아이템 번호도'].every(t => f.st('design').log.includes(t)) && f.st('design').plan === '고친 설계 바사아', '돌려보냄 → 지난 답과 고칠 것이 AI 에 넘어가고 새 답으로 바뀜', f.st('design').plan);
   { const t = f.st('design').usageTotal || {};
@@ -380,6 +390,7 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   f = await Flow.make();
   await f.run('design', { claudeOut: '글 그대로 낸 설계', claudeRaw: true }, true);
   check(f.st('design').status === 'pass' && f.st('design').plan === '글 그대로 낸 설계' && f.st('design').usage === null && f.st('design').log.includes('AI 쓴 양 — 모름'), 'AI 쓴 양 · JSON 이 아닌 답 → 글 그대로 설계로 · 쓴 양 「모름」', `${f.st('design').status} · ${f.st('design').plan}`);
+  check((f.st('design').model || {}).want === MODEL && f.st('design').model.used === null && f.st('design').log.includes('실제 모름'), '[모델] JSON 이 아닌 답 → 실제 모델 「모름」으로 남고 막지는 않음', JSON.stringify(f.st('design').model));
   await f.run('design', { claudeOut: '반쯤 쓴 설계', claudeError: true }, true);
   check(f.st('design').status === 'fail' && /AI 가 오류로 끝남\(error_during_execution\)/.test(f.st('design').log) && f.st('design').usageTotal.calls === 1, 'AI 쓴 양 · is_error 답(끝 코드 0) → 단계 실패 · 쓴 양은 셈', f.st('design').status);
   // 긴 설계 — 명령줄 상한(32,767자)보다 길어도 앞뒤가 안 잘리고 한글이 안 깨진 채 저장되고, AI 가 그대로 받는다

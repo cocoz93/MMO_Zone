@@ -56,7 +56,7 @@ function roundOfFix(kind) {
     case 'noChange': case 'failed': return 'fixFailed';
     case 'outOfScope': return 'blocked';
     case 'noGuard': case 'answerVisible': return 'cannotStart';
-    default: return 'stopped';     // audit · restoreFailed
+    default: return 'stopped';     // audit · wrongModel · restoreFailed
   }
 }
 // 원인 찾기 끝 코드 → 한 바퀴 갈래
@@ -200,6 +200,7 @@ async function runRound(ctx) {
   if (!f) return finish('cannotStart', 'fix', fx.why || '수정기를 못 부름');
   R.set('files', f.files);
   R.set('patch', f.patch);
+  R.set('ai_model', f.ai ? f.ai.model : null);
   R.step('수정기', { ok: f.kind === 'changed', summary: `${f.label}${f.why ? ' — ' + f.why : ''} · ${f.audit ? f.audit.line : '감사 없음'}`, file: fx.file, kind: f.kind, started: fixStart, probe: f.probe });
   if (f.kind === 'changed') pending = { dir: f.before.dir };
   R.step('범위 검사', { ok: !!(f.scope && f.scope.ok), summary: f.scope ? (f.scope.ok ? `허용 경로 안 — ${f.files.map(x => x.file).join(' · ')}` : f.scope.problem) : '안 함(고친 것이 없음)' });

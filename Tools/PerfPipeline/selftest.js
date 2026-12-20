@@ -703,6 +703,11 @@ section('수정기', () => {
   check(au.code === EXIT.stopped && au.rec && au.rec.kind === 'audit' && au.rec.audit.changed.some(s => /^HEAD\(\.\)/.test(s)) && au.same,
     'AI 가 리포에 커밋함 → 폴더 밖 감사 걸림 종료 5 · 고친 것을 되돌림', `${brief(au)} · ${au.rec && au.rec.audit.changed.join(' | ')}`);
   git(['reset', '-q', '--soft', head0]);
+  const AI_CMD = JSON.parse(fs.readFileSync(path.join(REAL, 'Tools/Pipeline/pipeline.json'), 'utf8')).aiCommand, MODEL = AI_CMD[AI_CMD.indexOf('--model') + 1];
+  const mk = go({ fix: 'F1', model: MODEL }), mm = (mk.rec && mk.rec.ai && mk.rec.ai.model) || {};
+  check(AI_CMD.includes('--model') && mk.rec && mk.rec.kind === 'changed' && mm.want === MODEL && mm.used && mm.used.length === 1 && mm.used[0].model === MODEL && /AI 모델 — 적힌 것 /.test(mk.out), '적힌 모델로 돎 → 고침 · 실제 모델이 기록에 남음', `${brief(mk)} · ${mm.line}`);
+  const mw = go({ fix: 'F1', model: 'claude-other-1' });
+  check(mw.code === EXIT.stopped && mw.rec && mw.rec.kind === 'wrongModel' && mw.rec.why.includes('claude-other-1') && mw.rec.files.length === 1 && mw.same, '적힌 것과 다른 모델로 돎 → 멈춤 종료 5 · 고친 것을 되돌림', brief(mw));
   const ans = go({ fix: 'F1' }, { keepFixes: true });
   check(ans.code === EXIT.cannotStart && ans.rec && ans.rec.kind === 'answerVisible' && ans.calls.length === 0, '작업 폴더에 답안(fixes/)이 보임 → AI 를 안 부름 종료 2', brief(ans));
   const r2 = go({ fix: 'F6' }, { args: ['--rank', '2'] });
@@ -726,8 +731,10 @@ section('한 바퀴', () => {
     && vk.stopped.length === 5 && Object.keys(vk).length === 6 && Object.keys(vk).every(k => R.LABEL[k]),
     '교대 비교 판정 열다섯 → 한 바퀴 갈래 — 빨라짐만 채택 · 기각 다섯 · 미결 둘 · 근거 부족은 시작 못 함 · 못 읽음 · 멈춤 다섯(ok 는 다른 장면 판정이라 끝 판정으로 안 옴)', show(vk));
   const fk = tally(Object.keys(F.LABEL), R.roundOfFix);
-  check(fk.null.join() === 'changed' && fk.fixFailed.join() === 'noChange,failed' && fk.blocked.join() === 'outOfScope' && fk.cannotStart.join() === 'noGuard,answerVisible' && fk.stopped.join() === 'audit,restoreFailed' && Object.keys(fk).length === 5,
-    '수정기 갈래 여덟 → 한 바퀴 갈래 — 고침만 계속 · 수정 없음 · AI 실패는 이 후보 실패 · 범위 밖은 막힘 · 차단 못 켬 · 답안 보임은 시작 못 함 · 감사 · 되돌리기 실패는 멈춤', show(fk));
+  check(fk.null.join() === 'changed' && fk.fixFailed.join() === 'noChange,failed' && fk.blocked.join() === 'outOfScope' && fk.cannotStart.join() === 'noGuard,answerVisible' && fk.stopped.join() === 'audit,wrongModel,restoreFailed' && Object.keys(fk).length === 5,
+    '수정기 갈래 아홉 → 한 바퀴 갈래 — 고침만 계속 · 수정 없음 · AI 실패는 이 후보 실패 · 범위 밖은 막힘 · 차단 못 켬 · 답안 보임은 시작 못 함 · 감사 · 다른 모델 · 되돌리기 실패는 멈춤', show(fk));
+  { const md = require('./lib/record').toMd({ adapter: 'a', scene: 's', steps: [], ai_model: { line: 'AI 모델 — 적힌 것 가나다' } });
+    check(/^- AI 모델 — 적힌 것 가나다$/m.test(md), '기록 한 장(record.md)에 쓴 모델 줄이 나옴', md.split('\n')[4]); }
   const xv = tally([...Object.keys(C.LABEL), 'zzz'], C.exitOfVerdict);
   check(xv[EXIT.ok].length === 9 && xv[EXIT.unreadable].join() === 'unreadable' && xv[EXIT.cannotStart].join() === 'insufficient' && xv[EXIT.stopped].length === 5 && Object.keys(xv).length === 4,
     '교대 비교 끝 코드(perf.js 에서 lib/compare.js 로 옮김) — 판정 · 미결 아홉 0 · 못 읽음 4 · 근거 부족 2 · 멈춤 넷과 모르는 갈래 5', show(xv));

@@ -2,6 +2,7 @@
 // 가짜 AI(조각 10) — selftest-fake.js 가 claude 자리에 띄운다. 표준 입력으로 지시문을 받아 계획 파일(FAKE_PERF_PLAN)대로 한다
 //   작업 폴더 = 지시문의 「작업 폴더: <경로>」 줄 · 답안 = plan.fix(test/apply-fix.js 로 넣는다 — 찾는 글이 정확히 한 번이 아니면 끝 코드 9)
 //   plan.steps(조각 13 반복) — 부를 때마다 차례로 한 칸(fix · write · say · exit). 몇 번째인지는 plan.counter 파일에 센다. 칸이 다 떨어지면 아무것도 안 고침(수정 없음)
+//   plan.model = 답을 claude -p --output-format json 꼴로 내고 modelUsage 에 이 이름을 찍는다(없으면 글 그대로 — 실제 모델 「모름」)
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
@@ -29,6 +30,7 @@ process.stdin.on('end', () => {
   }
   for (const [rel, body] of plan.write || []) { const f = path.join(work, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); }
   for (const g of plan.git || []) cp.spawnSync('git', g, { cwd: plan.root, windowsHide: true });
-  process.stdout.write((plan.say || '고쳤다') + '\n');
+  const say = plan.say || '고쳤다';
+  process.stdout.write((plan.model ? JSON.stringify({ type: 'result', is_error: false, result: say, modelUsage: { [plan.model]: { outputTokens: 40, costUSD: 0.0125 } } }) : say) + '\n');
   process.exitCode = plan.exit || 0;
 });
