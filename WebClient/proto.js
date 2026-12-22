@@ -518,10 +518,10 @@
         for (let i=0;i<count;i++){ p.entries.push({ slot:dv.getUint16(e,true), itemId:dv.getInt32(e+2,true), count:dv.getInt32(e+6,true), enhance:dv.getUint8(e+10) }); e += 11; }
         break;
       }
-      //   STORAGE_FAIL 7B = slot u16(요청에 실려 온 칸 · 열기는 0) · reason u8 (STORAGE_FAIL)
       case MSG.S2C_UPDATE:
         p.kind=dv.getUint8(o); p.wave=Number(dv.getBigInt64(o+1,true));
         p.deadline=Number(dv.getBigInt64(o+9,true)); p.target=dv.getInt32(o+17,true); break;
+      //   STORAGE_FAIL 7B = slot u16(요청에 실려 온 칸 · 열기는 0) · reason u8 (STORAGE_FAIL)
       case MSG.S2C_STORAGE_FAIL:
         p.slot=dv.getUint16(o,true); p.reason=dv.getUint8(o+2); p.reasonName=STORAGE_FAIL[p.reason] || ('?'+p.reason); break;
       // ---- 장비 강화 (USE_ENHANCE) ----
@@ -593,8 +593,8 @@
     //   devCharacterId 0 = "번호를 지정하지 않음" → 서버가 새 번호를 붙인다(새로고침마다 다른 캐릭터).
     // ticket = 캐릭터 서버가 준 입장 번호(64바이트) — 없으면 0 칸 그대로(개발용 입장. ArrayBuffer 가 0 으로 채워져 나온다)
     enterGame(devCharacterId, ticket){ const {b,d}=hdr(76,MSG.C2S_ENTER_GAME); d.setBigInt64(4, BigInt(devCharacterId||0), true); if(ticket) new Uint8Array(d.buffer, d.byteOffset+12, 64).set(ticket.subarray(0,64)); return b; },
-    // C2S_CHANNEL_LIST_REQ: header(4) + mapId i32 = 8B
     updateReply(kind,wave){ const {b,d}=hdr(13,MSG.C2S_UPDATE_REPLY); d.setUint8(4,kind); d.setBigInt64(5,BigInt(wave),true); return b; },
+    // C2S_CHANNEL_LIST_REQ: header(4) + mapId i32 = 8B
     channelListReq(mapId){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_LIST_REQ); d.setInt32(4, mapId, true); return b; },
     // C2S_CHANNEL_MOVE_REQ: header(4) + visibleNo i32 = 8B
     channelMoveReq(visibleNo){ const {b,d}=hdr(8,MSG.C2S_CHANNEL_MOVE_REQ); d.setInt32(4, visibleNo, true); return b; },
@@ -627,8 +627,8 @@
     // C2S_CHOOSE_JOB: header(4) + jobId u16 = 6B — 답은 언제나 S2C_MY_JOB(거절이면 지금 값 그대로)
     chooseJob(jobId){ const {b,d}=hdr(6,MSG.C2S_CHOOSE_JOB); d.setUint16(4, jobId, true); return b; },
     useSkill(skillId, targetActorId=0){ const {b,d}=hdr(10,MSG.C2S_USE_SKILL); d.setInt32(4, targetActorId, true); d.setUint16(8, skillId, true); return b; },
-    // C2S_PORTAL_USE: header(4) + portalId i32 = 8B — 어디로 가는지는 서버 포털 표가 정한다(클라는 번호만)
     updateRoom(portalId,deadline){ const {b,d}=hdr(16,MSG.C2S_UPDATE_ROOM); d.setInt32(4,portalId,true); d.setBigInt64(8,BigInt(deadline),true); return b; },
+    // C2S_PORTAL_USE: header(4) + portalId i32 = 8B — 어디로 가는지는 서버 포털 표가 정한다(클라는 번호만)
     portalUse(portalId){ const {b,d}=hdr(8,MSG.C2S_PORTAL_USE); d.setInt32(4, portalId, true); return b; },
     // ---- 파티 (USE_PARTY) ----
     // C2S_PARTY_REQUEST: header(4) + targetId i32 = 8B — 화면에서 누른 캐릭터. 무엇이 갈지는 서버가 가린다

@@ -155,8 +155,8 @@ void CWorldServer::Stop()
 
     _endpoint.Stop();
     _account.Stop();       // 코어를 내리기 전에 — 종료 중 세션 표를 건드리지 않게(코어 약속)
-    _loop.Stop();
-    Rollout::Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
+    _loop.Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
+    Rollout::Stop();
     _network.ShutdownServer();
 }
 

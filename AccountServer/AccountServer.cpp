@@ -146,8 +146,8 @@ void CAccountServer::Stop()
     _started = false;
 
     _endpoint.Stop();
-    _loop.Stop();
-    Rollout::Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
+    _loop.Stop();          // 받을 쪽부터 — 남은 이벤트의 버퍼를 반납한다
+    Rollout::Stop();
     _db.Stop();            // 남은 로그인 작업을 끝낸다. 회신은 안 꺼낸다
     _network.ShutdownServer();
 }

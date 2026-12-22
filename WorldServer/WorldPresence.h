@@ -92,7 +92,7 @@ private:
     void ErasePerson(std::unordered_map<int64_t, Person>::iterator it);
 
     std::unordered_map<int64_t, Zone> _zones;     // 세션 번호로 찾는다 — 패킷이 세션으로 온다
-    std::unordered_map<int64_t, Person> _people;
-    std::unordered_map<int, int> _onlineByZone;  // 캐릭터 번호로 찾는다
+    std::unordered_map<int64_t, Person> _people;  // 캐릭터 번호로 찾는다
+    std::unordered_map<int, int> _onlineByZone;
     std::unordered_map<std::u16string, int64_t> _byName;
 };

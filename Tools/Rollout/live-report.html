@@ -55,7 +55,7 @@ if(d.hardening){
  const r=d.hardening.retry,b=d.hardening.reconnect;
  e('hardening').hidden=false;
  e('jitter').textContent='가상 타이머로 '+r.clients.toLocaleString('ko-KR')+'명의 첫 재접속을 예약했습니다. 0.2~1.2초 사이 0.1초 구간마다 '+Math.min(...r.bins)+'~'+Math.max(...r.bins)+'명이 배정됐습니다. 별도 중계기 종료 시험에서는 '+b.count.toLocaleString('ko-KR')+'명 모두 조작을 회복했습니다. 중계기를 다시 연 뒤 일괄 예약을 시작한 시점부터 99% 지점은 '+b.p99+'ms, 마지막은 '+b.last+'ms였습니다. 중계기 자체의 중단·재기동 시간은 제외했습니다.'+(b.paused?' 자동 일시정지 후 대조를 마치고 운영자 재개 명령을 보냈습니다.':'');
- e('limits').textContent='실제 월드 소속 자료 연동, 채널별 정원과 입장 자격, 여러 장비에서의 부하 시험, 실서비스 데이터 복구 훈련이 남았습니다. 허용 지연과 목표 동접, 타 작업과의 통합, 배포 승인은 별도로 결정합니다.';
+ e('limits').textContent='실제 월드 소속 자료 연동, 채널별 정원과 입장 자격, 여러 장비에서의 부하 시험, 실서비스 데이터 복구 훈련이 남았습니다. 허용 지연과 목표 동접, 배포 승인은 별도로 결정합니다.';
  e('outage').querySelector('p').textContent='복원한 시험 DB를 중단하자 두 묶음 모두 긴급점검 안내를 받았습니다. 7개 프로세스가 로컬에 점검 기록을 남겼습니다. DB 재기동 후 두 건의 소유권이 미결인 상태에서 전환을 거부했고 운영 명령으로 전체 점검을 확정했습니다. 자동 이전과 추가 저장은 없었습니다.';
 }
 e('intro').textContent='두 묶음 순차 전환과 한쪽 장애 격리 확인　·　서버 검사 '+d.checks.reduce((a,b)=>a+b)+'건 및 게임 봇 12건 통과';
