@@ -1,8 +1,9 @@
-// 도트 고르게 키우기 — 월드 그림(땅 · 나무 · 집 · 사람 · 몬스터)을 화면 크기로 미리 구워 두고 1:1 로 찍는다
+// 도트 고르게 키우기 — 월드 그림(땅 · 나무 · 집 · 사람 · 몬스터 · 스킬 이펙트)을 화면 크기로 미리 구워 두고 1:1 로 찍는다
 //   왜: 한 칸 36점을 44.77px(창 세로 985)처럼 딱 안 떨어지는 배율로 키우면 한 점이 1px 이거나 2px 가 되고, 걸을 때 그 자리가 매 장 바뀌어 그림이 떨린다
 //   어떻게: 도트 확대 규칙(Scale2x 두 번 = 4배)으로 키운 뒤 화면 크기로 넓이 평균을 내고 또렷함을 되살린다. 땅처럼 꽉 찬 그림은 Lanczos3
 //   굽기는 워커가 한다 — 다 구울 때까지는 옛 방식으로 그린다(멈추지 않게). 기본은 켜짐 · 주소 ?crisp=0 또는 F9 로 끔
 //   비교 자료: MyDocs/claude-plans/pixel-compare-20261223/index.html
+//   스킬 이펙트는 띠를 통째로 구운 뒤에만 쓴다(fxReady) — 내 직업 것은 접속할 때 미리 굽고(fxWarm), 남의 것은 처음 한 번만 옛 방식으로 나온다
 (() => {
 // 값의 근거 — 비교 10장면에서 옛 방식과 또렷함이 같아지는 세기(사람 · 몬스터 62 → 61 · 땅 19.3 → 19.6). 0.3 은 흐리고 0.8(땅)은 자글거렸다
 const SHARP_SPRITE = 0.6, SHARP_GROUND = 0.4;
@@ -30,7 +31,8 @@ function workerMain(){
   // j = { rx,ry 받은 조각의 원본 자리 · sw,sh 원본 전체 크기 · W,H 화면 전체 크기 · ox,oy,ow,oh 구울 화면 네모 }
   function bake(px, rw, rh, j){
     let opaque=true; for(let i=3;i<px.length;i+=4) if(px[i]<255){ opaque=false; break; }
-    const big=opaque || j.sw>=j.big; let {rx,ry}=j, S=j.sw, T=j.sh, x0=j.ox-1, y0=j.oy-1, x1=j.ox+j.ow+1, y1=j.oy+j.oh+1;   // 둘레 1px 더 — 또렷하게 하기가 이웃을 본다
+    // 이펙트는 칸이 커도 도트 그림이다(칸 380~440)
+    const big=opaque || (!j.fx && j.sw>=j.big); let {rx,ry}=j, S=j.sw, T=j.sh, x0=j.ox-1, y0=j.oy-1, x1=j.ox+j.ow+1, y1=j.oy+j.oh+1;   // 둘레 1px 더 — 또렷하게 하기가 이웃을 본다
     let u=new Uint32Array(px.buffer, px.byteOffset, rw*rh);
     if(!opaque){   // 빈 둘레를 잘라 낸다(88px 사람은 160 칸의 1/4 만 찬다)
       let a=rw,b=rh,c=-1,d=-1; for(let y=0;y<rh;y++)for(let x=0;x<rw;x++) if(px[(y*rw+x)*4+3]){ if(x<a)a=x; if(x>c)c=x; if(y<b)b=y; if(y>d)d=y; }
@@ -52,7 +54,9 @@ function workerMain(){
       const a=x>0 && n[i-1]>=.5 ? 1/n[i-1] : 0, b=x<W-1 && n[i+7]>=.5 ? 1/n[i+7] : 0, c=y>0 && n[i-L+3]>=.5 ? 1/n[i-L+3] : 0, d=y<H-1 && n[i+L+3]>=.5 ? 1/n[i+L+3] : 0;   // 이웃 넷 — 반 넘게 찬 것만(1/덮임)
       const N=(a>0)+(b>0)+(c>0)+(d>0);
       for(let k=0;k<3;k++){ const v=n[i+k]/A; let t=0; if(a) t+=n[i-4+k]*a; if(b) t+=n[i+4+k]*b; if(c) t+=n[i-L+k]*c; if(d) t+=n[i+L+k]*d; o[i+k]= N ? v+am*(v-t/N) : v; }
-      o[i+3]= opaque ? 255 : 255*Math.min(1,Math.max(0,(A-.5)*(1+am)+.5)); }
+      // 이펙트는 반투명 빛이 있어 투명한 정도를 반(.5) 쪽으로 밀지 않고 이웃과의 차이만 되살린다
+      const E = j.fx ? A+am*(A-((x>0?n[i-1]:0)+(x<W-1?n[i+7]:0)+(y>0?n[i-L+3]:0)+(y<H-1?n[i+L+3]:0))/4) : (A-.5)*(1+am)+.5;
+      o[i+3]= opaque ? 255 : 255*Math.min(1,Math.max(0,E)); }
     // 덧댄 둘레를 떼고 돌려준다
     const cx=Math.max(x0,j.ox), cy=Math.max(y0,j.oy), cw=Math.min(x1,j.ox+j.ow)-cx, ch=Math.min(y1,j.oy+j.oh)-cy; if(cw<1 || ch<1) return null;
     const c=new OffscreenCanvas(cw,ch); c.getContext('2d').putImageData(out, x0-cx, y0-cy); return { bmp:c.transferToImageBitmap(), x:cx, y:cy };
@@ -64,9 +68,9 @@ function workerMain(){
 }
 
 function create(){
-  const ids=new WeakMap(), cache=new Map(), now=[], later=[]; let nextId=0, bytes=0, busy=0, workers=null;
+  const ids=new WeakMap(), cache=new Map(), now=[], later=[], idle=[]; let nextId=0, bytes=0, busy=0, workers=null;
   const stat={ baked:0, bakeMs:0, bakeMax:0, old:0, crisp:0, evicted:0, errors:0 };
-  const self={ on:false, frame:0, stat, bytes:()=>bytes, waiting:()=>busy+now.length+later.length };
+  const self={ on:false, frame:0, stat, bytes:()=>bytes, waiting:()=>busy+now.length+later.length+idle.length };
   function start(){ if(workers) return; const url=URL.createObjectURL(new Blob(['('+workerMain+')()'],{type:'text/javascript'}));
     workers=[...Array(WORKERS)].map(()=>{ const w=new Worker(url); w.onmessage=done; w.onerror=e=>{ console.warn('[crisp] 워커 오류 — 옛 방식으로 그린다', e.message); self.on=false; }; return w; }); }
   function done(e){ const {key,r,err,ms}=e.data, c=cache.get(key); busy--;
@@ -76,18 +80,18 @@ function create(){
     if(bytes>MEM_MAX) evict(); pump(); }
   function evict(){ for(const [k,c] of [...cache].filter(([,c])=>c.state==='ready' && c.used<self.frame-2).sort((a,b)=>a[1].used-b[1].used)){ if(bytes<=MEM_MAX*0.8) break;
     if(c.bmp){ bytes-=c.bmp.width*c.bmp.height*4; c.bmp.close(); } cache.delete(k); stat.evicted++; } }
-  function pump(){ while(busy<IN_FLIGHT){ const c=now.shift()||later.shift(); if(!c) return;
-    if(c.used<self.frame-120){ cache.delete(c.key); continue; }   // 창 크기를 끄는 동안 쌓인 옛 크기 · 지나간 자리는 안 굽는다
+  function pump(){ while(busy<IN_FLIGHT){ const c=now.shift()||later.shift()||idle.shift(); if(!c) return;
+    if(!c.keep && c.used<self.frame-120){ cache.delete(c.key); continue; }   // 창 크기를 끄는 동안 쌓인 옛 크기 · 지나간 자리는 안 굽는다
     busy++; const w=workers[(self.turn=(self.turn||0)+1)%WORKERS], j=c.job; c.job=null;
     createImageBitmap(c.im, j.sx+j.rx, j.sy+j.ry, j.rw, j.rh).then(bmp=>{ c.im=null; w.postMessage({...j,key:c.key,bmp,big:BIG,sprite:SHARP_SPRITE,ground:SHARP_GROUND},[bmp]); }).catch(
       x=>{ busy--; c.state='bad'; stat.errors++; console.warn('[crisp] 그림을 못 읽음', x); pump(); }); } }
   // 구운 조각 하나 — 없으면 맡기고 null. (sx,sy,sw,sh) 원본 네모를 W×H 로 키운 그림의 (ox,oy,ow,oh) 부분
-  function piece(im, id, sx,sy,sw,sh, W,H, ox,oy,ow,oh, line=now){
+  function piece(im, id, sx,sy,sw,sh, W,H, ox,oy,ow,oh, line=now, fx=false){
     const key=id+'|'+sx+'|'+sy+'|'+sw+'|'+sh+'|'+W+'|'+H+'|'+ox+'|'+oy; let c=cache.get(key);
-    if(c){ if(line===now){ c.used=self.frame; if(c.state==='wait' && c.job){ const i=later.indexOf(c); if(i>=0){ later.splice(i,1); now.push(c); } } } return c; }
+    if(c){ if(line===now){ c.used=self.frame; if(c.state==='wait' && c.job)for(const l of [later,idle]){ const i=l.indexOf(c); if(i>=0){ l.splice(i,1); now.push(c); break; } } } return c; }
     const mx=Math.ceil(4*Math.max(1,sw/W))+1, my=Math.ceil(4*Math.max(1,sh/H))+1;   // 조각 둘레로 더 떠 줄 원본 점 — 이웃 조각과 이음매가 안 생기게
     const rx=Math.max(0,Math.floor(ox*sw/W)-mx), ry=Math.max(0,Math.floor(oy*sh/H)-my), rw=Math.min(sw,Math.ceil((ox+ow)*sw/W)+mx)-rx, rh=Math.min(sh,Math.ceil((oy+oh)*sh/H)+my)-ry;
-    c={ key, im, state:'wait', used:self.frame, bmp:null, x:0, y:0, job:{sx,sy,sw,sh,rx,ry,rw,rh,W,H,ox,oy,ow,oh} };
+    c={ key, im, state:'wait', used:self.frame, keep:line===idle, bmp:null, x:0, y:0, job:{sx,sy,sw,sh,rx,ry,rw,rh,W,H,ox,oy,ow,oh,fx} };
     cache.set(key,c); line.push(c); return c;
   }
   const TINT=document.createElement('canvas'), tx=TINT.getContext('2d');
@@ -116,6 +120,24 @@ function create(){
       tx.globalCompositeOperation='copy'; tx.drawImage(c.bmp,0,0); tx.globalCompositeOperation='source-atop'; tx.fillStyle=tint; tx.fillRect(0,0,w,h);
       ctx.drawImage(TINT,0,0,w,h,X+c.x,Y+c.y,w,h); }
     ctx.restore(); return true;
+  };
+  // ---- 스킬 이펙트 — 정사각 칸을 가로로 이은 띠. W = 화면에서 한 칸의 px ----
+  // 띠를 통째로 맡긴다. 이미 다 구워 뒀으면 true
+  function strip(im, W, line){ let id=ids.get(im), all=true; if(!id) ids.set(im,id=++nextId); const cell=im.naturalHeight;
+    for(let x=0;x+cell<=im.naturalWidth;x+=cell){ const c=piece(im,id,x,0,cell,cell,W,W,0,0,W,W,line,true); if(c.state==='ready') c.used=self.frame; else all=false; }
+    pump(); return all; }
+  // 새 방식으로 그려도 되나 — 재생을 시작할 때 한 번 묻는다. 한 번 도는 동안 두 방식이 섞이면 번쩍여서 장마다 묻지 않는다
+  //   WHOLE_MAX 보다 큰 것(화면을 다 덮는 이펙트)은 안 굽는다 — 1500×750px 짜리 124장이면 MEM_MAX 를 혼자 넘긴다
+  self.fxReady=(im, W)=> W>0 && W<=WHOLE_MAX && strip(im, W, later);
+  // 미리 굽기 — list = [[띠, W], …]. 땅 · 사람을 다 구운 뒤에 돈다. 다시 부르면 아직 못 구운 옛 크기는 버린다
+  self.fxWarm=list=>{ for(const c of idle) cache.delete(c.key); idle.length=0; for(const [im,W] of list) if(W>0 && W<=WHOLE_MAX) strip(im, W, idle); };
+  // f 번째 장을 (cx,cy) 가운데에, turn × 90도 돌려 찍는다. 구운 것이 없으면(재생 중에 창 크기가 바뀜) false
+  self.fx=(ctx, im, f, cx, cy, W, turn)=>{
+    const id=ids.get(im), cell=im.naturalHeight; if(!id) return false;
+    const c=piece(im,id,f*cell,0,cell,cell,W,W,0,0,W,W,now,true); pump(); if(c.state!=='ready'){ stat.old++; return false; }
+    stat.crisp++; if(!c.bmp) return true;   // 빈 장
+    const t=ctx.getTransform(), X=Math.round(t.e+cx*t.a-W/2)+W/2, Y=Math.round(t.f+cy*t.d-W/2)+W/2, C=[1,0,-1,0][turn&3], S=[0,1,0,-1][turn&3];
+    ctx.save(); ctx.setTransform(C,S,-S,C,X,Y); ctx.imageSmoothingEnabled=false; ctx.drawImage(c.bmp,c.x-W/2,c.y-W/2); ctx.restore(); return true;
   };
   // 워커를 못 만드는 창에서도 게임은 떠야 한다 — 그때는 꺼진 채로
   self.set=on=>{ try{ if(on) start(); self.on=!!on; }catch(x){ self.on=false; console.warn('[crisp] 켜지 못함 — 옛 방식으로 그린다', x); } };

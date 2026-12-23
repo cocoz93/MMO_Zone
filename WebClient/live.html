@@ -297,7 +297,7 @@ function resize(){
 }
 new ResizeObserver(resize).observe(cv); resize();
 // 도트 고르게 키우기(12-23 · crisp.js) — 켜면 월드 그림만 화면 크기로 구운 것을 1:1 로 찍는다. 끄면 아래 셋 다 예전 그대로다
-//   창 · 아이콘 · 스킬 이펙트는 안 바꾼다(정수 배율이거나 돌려 그린다)
+//   창 · 아이콘은 안 바꾼다(정수 배율이다). 스킬 이펙트는 fxCrisp · warmFx 가 따로 맡긴다
 const crisp = window.CRISP ? CRISP.create() : { on:false, set(){} };
 // 기본 켜짐. 스냅(한 장만 찍어 옛 좌표와 견주는 시험)과 연습장(몸 크기가 매 장 바뀌어 구울 것이 끝없이 는다)은 꺼 둔다 — ?crisp=1 로 켤 수 있다
 crisp.set(q.has('crisp') ? q.get('crisp')!=='0' : !SNAP && !WARRIOR_STUDY);
@@ -3227,8 +3227,22 @@ function drawShots(){
 function playFx(skillId,actor,dir){
   const fx=SKILL_FX.get(skillId); if(!fx || !actor) return;
   const frames=Math.max(fx.under?fx.under.frames:0, fx.over?fx.over.frames:0), t0=performance.now();
-  fxPlaying.push({ fx, actor, dir, t0, endAt:t0+frames*fx.frameMs });
+  fxPlaying.push({ fx, actor, dir, t0, endAt:t0+frames*fx.frameMs, crisp:fxCrisp(fx) });
   fxState.played[skillId]=(fxState.played[skillId]||0)+1; fxChanged();
+}
+// 도트 고르게 키우기(crisp.js) — 이 재생을 구운 그림으로 그릴까. 두 층을 다 구워 뒀을 때만이고, 아니면 맡겨 두고 이번 한 번은 끝까지 옛 방식이다
+const fxPx = fx => Math.round(fx.sizeTiles*ZOOM*DPR*UI_SCALE);          // 화면에서 한 칸의 px
+function fxCrisp(fx){ return crisp.on && !fx.mirrorLeft && [fx.under,fx.over].map(s=>!s || crisp.fxReady(s.img,fxPx(fx))).every(Boolean); }
+// 내 직업 스킬 그림을 미리 굽는다 — 첫 시전부터 새 방식으로 나오게. 창 크기를 끄는 동안 크기마다 굽지 않게 0.5초 그대로일 때 한 번
+const fxWarm = { want:'', at:0, done:'' };
+function warmFx(){
+  if(!crisp.on || !myJob) return;
+  const now=performance.now(), want=[myJob,ZOOM*DPR*UI_SCALE,SKILL_FX.size,SKILLS.size].join('|');
+  if(want!==fxWarm.want){ fxWarm.want=want; fxWarm.at=now; return; }
+  if(want===fxWarm.done || now-fxWarm.at<500) return;
+  fxWarm.done=want; const list=[];
+  for(const id of playerSkillIds()){ const fx=SKILL_FX.get(id); if(fx && !fx.mirrorLeft) for(const s of [fx.under,fx.over]) if(s) list.push([s.img,fxPx(fx)]); }
+  crisp.fxWarm(list);
 }
 // 한 층 그리기 — 'under'(몹 뒤) · 'over'(몹 앞). 칸 크기는 표의 sizeTiles × ZOOM 이라 화면을 확대해도 몹과의 비율이 안 변한다.
 //   시트는 오른쪽 기준 한 벌 — rotate 면 바라보는 쪽으로 돌린다.
@@ -3238,6 +3252,8 @@ function drawFxLayer(layer,near){
     const sheet=e.fx[layer]; if(!sheet || !near(e.actor)) continue;
     const f=Math.floor((now-e.t0)/e.fx.frameMs); if(f>=sheet.frames) continue;
     const cell=sheet.img.naturalHeight, size=e.fx.sizeTiles*ZOOM;
+    if(e.crisp && crisp.on){ const v=e.fx.rotate ? dvec(e.dir) : {x:1,y:0};
+      if(crisp.fx(ctx, sheet.img, f, dot(sx(e.actor.rx)), dot(sy(e.actor.ry)-e.fx.liftTiles*ZOOM), fxPx(e.fx), Math.round(Math.atan2(v.y,v.x)/(Math.PI/2)))) continue; }
     ctx.save();
     ctx.translate(sx(e.actor.rx), sy(e.actor.ry)-e.fx.liftTiles*ZOOM);
     if(e.fx.rotate){
@@ -5364,7 +5380,7 @@ function render(t){
   drawSkillCasts(near);   // 범위 스킬 시전 칸 — 땅에 깔린다(땅의 아이템 위, 고리·나무·캐릭터 아래)
   drawBlinks(near);       // 이동 스킬 기본 모양(12-16) — 땅에 깔린다
   drawSkillHits(near);    // 스킬에 맞은 상대 발밑 고리 — 땅에 깔린다(땅의 아이템 위, 나무·캐릭터 아래)
-  pruneFx();
+  pruneFx(); warmFx();
   drawFxLayer('under',near);   // 이펙트 뒤 층 — 땅 갈라짐·그림자처럼 몹 뒤에 깔리는 것
   warriorStudy?.drawGround?.(ctx,sx,sy,ZOOM);
   propsInView().forEach(pr=>view.push({y:pr.z!==undefined ? pr.z : pr.y,kind:'prop',pr}));   // z = 정렬만 따로(바닥에 깔리는 마을 물건)
