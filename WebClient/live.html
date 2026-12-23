@@ -143,6 +143,7 @@
 <script src="assets/salsu88/anim.js"></script>
 <script src="assets/dosa88/anim.js"></script>
 <script src="assets/job-appearance.js"></script>
+<script src="assets/gear/gear.js"></script>   <!-- 옷 · 무기 겹 그림 목록 -->
 <script src="assets/monsters.js"></script>
 <script src="assets/hunt_mon.js"></script>   <!-- 사냥터 몬스터(PixelLab) + 뱀왕·가짜 뱀왕 새 그림 — monsters.js 뒤여야 한다(MON · MON_META 에 덧붙임) -->
 <script src="assets/items.js"></script>
@@ -1274,6 +1275,27 @@ function weaponLookOf(o){
   const id = (o===self) ? ((bag.slots.get(P.EQUIP_SLOT.WEAPON)||{}).id||0) : ((o.look && o.look.weaponItemId)||0);
   const it = id ? ITEMS.get(id) : null;
   return (it && it.look) || '';
+}
+// 이 캐릭터가 입은 몸통 옷의 겉모습 이름 — 없으면 ''. 나 = 가방 착용 칸(902) · 남 = 아직 모른다(S2C_ACTOR_LOOK 은 무기 번호만 싣는다 — 남의 옷은 처음 옷으로 보인다)
+function bodyLookOf(o){ if(o!==self) return ''; const it=ITEMS.get((bag.slots.get(P.EQUIP_SLOT.BODY)||{}).id||0); return (it && it.look) || ''; }
+// 새 옷 · 무기를 낀 사람의 그림 벌 — 몸 겹 위에 무기 겹을 얹어 둔 { images 이름 → 그림 }. 낀 것이 없거나 아직 받는 중이면 null(처음 그림으로 그린다)
+//   겹은 처음 필요할 때 받는다(옷이 늘어도 입장이 안 느려지게) · 조합마다 한 번만 굽는다
+const GEAR_SET = new Map();   // '직업|옷|무기' → { im:구운 벌 또는 null · beats:그 무기의 궤적 시간표(없으면 처음 궤적) }
+function gearSheets(R,o){
+  const job=jobOf(o), G=(window.GEAR||{})[job]; if(!G || RIGS[job]!==R) return null;
+  const pick=(list,look)=>list.includes(look) ? look : 'base';
+  const body=pick(G.body,bodyLookOf(o)), hold=pick(G.hold,weaponLookOf(o)); if(body==='base' && hold==='base') return null;
+  const key=job+'|'+body+'|'+hold; let s=GEAR_SET.get(key);
+  if(!s){ const own=hold!=='base' && G.trailSheets;   // 제 궤적이 있는 무기인가
+    GEAR_SET.set(key,s={im:null, beats:own ? G.trailBeats : null});
+    const get=src=>new Promise((ok,no)=>{ const im=new Image(); im.onload=()=>ok(im); im.onerror=()=>no(src); im.src=src; });
+    const trails=Object.entries(own||{}).map(async([n,f])=>[n, await get(G.dir+'hold-'+hold+'/'+f+'.png')]);
+    Promise.all([...trails, ...Object.entries(G.sheets).map(async([n,f])=>{
+      const [b,h]=await Promise.all([get(G.dir+'body-'+body+'/'+f+'.png'), get(G.dir+'hold-'+hold+'/'+f+'.png')]);
+      const c=document.createElement('canvas'); c.width=b.naturalWidth; c.height=b.naturalHeight; const g=c.getContext('2d'); g.drawImage(b,0,0); g.drawImage(h,0,0); return [n,c];
+    })]).then(a=>{ s.im={...RIG_IMG.get(R), ...Object.fromEntries(a)}; }).catch(src=>console.warn('[gear] 그림 로드 실패 — 처음 그림으로 그린다:', src));
+  }
+  return s.im && s;
 }
 // 베는 동작 한 번의 길이(초) = 장 수 × 장당 시간. 장면 표에 베기가 없으면 0(안 벤다)
 function slashLen(o){ const R=rigOf(o); if(R && R.slash.sheets[rowOf(o.dir)]) return R.slash.durationMs/1000;
@@ -2833,7 +2855,7 @@ function drawProp(pr,see,seeTop){
 //   88px 그림 벌로 그리는 사람(rigOf — 직업 1~4) = rigPose. 차례 = 쓰러짐 → 베기 → 주문(cast 가 있는 벌만) → 걷기 → 정지. 칸 160 · 정지 시트는 방향마다 한 칸 · 쓰러짐은 그 벌의 fall(방향마다 7장)을 한 번 돌고 끝장에 멈춘다 —
 //     이름표는 그 장의 머리 끝(fall.top)을 따라 내려간다(LPC 의 drop 과 같은 일) · 흐림은 LPC 쓰러짐과 같은 식
 function rigPose(R,o,row,t){
-  const IM=RIG_IMG.get(R);
+  const gear=gearSheets(R,o), IM=gear ? gear.im : RIG_IMG.get(R);   // 새 옷 · 무기를 꼈으면 겹쳐 구운 벌
   const pose={ sheet:IM.idle, frame:row, frameSize:R.frame,
     sizeTiles:R.sizeTiles, foot:R.foot, head:R.top };
   if(o.dead){
@@ -2846,13 +2868,15 @@ function rigPose(R,o,row,t){
   }
   if(o.atkT>0){
     const sl=R.slash.sheets[row]; if(!sl) return pose;   // 공격 그림이 있는 방향만 — 없는 방향은 정지 그림 + 기본 호
+    const as=gear && R[GEAR[jobOf(o)].slashAs];   // 공격 겹이 없는 직업(도사) — 그 길이 안에 주문 동작을 한 번 돈다. 내려치는 궤적은 안 어울려 뺀다
+    if(as) return {...pose, sheet:IM[as.sheets[row]], frame:Math.max(0,Math.min(as.frames-1,Math.floor((1-o.atkT*1000/R.slash.durationMs)*as.frames))), slashing:true };
     const S=R.slash, elapsed=warriorStudy?.holdsContact?.(o)
       ? S.frameDurationsMs[0] : Math.max(0,S.durationMs-o.atkT*1000);
     let frame=0, end=S.frameDurationsMs[0];
     while(frame<S.frames.length-1 && elapsed>=end) end+=S.frameDurationsMs[++frame];
-    const tr=!warriorStudy?.replacesTrail(o) && R.trail.find(p=>elapsed>=p.startMs && elapsed<p.endMs);
+    const tr=!warriorStudy?.replacesTrail(o) && (gear && gear.beats || R.trail).find(p=>elapsed>=p.startMs && elapsed<p.endMs);
     return {...pose, sheet:IM[sl.body], frame:S.frames[frame], slashing:true,
-      trail:tr && {...tr, sheet:IM[sl.trail], behind:!!sl.behind} };
+      trail:tr && {...tr, sheet:IM[sl.trail], behind:!!sl.behind, blade:sl.behind && IM.bladeNorth} };
   }
   const C=R.cast, cs=C && o.castAnimT>0 && IM[C.sheets[row]];   // 주문(도사) — S2C_SKILL_CAST 가 castAnimT 를 건다 · 걷던 중이어도 한 번 돈다
   if(cs) return {...pose, sheet:cs, frame:castFrameAt(C,o) };   // 장 = 지난 시간 — 시전 시간이 길면 손 모은 장만 늘어난다(castFrameAt)
@@ -2946,6 +2970,7 @@ function drawChar(o,isMe,t,fade=1){
   if(hit && !o.dead && pose?.tint!==0) drawTinted(sheet, frame, dx, dy, dw, dh, pose?.tint ?? (0.25+0.5*(o.hitT/HIT_LIFE)), frameSize);
   else put(sheet, frame*frameSize, 0, frameSize,frameSize, dx, dy, dw,dh);
   if(trail && !trail.behind) drawTrail();
+  if(trail && trail.blade) put(trail.blade,trail.frame*frameSize,0,frameSize,frameSize,dx,dy,dw,dh);   // 위를 벨 때 칼날에 비치는 궤적 빛 — 칼이 몸 위라 몸 다음에
   ctx.restore();
 
   // nametag = server's authoritative display char (몬스터는 글리프가 없는 제어문자라 종류 이름을 찍는다)
@@ -3947,9 +3972,21 @@ function iconBox(icon){
   } catch(e) { /* 캔버스를 못 읽으면 칸째 그린다 — 작아 보여도 틀리지는 않는다 */ }
   ICON_BOX.set(icon,b); return b;
 }
-// 아이템 한 칸 그림 — 표나 시트를 못 받았으면 번호를 회색으로 쓴다(판정은 서버라 동작은 안 막힌다)
-function drawItemIcon(x,y,box,id){
-  const it=ITEMS.get(id);
+// 새로 그린 장비의 가방 · 바닥 그림(assets/gear/icon) — 처음 필요할 때 받는다. 없거나 아직이면 null(시트 그림으로)
+const GEAR_ICON = new Map();
+function gearIcon(look,kind){
+  if(!look || !((window.GEAR||{}).icons||[]).includes(look)) return null;
+  const k=look+'_'+kind; let e=GEAR_ICON.get(k);
+  if(!e){ GEAR_ICON.set(k,e={im:null}); const im=new Image(); im.onload=()=>{ e.im=im; }; im.onerror=()=>console.warn('[gear] 아이콘 로드 실패:', k); im.src='assets/gear/icon/'+k+'.png'; }
+  return e.im;
+}
+// 아이템 한 칸 그림 — 표나 시트를 못 받았으면 번호를 회색으로 쓴다(판정은 서버라 동작은 안 막힌다). kind = bag(칸) · ground(땅에 떨어진 모습 — 새로 그린 장비만 따로 있다)
+function drawItemIcon(x,y,box,id,kind='bag'){
+  const it=ITEMS.get(id), own=it && gearIcon(it.look,kind);
+  if(own){
+    const w0=own.naturalWidth, h0=own.naturalHeight, s=Math.max(1,Math.min(3,Math.floor((box-4)*UI_SCALE/Math.max(w0,h0))/UI_SCALE)), w=w0*s, h=h0*s;
+    ctx.imageSmoothingEnabled=false; ctx.drawImage(own,Math.round(x+(box-w)/2),Math.round(y+(box-h)/2),w,h); return;
+  }
   if(!it || !ITEM_SHEET){
     ctx.fillStyle='rgba(255,255,255,.08)'; rrq(x+3,y+3,box-6,box-6,4); ctx.fill();
     ctx.fillStyle='rgba(222,216,200,.7)'; ctx.font=uiFont(10,600,true); ctx.textAlign='center'; ctx.fillText('#'+id, x+box/2, y+box/2+3); ctx.textAlign='left';
@@ -5322,7 +5359,7 @@ function drawGroundItems(){
     const lift = g.dropT>0 ? Math.sin((1-g.dropT/DROP_POP)*Math.PI)*0.6*ZOOM : 0;   // 튀어 올랐다 내려온다
     ctx.fillStyle='rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(cx, cy+box*0.32, box*0.34, box*0.11, 0, 0, Math.PI*2); ctx.fill();
     const X=cx-box/2, Y=cy-box/2-lift;
-    drawItemIcon(X, Y, box, g.itemId);
+    drawItemIcon(X, Y, box, g.itemId, 'ground');
     if(g.count>1){
       ctx.font=uiFont(Math.max(9,Math.round(ZOOM*0.45)),700,true); ctx.textAlign='right';
       ctx.fillStyle='rgba(0,0,0,.7)'; ctx.fillText(String(g.count), X+box+1, Y+box+1);
