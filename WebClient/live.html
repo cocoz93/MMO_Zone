@@ -162,6 +162,7 @@
 <script src="assets/salsu88/anim.js"></script>
 <script src="assets/dosa88/anim.js"></script>
 <script src="assets/job-appearance.js"></script>
+<script src="assets/gear/gear.js"></script>   <!-- 옷 · 무기 겹 그림 목록 -->
 <script src="assets/monsters.js"></script>
 <script src="assets/hunt_mon.js"></script>   <!-- 사냥터 몬스터(PixelLab) + 뱀왕·가짜 뱀왕 새 그림 — monsters.js 뒤여야 한다(MON · MON_META 에 덧붙임) -->
 <script src="assets/items.js"></script>
@@ -173,6 +174,7 @@
 <script src="assets/open-fields.js"></script>
 <script src="assets/world-map/labels.js"></script>
 <script src="assets/entrances/maps.js"></script>
+<script src="crisp.js"></script>   <!-- 도트 고르게 키우기 — 기본 켜짐 · F9 또는 ?crisp=0 으로 끔 -->
 <script>
 (()=>{
 "use strict";
@@ -316,6 +318,17 @@ function resize(){
   connEl.style.maxWidth  = side ? (VX-28)+'px' : '';
 }
 new ResizeObserver(resize).observe(cv); resize();
+// 도트 고르게 키우기(12-23 · crisp.js) — 켜면 월드 그림만 화면 크기로 구운 것을 1:1 로 찍는다. 끄면 아래 셋 다 예전 그대로다
+//   창 · 아이콘은 안 바꾼다(정수 배율이다). 스킬 이펙트는 fxCrisp · warmFx 가 따로 맡긴다
+const crisp = window.CRISP ? CRISP.create() : { on:false, set(){} };
+// 기본 켜짐. 스냅(한 장만 찍어 옛 좌표와 견주는 시험)과 연습장(몸 크기가 매 장 바뀌어 구울 것이 끝없이 는다)은 꺼 둔다 — ?crisp=1 로 켤 수 있다
+crisp.set(q.has('crisp') ? q.get('crisp')!=='0' : !SNAP && !WARRIOR_STUDY);
+function put(im,...a){ if(!crisp.on || !crisp.draw(ctx,im,a)) ctx.drawImage(im,...a); }
+// 화면 점에 맞춘 자리 — 몸은 발 자리를 먼저 맞추고 그림을 얹는다(안 그러면 걷는 동안 몸이 1px 씩 오간다)
+const dot = v => crisp.on ? Math.round(v*DPR*UI_SCALE)/(DPR*UI_SCALE) : v;
+// 카메라도 화면 점에 — 땅과 물건이 따로 반올림되어 서로 1px 씩 어긋나지 않게. 화면 가운데가 반 점이면(창 폭이 홀수) 그 반 점도 뗀다
+function snapCam(){ if(!crisp.on) return; const k=DPR*UI_SCALE, z=ZOOM*k, fit=(c,mid)=>(Math.round(c*z)+mid*k-Math.floor(mid*k))/z;
+  cam.x=fit(cam.x,VX+VW/2); cam.y=fit(cam.y,VY+VH/2); crisp.frame++; }
 
 // ---- state (fed by the real server) ----
 let self = null;                            // {id,x,y,dir,moveState,disp,color,speed, rx,ry}
@@ -1283,6 +1296,27 @@ function weaponLookOf(o){
   const id = (o===self) ? ((bag.slots.get(P.EQUIP_SLOT.WEAPON)||{}).id||0) : ((o.look && o.look.weaponItemId)||0);
   const it = id ? ITEMS.get(id) : null;
   return (it && it.look) || '';
+}
+// 이 캐릭터가 입은 몸통 옷의 겉모습 이름 — 없으면 ''. 나 = 가방 착용 칸(902) · 남 = 아직 모른다(S2C_ACTOR_LOOK 은 무기 번호만 싣는다 — 남의 옷은 처음 옷으로 보인다)
+function bodyLookOf(o){ if(o!==self) return ''; const it=ITEMS.get((bag.slots.get(P.EQUIP_SLOT.BODY)||{}).id||0); return (it && it.look) || ''; }
+// 새 옷 · 무기를 낀 사람의 그림 벌 — 몸 겹 위에 무기 겹을 얹어 둔 { images 이름 → 그림 }. 낀 것이 없거나 아직 받는 중이면 null(처음 그림으로 그린다)
+//   겹은 처음 필요할 때 받는다(옷이 늘어도 입장이 안 느려지게) · 조합마다 한 번만 굽는다
+const GEAR_SET = new Map();   // '직업|옷|무기' → { im:구운 벌 또는 null · beats:그 무기의 궤적 시간표(없으면 처음 궤적) }
+function gearSheets(R,o){
+  const job=jobOf(o), G=(window.GEAR||{})[job]; if(!G || RIGS[job]!==R) return null;
+  const pick=(list,look)=>list.includes(look) ? look : 'base';
+  const body=pick(G.body,bodyLookOf(o)), hold=pick(G.hold,weaponLookOf(o)); if(body==='base' && hold==='base') return null;
+  const key=job+'|'+body+'|'+hold; let s=GEAR_SET.get(key);
+  if(!s){ const own=hold!=='base' && G.trailSheets;   // 제 궤적이 있는 무기인가
+    GEAR_SET.set(key,s={im:null, beats:own ? G.trailBeats : null});
+    const get=src=>new Promise((ok,no)=>{ const im=new Image(); im.onload=()=>ok(im); im.onerror=()=>no(src); im.src=src; });
+    const trails=Object.entries(own||{}).map(async([n,f])=>[n, await get(G.dir+'hold-'+hold+'/'+f+'.png')]);
+    Promise.all([...trails, ...Object.entries(G.sheets).map(async([n,f])=>{
+      const [b,h]=await Promise.all([get(G.dir+'body-'+body+'/'+f+'.png'), get(G.dir+'hold-'+hold+'/'+f+'.png')]);
+      const c=document.createElement('canvas'); c.width=b.naturalWidth; c.height=b.naturalHeight; const g=c.getContext('2d'); g.drawImage(b,0,0); g.drawImage(h,0,0); return [n,c];
+    })]).then(a=>{ s.im={...RIG_IMG.get(R), ...Object.fromEntries(a)}; }).catch(src=>console.warn('[gear] 그림 로드 실패 — 처음 그림으로 그린다:', src));
+  }
+  return s.im && s;
 }
 // 베는 동작 한 번의 길이(초) = 장 수 × 장당 시간. 장면 표에 베기가 없으면 0(안 벤다)
 function slashLen(o){ const R=rigOf(o); if(R && R.slash.sheets[rowOf(o.dir)]) return R.slash.durationMs/1000;
@@ -2501,6 +2535,8 @@ if(!SNAP && !WARRIOR_STUDY){
     if(e.code==='Tab'){ if(!e.repeat) cycleTarget(); e.preventDefault(); return; }
     // ` = 서버 관측 표시(서버 정보 창 · 섹터 격자) 켜고 끄기 (I·C 와 같은 까닭으로 e.code)
     if(e.code==='Backquote' && !e.repeat){ SHOW_SERVER=!SHOW_SERVER; e.preventDefault(); return; }
+    // F9 = 도트 고르게 키우기 켜고 끄기(같은 자리에서 번갈아 보려고)
+    if(e.code==='F9' && !e.repeat){ crisp.set(!crisp.on); sysMsg('도트 고르게 키우기 '+(crisp.on ? '켬' : '끔')); e.preventDefault(); return; }
     // P = 파티 창(관리) 열고 닫기 (I·C 와 같은 까닭으로 e.code) — 파티가 없어도 열린다(맺는 법을 안내한다)
     if(e.code==='KeyP' && !e.repeat){ party.open=!party.open; party.fold=false; party.hover=null; partyChanged(); e.preventDefault(); return; }
     // M = 우편 창 열고 닫기 (I·C 와 같은 까닭으로 e.code) — 거래 중이면 안 열고 안내(openMail)
@@ -2751,7 +2787,7 @@ function huntGround(m){
   const H=HUNT_IM, N=m.cells, base=H.tex[m.base], step=base.width/32;   // 무늬 한 장 = 16칸
   if(H.chunkMap!==ZONE.mapId){ H.chunks.clear(); H.chunkMap=ZONE.mapId; }
   const u0=Math.floor((cam.x - VW/2/ZOOM)/step)*step, u1=cam.x + VW/2/ZOOM, v0=Math.floor((cam.y - VH/2/ZOOM)/step)*step, v1=cam.y + VH/2/ZOOM;
-  for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step) ctx.drawImage(base, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
+  for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step) put(base, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
   ctx.fillStyle='rgba(8,6,4,0.62)'; ctx.fillRect(0,0,VW,VH);
   ctx.save(); ctx.beginPath(); ctx.rect(sx(0),sy(0),N*ZOOM,N*ZOOM); ctx.clip();
   let budget=(SNAP || !H.chunks.size) ? Infinity : 1;
@@ -2759,7 +2795,7 @@ function huntGround(m){
   for(let cy=r0;cy<=r1;cy++)for(let cx=c0;cx<=c1;cx++){
     const key=cx+','+cy; let c=H.chunks.get(key);
     if(!c && budget>0){ c=huntChunk(m,cx,cy); H.chunks.set(key,c); budget--; }
-    ctx.drawImage(c || base, sx(cx*HUNT_CH), sy(cy*HUNT_CH), HUNT_CH*ZOOM+1, HUNT_CH*ZOOM+1);
+    put(c || base, sx(cx*HUNT_CH), sy(cy*HUNT_CH), HUNT_CH*ZOOM+1, HUNT_CH*ZOOM+1);
   }
   ctx.restore();
   if(H.chunks.size>HUNT_CHUNK_MAX){   // 카메라에서 먼 조각부터 버린다
@@ -2832,12 +2868,17 @@ function drawTownObject(pr,see,seeTop){
   if(seeTop && !see){
     // 윗부분만 옅게(seeTop · 아래 hiddenBehind) — 발밑 줄에서 SEE_TOP_KEEP 칸 위까지(밑동 · 그림자)는 그대로, 그 위(잎 · 줄기 위쪽)는 SEE_ALPHA
     const cut=Math.max(0, Math.min(s.h, Math.round(s.foot+1-SEE_TOP_KEEP*ZOOM/k)));
+    if(crisp.on){   // 구운 그림은 한 장이라 원본을 자르는 대신 화면에서 가른다 — 가르는 줄은 화면 점에(반 점이면 줄이 비친다)
+      const part=(y,h,a)=>{ if(h<=0) return; ctx.save(); ctx.beginPath(); ctx.rect(X-1,y,s.w*k+2,h); ctx.clip(); ctx.globalAlpha=a; put(s.im, X,Y, s.w*k,s.h*k); ctx.restore(); };
+      const mid=dot(Y+cut*k), top=dot(Y)-2; part(mid, dot(Y+s.h*k)+2-mid, 1); if(cut>0) part(top, mid-top, SEE_ALPHA);
+      return;
+    }
     if(cut<s.h) ctx.drawImage(s.im, 0,cut, s.w,s.h-cut, X,Y+cut*k, s.w*k,(s.h-cut)*k);
     if(cut>0){ ctx.save(); ctx.globalAlpha=SEE_ALPHA; ctx.drawImage(s.im, 0,0, s.w,cut, X,Y, s.w*k,cut*k); ctx.restore(); }
     return;
   }
   if(see){ ctx.save(); ctx.globalAlpha=SEE_ALPHA; }
-  ctx.drawImage(s.im, X, Y, s.w*k, s.h*k);
+  put(s.im, X, Y, s.w*k, s.h*k);
   if(see) ctx.restore();
 }
 // 나를 가리는 마을 물건은 반투명으로(11-18 검수 — 집 뒤·정자나무 잎 뒤에 서면 캐릭터가 통째로 묻혔다). 다른 캐릭터는 안 보고 내 캐릭터만 본다
@@ -2900,7 +2941,7 @@ function drawGround(){
     const P=outside, step=P.width/(painted ? window.TOWN_PAINT.unit : fringe.ppu);
     const u0=Math.floor((cam.x - VW/2/ZOOM)/step)*step, u1=cam.x + VW/2/ZOOM;
     const v0=Math.floor((cam.y - VH/2/ZOOM)/step)*step, v1=cam.y + VH/2/ZOOM;
-    for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step) ctx.drawImage(P, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
+    for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step) put(P, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
   } else {
     const g=(town && IMG.dirt) ? IMG.dirt : IMG.grass;
     const step=2; // world units per grass cell
@@ -2909,17 +2950,17 @@ function drawGround(){
     const cell=[[32,160],[64,160],[0,160]];
     if(g) for(let u=u0;u<=u1;u+=step)for(let v=v0;v<=v1;v+=step){
       const h=hash(u/step|0,v/step|0), c=cell[h%3];
-      ctx.drawImage(g,c[0],c[1],32,32, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
+      put(g,c[0],c[1],32,32, sx(u),sy(v), step*ZOOM+1, step*ZOOM+1);
     }
   }
   // 마을 그림이 있는 맵은 그 땅을 위에 덮는다 — 예전 땅을 먼저 까는 건 맵 밖까지 보이는 창(?rows=0 등)에서 빈칸이 안 생기게
   if(m && (m.groundImage ? TOWN_GROUND.has(ZONE.mapId) : TOWN_ATLAS || painted)){
     const size=m.cells*window.TOWN.tile*ZOOM;
-    ctx.drawImage(townGround(m), sx(0), sy(0), size, size);
+    put(townGround(m), sx(0), sy(0), size, size);
     const detail=m.groundDetail, sprite=detail && TOWN_SPRITE[detail.sprite];
     if(sprite){
       const scale=ZOOM/sprite.ppu;
-      ctx.drawImage(sprite.im,sx(detail.x),sy(detail.y),sprite.w*scale,sprite.h*scale);
+      put(sprite.im,sx(detail.x),sy(detail.y),sprite.w*scale,sprite.h*scale);
     }
   }
 }
@@ -2938,9 +2979,9 @@ function propsInView(){
 function drawProp(pr,see,seeTop){
   if(pr.kind==='town') return drawTownObject(pr,see,seeTop);
   const X=sx(pr.x), Y=sy(pr.y);
-  if(pr.kind==='pine') ctx.drawImage(IMG.treetop, pr.v?96:0,96,96,128, X-2.6*ZOOM, Y-3.4*ZOOM, 2.6*ZOOM*2, 3.4*ZOOM*2);
-  else if(pr.kind==='bush') ctx.drawImage(IMG.treetop, pr.v?96:0,0,96,96, X-1.8*ZOOM, Y-2.2*ZOOM, 1.8*ZOOM*2, 2.2*ZOOM*2);
-  else ctx.drawImage(IMG.rock, pr.v?32:0,0,32,32, X-0.9*ZOOM, Y-1.0*ZOOM, 1.8*ZOOM, 1.4*ZOOM);
+  if(pr.kind==='pine') put(IMG.treetop, pr.v?96:0,96,96,128, X-2.6*ZOOM, Y-3.4*ZOOM, 2.6*ZOOM*2, 3.4*ZOOM*2);
+  else if(pr.kind==='bush') put(IMG.treetop, pr.v?96:0,0,96,96, X-1.8*ZOOM, Y-2.2*ZOOM, 1.8*ZOOM*2, 2.2*ZOOM*2);
+  else put(IMG.rock, pr.v?32:0,0,32,32, X-0.9*ZOOM, Y-1.0*ZOOM, 1.8*ZOOM, 1.4*ZOOM);
 }
 
 // fade = 흐려지며 사라지는 중인 상대의 남은 비율(1 → 0, fading 참조). 그림자·몸·이름표·막대가 같이 흐려진다.
@@ -2956,7 +2997,7 @@ function drawProp(pr,see,seeTop){
 //   88px 그림 벌로 그리는 사람(rigOf — 직업 1~4) = rigPose. 차례 = 쓰러짐 → 베기 → 주문(cast 가 있는 벌만) → 걷기 → 정지. 칸 160 · 정지 시트는 방향마다 한 칸 · 쓰러짐은 그 벌의 fall(방향마다 7장)을 한 번 돌고 끝장에 멈춘다 —
 //     이름표는 그 장의 머리 끝(fall.top)을 따라 내려간다(LPC 의 drop 과 같은 일) · 흐림은 LPC 쓰러짐과 같은 식
 function rigPose(R,o,row,t){
-  const IM=RIG_IMG.get(R);
+  const gear=gearSheets(R,o), IM=gear ? gear.im : RIG_IMG.get(R);   // 새 옷 · 무기를 꼈으면 겹쳐 구운 벌
   const pose={ sheet:IM.idle, frame:row, frameSize:R.frame,
     sizeTiles:R.sizeTiles, foot:R.foot, head:R.top };
   if(o.dead){
@@ -2969,13 +3010,15 @@ function rigPose(R,o,row,t){
   }
   if(o.atkT>0){
     const sl=R.slash.sheets[row]; if(!sl) return pose;   // 공격 그림이 있는 방향만 — 없는 방향은 정지 그림 + 기본 호
+    const as=gear && R[GEAR[jobOf(o)].slashAs];   // 공격 겹이 없는 직업(도사) — 그 길이 안에 주문 동작을 한 번 돈다. 내려치는 궤적은 안 어울려 뺀다
+    if(as) return {...pose, sheet:IM[as.sheets[row]], frame:Math.max(0,Math.min(as.frames-1,Math.floor((1-o.atkT*1000/R.slash.durationMs)*as.frames))), slashing:true };
     const S=R.slash, elapsed=warriorStudy?.holdsContact?.(o)
       ? S.frameDurationsMs[0] : Math.max(0,S.durationMs-o.atkT*1000);
     let frame=0, end=S.frameDurationsMs[0];
     while(frame<S.frames.length-1 && elapsed>=end) end+=S.frameDurationsMs[++frame];
-    const tr=!warriorStudy?.replacesTrail(o) && R.trail.find(p=>elapsed>=p.startMs && elapsed<p.endMs);
+    const tr=!warriorStudy?.replacesTrail(o) && (gear && gear.beats || R.trail).find(p=>elapsed>=p.startMs && elapsed<p.endMs);
     return {...pose, sheet:IM[sl.body], frame:S.frames[frame], slashing:true,
-      trail:tr && {...tr, sheet:IM[sl.trail], behind:!!sl.behind} };
+      trail:tr && {...tr, sheet:IM[sl.trail], behind:!!sl.behind, blade:sl.behind && IM.bladeNorth} };
   }
   const C=R.cast, cs=C && o.castAnimT>0 && IM[C.sheets[row]];   // 주문(도사) — S2C_SKILL_CAST 가 castAnimT 를 건다 · 걷던 중이어도 한 번 돈다
   if(cs) return {...pose, sheet:cs, frame:castFrameAt(C,o) };   // 장 = 지난 시간 — 시전 시간이 길면 손 모은 장만 늘어난다(castFrameAt)
@@ -3037,7 +3080,7 @@ function drawChar(o,isMe,t,fade=1){
   const { sheet, frame, slashing, drop=0, alpha, top, frameSize=64, sizeTiles=3,
     foot, head, trail } = charPose(o,row,t,mon); if(!sheet) return;
   const pose=warriorStudy?.stance?.(o);
-  const px=sx(o.rx)+(pose?.x || 0)*ZOOM, groundY=sy(o.ry)+(pose?.y || 0)*ZOOM;
+  const px=dot(sx(o.rx)+(pose?.x || 0)*ZOOM), groundY=dot(sy(o.ry)+(pose?.y || 0)*ZOOM);
   const py=groundY-(pose?.lift || 0)*ZOOM;
   const sc=(mon && mon.scale) || 1;   // 보스는 그림만 키운다 — 발 위치(py)는 그대로, 판정은 서버의 점
   const H0=sizeTiles*ZOOM*sc, dw=H0, dh=H0;   // 몬스터도 같은 크기 — 시트 여백이 이미 뱀을 사람의 0.69배로 만든다
@@ -3064,11 +3107,12 @@ function drawChar(o,isMe,t,fade=1){
   // 발 위치: 사람은 칸 바닥(y=62)에 발이 닿아 0.92, 뱀은 발 끝이 y=47 이라 그대로 두면 15px 뜬다 → 메타의 footAdj(0.69)
   const dx=px-dw/2+shake, dy=py-dh*(foot!==undefined ? foot : mon ? mon.footAdj : 0.92);
   const drawTrail=()=>{ const a0=ctx.globalAlpha; ctx.globalAlpha=a0*trail.alpha;
-    ctx.drawImage(trail.sheet,trail.frame*frameSize,0,frameSize,frameSize,dx,dy,dw,dh); ctx.globalAlpha=a0; };
+    put(trail.sheet,trail.frame*frameSize,0,frameSize,frameSize,dx,dy,dw,dh); ctx.globalAlpha=a0; };
   if(trail && trail.behind) drawTrail();   // 위(등을 보임)를 벨 때 — 칼이 몸 앞(화면 안쪽)을 지나므로 몸이 호를 가린다
   if(hit && !o.dead && pose?.tint!==0) drawTinted(sheet, frame, dx, dy, dw, dh, pose?.tint ?? (0.25+0.5*(o.hitT/HIT_LIFE)), frameSize);
-  else ctx.drawImage(sheet, frame*frameSize, 0, frameSize,frameSize, dx, dy, dw,dh);
+  else put(sheet, frame*frameSize, 0, frameSize,frameSize, dx, dy, dw,dh);
   if(trail && !trail.behind) drawTrail();
+  if(trail && trail.blade) put(trail.blade,trail.frame*frameSize,0,frameSize,frameSize,dx,dy,dw,dh);   // 위를 벨 때 칼날에 비치는 궤적 빛 — 칼이 몸 위라 몸 다음에
   ctx.restore();
 
   // nametag = server's authoritative display char (몬스터는 글리프가 없는 제어문자라 종류 이름을 찍는다)
@@ -3126,6 +3170,7 @@ function drawChar(o,isMe,t,fade=1){
 const TINT = document.createElement('canvas'); TINT.width=256; TINT.height=256;   // 가장 큰 칸 — 88px 벌 160 · 사냥터 몬스터 256(assets/hunt_mon.js cell)
 const tctx = TINT.getContext('2d');
 function drawTinted(sheet, frame, dx, dy, dw, dh, amt, F=64){
+  if(crisp.on && crisp.draw(ctx, sheet, [frame*F,0,F,F, dx,dy,dw,dh], 'rgba(255,64,48,'+Math.min(0.85,amt)+')')) return;
   tctx.clearRect(0,0,F,F);
   tctx.imageSmoothingEnabled=false;
   tctx.drawImage(sheet, frame*F,0,F,F, 0,0,F,F);
@@ -3349,8 +3394,22 @@ function drawShots(){
 function playFx(skillId,actor,dir){
   const fx=SKILL_FX.get(skillId); if(!fx || !actor) return;
   const frames=Math.max(fx.under?fx.under.frames:0, fx.over?fx.over.frames:0), t0=performance.now();
-  fxPlaying.push({ fx, actor, dir, t0, endAt:t0+frames*fx.frameMs });
+  fxPlaying.push({ fx, actor, dir, t0, endAt:t0+frames*fx.frameMs, crisp:fxCrisp(fx) });
   fxState.played[skillId]=(fxState.played[skillId]||0)+1; fxChanged();
+}
+// 도트 고르게 키우기(crisp.js) — 이 재생을 구운 그림으로 그릴까. 두 층을 다 구워 뒀을 때만이고, 아니면 맡겨 두고 이번 한 번은 끝까지 옛 방식이다
+const fxPx = fx => Math.round(fx.sizeTiles*ZOOM*DPR*UI_SCALE);          // 화면에서 한 칸의 px
+function fxCrisp(fx){ return crisp.on && !fx.mirrorLeft && [fx.under,fx.over].map(s=>!s || crisp.fxReady(s.img,fxPx(fx))).every(Boolean); }
+// 내 직업 스킬 그림을 미리 굽는다 — 첫 시전부터 새 방식으로 나오게. 창 크기를 끄는 동안 크기마다 굽지 않게 0.5초 그대로일 때 한 번
+const fxWarm = { want:'', at:0, done:'' };
+function warmFx(){
+  if(!crisp.on || !myJob) return;
+  const now=performance.now(), want=[myJob,ZOOM*DPR*UI_SCALE,SKILL_FX.size,SKILLS.size].join('|');
+  if(want!==fxWarm.want){ fxWarm.want=want; fxWarm.at=now; return; }
+  if(want===fxWarm.done || now-fxWarm.at<500) return;
+  fxWarm.done=want; const list=[];
+  for(const id of playerSkillIds()){ const fx=SKILL_FX.get(id); if(fx && !fx.mirrorLeft) for(const s of [fx.under,fx.over]) if(s) list.push([s.img,fxPx(fx)]); }
+  crisp.fxWarm(list);
 }
 // 한 층 그리기 — 'under'(몹 뒤) · 'over'(몹 앞). 칸 크기는 표의 sizeTiles × ZOOM 이라 화면을 확대해도 몹과의 비율이 안 변한다.
 //   시트는 오른쪽 기준 한 벌 — rotate 면 바라보는 쪽으로 돌린다.
@@ -3360,6 +3419,8 @@ function drawFxLayer(layer,near){
     const sheet=e.fx[layer]; if(!sheet || !near(e.actor)) continue;
     const f=Math.floor((now-e.t0)/e.fx.frameMs); if(f>=sheet.frames) continue;
     const cell=sheet.img.naturalHeight, size=e.fx.sizeTiles*ZOOM;
+    if(e.crisp && crisp.on){ const v=e.fx.rotate ? dvec(e.dir) : {x:1,y:0};
+      if(crisp.fx(ctx, sheet.img, f, dot(sx(e.actor.rx)), dot(sy(e.actor.ry)-e.fx.liftTiles*ZOOM), fxPx(e.fx), Math.round(Math.atan2(v.y,v.x)/(Math.PI/2)))) continue; }
     ctx.save();
     ctx.translate(sx(e.actor.rx), sy(e.actor.ry)-e.fx.liftTiles*ZOOM);
     if(e.fx.rotate){
@@ -4053,9 +4114,21 @@ function iconBox(icon){
   } catch(e) { /* 캔버스를 못 읽으면 칸째 그린다 — 작아 보여도 틀리지는 않는다 */ }
   ICON_BOX.set(icon,b); return b;
 }
-// 아이템 한 칸 그림 — 표나 시트를 못 받았으면 번호를 회색으로 쓴다(판정은 서버라 동작은 안 막힌다)
-function drawItemIcon(x,y,box,id){
-  const it=ITEMS.get(id);
+// 새로 그린 장비의 가방 · 바닥 그림(assets/gear/icon) — 처음 필요할 때 받는다. 없거나 아직이면 null(시트 그림으로)
+const GEAR_ICON = new Map();
+function gearIcon(look,kind){
+  if(!look || !((window.GEAR||{}).icons||[]).includes(look)) return null;
+  const k=look+'_'+kind; let e=GEAR_ICON.get(k);
+  if(!e){ GEAR_ICON.set(k,e={im:null}); const im=new Image(); im.onload=()=>{ e.im=im; }; im.onerror=()=>console.warn('[gear] 아이콘 로드 실패:', k); im.src='assets/gear/icon/'+k+'.png'; }
+  return e.im;
+}
+// 아이템 한 칸 그림 — 표나 시트를 못 받았으면 번호를 회색으로 쓴다(판정은 서버라 동작은 안 막힌다). kind = bag(칸) · ground(땅에 떨어진 모습 — 새로 그린 장비만 따로 있다)
+function drawItemIcon(x,y,box,id,kind='bag'){
+  const it=ITEMS.get(id), own=it && gearIcon(it.look,kind);
+  if(own){
+    const w0=own.naturalWidth, h0=own.naturalHeight, s=Math.max(1,Math.min(3,Math.floor((box-4)*UI_SCALE/Math.max(w0,h0))/UI_SCALE)), w=w0*s, h=h0*s;
+    ctx.imageSmoothingEnabled=false; ctx.drawImage(own,Math.round(x+(box-w)/2),Math.round(y+(box-h)/2),w,h); return;
+  }
   if(!it || !ITEM_SHEET){
     ctx.fillStyle='rgba(255,255,255,.08)'; rrq(x+3,y+3,box-6,box-6,4); ctx.fill();
     ctx.fillStyle='rgba(222,216,200,.7)'; ctx.font=uiFont(10,600,true); ctx.textAlign='center'; ctx.fillText('#'+id, x+box/2, y+box/2+3); ctx.textAlign='left';
@@ -5428,7 +5501,7 @@ function drawGroundItems(){
     const lift = g.dropT>0 ? Math.sin((1-g.dropT/DROP_POP)*Math.PI)*0.6*ZOOM : 0;   // 튀어 올랐다 내려온다
     ctx.fillStyle='rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(cx, cy+box*0.32, box*0.34, box*0.11, 0, 0, Math.PI*2); ctx.fill();
     const X=cx-box/2, Y=cy-box/2-lift;
-    drawItemIcon(X, Y, box, g.itemId);
+    drawItemIcon(X, Y, box, g.itemId, 'ground');
     if(g.count>1){
       ctx.font=uiFont(Math.max(9,Math.round(ZOOM*0.45)),700,true); ctx.textAlign='right';
       ctx.fillStyle='rgba(0,0,0,.7)'; ctx.fillText(String(g.count), X+box+1, Y+box+1);
@@ -5465,6 +5538,7 @@ function decayCombat(o,dt){
   o.trailSeen=shown;
 }
 function render(t){
+  snapCam();
   ctx.clearRect(0,0,W,H); PANELS.length=0;
   // 여백(게임 화면 바깥)은 어두운 바탕으로 깔고, 월드는 게임 화면 안으로만 그린다(clip).
   const margin = VW<W || VH<H;
@@ -5485,7 +5559,7 @@ function render(t){
   drawSkillCasts(near);   // 범위 스킬 시전 칸 — 땅에 깔린다(땅의 아이템 위, 고리·나무·캐릭터 아래)
   drawBlinks(near);       // 이동 스킬 기본 모양(12-16) — 땅에 깔린다
   drawSkillHits(near);    // 스킬에 맞은 상대 발밑 고리 — 땅에 깔린다(땅의 아이템 위, 나무·캐릭터 아래)
-  pruneFx();
+  pruneFx(); warmFx();
   drawFxLayer('under',near);   // 이펙트 뒤 층 — 땅 갈라짐·그림자처럼 몹 뒤에 깔리는 것
   warriorStudy?.drawGround?.(ctx,sx,sy,ZOOM);
   propsInView().forEach(pr=>view.push({y:pr.z!==undefined ? pr.z : pr.y,kind:'prop',pr}));   // z = 정렬만 따로(바닥에 깔리는 마을 물건)

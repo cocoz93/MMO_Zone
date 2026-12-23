@@ -34,6 +34,10 @@
 #              sprite in the LPC generator (thrust only), so it is left empty and the wielder looks bare-handed.
 #   9001-9004 = temporary test items (2026-12-17). Names, icons and values are placeholders - replace them when the original
 #              equipment table arrives. No source (price 0, no drop or shop) - GM /item only. Icons borrow existing cells.
+#   1110, 1415, 2120, 2410 = first real-art trial (2026-12-23, one weapon and one outfit for jobs 1 and 4). look = a name in WebClient/assets/gear/gear.js,
+#              which has its own bag and ground pictures, so icon is only a fallback. Levels follow the art list; the stat values are placeholders. No source yet - GM /item only.
+#   1101-1199 = the 26 warrior swords (2026-12-23). id = 1100 + level; a second picture at the same level takes the next free id.
+#              Attack = 5 + level/2 is a placeholder (dagger 5, Lv10 sword 10 sit on that line). No source yet - GM /item only.
 itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,mods
 1,금창약,use,99,200,127,0,40,1,,,,,
 2,상등 금창약,use,99,500,122,0,100,1,,,,,
@@ -75,3 +79,32 @@ itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,m
 9002,시험 갑옷,equip,1,0,46,0,0,1,,body,0,10,defense:add:2;attack:add:1
 9003,시험 신발,equip,1,0,137,0,0,1,,feet,0,1,defense:add:1
 9004,시험 목걸이,equip,1,0,111,0,0,1,,acc,0,1,max_hp:add:20
+1101,수련용 목검,equip,1,0,10,0,0,1,mokgeom,weapon,1,1,attack:add:5
+1105,검사 전직검,equip,1,0,10,0,0,1,jeonjik,weapon,1,5,attack:add:7
+1110,표국 박도,equip,1,0,10,0,0,1,bakdo,weapon,1,10,attack:add:10
+1120,산적 톱니도,equip,1,0,10,0,0,1,topni,weapon,1,20,attack:add:15
+1135,청강검 A,equip,1,0,10,0,0,1,cheonggangA,weapon,1,35,attack:add:22
+1136,청강검 B,equip,1,0,10,0,0,1,cheonggangB,weapon,1,35,attack:add:22
+1140,설매검,equip,1,0,10,0,0,1,seolmae,weapon,1,40,attack:add:25
+1145,송문검 A,equip,1,0,10,0,0,1,songmunA,weapon,1,45,attack:add:27
+1146,송문검 B,equip,1,0,10,0,0,1,songmunB,weapon,1,45,attack:add:27
+1150,청사 파형검,equip,1,0,10,0,0,1,pahyeong,weapon,1,50,attack:add:30
+1155,묵빛도,equip,1,0,10,0,0,1,mukbit,weapon,1,55,attack:add:32
+1160,칠지도,equip,1,0,10,0,0,1,chilji,weapon,1,60,attack:add:35
+1165,참마도,equip,1,0,10,0,0,1,chamma,weapon,1,65,attack:add:37
+1170,월하 곡도,equip,1,0,10,0,0,1,wolha,weapon,1,70,attack:add:40
+1171,호랑이 대도 A,equip,1,0,10,0,0,1,horangA,weapon,1,70,attack:add:40
+1172,호랑이 대도 B,equip,1,0,10,0,0,1,horangB,weapon,1,70,attack:add:40
+1175,혈인검,equip,1,0,10,0,0,1,hyeorin,weapon,1,75,attack:add:42
+1180,빙정 대도,equip,1,0,10,0,0,1,bingjeong,weapon,1,80,attack:add:45
+1185,연미검,equip,1,0,10,0,0,1,yeonmi,weapon,1,85,attack:add:47
+1190,청룡검,equip,1,0,10,0,0,1,dragon,weapon,1,90,attack:add:50
+1191,파천검 C,equip,1,0,10,0,0,1,pacheonC,weapon,1,99,attack:add:54
+1192,파천검 D,equip,1,0,10,0,0,1,pacheonD,weapon,1,99,attack:add:54
+1193,파천검 E,equip,1,0,10,0,0,1,pacheonE,weapon,1,99,attack:add:54
+1194,파천검 H,equip,1,0,10,0,0,1,pacheonH,weapon,1,99,attack:add:54
+1195,호두대도,equip,1,0,10,0,0,1,hodu,weapon,1,95,attack:add:52
+1199,파천검 B,equip,1,0,10,0,0,1,pacheonB,weapon,1,99,attack:add:54
+1415,등불 지팡이,equip,1,0,147,0,0,1,lantern,weapon,4,15,attack:add:12
+2120,포두 무관복,equip,1,0,46,0,0,1,constable,body,1,20,defense:add:4
+2410,약초꾼 도포,equip,1,0,46,0,0,1,herbalist,body,4,10,defense:add:2
