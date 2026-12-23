@@ -62,4 +62,6 @@
 
 쓰러짐(`death-{north,west,south,east}.png`, 7장 · 장당 125ms)은 PixelLab skeleton-v3 「앞으로 쓰러져 엎드림」입니다. 받은 장을 `MyDocs/claude-plans/baram-hunt-work/pl/p88/build_fall.py`로 방향마다 첫 장 발끝을 133에 맞추고(1~4px 위로), 오른쪽은 왼쪽을 장마다 뒤집었습니다. 아래 방향은 6·7장에 칼이 하나 더 생겨 5장을 끝까지 유지합니다. 다 쓰러진 뒤에는 0.4초 동안 시체 흐림(0.32)으로 옅어지고, 이름표는 장마다 머리 끝(`anim.js` `fall.top`)을 따라 내려갑니다.
 
-원본은 Codex 작업의 `pixellab-west-walk-20261116`, `left-attack-trail-thick-20261116` 결과와 `MyDocs/claude-plans/art-tone/pixellab/v88_*.png`, 그리고 2026-11-17 작업 폴더 `MyDocs/claude-plans/art-tone/pixellab/walk-4dir-20261117/`(생성 요청·받은 장·보정 스크립트)입니다. 왼쪽 검 궤적은 내장 이미지 생성으로 제작했습니다. 장비에 따라 검 그림이나 궤적색을 바꾸는 처리는 아직 연결하지 않았습니다.
+원본은 Codex 작업의 `pixellab-west-walk-20261116`, `left-attack-trail-thick-20261116` 결과와 `MyDocs/claude-plans/art-tone/pixellab/v88_*.png`, 그리고 2026-11-17 작업 폴더 `MyDocs/claude-plans/art-tone/pixellab/walk-4dir-20261117/`(생성 요청·받은 장·보정 스크립트)입니다. 2026-12-23 전의 왼쪽 검 궤적은 내장 이미지 생성으로 제작했습니다.
+
+2026-12-23에 네 방향 궤적(`trail-{south,north,west,east}.png`)을 새 칼 26자루와 같은 모양으로 바꿨습니다. 한 방향이 네 장(640×160 — 뻗는 중 · 다 뻗음 · 갈라짐 · 조각)이고, 옅어지는 대신 조각나며 끝납니다. `blade-north.png`는 위를 벨 때 칼날에 비치는 빛입니다. 이때는 궤적이 몸 뒤에 있어 칼날 몫만 몸 위에 따로 그립니다. 만든 스크립트는 `MyDocs/claude-plans/art-tone/item-pipeline-20261220/trail-1223/`의 `trail.py`·`install_base.py`이고, 옛 궤적은 git 이력에 있습니다. 칼마다 다른 그림과 궤적색은 `assets/gear/`가 맡습니다.

@@ -6,7 +6,7 @@ window.WARRIOR88 = {
     walkNorth:'assets/warrior88/walk-north.png', walkSouth:'assets/warrior88/walk-south.png',
     slashWest:'assets/warrior88/attack-west.png', trailWest:'assets/warrior88/trail-west.png',
     slashEast:'assets/warrior88/attack-east.png', trailEast:'assets/warrior88/trail-east.png',
-    slashNorth:'assets/warrior88/attack-north.png', trailNorth:'assets/warrior88/trail-north.png',
+    slashNorth:'assets/warrior88/attack-north.png', trailNorth:'assets/warrior88/trail-north.png', bladeNorth:'assets/warrior88/blade-north.png',
     slashSouth:'assets/warrior88/attack-south.png', trailSouth:'assets/warrior88/trail-south.png',
     fallNorth:'assets/warrior88/death-north.png', fallWest:'assets/warrior88/death-west.png',
     fallSouth:'assets/warrior88/death-south.png', fallEast:'assets/warrior88/death-east.png' },
@@ -23,11 +23,13 @@ window.WARRIOR88 = {
   slash:{ durationMs:360, frames:[0,1,2], frameDurationsMs:[160,20,180],
     sheets:{ 0:{ body:'slashNorth', trail:'trailNorth', behind:true }, 1:{ body:'slashWest', trail:'trailWest' },
       2:{ body:'slashSouth', trail:'trailSouth' }, 3:{ body:'slashEast', trail:'trailEast' } } },
+  // 궤적 네 장 = 뻗는 중 · 다 뻗음 · 안쪽부터 갈라짐 · 조각(2026-12-23). 새 칼 26자루와 같은 모양 · 같은 박자다(assets/gear/gear.js trailBeats)
+  //   bladeNorth = 위를 벨 때 칼날에 비치는 빛 — 궤적이 몸 뒤라 칼날 몫만 따로 두고 몸 위에 그린다
   trail:[
     { startMs:160, endMs:180, frame:0, alpha:1 },
-    { startMs:180, endMs:260, frame:1, alpha:1 },
-    { startMs:260, endMs:300, frame:1, alpha:0.55 },
-    { startMs:300, endMs:320, frame:1, alpha:0.25 }
+    { startMs:180, endMs:240, frame:1, alpha:1 },
+    { startMs:240, endMs:280, frame:2, alpha:1 },
+    { startMs:280, endMs:320, frame:3, alpha:1 }
   ],
   // 쓰러짐 — 칸 번호 → images 이름. 7장을 장당 frameMs 로 한 번 돌고 끝장에 멈춘다(live.html rigPose). 125ms = 옛 사람 쓰러짐(lpc anim.js hurt)·몬스터(MON_DIE_MS)와 같은 값
   //   그림 = PixelLab skeleton-v3 「앞으로 쓰러져 엎드림」 → MyDocs/claude-plans/baram-hunt-work/pl/p88/build_fall.py
