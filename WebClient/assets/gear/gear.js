@@ -12,12 +12,20 @@
   const files=act=>Object.fromEntries([['idle','idle'],...['walk',act].flatMap(a=>['North','West','South','East'].map(d=>[(a==='attack' ? 'slash' : a)+d, a+'-'+d.toLowerCase()]))]);
   const swords=['mokgeom','jeonjik','bakdo','topni','cheonggangA','cheonggangB','seolmae','songmunA','songmunB',
         'pahyeong','mukbit','chilji','chamma','wolha','horangA','horangB','hyeorin','bingjeong',
-        'yeonmi','dragon','hodu','pacheonB','pacheonC','pacheonD','pacheonE','pacheonH'];   // 전사 칼 26자루(12-23) — A · B 처럼 갈린 것은 둘 다 합격한 그림
+        'yeonmi','dragon','hodu','pacheonB','pacheonC','pacheonD','pacheonE','pacheonH','redflame'];   // 전사 칼 27자루(12-23) — A · B 처럼 갈린 것은 둘 다 합격한 그림. redflame 의 불꽃은 무기 겹에 같이 들어 있다
+  const armors=['constable','trainee','hunter','ironscale','quilted','bronzeA','bronzeB','blackironA',
+        'blackironB','whitewolf','vermilion','bluesea','blackdragon','suncrow','pacheonarmor'];   // 전사 옷 15벌
+  const robes=['herbalist','hemp','inktalisman','bluecloud','pinecraneA','pinecraneB','violetcloudA','violetcloudB',
+        'redplum','darkheavenA','darkheavenB','whiteice','bluedragonrobe','taeeul','phoenix'];   // 도사 옷 15벌
+  const staves=['lantern','sprout','bambooA','bambooB','inkfan','gourd','bronzestaff','silverring',
+        'whitefeather','bagua','yeoui','banryong','redfan','cranehead','dragonclaw','jujak',
+        'blackdragonstaff','taegeuk','ironfan'];   // 도사 무기 19자루 — 지팡이 · 부적장 · 부채
+  const trinkets=['jadering','amberearring','gogok','amberring','coral','dragonscale','dragonclawring','dragonbone'];   // 장신구 8개 — 입은 그림은 없고 가방 · 바닥 그림만
   window.GEAR={
-    1:{ dir:'assets/gear/warrior88/', body:['constable'], hold:swords, sheets:files('attack'),
+    1:{ dir:'assets/gear/warrior88/', body:armors, hold:swords, sheets:files('attack'),
       trailSheets:{ ...Object.fromEntries(['North','West','South','East'].map(d=>['trail'+d, 'trail-'+d.toLowerCase()])), bladeNorth:'blade-north' },
       trailBeats:[ { startMs:160, endMs:180, frame:0, alpha:1 }, { startMs:180, endMs:240, frame:1, alpha:1 }, { startMs:240, endMs:280, frame:2, alpha:1 }, { startMs:280, endMs:320, frame:3, alpha:1 } ] },
-    4:{ dir:'assets/gear/dosa88/', body:['herbalist'], hold:['lantern'], sheets:files('cast'), slashAs:'cast' },
-    icons:[...swords,'lantern','constable','herbalist'],
+    4:{ dir:'assets/gear/dosa88/', body:robes, hold:staves, sheets:files('cast'), slashAs:'cast' },
+    icons:[...swords,...armors,...robes,...staves,...trinkets],
   };
 })();
