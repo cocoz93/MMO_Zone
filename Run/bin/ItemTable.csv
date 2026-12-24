@@ -38,6 +38,8 @@
 #              which has its own bag and ground pictures, so icon is only a fallback. Levels follow the art list; the stat values are placeholders. No source yet - GM /item only.
 #   1101-1199 = the 26 warrior swords (2026-12-23). id = 1100 + level; a second picture at the same level takes the next free id.
 #              Attack = 5 + level/2 is a placeholder (dagger 5, Lv10 sword 10 sit on that line). No source yet - GM /item only.
+#   1181, 1401-1498, 2101-2199, 2401-2499, 3015-3095 = the rest of the approved art (2026-12-23): flame sword, 18 staves and fans, 14 warrior outfits, 14 robes, 8 trinkets.
+#              id = 1100 / 1400 / 2100 / 2400 / 3000 + level (same rule). Placeholders: attack 5 + level/2, defense level/5, trinket max_hp 20 + level*2. No source yet - GM /item only.
 itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,mods
 1,금창약,use,99,200,127,0,40,1,,,,,
 2,상등 금창약,use,99,500,122,0,100,1,,,,,
@@ -97,6 +99,7 @@ itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,m
 1172,호랑이 대도 B,equip,1,0,10,0,0,1,horangB,weapon,1,70,attack:add:40
 1175,혈인검,equip,1,0,10,0,0,1,hyeorin,weapon,1,75,attack:add:42
 1180,빙정 대도,equip,1,0,10,0,0,1,bingjeong,weapon,1,80,attack:add:45
+1181,적룡 화염검,equip,1,0,10,0,0,1,redflame,weapon,1,80,attack:add:45
 1185,연미검,equip,1,0,10,0,0,1,yeonmi,weapon,1,85,attack:add:47
 1190,청룡검,equip,1,0,10,0,0,1,dragon,weapon,1,90,attack:add:50
 1191,파천검 C,equip,1,0,10,0,0,1,pacheonC,weapon,1,99,attack:add:54
@@ -105,6 +108,60 @@ itemId,name,tab,maxStack,healHp,icon,healMp,price,trade,look,slot,job,reqLevel,m
 1194,파천검 H,equip,1,0,10,0,0,1,pacheonH,weapon,1,99,attack:add:54
 1195,호두대도,equip,1,0,10,0,0,1,hodu,weapon,1,95,attack:add:52
 1199,파천검 B,equip,1,0,10,0,0,1,pacheonB,weapon,1,99,attack:add:54
+1401,새순 지팡이,equip,1,0,147,0,0,1,sprout,weapon,4,1,attack:add:5
 1415,등불 지팡이,equip,1,0,147,0,0,1,lantern,weapon,4,15,attack:add:12
+1420,대나무 부적장 A,equip,1,0,147,0,0,1,bambooA,weapon,4,20,attack:add:15
+1421,대나무 부적장 B,equip,1,0,147,0,0,1,bambooB,weapon,4,20,attack:add:15
+1422,먹그림 접선,equip,1,0,147,0,0,1,inkfan,weapon,4,20,attack:add:15
+1430,호리병 지팡이,equip,1,0,147,0,0,1,gourd,weapon,4,30,attack:add:20
+1440,청동 지팡이,equip,1,0,147,0,0,1,bronzestaff,weapon,4,40,attack:add:25
+1450,은 석장,equip,1,0,147,0,0,1,silverring,weapon,4,50,attack:add:30
+1455,백우선,equip,1,0,147,0,0,1,whitefeather,weapon,4,55,attack:add:32
+1460,팔괘 원반장,equip,1,0,147,0,0,1,bagua,weapon,4,60,attack:add:35
+1470,여의장,equip,1,0,147,0,0,1,yeoui,weapon,4,70,attack:add:40
+1480,반룡장,equip,1,0,147,0,0,1,banryong,weapon,4,80,attack:add:45
+1481,주홍 단선,equip,1,0,147,0,0,1,redfan,weapon,4,80,attack:add:45
+1485,학두장,equip,1,0,147,0,0,1,cranehead,weapon,4,85,attack:add:47
+1490,용조장,equip,1,0,147,0,0,1,dragonclaw,weapon,4,90,attack:add:50
+1495,주작 날개장,equip,1,0,147,0,0,1,jujak,weapon,4,95,attack:add:52
+1496,흑룡 용두장,equip,1,0,147,0,0,1,blackdragonstaff,weapon,4,99,attack:add:54
+1497,쌍룡 태극장,equip,1,0,147,0,0,1,taegeuk,weapon,4,99,attack:add:54
+1498,흑철 철선,equip,1,0,147,0,0,1,ironfan,weapon,4,99,attack:add:54
+2101,무명 수련복,equip,1,0,46,0,0,1,trainee,body,1,1,defense:add:1
+2110,사냥꾼 가죽옷,equip,1,0,46,0,0,1,hunter,body,1,10,defense:add:2
 2120,포두 무관복,equip,1,0,46,0,0,1,constable,body,1,20,defense:add:4
+2130,철린 경갑,equip,1,0,46,0,0,1,ironscale,body,1,30,defense:add:6
+2131,누빈 가죽 경갑,equip,1,0,46,0,0,1,quilted,body,1,30,defense:add:6
+2140,청동 비늘갑 A,equip,1,0,46,0,0,1,bronzeA,body,1,40,defense:add:8
+2141,청동 비늘갑 B,equip,1,0,46,0,0,1,bronzeB,body,1,40,defense:add:8
+2150,흑철 찰갑 A,equip,1,0,46,0,0,1,blackironA,body,1,50,defense:add:10
+2151,흑철 찰갑 B,equip,1,0,46,0,0,1,blackironB,body,1,50,defense:add:10
+2160,백랑 모피갑,equip,1,0,46,0,0,1,whitewolf,body,1,60,defense:add:12
+2170,주홍 판갑,equip,1,0,46,0,0,1,vermilion,body,1,70,defense:add:14
+2180,창해 전포,equip,1,0,46,0,0,1,bluesea,body,1,80,defense:add:16
+2185,흑룡 비늘갑,equip,1,0,46,0,0,1,blackdragon,body,1,85,defense:add:17
+2190,금오 태양갑,equip,1,0,46,0,0,1,suncrow,body,1,90,defense:add:18
+2199,파천 신갑,equip,1,0,46,0,0,1,pacheonarmor,body,1,99,defense:add:19
+2401,삼베 도복,equip,1,0,46,0,0,1,hemp,body,4,1,defense:add:1
 2410,약초꾼 도포,equip,1,0,46,0,0,1,herbalist,body,4,10,defense:add:2
+2420,먹빛 부적 도포,equip,1,0,46,0,0,1,inktalisman,body,4,20,defense:add:4
+2430,청운 도포,equip,1,0,46,0,0,1,bluecloud,body,4,30,defense:add:6
+2440,송학 도포 A,equip,1,0,46,0,0,1,pinecraneA,body,4,40,defense:add:8
+2441,송학 도포 B,equip,1,0,46,0,0,1,pinecraneB,body,4,40,defense:add:8
+2450,자운 도포 A,equip,1,0,46,0,0,1,violetcloudA,body,4,50,defense:add:10
+2451,자운 도포 B,equip,1,0,46,0,0,1,violetcloudB,body,4,50,defense:add:10
+2460,홍매 법의,equip,1,0,46,0,0,1,redplum,body,4,60,defense:add:12
+2470,현천 법의 A,equip,1,0,46,0,0,1,darkheavenA,body,4,70,defense:add:14
+2471,현천 법의 B,equip,1,0,46,0,0,1,darkheavenB,body,4,70,defense:add:14
+2480,빙백 도의,equip,1,0,46,0,0,1,whiteice,body,4,80,defense:add:16
+2485,청룡 법의,equip,1,0,46,0,0,1,bluedragonrobe,body,4,85,defense:add:17
+2490,태을 천의,equip,1,0,46,0,0,1,taeeul,body,4,90,defense:add:18
+2499,봉황 천의,equip,1,0,46,0,0,1,phoenix,body,4,99,defense:add:19
+3015,옥가락지,equip,1,0,111,0,0,1,jadering,acc,0,15,max_hp:add:50
+3020,호박 귀걸이,equip,1,0,111,0,0,1,amberearring,acc,0,20,max_hp:add:60
+3030,곡옥 목걸이,equip,1,0,111,0,0,1,gogok,acc,0,30,max_hp:add:80
+3040,호박 가락지,equip,1,0,111,0,0,1,amberring,acc,0,40,max_hp:add:100
+3060,산호 염주 목걸이,equip,1,0,111,0,0,1,coral,acc,0,60,max_hp:add:140
+3085,용비늘 귀걸이,equip,1,0,111,0,0,1,dragonscale,acc,0,85,max_hp:add:190
+3090,용조 반지,equip,1,0,111,0,0,1,dragonclawring,acc,0,90,max_hp:add:200
+3095,용골 목걸이,equip,1,0,111,0,0,1,dragonbone,acc,0,95,max_hp:add:210
