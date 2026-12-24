@@ -3977,14 +3977,21 @@ const GEAR_ICON = new Map();
 function gearIcon(look,kind){
   if(!look || !((window.GEAR||{}).icons||[]).includes(look)) return null;
   const k=look+'_'+kind; let e=GEAR_ICON.get(k);
-  if(!e){ GEAR_ICON.set(k,e={im:null}); const im=new Image(); im.onload=()=>{ e.im=im; }; im.onerror=()=>console.warn('[gear] 아이콘 로드 실패:', k); im.src='assets/gear/icon/'+k+'.png'; }
+  if(!e){ GEAR_ICON.set(k,e={im:null}); const im=new Image(); im.onload=()=>{ if(kind==='ground') im.shadow=groundShadow(im); e.im=im; }; im.onerror=()=>console.warn('[gear] 아이콘 로드 실패:', k); im.src='assets/gear/icon/'+k+'.png'; }
   return e.im;
 }
+// 바닥에 누운 장비의 그림자 = 그림과 같은 모양의 검은 판. 둥근 그림자를 깔면 떠 있는 것처럼 보인다
+function groundShadow(im){
+  const c=document.createElement('canvas'); c.width=im.naturalWidth; c.height=im.naturalHeight;
+  const g=c.getContext('2d'); g.drawImage(im,0,0); g.globalCompositeOperation='source-in'; g.fillStyle='#18100a'; g.fillRect(0,0,c.width,c.height); return c;
+}
+const GROUND_LONG=33;   // 바닥 그림 가운데 가장 긴 변(칼) — 모두 이것에 맞춰 같은 배율로 그린다. 그림마다 재면 짧은 그림만 2배로 커진다
+const gearScale=(im,box,kind)=>Math.max(1,Math.min(3,Math.floor((box-4)*UI_SCALE/(kind==='ground' ? GROUND_LONG : Math.max(im.naturalWidth,im.naturalHeight)))/UI_SCALE));
 // 아이템 한 칸 그림 — 표나 시트를 못 받았으면 번호를 회색으로 쓴다(판정은 서버라 동작은 안 막힌다). kind = bag(칸) · ground(땅에 떨어진 모습 — 새로 그린 장비만 따로 있다)
 function drawItemIcon(x,y,box,id,kind='bag'){
   const it=ITEMS.get(id), own=it && gearIcon(it.look,kind);
   if(own){
-    const w0=own.naturalWidth, h0=own.naturalHeight, s=Math.max(1,Math.min(3,Math.floor((box-4)*UI_SCALE/Math.max(w0,h0))/UI_SCALE)), w=w0*s, h=h0*s;
+    const s=gearScale(own,box,kind), w=own.naturalWidth*s, h=own.naturalHeight*s;
     ctx.imageSmoothingEnabled=false; ctx.drawImage(own,Math.round(x+(box-w)/2),Math.round(y+(box-h)/2),w,h); return;
   }
   if(!it || !ITEM_SHEET){
@@ -5353,12 +5360,17 @@ function drawPortalLabels(){
 function drawGroundItems(){
   const hw=VW/2/ZOOM+2, hh=VH/2/ZOOM+2;
   const box=Math.round(ZOOM*1.1);             // 캐릭터(3칸)보다 작게 — 한 칸 남짓
+  const tags=[];                              // 장비 이름표 — 그림을 다 그린 뒤에 얹는다
   ground.forEach(g=>{
     if(Math.abs(g.x-cam.x)>hw || Math.abs(g.y-cam.y)>hh) return;
     const cx=sx(g.x), cy=sy(g.y);
     const lift = g.dropT>0 ? Math.sin((1-g.dropT/DROP_POP)*Math.PI)*0.6*ZOOM : 0;   // 튀어 올랐다 내려온다
-    ctx.fillStyle='rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(cx, cy+box*0.32, box*0.34, box*0.11, 0, 0, Math.PI*2); ctx.fill();
-    const X=cx-box/2, Y=cy-box/2-lift;
+    const X=cx-box/2, Y=cy-box/2-lift, it=ITEMS.get(g.itemId), own=it && gearIcon(it.look,'ground');
+    if(own){   // 새로 그린 장비 = 누운 그림 + 바로 밑에 같은 모양의 그림자(튀어 오를 때도 땅에 남는다)
+      const s=gearScale(own,box,'ground'), w=own.naturalWidth*s, h=own.naturalHeight*s;
+      ctx.save(); ctx.globalAlpha=.37; ctx.imageSmoothingEnabled=false; ctx.drawImage(own.shadow, Math.round(cx-w/2)+1, Math.round(cy-h/2)+2, w, h); ctx.restore();
+    } else { ctx.fillStyle='rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(cx, cy+box*0.32, box*0.34, box*0.11, 0, 0, Math.PI*2); ctx.fill(); }
+    if(it && it.slot>=0) tags.push({ name:it.name, cx, y:cy-lift-(own ? own.naturalHeight*gearScale(own,box,'ground')/2 : box/2)-3 });
     drawItemIcon(X, Y, box, g.itemId, 'ground');
     if(g.count>1){
       ctx.font=uiFont(Math.max(9,Math.round(ZOOM*0.45)),700,true); ctx.textAlign='right';
@@ -5366,6 +5378,18 @@ function drawGroundItems(){
       ctx.fillStyle='#f4f4ec'; ctx.fillText(String(g.count), X+box, Y+box); ctx.textAlign='left';
     }
   });
+  if(!tags.length) return;
+  // 이름표 — 줍기 전에 무엇인지 알게(장비만). 한자리에 여럿 떨어지면 위로 한 줄씩 비킨다(여섯 줄까지)
+  ctx.save(); ctx.font=uiFont(12,600,true); ctx.textAlign='center';
+  const put=[];
+  for(const g of tags.sort((a,b)=>b.y-a.y)){
+    const w=Math.ceil(ctx.measureText(g.name).width)+8, x=Math.round(g.cx-w/2); let y=Math.round(g.y)-14;
+    for(let i=0; i<6 && put.some(p=>x<p.x+p.w && p.x<x+w && y<p.y+15 && p.y<y+15); i++) y-=15;
+    put.push({x,y,w});
+    ctx.fillStyle='rgba(38,26,14,.75)'; rr(x,y,w,14,3); ctx.fill();
+    ctx.fillStyle='#ffeca0'; ctx.fillText(g.name, x+w/2, y+11);
+  }
+  ctx.restore();
 }
 // 전투 표시 타이머 감쇠 — 전부 한 곳에서 줄인다(자리를 나누면 하나를 빠뜨려 표시가 안 꺼진다)
 function decayCombat(o,dt){
