@@ -1,0 +1,41 @@
+{
+  "comment": "T15 새 것만 흔들림 — 쌍 자리마다 값이 크게 다름(폭 약 40%)",
+  "defaults": {
+    "control": {
+      "load": 100
+    },
+    "required": {
+      "throughput": {
+        "value": 100,
+        "limit": 100,
+        "ok": true
+      },
+      "ticks": {
+        "value": 10,
+        "limit": 10,
+        "ok": true
+      },
+      "loss": {
+        "value": 0,
+        "limit": 0,
+        "ok": true
+      },
+      "latency": {
+        "value": 5,
+        "limit": 50,
+        "ok": true
+      }
+    },
+    "passed": {
+      "steps": 10
+    },
+    "end": "ok",
+    "primary": [
+      900,
+      600,
+      880,
+      950
+    ],
+    "secondary": 450
+  }
+}

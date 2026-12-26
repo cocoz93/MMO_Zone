@@ -1,0 +1,14 @@
+{
+  "id": "F4b",
+  "kind": "결과를 바꾸는 수정",
+  "target": "S1 computeViews — 시야 목록 정렬을 뺌",
+  "why": "정렬을 빼면 시야 목록이 칸 순서가 된다. 번호는 칸 순서와 섞여 있어(world.cpp initWorld) 알림 E 줄의 순서만 달라진다",
+  "expect": "조금 빠름 · 줄은 같고 순서만 다름 → 결과 같음에서 막힘(exact)",
+  "edits": [
+    {
+      "file": "game/view.cpp",
+      "find": "        std::sort(v.begin(), v.end(), [](const Seen& a, const Seen& b) { return a.id < b.id; });\n",
+      "replace": ""
+    }
+  ]
+}

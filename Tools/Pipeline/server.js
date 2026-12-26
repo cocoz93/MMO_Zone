@@ -32,7 +32,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { sourceHash, WEB_FILES } = require('../../Tests/BotTest/bot-tool-common.js');
 const guard = require('./guard.js');
 const eol = require('./eol.js');
@@ -54,7 +54,7 @@ for (const f of fs.readdirSync(RUNS).filter(f => f.endsWith('.json'))) {
     // 「중단」은 판정이 아니다(④) — 실패로 찍으면 다지기 때 강화 · 친구 · 결투 건에서 판정 실패와 안 갈렸다. 승인은 못 하고 「다시」만 된다
     for (const s of r.stages) if (s.status === 'running') { s.status = 'stopped'; s.log += '\n(툴이 꺼져 중단됨 — 판정 실패가 아님. AI 가 띄운 시험이 남았을 수 있다 · 폴더를 보고 「다시」)\n'; }
     r.cell = r.cell || '';
-    r.checks = r.checks || emptyChecks();
+    r.checks = Object.assign(emptyChecks(), r.checks);   // 옛 기록에 없는 검사 열쇠(나중에 더한 perf 등)는 미결로 채운다 — 통째로 없을 때만 채우면 checkProblem 이 죽는다
     r.gates = r.gates || Object.fromEntries(r.stages.map(s => [s.key, 'human'])); // 승인 방식이 생기기 전 기록은 전부 사람 — 기본값(auto)으로 읽으면 옛 실행이 저절로 승인된다
     runs.set(r.id, r);
   } catch (e) { /* 깨진 기록은 건너뛴다 */ }
@@ -98,8 +98,8 @@ function newRun(line, request, testName, cell, gates) {
 }
 
 // 결과를 비운 단계 — 몇 번 돌았나 · 걸린 시간 · 쓴 토큰 합(usageTotal)은 남긴다
-//   report = 계획 단계가 아닌 AI 단계의 답(①) · usage = 이번 실행의 AI 쓴 양(⑧)
-const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', report: '', usage: null, note: '', feedback: '', audit: null, auditNote: '' });
+//   report = 계획 단계가 아닌 AI 단계의 답(①) · usage = 이번 실행의 AI 쓴 양(⑧) · model = 이번 실행에 적힌 모델과 실제 모델(guard.js readModel)
+const blank = () => ({ status: 'waiting', log: '', result: null, approved: false, approvedBy: '', sourceHash: '', testHash: '', plan: '', report: '', usage: null, model: null, note: '', feedback: '', audit: null, auditNote: '' });
 // i 단계부터 뒤를 전부 푼다. why = 화면에 남길 까닭
 function resetFrom(r, i, why) {
   for (const s of r.stages.slice(i)) {
@@ -135,7 +135,8 @@ function setChecks(r, checks) {
 }
 
 // 지시 글 채우기 — {implRules}(구현 · 수정 공통 규칙 · ②)를 먼저 펴고, 그 안의 자리까지 한 번에 채운다. 넣은 값(요청 · 설계)은 다시 훑지 않는다
-const checksText = r => Object.entries(DEF.checks).map(([k, d]) => {
+// 단계를 안 적은 검사(stages 가 빔 = 꺼 둠)는 지시 글에도 화면에도 안 낸다
+const checksText = r => Object.entries(DEF.checks).filter(([, d]) => d.stages.length).map(([k, d]) => {
   const c = r.checks[k];
   return `- ${d.title}: ` + (c.need === true ? `필요 — ${d.how.replace(/\{testName\}/g, () => r.testName)}` :c.need === false ? `해당 없음(${c.why})` : '안 정함');
 }).join('\n');
@@ -305,10 +306,14 @@ async function runStage(r, i, liveAi, feedback = '') {
           st.usage = ans.usage;
           if (ans.usage) addUsage(st, ans.usage);
           st.log += `\nAI 쓴 양 — ${ans.usage ? usageLine(ans.usage) : '모름(답이 JSON 이 아님 — aiCommand 에 --output-format json 이 없거나 AI 가 끝까지 안 감)'}\n`;
+          st.model = guard.readModel(DEF, a.said);
+          st.log += guard.modelLine(st.model) + '\n';
+          const wrongModel = guard.modelProblem(st.model);
           st.log += '\n' + guard.auditLine(st.audit) + '\n';
           if (a.late) bad.push(`AI 가 상한 ${span(limit)} 안에 안 끝나 껐다 — 멈춘 것일 수 있다. 다시 돌릴 것(상한은 pipeline.json aiLimitMin)`);
           else if (a.code !== 0) bad.push(`AI 호출 끝 코드 ${a.code}`);
           else if (ans.error) bad.push(`AI 가 오류로 끝남(${ans.error})`);
+          else if (wrongModel) bad.push(wrongModel);
           else if (def.plan) st.plan = ans.text.trim();
           else st.report = ans.text.trim();   // 테스트 단계 답 → 구현 · 수정 지시의 {testReport}(①)
         }
@@ -363,6 +368,7 @@ function startNext(r, i, by) {
 
 // 필수 검사 하나의 결과 파일이 쓸 만한가 — 비었으면 null, 아니면 막는 까닭
 function checkProblem(r, key) {
+  if (DEF.checks[key].machine) return machineProblem(r, key);
   const c = r.checks[key], title = DEF.checks[key].title;
   if (c.need === false) return c.why ? null : `${title}: 「해당 없음」의 까닭이 없음`;
   if (c.need !== true) return `${title}: 필요한지 안 정함`;
@@ -382,6 +388,17 @@ function checkProblem(r, key) {
   if (x.kind !== key) return `${title}: 다른 검사의 결과(${x.kind})`;
   if (!x.ok) return `${title}: 실패한 결과(끝 코드 ${x.exit}${x.runBin && !x.runBin.restored ? ' · Run/bin 을 못 되돌림' : ''})`;
   if (key === 'web' && x.webHash !== sourceHash(ROOT, WEB_FILES)) return `${title}: 그 뒤에 웹 파일이 바뀜`;
+  return null;
+}
+
+// 기계 판정 검사(perf — 성능 공정 조각 17) — 사람이 고른 「필요 · 해당 없음」 · 결과 파일 칸을 안 보고 machine 명령(perf.js verify)의 끝 코드 · 끝줄을 그대로 쓴다
+//   통과면 그 끝줄(「이 소스로 잰 결과」 · 「서버 쪽이 안 바뀜 — 지난 결과」)을 검사 칸에 남긴다
+function machineProblem(r, key) {
+  const d = DEF.checks[key], cmd = d.machine;
+  const x = spawnSync(cmd[0] === 'node' ? process.execPath : cmd[0], cmd.slice(1), { cwd: ROOT, encoding: 'utf8', windowsHide: true, timeout: 300000 });
+  const last = `${x.stdout || ''}${x.stderr || ''}`.trim().split(/\r?\n/).pop() || (x.error ? `못 띄움 — ${x.error.message}` : '출력 없음');
+  if (x.status !== 0) return `${d.title}: ${last}${x.status === null ? '' : ` (끝 코드 ${x.status})`}`;
+  r.checks[key] = { need: true, why: last, file: '' };
   return null;
 }
 
@@ -487,6 +504,7 @@ function approve(r, i, body, by = 'human') {
     if (typeof body.plan === 'string' && body.plan.trim()) st.plan = body.plan.trim();
     if (!st.plan) bad.push('설계 · 재현 내용이나 문서 경로를 적을 것 — 다음 단계의 AI 에 그대로 넘어간다');
     for (const k of Object.keys(DEF.checks)) {
+      if (DEF.checks[k].machine) continue;   // 기계 판정(perf) — 사람에게 안 묻는다
       const c = r.checks[k];
       if (c.need === null || (c.need === false && !c.why)) bad.push(`${DEF.checks[k].title}: 「필요」 또는 「해당 없음 + 까닭」을 정할 것`);
     }

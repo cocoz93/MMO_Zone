@@ -4,6 +4,8 @@
 #include <cmath>    // 사냥꾼 거리(std::hypot)
 #include <cstring>
 #include <cstddef>  // offsetof
+#include <cmath>    // std::sqrt · std::fabs(사냥꾼 거리)
+#include <cfloat>   // FLT_MAX
 #include <iterator> // std::advance(창고꾼이 찬 칸 고르기)
 #include <vector>
 #include "MMOStats.h"
@@ -29,6 +31,41 @@ namespace
     constexpr uint16_t SORT_EMPTY_SLOT    = 119;   // 소비 탭 마지막 칸 — 심는 소비 아이템이 몇 칸뿐이라 늘 비어 있다
     struct SortTabRange { uint16_t first; uint16_t slots; int32_t max; };
     constexpr SortTabRange SORT_TABS[] = { { 0, 20, 1 }, { 100, 20, 99 }, { 200, 20, 99 } };   // 장비 · 소비 · 기타 — 한 칸 한도는 심는 아이템의 것(ItemTable.csv maxStack)
+    // 사냥꾼(HuntMapId > 0) — 서버 값은 MMOServer Combat.h · Combat.cpp · MoveHandler.cpp 에서 읽었다
+    constexpr int64_t MAPHUNT_ATTACK_MS       = 520;    // 공격 간격 — 서버 쿨타임 12틱 × 40ms = 480ms(Combat.h ATTACK_COOLDOWN_FRAMES)에 틱 하나만큼 여유. 딱 맞추면 틱 흔들림에 쿨타임 거절로 샌다
+    constexpr float   MAPHUNT_REACH           = 1.2f;   // 이 거리 안이면 멈춰 친다 — 서버 사거리 1.5(Combat.h ATTACK_RANGE · 사람과 멧돼지 몸 반지름 0)에서
+                                                     //   몬스터가 한 틱에 걷는 거리(속도 6 × 0.04 = 0.24)와 자리 어림 오차만큼 뺀 값
+    constexpr float   MAPHUNT_AXIS_DONE       = 0.5f;   // 한 축으로 걷다가 그 축에 이만큼(칸)만 남으면 다른 축으로 꺾는다(ㄱ자) — 큰 축을 틱마다 다시 고르면 대각선 근처에서 틱마다 꺾어 걷기 시작 패킷이 쏟아진다
+    constexpr float   MAPHUNT_RETARGET        = 1.0f;   // 더 가까운 몬스터가 이만큼(칸) 넘게 가까울 때만 대상을 바꾼다 — 거리가 비슷한 둘 사이를 틱마다 오가지 않게
+    constexpr float   MAPHUNT_PROGRESS        = 0.25f;  // 「다가감」 — 가장 가까웠던 거리보다 이만큼(칸) 줄어야 센다
+    constexpr int64_t MAPHUNT_STALL_MS        = 2000;   // 이만큼 다가가지 못하면(막힌 칸 · 몬스터가 같이 걸음) 그 대상을 제쳐 둔다
+    constexpr int     MAPHUNT_MISS_LIMIT      = 4;      // 맞힘(DAMAGE) 없이 이만큼 연달아 쳤으면 제쳐 둔다 — 앞을 못 잡았거나(막혀 못 돎) 내 자리 어림이 틀렸다
+    constexpr int64_t MAPHUNT_SKIP_MS         = 5000;   // 제쳐 두는 시간 — 그동안 다른 몬스터를 고르거나 돌아다니며 자리를 바꾼다
+    constexpr int64_t MAPHUNT_ZONE_RETRY_MS   = 2000;   // 존 이동을 다시 보내는 간격 — 거절이면 사유를 세고 이 뒤에 다시
+    constexpr int64_t MAPHUNT_ZONE_JITTER_MS  = 1000;   // 위 간격에 더하는 흔들기 — 같은 때 죽은 더미들이 한 틱에 몰려 보내지 않게
+    constexpr int64_t MAPHUNT_ADMIN_WAIT_MS   = 3000;   // 운영자 켜짐 답을 이만큼 기다린 뒤엔 답이 없어도 존 이동을 보낸다(AllowDevAdmin=0 서버면 사유 3 으로 거절돼 지표에 남는다)
+    constexpr int64_t MAPHUNT_PICKUP_DELAY_MS = 200;    // 죽음 뒤 이만큼 있다 줍는다 — 땅 아이템 생성은 죽음 뒤에 온다
+    constexpr float   MAPHUNT_PICKUP_DIST     = 2.0f;   // 서버 줍기 반경 2칸(Protocol.h PickupFail::NO_ITEM)
+    constexpr float   MAPHUNT_PREDICT_MAX_SEC = 3.0f;   // 걷는 몬스터 자리를 앞으로 미는 상한 — 배회는 1~3초라 멈춤을 놓쳤어도 이 뒤로는 안 민다
+    constexpr int64_t MAPHUNT_DEAD_MAX_MS     = 30000;  // 부활(RESPAWN)을 놓쳤어도 이만큼 지나면 다시 움직인다(부활은 3초 — Combat.h RESPAWN_DELAY_FRAMES)
+    constexpr size_t  MAPHUNT_MAX_MONSTERS    = 255;    // 아는 몬스터 상한 — 칸마다 센 수(uint8)가 넘치지 않게
+    constexpr size_t  MAPHUNT_BUCKETS         = 1024;   // 번호 아래 10비트 — 몬스터 수십이면 사람 엔트리가 몬스터 칸에 걸리는 몫이 몇 %
+
+    // 서버가 앞으로 볼 방향 — 차이(dx, dy)와 내적이 가장 큰 쪽. 서버 판정은 「바라보는 쪽 단위벡터와 내적 > 0 이고 거리 ≤ 사거리」라(Combat.cpp IsInAttackRange)
+    //   큰 축을 고르면 내적 = 큰 축 성분 ≥ 거리 / √2 로 늘 양수다. 같으면 가로(Actor.h DirectionFromDelta 와 같은 쪽)
+    uint8_t MapHuntFaceDir(float dx, float dy)
+    {
+        if (std::fabs(dx) >= std::fabs(dy))
+            return dx >= 0.0f ? 4 : 3;   // RIGHT : LEFT
+        return dy >= 0.0f ? 2 : 1;       // DOWN : UP
+    }
+
+    // 맵 사냥꾼의 직업 — 평타가 원거리인 직업(Run/bin/JobTable.csv 2 도적 · attackRange 5). 원거리는 서버가 요청에 실은 번호의 대상만 맞힌다(CombatSystem.cpp FindChosenTarget).
+    //   근접은 앞쪽에서 가장 가까운 하나를 맞히는데 사냥터는 사람끼리도 맞아서, 몬스터 52마리에 몰린 더미들이 서로를 때렸다(12-17 · 300명 10분에 2,961번 죽음).
+    //   앞이 빌 때만 치고 비켜서게도 해 봤다(12-20 · 300명) — 맞힌 것의 18~55%가 여전히 사람이고, 조일수록 공격 자체가 사라졌다(2분에 9,410 → 290번)
+    constexpr int32_t MAPHUNT_JOB             = 2;
+    constexpr int64_t MAPHUNT_JOB_RETRY_MS    = 2000;   // 직업 답이 없으면 이 간격으로 다시(존 이동 다시 보내기와 같은 값)
+
     // 사냥꾼(더미 QA)
     constexpr int64_t  HUNT_ANSWER_MS     = 5000;
     constexpr int64_t  HUNT_ATTACK_GAP_MS = 500;    // 공격 쿨타임 0.48초(12틱 · CombatSystem.cpp CanAttack) + 한 틱 — 안이면 서버가 말없이 버린다
@@ -110,11 +147,13 @@ void DummyClient::ResetState()
     _chatSentMs      = 0;
     _lastRttMs       = -1;
     _lastRecvMs      = 0;   // 재접속 세션의 첫 OnRecv가 "끊겨 있던 시간"을 gap으로 세지 않도록
+    _mapId           = -1;
     _recvBuf.Clear();
     _sendBuf.Clear();
     ClearStorageSession();
     ClearDiscardSession();
     ClearSortSession();
+    ClearMapHuntSession();
     ClearHuntSession();
     ClearPortalSession();
     ClearBlinkSession();
@@ -122,6 +161,35 @@ void DummyClient::ResetState()
     ClearEquipSession();
     ClearFriendSession();
     ClearDuelSession();
+}
+
+void DummyClient::ClearMapHuntMonsters()
+{
+    _mapHuntMonsters.clear();
+    if (!_mapHuntBucket.empty())
+        std::memset(_mapHuntBucket.data(), 0, _mapHuntBucket.size());
+    _mapHuntTargetId       = 0;
+    _mapHuntLastAttackedId = 0;
+    _mapHuntPickupAtMs     = 0;
+    _mapHuntSkipId         = 0;
+}
+
+void DummyClient::ClearMapHuntSession()
+{
+    ClearMapHuntMonsters();
+    _mapHuntBestDist     = 0.0f;
+    _mapHuntProgressMs   = 0;
+    _mapHuntMissStreak   = 0;
+    _mapHuntSkipUntilMs  = 0;
+    _mapHuntLastAttackMs = 0;
+    _mapHuntAdminAskMs   = 0;
+    _mapHuntAdmin        = false;   // 운영자는 접속에 붙는다 — 다시 붙으면 다시 켠다
+    _mapHuntZoneRetryMs  = 0;
+    _mapHuntVisited      = false;
+    _mapHuntDead         = false;
+    _mapHuntDeadMs       = 0;
+    _mapHuntJob          = 0;
+    _mapHuntJobRetryMs   = 0;
 }
 
 void DummyClient::ClearDiscardSession()
@@ -434,6 +502,10 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
     // USE_STORAGE: 창고 — 창고꾼이 보낼 때만 온다(StorageEveryN > 0). 목록은 가변 길이(최소 = 머리 · 빈 창고), 거절은 고정 크기
     case MsgType::S2C_STORAGE_LIST:       return static_cast<uint16_t>(offsetof(MSG_S2C_STORAGE_LIST, entries));
     case MsgType::S2C_STORAGE_FAIL:       return sizeof(MSG_S2C_STORAGE_FAIL);
+    // 운영자 켜기(/gm) — 사냥꾼만 보낸다(HuntMapId > 0). 존 이동이 운영자만 되기 때문이다(MapManager.cpp). 첫 /gm 에 ADMIN_LOGIN_OK(머리만),
+    //   두 번째 /gm(GM 모드 끄기)에 알림 한 줄(S2C_ERROR — 고정 크기)이 온다. ★ 빠뜨리면 사냥꾼 전원이 /gm 직후 떨어진다
+    case MsgType::S2C_ADMIN_LOGIN_OK:     return sizeof(MSG_S2C_ADMIN_LOGIN_OK);
+    case MsgType::S2C_ERROR:              return sizeof(MSG_S2C_ERROR);
     // USE_ENHANCE: 강화 결과 — 강화꾼이 보낼 때만 온다(EnhanceEveryN > 0 · 12-16). 고정 크기 8B. 칸 패킷(15B)은 위 S2C_INVENTORY_SLOT 그대로
     case MsgType::S2C_ITEM_ENHANCE_RESULT: return sizeof(MSG_S2C_ITEM_ENHANCE_RESULT);
     // USE_FRIEND: 친구 목록(12-16) — ★ 이름 있는 개발용 입장(번호를 들고 왔고 소유 행이 있다 — 더미 QA 가 이름 행을 심는다)은 입장 때 목록을 반드시 한 장 받는다.
@@ -458,6 +530,9 @@ uint16_t DummyClient::GetPacketSize(MsgType type)
 void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& config)
 {
     static constexpr size_t MAX_PACKET_SIZE = 2048;
+
+    // 사냥꾼만 아래 사냥 갈래를 탄다 — 끄면(HuntMapId 0) 갈래마다 이 한 값만 보고 지나가 예전과 같은 일을 한다
+    const bool mapHunt = IsMapHunter(config);
 
     while (true)
     {
@@ -511,6 +586,11 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         }
         case MsgType::S2C_MOVE_START:
             HandleMoveStart(packet);
+            if (mapHunt)
+            {
+                auto* m = reinterpret_cast<const MSG_S2C_MOVE_START*>(packet);
+                MapHuntMoved(m->playerId, m->x, m->y, m->direction, 1, _lastRecvMs);
+            }
             if (_huntWorker)   // 사냥꾼 — 노릴 몬스터의 자리(다른 더미는 예전처럼 안 본다)
                 HuntPlace(reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->playerId, reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->x,
                           reinterpret_cast<const MSG_S2C_MOVE_START*>(packet)->y);
@@ -520,6 +600,11 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             break;
         case MsgType::S2C_MOVE_STOP:
             HandleMoveStop(packet);
+            if (mapHunt)
+            {
+                auto* m = reinterpret_cast<const MSG_S2C_MOVE_STOP*>(packet);
+                MapHuntMoved(m->playerId, m->x, m->y, m->direction, 0, _lastRecvMs);
+            }
             if (_portalRoute != nullptr)
                 HandlePortalMoveStop(stats, packet);
             if (_huntWorker)
@@ -531,6 +616,11 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             break;
         case MsgType::S2C_SYNC_POSITION:
             HandleSyncPosition(packet);
+            if (mapHunt)
+            {
+                auto* m = reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet);
+                MapHuntMoved(m->playerId, m->x, m->y, -1, -1, _lastRecvMs);
+            }
             if (_huntWorker)
                 HuntPlace(reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->playerId, reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->x,
                           reinterpret_cast<const MSG_S2C_SYNC_POSITION*>(packet)->y);
@@ -547,6 +637,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 BlinkSeeEntry(stats, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
             if (_enhanceTable != nullptr)
                 EnhanceSeeEntry(stats, reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry);
+            if (mapHunt)
+                MapHuntAddEntry(reinterpret_cast<const MSG_S2C_CREATE_OTHER_PLAYER*>(packet)->entry, _lastRecvMs);
             break;
         case MsgType::S2C_DELETE_PLAYER:
             HandleDeletePlayer(packet);
@@ -554,6 +646,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 _huntMobs.erase(reinterpret_cast<const MSG_S2C_DELETE_PLAYER*>(packet)->playerId);
             if (_blinkWorker)
                 _blinkMobs.erase(reinterpret_cast<const MSG_S2C_DELETE_PLAYER*>(packet)->playerId);
+            if (mapHunt)
+                MapHuntRemove(reinterpret_cast<const MSG_S2C_DELETE_PLAYER*>(packet)->playerId);
             break;
         case MsgType::S2C_CHAT:
             HandleChat(packet);
@@ -565,6 +659,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
             break;
         case MsgType::S2C_SECTOR_UPDATES:
             HandleSectorUpdates(packet);
+            if (mapHunt && !_mapHuntMonsters.empty())
+                MapHuntSectorUpdates(packet, _lastRecvMs);   // 몬스터 자리 — 아는 몬스터가 없으면 훑지도 않는다
             if (_huntWorker)
                 HandleHuntSector(packet);   // 몬스터 자리는 주로 이것으로 온다
             if (_portalRoute != nullptr)
@@ -575,12 +671,16 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_CREATE_PLAYER_BATCH:                                          // 읽고 버림 (더미는 타인 미추적 — HandleCreateOtherPlayer와 동일)
             if (_storageWorker || _huntWorker || _blinkWorker || _enhanceTable != nullptr)
                 HandleCreateBatch(stats, config, packet);   // 창고꾼 — 주모의 액터 번호를 찾는다 · 사냥꾼 — 노릴 몬스터를 찾는다 · 배후꾼 — 몬스터를 적는다
+            if (mapHunt)
+                MapHuntCreateBatch(packet, _lastRecvMs);   // 사냥꾼만 — 몬스터를 기억한다
             break;
         case MsgType::S2C_DELETE_PLAYER_BATCH:                                  // 읽고 버림
             if (_huntWorker)
                 HandleHuntDeleteBatch(packet);
             if (_blinkWorker)
                 HandleBlinkDeleteBatch(packet);
+            if (mapHunt)
+                MapHuntDeleteBatch(packet);
             break;
         // 배후 이동 — 시전 방송 · 거절 · 마력은 배후꾼만 읽는다(나머지 더미는 예전처럼 버린다)
         case MsgType::S2C_SKILL_CAST:
@@ -606,16 +706,37 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleHuntDamage(stats, config, packet);
             if (_duelWorker)
                 HandleDuelDamage(stats, packet);
+            if (mapHunt && reinterpret_cast<const MSG_S2C_DAMAGE*>(packet)->attackerId == _playerId)
+            {
+                stats.mapHuntAttackHit += 1;
+                if (MapHuntFind(reinterpret_cast<const MSG_S2C_DAMAGE*>(packet)->targetId) != nullptr)
+                    _mapHuntMissStreak = 0;
+                else
+                    stats.mapHuntHitPerson += 1;
+            }
             break;
         case MsgType::S2C_RESPAWN:
             if (_duelWorker)
                 HandleDuelRespawn(stats, packet);
+            if (mapHunt)
+            {
+                auto* m = reinterpret_cast<const MSG_S2C_RESPAWN*>(packet);
+                if (m->targetId == _playerId)
+                {
+                    _mapHuntDead = false;
+                    _x        = m->x;
+                    _y        = m->y;
+                    _moving   = false;
+                }
+            }
             break;
         case MsgType::S2C_DEATH:
             if (_huntWorker)
                 HandleHuntDeath(stats, packet);
             if (_duelWorker)
                 HandleDuelDeath(stats, packet);
+            if (mapHunt)
+                MapHuntOnDeath(stats, packet, _lastRecvMs);
             if (_blinkWorker)
                 _blinkMobs.erase(reinterpret_cast<const MSG_S2C_DEATH*>(packet)->targetId);   // 쓰러진 몬스터는 대상이 아니다
             break;
@@ -631,15 +752,29 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandlePortalOk(stats, packet);   // 포털꾼 — 포털 답(포털꾼은 존 이동 요청을 안 보낸다)
             break;
         case MsgType::S2C_ZONE_CHANGE_FAIL:
+        {
             HandleZoneChangeFail(packet);
             stats.zoneChangeFail += 1;
+            const uint8_t reason = reinterpret_cast<const MSG_S2C_ZONE_CHANGE_FAIL*>(packet)->reason;
+            if (reason < MMOStats::ZONE_CHANGE_FAIL_SLOTS)
+                stats.zoneChangeFailReason[reason] += 1;   // 사유별 — 3(운영자만)이면 운영자 켜기가 안 먹은 것이다
             if (_portalRoute != nullptr)
                 HandlePortalFail(stats, packet);
             break;
+        }
         case MsgType::S2C_ZONE_INFO:
             HandleZoneInfo(packet);
+            if (mapHunt)
+                MapHuntOnArrive(stats, config);
             if (_portalRoute != nullptr)
                 HandlePortalZoneInfo(stats, packet);   // 처음 들어온 맵 · 지금 선 맵(on_map 게이지)
+            break;
+        case MsgType::S2C_ADMIN_LOGIN_OK:
+            if (mapHunt && !_mapHuntAdmin)
+            {
+                _mapHuntAdmin = true;
+                stats.mapHuntAdminOn += 1;
+            }
             break;
         case MsgType::S2C_WHISPER:             HandleWhisper(stats, packet);    break;
         // 창고 · 버리기 · 정리 · 사냥 — 가방 · 칸 · 땅 · 거래 패킷은 창고꾼 · 버리기꾼 · 정리꾼 · 사냥꾼만 읽는다(나머지 더미는 예전처럼 버린다)
@@ -708,6 +843,13 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
         case MsgType::S2C_PICKUP_FAIL:
             if (_sortWorker)
                 HandleSortPickupFail(stats, packet);
+            else if (mapHunt)
+            {
+                // 사냥꾼의 줍기 — 버리기꾼 장부(HandlePickupFail)에 섞지 않는다. 남이 막타 친 것(not_owner) · 2칸 안에 없음(no_item)이 정상 답이다
+                const uint8_t reason = reinterpret_cast<const MSG_S2C_PICKUP_FAIL*>(packet)->reason;
+                if (reason < MMOStats::PICKUP_FAIL_SLOTS)
+                    stats.mapHuntPickupRejected[reason] += 1;
+            }
             else if (_huntWorker)
                 HandleHuntPickupFail(stats, packet);
             else
@@ -756,6 +898,8 @@ void DummyClient::ProcessPackets(StatsLocal& stats, const MMOStressConfig& confi
                 HandleEquipActorStats(stats, packet);
             break;
         case MsgType::S2C_MY_JOB:
+            if (mapHunt)
+                _mapHuntJob = reinterpret_cast<const MSG_S2C_MY_JOB*>(packet)->jobId;
             if (_equipTable != nullptr)
                 _eqJob = reinterpret_cast<const MSG_S2C_MY_JOB*>(packet)->jobId;   // 장착꾼 — 직업 전용 장비 대조(입장 때 한 장)
             break;
@@ -2668,6 +2812,386 @@ void DummyClient::HandleZoneChangeFail(const char* packet)
 }
 
 // ─────────────────────────────────────────────────────────────────
+// 맵 사냥 — 맵 사냥꾼만(HuntMapId > 0 · 부하 측정용. 위 더미 QA 사냥꾼 HuntEveryN 과 다른 역할). 서버 판정은 MMOServer Combat.cpp(앞 · 사거리) · CombatSystem.cpp(공격) · MoveHandler.cpp(돌기)
+//   틱마다 아는 몬스터(수십)를 한 번 훑는 것이 전부다 — 스레드 하나가 더미 천여 명을 돌린다
+// ─────────────────────────────────────────────────────────────────
+bool DummyClient::IsMapHunter(const MMOStressConfig& config) const
+{
+    return config.huntMapId > 0 && !_storageWorker && !_discardWorker && !_sortWorker && !_huntWorker && _portalRoute == nullptr
+        && !_blinkWorker && _enhanceTable == nullptr && _equipTable == nullptr && !_friendWorker && !_duelWorker;
+}
+
+void DummyClient::MapHuntOnArrive(StatsLocal& stats, const MMOStressConfig& config)
+{
+    // 새 존 — 옛 존의 몬스터는 다 잊는다. 새 존의 몬스터는 이 뒤에 오는 등장(CREATE)이 알려 준다
+    ClearMapHuntMonsters();
+    if (_mapId != config.huntMapId)
+        return;
+    if (_mapHuntVisited)
+        stats.mapHuntReenter += 1;
+    else
+    {
+        _mapHuntVisited = true;
+        stats.mapHuntEnter += 1;
+    }
+}
+
+DummyClient::MapHuntMonster* DummyClient::MapHuntFind(int32_t id)
+{
+    if (_mapHuntBucket.empty() || _mapHuntBucket[static_cast<uint32_t>(id) & (MAPHUNT_BUCKETS - 1)] == 0)
+        return nullptr;
+    for (MapHuntMonster& m : _mapHuntMonsters)
+        if (m.id == id)
+            return &m;
+    return nullptr;
+}
+
+void DummyClient::MapHuntAddEntry(const CreatePlayerEntry& e, int64_t nowMs)
+{
+    if (e.displayChar != DISPLAY_MONSTER || e.snap.hp <= 0)
+        return;   // 사람 · NPC · 쓰러진 몬스터
+    if (_mapHuntBucket.empty())
+        _mapHuntBucket.assign(MAPHUNT_BUCKETS, 0);
+    MapHuntMonster* m = MapHuntFind(e.playerId);
+    if (m == nullptr)
+    {
+        if (_mapHuntMonsters.size() >= MAPHUNT_MAX_MONSTERS)
+            return;
+        _mapHuntMonsters.push_back(MapHuntMonster{});
+        m = &_mapHuntMonsters.back();
+        m->id = e.playerId;
+        ++_mapHuntBucket[static_cast<uint32_t>(e.playerId) & (MAPHUNT_BUCKETS - 1)];
+    }
+    m->x      = e.x;
+    m->y      = e.y;
+    m->atMs   = nowMs;
+    m->speed  = e.speed;
+    m->dir    = e.direction;
+    m->moving = (e.moveState != 0);
+}
+
+void DummyClient::MapHuntCreateBatch(const char* packet, int64_t nowMs)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_CREATE_PLAYER_BATCH*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_CREATE_PLAYER_BATCH, entries)) / sizeof(CreatePlayerEntry));
+    if (count > avail)
+        count = avail;
+    for (uint16_t i = 0; i < count; ++i)
+        MapHuntAddEntry(msg->entries[i], nowMs);
+}
+
+void DummyClient::MapHuntDeleteBatch(const char* packet)
+{
+    if (_mapHuntMonsters.empty())
+        return;
+    auto* msg = reinterpret_cast<const MSG_S2C_DELETE_PLAYER_BATCH*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_DELETE_PLAYER_BATCH, entries)) / sizeof(DeletePlayerBatchEntry));
+    if (count > avail)
+        count = avail;
+    for (uint16_t i = 0; i < count; ++i)
+        MapHuntRemove(msg->entries[i].playerId);
+}
+
+void DummyClient::MapHuntSectorUpdates(const char* packet, int64_t nowMs)
+{
+    // 섹터 묶음 엔트리는 대부분 사람이다 — 번호 칸이 비었으면 1바이트 읽고 넘어간다. 걸린 것만 벡터를 찾는다
+    auto* msg = reinterpret_cast<const MSG_S2C_SECTOR_UPDATES*>(packet);
+    uint16_t count = msg->count;
+    const uint16_t avail = static_cast<uint16_t>(
+        (msg->header.size - offsetof(MSG_S2C_SECTOR_UPDATES, entries)) / sizeof(SectorUpdateEntry));
+    if (count > avail)
+        count = avail;
+    const uint8_t* bucket = _mapHuntBucket.data();   // 아는 몬스터가 있을 때만 불린다 — 칸은 이미 있다
+    for (uint16_t i = 0; i < count; ++i)
+    {
+        const SectorUpdateEntry& e = msg->entries[i];
+        if (bucket[static_cast<uint32_t>(e.playerId) & (MAPHUNT_BUCKETS - 1)] == 0)
+            continue;
+        MapHuntMoved(e.playerId, DequantizePos(e.qx), DequantizePos(e.qy),
+                  UnpackDir(e.dirState), UnpackState(e.dirState) != 0 ? 1 : 0, nowMs);
+    }
+}
+
+void DummyClient::MapHuntMoved(int32_t id, float x, float y, int dir, int moving, int64_t nowMs)
+{
+    MapHuntMonster* m = MapHuntFind(id);
+    if (m == nullptr)
+        return;
+    m->x    = x;
+    m->y    = y;
+    m->atMs = nowMs;
+    if (dir >= 0)
+        m->dir = static_cast<uint8_t>(dir);
+    if (moving >= 0)
+        m->moving = (moving != 0);
+}
+
+void DummyClient::MapHuntRemove(int32_t id)
+{
+    if (_mapHuntBucket.empty())
+        return;
+    uint8_t& slot = _mapHuntBucket[static_cast<uint32_t>(id) & (MAPHUNT_BUCKETS - 1)];
+    if (slot == 0)
+        return;
+    for (size_t i = 0; i < _mapHuntMonsters.size(); ++i)
+    {
+        if (_mapHuntMonsters[i].id != id)
+            continue;
+        _mapHuntMonsters[i] = _mapHuntMonsters.back();   // 순서는 안 쓴다 — 끝 것을 옮겨 채운다
+        _mapHuntMonsters.pop_back();
+        --slot;
+        if (id == _mapHuntTargetId)
+            _mapHuntTargetId = 0;
+        return;
+    }
+}
+
+void DummyClient::MapHuntOnDeath(StatsLocal& stats, const char* packet, int64_t nowMs)
+{
+    auto* msg = reinterpret_cast<const MSG_S2C_DEATH*>(packet);
+    if (msg->targetId == _playerId)
+    {
+        // 내 죽음 — 서버가 걷기를 멈췄다. 사냥 맵 밖(던전)이면 3초 뒤 마을로 옮겨지고(CombatHandler.cpp TickRespawn) 거기서 존 이동으로 돌아온다
+        _mapHuntDead   = true;
+        _mapHuntDeadMs = nowMs;
+        _moving     = false;
+        ClearMapHuntMonsters();
+        stats.mapHuntSelfDeath += 1;
+        return;
+    }
+    MapHuntMonster* m = MapHuntFind(msg->targetId);
+    if (m == nullptr)
+        return;   // 사람(다른 더미)의 죽음 · 모르는 몬스터
+    stats.mapHuntMonsterDeathSeen += 1;
+    if (m->id == _mapHuntLastAttackedId)
+    {
+        // 내가 친 몬스터가 곁에서 죽었다 — 조금 뒤 줍는다(서버가 2칸 안 가장 가까운 것을 고른다 · 막타 친 사람이 먼저라 나머지는 not_owner 로 거절된다)
+        float mx, my;
+        MapHuntPos(*m, nowMs, mx, my);
+        const float dx = mx - _x;
+        const float dy = my - _y;
+        if (dx * dx + dy * dy <= MAPHUNT_PICKUP_DIST * MAPHUNT_PICKUP_DIST)
+            _mapHuntPickupAtMs = nowMs + MAPHUNT_PICKUP_DELAY_MS;
+        _mapHuntLastAttackedId = 0;
+    }
+    MapHuntRemove(msg->targetId);
+}
+
+void DummyClient::MapHuntPos(const MapHuntMonster& m, int64_t nowMs, float& x, float& y) const
+{
+    x = m.x;
+    y = m.y;
+    if (!m.moving || m.speed <= 0 || nowMs <= m.atMs)
+        return;
+    float dt = static_cast<float>(nowMs - m.atMs) / 1000.0f;
+    if (dt > MAPHUNT_PREDICT_MAX_SEC)
+        dt = MAPHUNT_PREDICT_MAX_SEC;
+    const float d = static_cast<float>(m.speed) * dt;
+    switch (m.dir)
+    {
+    case 1: /* UP    */ y -= d; break;
+    case 2: /* DOWN  */ y += d; break;
+    case 3: /* LEFT  */ x -= d; break;
+    case 4: /* RIGHT */ x += d; break;
+    default: break;
+    }
+    // 맵 끝에서 자른다 — UpdateLocalPosition 과 같은 범위
+    if (_mapWidth > 0 && _mapHeight > 0)
+    {
+        const float maxX = static_cast<float>(_mapWidth)  - 1.0f;
+        const float maxY = static_cast<float>(_mapHeight) - 1.0f;
+        if (x < 0.0f) x = 0.0f; else if (x > maxX) x = maxX;
+        if (y < 0.0f) y = 0.0f; else if (y > maxY) y = maxY;
+    }
+}
+
+void DummyClient::MapHuntSkipTarget(StatsLocal& stats, int64_t nowMs)
+{
+    _mapHuntSkipId      = _mapHuntTargetId;
+    _mapHuntSkipUntilMs = nowMs + MAPHUNT_SKIP_MS;
+    _mapHuntTargetId    = 0;
+    stats.mapHuntTargetSkip += 1;
+    if (_moving)
+        SendMoveStop(stats);
+}
+
+bool DummyClient::MapHuntTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
+{
+    // 1) 쓰러져 있으면 아무것도 안 보낸다 — 서버가 죽은 동안의 걷기 · 공격 · 존 이동을 버린다
+    if (_mapHuntDead)
+    {
+        if (nowMs - _mapHuntDeadMs < MAPHUNT_DEAD_MAX_MS)
+            return true;
+        _mapHuntDead = false;   // 부활을 놓쳤다 — 다시 움직여 본다
+    }
+
+    // 2) 운영자 켜기 — 접속마다 한 번. 맵을 고르는 존 이동은 운영자만 된다(MapManager.cpp — 아니면 사유 3).
+    //    첫 /gm = 운영자 + GM 모드(강한 몸) · 두 번째 /gm = GM 모드만 끔, 운영자는 접속 동안 남는다(CommandHandler.cpp).
+    //    GM 모드를 켠 채 두면 체력 100만 · 공격력 3000 이라 몬스터가 한 대에 죽고 사냥꾼은 안 죽어 사람의 사냥 부하와 달라진다
+    if (_mapHuntAdminAskMs == 0)
+    {
+        SendCommand(stats, "/gm");
+        SendCommand(stats, "/gm");
+        _mapHuntAdminAskMs = nowMs;
+        stats.mapHuntAdminAsk += 1;
+        return true;
+    }
+    if (!_mapHuntAdmin && nowMs - _mapHuntAdminAskMs < MAPHUNT_ADMIN_WAIT_MS)
+        return true;
+
+    // 3) 사냥 맵이 아니면(접속 직후 마을 · 죽어서 마을) 존 이동 — 들어갈 때까지 간격을 두고 다시. 거절 사유는 ProcessPackets 가 센다
+    if (_mapId != config.huntMapId)
+    {
+        if (nowMs >= _mapHuntZoneRetryMs)
+        {
+            SendZoneChange(stats, config.huntMapId);
+            std::uniform_int_distribution<int> jitter(0, static_cast<int>(MAPHUNT_ZONE_JITTER_MS));
+            _mapHuntZoneRetryMs = nowMs + MAPHUNT_ZONE_RETRY_MS + jitter(_rng);
+        }
+        return true;
+    }
+
+    // 3-1) 원거리 직업으로 — 답(S2C_MY_JOB)이 오기 전엔 아무것도 안 친다(근접이면 사람을 때린다). 고르기는 한 번뿐이라 이미 다른 직업인 캐릭터도 되게 운영자 명령으로 바꾼다
+    if (_mapHuntJob != MAPHUNT_JOB)
+    {
+        if (nowMs >= _mapHuntJobRetryMs)
+        {
+            SendCommand(stats, "/job 2");   // MAPHUNT_JOB
+            _mapHuntJobRetryMs = nowMs + MAPHUNT_JOB_RETRY_MS;
+        }
+        return true;
+    }
+
+    // 4) 줍기 — 내가 친 몬스터가 곁에서 죽었다(MapHuntOnDeath 가 잡아 둔 때)
+    if (_mapHuntPickupAtMs != 0 && nowMs >= _mapHuntPickupAtMs)
+    {
+        _mapHuntPickupAtMs = 0;
+        SendMapHuntPickup(stats);
+    }
+
+    // 5) 대상 — 가장 가까운 몬스터. 지금 대상과 거리가 비슷하면(MAPHUNT_RETARGET 안) 그대로 둔다
+    const MapHuntMonster* best = nullptr;
+    float bestX = 0.0f, bestY = 0.0f, bestD2 = FLT_MAX;
+    const MapHuntMonster* cur = nullptr;
+    float curX = 0.0f, curY = 0.0f, curD2 = 0.0f;
+    const bool skipping = nowMs < _mapHuntSkipUntilMs;
+    for (const MapHuntMonster& m : _mapHuntMonsters)
+    {
+        if (skipping && m.id == _mapHuntSkipId)
+            continue;
+        float mx, my;
+        MapHuntPos(m, nowMs, mx, my);
+        const float d2 = (mx - _x) * (mx - _x) + (my - _y) * (my - _y);
+        if (m.id == _mapHuntTargetId)
+        {
+            cur = &m; curX = mx; curY = my; curD2 = d2;
+        }
+        if (d2 < bestD2)
+        {
+            best = &m; bestX = mx; bestY = my; bestD2 = d2;
+        }
+    }
+    if (best == nullptr)
+    {
+        _mapHuntTargetId = 0;
+        return false;   // 아는 몬스터가 없다 — 예전처럼 돌아다닌다(무작위 존 이동은 Tick 이 뺀다)
+    }
+    int32_t tid  = best->id;
+    float   tx   = bestX;
+    float   ty   = bestY;
+    float   dist = std::sqrt(bestD2);
+    if (cur != nullptr && cur != best)
+    {
+        const float curDist = std::sqrt(curD2);
+        if (curDist <= dist + MAPHUNT_RETARGET)
+        {
+            tid = cur->id; tx = curX; ty = curY; dist = curDist;
+        }
+    }
+    if (tid != _mapHuntTargetId)
+    {
+        _mapHuntTargetId   = tid;
+        _mapHuntBestDist   = dist;
+        _mapHuntProgressMs = nowMs;
+        _mapHuntMissStreak = 0;
+    }
+    const float dx = tx - _x;
+    const float dy = ty - _y;
+
+    // 6) 닿으면 — 앞으로 돌아서 친다. 원거리 직업이지만 5칸에서 쏘지 않고 붙는다 — 줍기 반경이 2칸이라 멀리서 잡으면 줍기 부하가 준다(4칸에서 쳤더니 2분에 1,250번 · 붙으면 3,600~5,100번 · 300명)
+    if (dist <= MAPHUNT_REACH)
+    {
+        _mapHuntBestDist   = dist;
+        _mapHuntProgressMs = nowMs;   // 닿아 있는 동안은 「못 다가감」이 아니다
+        const uint8_t face = MapHuntFaceDir(dx, dy);
+        if (_moving)
+        {
+            _direction = face;     // 걷는 중의 멈춤은 그 방향으로 몸을 돌린다(MoveHandler.cpp RecvMoveStop — MOVING 일 때만 방향을 받는다)
+            SendMoveStop(stats);
+        }
+        else if (_direction != face)
+        {
+            // 서 있을 때 멈춤만 보내면 서버가 버린다 — 그 방향으로 걷기 시작을 보내고 곧바로 멈춘다.
+            //   한 송신에 붙어 가 서버가 대개 한 프레임에 둘 다 처리하므로 자리는 거의 안 바뀐다.
+            //   그 방향 한 걸음이 막혔으면 서버가 돌지 않는다(StepBlocked) — 그때는 헛침이 쌓여 아래에서 제쳐 둔다
+            SendMoveStartDir(stats, face);
+            SendMoveStop(stats);
+        }
+        if (nowMs - _mapHuntLastAttackMs >= MAPHUNT_ATTACK_MS)
+        {
+            if (_mapHuntMissStreak >= MAPHUNT_MISS_LIMIT)
+            {
+                MapHuntSkipTarget(stats, nowMs);
+                return true;
+            }
+            SendAttack(stats, tid);
+            _mapHuntLastAttackMs   = nowMs;
+            _mapHuntLastAttackedId = tid;
+            ++_mapHuntMissStreak;     // 맞히면 S2C_DAMAGE(attackerId = 나)가 0 으로 되돌린다
+        }
+        return true;
+    }
+
+    // 7) 못 다가가면 제쳐 둔다 — 막힌 칸에 걸렸거나 몬스터가 같이 걷는다
+    if (dist < _mapHuntBestDist - MAPHUNT_PROGRESS)
+    {
+        _mapHuntBestDist   = dist;
+        _mapHuntProgressMs = nowMs;
+    }
+    else if (nowMs - _mapHuntProgressMs > MAPHUNT_STALL_MS)
+    {
+        MapHuntSkipTarget(stats, nowMs);
+        return true;
+    }
+
+    // 8) 걷기 — ㄱ자로. 지금 걷는 축에 남은 거리가 있으면 그대로, 다 왔으면 큰 축 쪽으로 꺾는다
+    uint8_t want = 0;
+    if (_moving)
+    {
+        float along = 0.0f;   // 지금 걷는 쪽으로 남은 거리
+        switch (_direction)
+        {
+        case 1: along = -dy; break;
+        case 2: along =  dy; break;
+        case 3: along = -dx; break;
+        case 4: along =  dx; break;
+        default: break;
+        }
+        if (along > MAPHUNT_AXIS_DONE)
+            want = _direction;
+    }
+    if (want == 0)
+        want = MapHuntFaceDir(dx, dy);
+    if (!_moving || _direction != want)
+        SendMoveStartDir(stats, want);
+    return true;
+}
+
+// ─────────────────────────────────────────────────────────────────
 // 이동 로직
 // ─────────────────────────────────────────────────────────────────
 void DummyClient::UpdateLocalPosition(float deltaTime, int mapWidth, int mapHeight)
@@ -4028,6 +4552,43 @@ void DummyClient::EnhanceTick(StatsLocal& stats, const MMOStressConfig& config, 
     SendEnhance(stats, _smithId, s, c.itemId, c.enhance, atMax ? ENHANCE_REJ_MAX_LEVEL : -1, c.enhance, nowMs);
 }
 
+void DummyClient::SendCommand(StatsLocal& stats, const char* text)
+{
+    // 채팅과 같은 패킷 — 서버가 '/' 로 시작하면 명령으로 돌려 방송하지 않는다(ChatHandler.cpp). 그래서 SendChat 과 달리 RTT 측정을 무장하지 않고 chatSent 에도 안 센다
+    MSG_C2S_CHAT msg{};
+    msg.header.type = MsgType::C2S_CHAT;
+    int len = 0;
+    while (text[len] != 0 && len < CHAT_MSG_MAX_LEN - 1)
+    {
+        msg.message[len] = static_cast<ChatChar>(text[len]);
+        ++len;
+    }
+    msg.message[len] = u'\0';
+    const uint16_t sendSize = static_cast<uint16_t>(sizeof(MsgHeader) + (len + 1) * sizeof(ChatChar));
+    msg.header.size = sendSize;
+    Queue(stats, &msg, sendSize);
+}
+
+void DummyClient::SendAttack(StatsLocal& stats, int32_t targetId)
+{
+    // 근접은 서버가 「바라보는 쪽 반평면 · 거리 1.5」에서 고르고 번호를 안 본다 — 원거리 직업이면 이 번호를 사거리로 재 본다(Protocol.h MSG_C2S_ATTACK)
+    MSG_C2S_ATTACK msg;
+    msg.header.size = sizeof(msg);
+    msg.header.type = MsgType::C2S_ATTACK;
+    msg.targetId    = targetId;
+    if (Queue(stats, &msg, sizeof(msg)))
+        stats.mapHuntAttackSent += 1;
+}
+
+void DummyClient::SendMapHuntPickup(StatsLocal& stats)
+{
+    // 버리기꾼의 SendPickup 은 장부(_gdPending)를 세워 답을 맞춰 보는 QA 용이라 따로 둔다 — 사냥꾼은 보내고 거절 사유만 센다
+    MSG_C2S_PICKUP msg;
+    msg.header.size = sizeof(msg);
+    msg.header.type = MSG_C2S_PICKUP::TYPE;
+    if (Queue(stats, &msg, sizeof(msg)))
+        stats.mapHuntPickupSent += 1;
+}
 
 void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs)
 {
@@ -4116,6 +4677,9 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
         DuelTick(stats, config, nowMs);
         return;
     }
+    // 사냥꾼 — 사냥 맵으로 가서 몬스터를 친다. 아는 몬스터가 없을 때만 아래 무작위 굴림으로 돌아다닌다. 끄면(HuntMapId 0) 여기를 안 타 예전 그대로
+    if (config.huntMapId > 0 && MapHuntTick(stats, config, nowMs))
+        return;
 
     // 랜덤 행동 결정
     std::uniform_int_distribution<int> roll(1, 100);
@@ -4149,7 +4713,8 @@ void DummyClient::Tick(StatsLocal& stats, const MMOStressConfig& config, int64_t
         cursor += config.zoneChangeProbability;
         if (r <= cursor)
         {
-            SendZoneChange(stats, config.targetMapId);
+            if (config.huntMapId <= 0)   // 사냥 중엔 무작위 존 이동을 끈다 — 사냥 맵을 떠나 버린다(그 몫은 쉼이 된다)
+                SendZoneChange(stats, config.targetMapId);
             return;
         }
 

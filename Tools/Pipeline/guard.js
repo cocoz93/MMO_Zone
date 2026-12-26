@@ -126,4 +126,18 @@ const auditLine = v => `폴더 밖 감사 — AI 앞뒤로 원격 ${v.seen.remot
   + [...v.changed, ...v.unread].map(s => '\n  ' + s).join('');
 const auditProblem = v => (v && (v.changed.length || v.unread.length) ? [...v.changed, ...v.unread].join(' · ') : null);
 
-module.exports = { findExe, wrap, probeProblem, snapshot, compare, auditLine, auditProblem };
+// ── 모델 ── (12-21) 공정이 어느 모델로 돌았나 — server.js · 성능 공정 lib/fix.js 가 같이 쓴다
+//   want · effort = aiCommand 에 적힌 --model · --effort(답에는 생각 깊이가 안 실려 적힌 값만 남긴다)
+//   used = 답(claude -p --output-format json)의 modelUsage 에 찍힌 모델마다 { model, output, costUsd }. JSON 이 아니거나 그 칸이 없으면 null(모름)
+function readModel(def, said) {
+  const cmd = def.aiCommand || [], flag = k => (cmd.includes(k) ? cmd[cmd.indexOf(k) + 1] || null : null);
+  let mu = null;
+  try { mu = JSON.parse(String(said || '').trim()).modelUsage; } catch (e) { /* JSON 이 아님 */ }
+  const used = mu && typeof mu === 'object' ? Object.entries(mu).map(([model, u]) => ({ model, output: Number(u && u.outputTokens) || 0, costUsd: Number(u && u.costUSD) || 0 })) : [];
+  return { want: flag('--model'), effort: flag('--effort'), used: used.length ? used : null };
+}
+const modelLine = m => `AI 모델 — 적힌 것 ${m.want || '없음(그날의 기본 모델)'} · 생각 깊이 ${m.effort || '안 적음'} · 실제 ${m.used ? m.used.map(u => `${u.model}(출력 ${u.output} · $${u.costUsd.toFixed(4)})`).join(' + ') : '모름(답에 modelUsage 가 없음)'}`;
+// 적힌 모델이 쓰인 모델에 없으면 까닭. 다른 모델이 같이 찍힌 것은 안 막는다(AI 가 띄운 하위 작업 등 — 줄에는 다 남는다). 모름도 안 막는다
+const modelProblem = m => (m.want && m.used && !m.used.some(u => u.model === m.want) ? `적힌 모델 ${m.want} 로 안 돌았다 — 실제 ${m.used.map(u => u.model).join(' · ')}` : null);
+
+module.exports = { findExe, wrap, probeProblem, snapshot, compare, auditLine, auditProblem, readModel, modelLine, modelProblem };

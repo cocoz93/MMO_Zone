@@ -128,6 +128,22 @@ struct MMOStats
     std::atomic<int64_t> sortTradesCancelled  {0};
     std::atomic<int64_t> sortTradeUnexpected  {0};   // 기대와 다른 거래 패킷 — 거절 · 짝이 아닌 신청 · 취소 아닌 끝
 
+    // ── 사냥 (누적) — HuntMapId > 0 일 때만 오른다. 보냄(공격)과 맞힘(DAMAGE)을 나란히 둬 「보냈는데 안 맞는다」를 가른다 ──
+    static constexpr int ZONE_CHANGE_FAIL_SLOTS = 11;   // 존 이동 거절 사유 0~10(MSG_S2C_ZONE_CHANGE_FAIL::reason) — 사냥꾼만이 아니라 더미 전부를 센다
+    std::atomic<int64_t> mapHuntAdminAsk         {0};   // 운영자 켜기(/gm 두 번)를 보낸 수 — 접속마다 한 번. 존 이동이 운영자만 되기 때문이다(MapManager.cpp)
+    std::atomic<int64_t> mapHuntAdminOn          {0};   // 운영자가 켜졌다는 답(S2C_ADMIN_LOGIN_OK)을 받은 수
+    std::atomic<int64_t> mapHuntEnter            {0};   // 접속 뒤 처음 사냥 맵에 들어감
+    std::atomic<int64_t> mapHuntReenter          {0};   // 같은 접속에서 다시 들어감(죽어 마을로 갔다 돌아옴 등)
+    std::atomic<int64_t> mapHuntAttackSent       {0};
+    std::atomic<int64_t> mapHuntAttackHit        {0};   // 내가 때린 피해(S2C_DAMAGE 의 attackerId = 나)를 받은 수
+    std::atomic<int64_t> mapHuntHitPerson        {0};   // 위 피해 가운데 맞은 쪽이 아는 몬스터가 아닌 것 = 다른 더미를 때림(원거리 직업이라 0 이어야 한다)
+    std::atomic<int64_t> mapHuntTargetSkip       {0};   // 다가가지 못했거나 연달아 헛쳐서 그 몬스터를 잠시 제쳐 둠
+    std::atomic<int64_t> mapHuntMonsterDeathSeen {0};   // 아는 몬스터의 죽음(S2C_DEATH) — 보는 더미마다 센다
+    std::atomic<int64_t> mapHuntSelfDeath        {0};   // 사냥꾼 본인의 죽음
+    std::atomic<int64_t> mapHuntPickupSent       {0};   // 내가 친 몬스터가 곁에서 죽은 뒤 보낸 줍기
+    std::atomic<int64_t> mapHuntPickupRejected[PICKUP_FAIL_SLOTS] = {};   // 위 줍기의 거절 — 사유는 버리기꾼 줍기와 같은 칸
+    std::atomic<int64_t> zoneChangeFailReason[ZONE_CHANGE_FAIL_SLOTS] = {};
+
     // ── 사냥 (누적) — 더미 QA 가 존 mmo_drop_rolls · mmo_monster_deaths · mmo_exp_granted* · mmo_ground_items* 와 대조한다 ──
     //   사냥꾼의 줍기는 여기에만 센다(위 버리기 · 줍기 칸에 안 넣는다) — 버리기꾼 · 정리꾼 몫의 등식(D2 · D4 · D5)이 그대로이게
     std::atomic<int64_t> huntWorkers          {0};   // 사냥꾼 수 — 매니저가 만들 때 더한다(게이지)
@@ -380,6 +396,21 @@ struct StatsLocal
     int64_t sortTradeUnexpected  = 0;
 
     // 사냥
+    int64_t mapHuntAdminAsk         = 0;
+    int64_t mapHuntAdminOn          = 0;
+    int64_t mapHuntEnter            = 0;
+    int64_t mapHuntReenter          = 0;
+    int64_t mapHuntAttackSent       = 0;
+    int64_t mapHuntAttackHit        = 0;
+    int64_t mapHuntHitPerson        = 0;
+    int64_t mapHuntTargetSkip       = 0;
+    int64_t mapHuntMonsterDeathSeen = 0;
+    int64_t mapHuntSelfDeath        = 0;
+    int64_t mapHuntPickupSent       = 0;
+    int64_t mapHuntPickupRejected[MMOStats::PICKUP_FAIL_SLOTS] = {};
+    int64_t zoneChangeFailReason[MMOStats::ZONE_CHANGE_FAIL_SLOTS] = {};
+
+    // 사냥
     int64_t huntSeen             = 0;
     int64_t huntAttacks          = 0;
     int64_t huntKills            = 0;
@@ -608,6 +639,21 @@ struct StatsLocal
         if (sortTradesOpened != 0)    g.sortTradesOpened.fetch_add(sortTradesOpened, std::memory_order_relaxed);
         if (sortTradesCancelled != 0) g.sortTradesCancelled.fetch_add(sortTradesCancelled, std::memory_order_relaxed);
         if (sortTradeUnexpected != 0) g.sortTradeUnexpected.fetch_add(sortTradeUnexpected, std::memory_order_relaxed);
+        if (mapHuntAdminAsk != 0)        g.mapHuntAdminAsk.fetch_add(mapHuntAdminAsk, std::memory_order_relaxed);
+        if (mapHuntAdminOn != 0)         g.mapHuntAdminOn.fetch_add(mapHuntAdminOn, std::memory_order_relaxed);
+        if (mapHuntEnter != 0)           g.mapHuntEnter.fetch_add(mapHuntEnter, std::memory_order_relaxed);
+        if (mapHuntReenter != 0)         g.mapHuntReenter.fetch_add(mapHuntReenter, std::memory_order_relaxed);
+        if (mapHuntAttackSent != 0)      g.mapHuntAttackSent.fetch_add(mapHuntAttackSent, std::memory_order_relaxed);
+        if (mapHuntAttackHit != 0)       g.mapHuntAttackHit.fetch_add(mapHuntAttackHit, std::memory_order_relaxed);
+        if (mapHuntHitPerson != 0)       g.mapHuntHitPerson.fetch_add(mapHuntHitPerson, std::memory_order_relaxed);
+        if (mapHuntTargetSkip != 0)      g.mapHuntTargetSkip.fetch_add(mapHuntTargetSkip, std::memory_order_relaxed);
+        if (mapHuntMonsterDeathSeen != 0) g.mapHuntMonsterDeathSeen.fetch_add(mapHuntMonsterDeathSeen, std::memory_order_relaxed);
+        if (mapHuntSelfDeath != 0)       g.mapHuntSelfDeath.fetch_add(mapHuntSelfDeath, std::memory_order_relaxed);
+        if (mapHuntPickupSent != 0)      g.mapHuntPickupSent.fetch_add(mapHuntPickupSent, std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::PICKUP_FAIL_SLOTS; ++i)
+            if (mapHuntPickupRejected[i] != 0) g.mapHuntPickupRejected[i].fetch_add(mapHuntPickupRejected[i], std::memory_order_relaxed);
+        for (int i = 0; i < MMOStats::ZONE_CHANGE_FAIL_SLOTS; ++i)
+            if (zoneChangeFailReason[i] != 0) g.zoneChangeFailReason[i].fetch_add(zoneChangeFailReason[i], std::memory_order_relaxed);
         if (huntSeen != 0)            g.huntSeen.fetch_add(huntSeen, std::memory_order_relaxed);
         if (huntAttacks != 0)         g.huntAttacks.fetch_add(huntAttacks, std::memory_order_relaxed);
         if (huntKills != 0)           g.huntKills.fetch_add(huntKills, std::memory_order_relaxed);
@@ -844,6 +890,19 @@ struct StatsLocal
         sortTradesOpened = 0;
         sortTradesCancelled = 0;
         sortTradeUnexpected = 0;
+        mapHuntAdminAsk = 0;
+        mapHuntAdminOn = 0;
+        mapHuntEnter = 0;
+        mapHuntReenter = 0;
+        mapHuntAttackSent = 0;
+        mapHuntAttackHit = 0;
+        mapHuntHitPerson = 0;
+        mapHuntTargetSkip = 0;
+        mapHuntMonsterDeathSeen = 0;
+        mapHuntSelfDeath = 0;
+        mapHuntPickupSent = 0;
+        std::memset(mapHuntPickupRejected, 0, sizeof(mapHuntPickupRejected));
+        std::memset(zoneChangeFailReason, 0, sizeof(zoneChangeFailReason));
         huntSeen = 0;
         huntAttacks = 0;
         huntKills = 0;

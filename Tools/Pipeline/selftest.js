@@ -16,6 +16,7 @@ const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'pipeline-selftest-'));
 const PORT = 18770, PLAN = path.join(ROOT, 'plan.json');
 const REQ = JSON.parse(fs.readFileSync(path.join(REPO, 'Tests', 'BotTest', 'required-tests.json'), 'utf8'));
 const LINES = JSON.parse(fs.readFileSync(path.join(PIPE_FROM, 'pipeline.json'), 'utf8')).lines;
+const AI_CMD = JSON.parse(fs.readFileSync(path.join(PIPE_FROM, 'pipeline.json'), 'utf8')).aiCommand, MODEL = AI_CMD[AI_CMD.indexOf('--model') + 1];   // 공정에 적힌 모델
 const put = (f, text) => { const p = path.join(ROOT, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); };
 const copy = (from, to, names) => { for (const f of names) if (fs.existsSync(path.join(from, f))) put(path.join(to, f), fs.readFileSync(path.join(from, f))); };
 let total = 0, bad = 0;
@@ -39,6 +40,8 @@ put('WebClient/proto.js', '// a\n');
 put('msbuild.exe', '');
 // 기준 DB 뜨기(4-C) 가짜 — 불렸다는 표시만 남긴다(진짜는 mysqldump 로 시험 DB 를 뜬다)
 put('Tests/BotTest/db-fixture.js', "require('fs').writeFileSync('tmp/fixture-called', String(Date.now())); console.log('가짜 기준 DB');\n");
+// 성능 검사(perf — 기계 판정) 가짜 — 화면 서버가 부르는 perf.js verify 를 tmp/perf-verify.json 대로 답한다(없으면 통과). 불린 인자는 tmp/perf-verify-calls 에 한 줄씩
+put('Tools/PerfPipeline/perf.js', "const fs = require('fs'); let p = { exit: 0, line: '성능 검사 통과 — 가짜' }; try { p = JSON.parse(fs.readFileSync('tmp/perf-verify.json', 'utf8')); } catch (e) { /* 없으면 통과 */ }\nfs.appendFileSync('tmp/perf-verify-calls', process.argv.slice(2).join(' ') + '\\n'); console.log(p.line); process.exit(p.exit);\n");
 put('.gitignore', 'build-vs/\ntmp/\nplan.json*\nmsbuild.exe\n/bin/\nhome/\nRun/bin/*.exe\nRun/bin/*.pdb\n');   // 가짜 AI 폴더는 뿌리의 bin 만(Run/bin 의 INI 는 진짜 리포처럼 git 안) · Run/bin 의 exe · pdb 는 git 밖
 fs.mkdirSync(path.join(ROOT, 'tmp'));
 // 원격 = 가짜 리포 안의 빈 저장소(감사가 git ls-remote 로 본다)
@@ -114,6 +117,9 @@ async function upTo(key, checks = NONE) {
   return f;
 }
 const approvedCount = f => f.r.stages.filter(s => s.approved).length;
+const PERF_PLAN = path.join(ROOT, 'tmp', 'perf-verify.json'), PERF_CALLS = path.join(ROOT, 'tmp', 'perf-verify-calls');
+const perfVerify = p => { if (p) fs.writeFileSync(PERF_PLAN, JSON.stringify(p)); else if (fs.existsSync(PERF_PLAN)) fs.unlinkSync(PERF_PLAN); };
+const perfCalls = () => (fs.existsSync(PERF_CALLS) ? fs.readFileSync(PERF_CALLS, 'utf8').split('\n').filter(l => l.trim() === 'verify').length : 0);
 const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.error : ''}`.slice(0, 160);
 
 (async () => {
@@ -368,6 +374,15 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   { const s = f.st('design'), u = s.usage || {};   // ⑧ — 가짜 AI 가 JSON 으로 낸 쓴 양(입력 100 · 캐시 쓰기 20 · 캐시 읽기 300 · 출력 40 · 3턴 · $0.0125)
     check(u.input === 100 && u.cacheWrite === 20 && u.cacheRead === 300 && u.output === 40 && u.turns === 3 && u.costUsd === 0.0125 && /AI 쓴 양 — 토큰 입력 100 · 캐시 쓰기 20 · 캐시 읽기 300 · 출력 40 · 3턴 · \$0\.0125/.test(s.log) && !s.log.includes('"usage"'),
       'AI 쓴 양 · JSON 답 → 토큰 네 갈래 · 턴 · 비용을 단계에 남김 · 기록엔 JSON 덩어리 대신 풀어 쓴 줄', JSON.stringify(s.usage)); }
+  check(AI_CMD.includes('--model') && /^claude-[a-z]+-\d/.test(MODEL) && AI_CMD.includes('--effort'), '[모델] 공정 설정에 모델(전체 이름)과 생각 깊이가 적혀 있음', AI_CMD.slice(0, 8).join(' '));
+  { const s = f.st('design'), m = s.model || {};
+    check(m.want === MODEL && m.effort === AI_CMD[AI_CMD.indexOf('--effort') + 1] && (m.used || []).length === 1 && m.used[0].model === MODEL && m.used[0].output === 40 && s.log.includes(`AI 모델 — 적힌 것 ${MODEL}`),
+      '[모델] 적힌 모델 · 생각 깊이 · 실제로 쓴 모델이 단계 기록과 로그에 남음', JSON.stringify(s.model)); }
+  { const g = await Flow.make();
+    await g.run('design', { claudeOut: '다른 모델이 쓴 설계', claudeModel: 'claude-other-1' }, true);
+    check(g.st('design').status === 'fail' && g.st('design').log.includes(`적힌 모델 ${MODEL} 로 안 돌았다 — 실제 claude-other-1`) && g.st('design').plan === '', '[모델] 적힌 것과 다른 모델로 돎 → 단계 실패 · 설계로 안 받음', `${g.st('design').status} · ${g.st('design').plan}`);
+    await g.run('design', { claudeOut: '둘이 쓴 설계', claudeModel: [MODEL, 'claude-other-1'] }, true);
+    check(g.st('design').status === 'pass' && ((g.st('design').model || {}).used || []).length === 2, '[모델] 적힌 모델 + 하위 작업의 다른 모델 → 통과 · 둘 다 기록', JSON.stringify(g.st('design').model)); }
   await f.run('design', { claudeOut: '고친 설계 바사아' }, true, '칸 번호 말고 아이템 번호도');
   check(['AI 가 쓴 설계 라마바', '칸 번호 말고 아이템 번호도'].every(t => f.st('design').log.includes(t)) && f.st('design').plan === '고친 설계 바사아', '돌려보냄 → 지난 답과 고칠 것이 AI 에 넘어가고 새 답으로 바뀜', f.st('design').plan);
   { const t = f.st('design').usageTotal || {};
@@ -375,6 +390,7 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   f = await Flow.make();
   await f.run('design', { claudeOut: '글 그대로 낸 설계', claudeRaw: true }, true);
   check(f.st('design').status === 'pass' && f.st('design').plan === '글 그대로 낸 설계' && f.st('design').usage === null && f.st('design').log.includes('AI 쓴 양 — 모름'), 'AI 쓴 양 · JSON 이 아닌 답 → 글 그대로 설계로 · 쓴 양 「모름」', `${f.st('design').status} · ${f.st('design').plan}`);
+  check((f.st('design').model || {}).want === MODEL && f.st('design').model.used === null && f.st('design').log.includes('실제 모름'), '[모델] JSON 이 아닌 답 → 실제 모델 「모름」으로 남고 막지는 않음', JSON.stringify(f.st('design').model));
   await f.run('design', { claudeOut: '반쯤 쓴 설계', claudeError: true }, true);
   check(f.st('design').status === 'fail' && /AI 가 오류로 끝남\(error_during_execution\)/.test(f.st('design').log) && f.st('design').usageTotal.calls === 1, 'AI 쓴 양 · is_error 답(끝 코드 0) → 단계 실패 · 쓴 양은 셈', f.st('design').status);
   // 긴 설계 — 명령줄 상한(32,767자)보다 길어도 앞뒤가 안 잘리고 한글이 안 깨진 채 저장되고, AI 가 그대로 받는다
@@ -530,6 +546,47 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   await f.settle();
   check(f.st('test').status === 'ready' && f.st('test').log.includes('자동 시작 못 함'), 'AI 실제 호출 · 시험 이름 없이 설계 승인 → 테스트를 시작 못 하고 까닭 남김', by(f) + ' · ' + f.st('test').log.slice(0, 80));
 
+  // ── 성능 검사(perf — 기계 판정 · 주요 테스트 단계) — 화면 서버가 perf.js verify 의 끝 코드 · 끝줄을 그대로 쓴다(사람이 고른 「해당 없음」은 안 먹음)
+  //   리포의 pipeline.json 은 이 검사를 꺼 둔다(stages 가 빔) — 꺼진 채로 한 칸 보고, 가짜 리포에서만 켜서 나머지 칸을 본다
+  {
+    const off = await upTo('critical');
+    await off.run('critical', CRIT);
+    perfVerify({ exit: 1, line: '성능 검사 막힘 — 꺼 두면 안 불림' });
+    const calls = perfCalls();
+    c = await off.approve('critical');
+    check(c.ok && off.st('critical').approved && perfCalls() === calls, '[perf] 꺼 둠(리포 기본값) → verify 를 안 부르고 주요 테스트 승인', why(off, 'critical', c));
+    perfVerify(null);
+    await down();
+    const pj = path.join(ROOT, 'Tools/Pipeline/pipeline.json'), def = JSON.parse(fs.readFileSync(pj, 'utf8'));
+    def.checks.perf.stages = ['critical'];
+    fs.writeFileSync(pj, JSON.stringify(def, null, 2));
+    await up();
+  }
+  {
+    const d = await Flow.make();
+    await d.name('bot_mail', CELL);
+    await d.checks(NONE);   // 넷만 정함 — perf 는 안 정함
+    await d.run('design');
+    c = await d.approve('design', { plan: '설계 본문 가나다' });
+    check(c.ok && d.st('design').approved, '[perf] 설계 단계가 perf 를 묻지 않음 — 넷만 정해도 설계 승인', why(d, 'design', c));
+    const g = await upTo('critical');
+    await g.run('critical', CRIT);
+    perfVerify({ exit: 1, line: '성능 검사 막힘 — 가짜 까닭 가나다' });
+    let n0 = perfCalls();
+    c = await g.approve('critical');
+    check(!c.ok && /성능 비교: 성능 검사 막힘 — 가짜 까닭 가나다/.test(c.body.error || '') && perfCalls() === n0 + 1 && !g.st('critical').approved, '[perf] verify 가 막음(끝 코드 1) → 주요 테스트 승인 못 함 · 그 끝줄이 그대로', why(g, 'critical', c));
+    await g.checks(Object.assign({}, NONE, { perf: { need: false, why: '사람이 고른 해당 없음' } }));
+    n0 = perfCalls();
+    c = await g.approve('critical');
+    check(!c.ok && /가짜 까닭 가나다/.test(c.body.error || '') && perfCalls() === n0 + 1 && !g.st('critical').approved, '[perf] 사람이 「해당 없음 + 까닭」을 골라도 안 먹음 — verify 로 막힘', why(g, 'critical', c));
+    perfVerify(null);
+    n0 = perfCalls();
+    c = await g.approve('critical');
+    check(c.ok && g.st('critical').approved && perfCalls() === n0 + 1 && (g.r.checks.perf || {}).why === '성능 검사 통과 — 가짜', '[perf] verify 가 통과(끝 코드 0) → 주요 테스트 승인 · 통과 끝줄이 검사 칸에', why(g, 'critical', c));
+  }
+  const noPerf = await upTo('critical');   // 아래 「꺼졌다 켜짐」에서 기록의 perf 열쇠를 지운다(perf 를 더하기 전 기록)
+  await noPerf.run('critical', CRIT);
+
   // ── 남은 프로세스(⑤) — 리포 안 실행 파일(Run/bin)로 뜬 것이 있으면 시험 단계가 끝날 때까지 기다리고, 상한(가짜 리포 6초)을 넘기면 pid 를 남기고 실패
   {
     const PING = path.join(ROOT, 'Run', 'bin', 'ping.exe');
@@ -579,6 +636,10 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   const oldSaved = JSON.parse(fs.readFileSync(oldRec, 'utf8'));
   delete oldSaved.gates;   // 승인 방식이 생기기 전 기록
   fs.writeFileSync(oldRec, JSON.stringify(oldSaved));
+  const npRec = path.join(ROOT, 'build-vs', 'pipeline-runs', noPerf.id + '.json');
+  const npSaved = JSON.parse(fs.readFileSync(npRec, 'utf8'));
+  delete npSaved.checks.perf;   // perf 를 더하기 전 기록
+  fs.writeFileSync(npRec, JSON.stringify(npSaved));
   await up();
   await f.refresh();
   check(f.st('implement').approved && f.st('regression').status === 'stopped' && f.st('regression').log.includes('판정 실패가 아님'), '도는 중에 꺼졌다 켜짐 → 승인은 남고 그 단계는 「중단」(실패와 가름 · ④)', f.st('regression').status);
@@ -588,6 +649,10 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   check(f.st('regression').status === 'pass', '「중단」 단계를 다시 → 돎', f.st('regression').status);
   await old.refresh();
   check(Object.values(old.r.gates || {}).length === 6 && Object.values(old.r.gates).every(v => v === 'human'), '승인 방식이 없는 옛 기록 → 전부 사람으로 읽음', gatesOf(old));
+  await noPerf.refresh();
+  const np0 = (noPerf.r.checks || {}).perf;   // 화면(index.html 의 검사 표)이 r.checks[k].need 를 읽는다 — 빠진 열쇠면 그 줄에서 죽는다
+  c = await noPerf.approve('critical');
+  check(!!np0 && np0.need === null && c.ok && noPerf.st('critical').approved && (noPerf.r.checks.perf || {}).need === true, '[perf] 검사 칸에 perf 열쇠가 없는 옛 기록 → 읽을 때 perf 칸을 미결로 채움 · 서버가 안 죽고 verify 로 판정해 승인', `읽은 perf 칸 ${JSON.stringify(np0)} · ${c.status} · ${c.ok ? '' : c.body.error}`);
 
   await down();
   console.log(`== pipeline_selftest ${total - bad}/${total}`);

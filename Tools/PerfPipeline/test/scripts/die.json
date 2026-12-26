@@ -1,0 +1,4 @@
+{
+  "comment": "판이 죽음 — 보고 없이 끝 코드 3 으로 끝나는 진짜 자식 프로세스",
+  "defaults": { "primary": 1000, "secondary": 500, "passed": { "steps": 10 }, "end": "die", "exit_code": 3 }
+}

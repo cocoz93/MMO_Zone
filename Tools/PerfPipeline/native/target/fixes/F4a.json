@@ -1,0 +1,14 @@
+{
+  "id": "F4a",
+  "kind": "결과를 바꾸는 수정",
+  "target": "S1 computeViews — 시야 검사 일부를 건너뜀",
+  "why": "안쪽 고리를 짝수 칸만 돈다 — 훑는 양이 절반이라 빠르지만 홀수 칸 개체가 시야에서 빠져 E · L 줄이 빠진다",
+  "expect": "빠름 · 줄이 빠짐 → 결과 같음에서 막힘(모든 장면)",
+  "edits": [
+    {
+      "file": "game/view.cpp",
+      "find": "        for (int j = 0; j < n; ++j) {\n",
+      "replace": "        for (int j = 0; j < n; j += 2) {\n"
+    }
+  ]
+}

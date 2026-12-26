@@ -236,6 +236,33 @@ private:
     void CountSortNoAnswer(StatsLocal& stats) const;
     void ClearSortSession();
 
+    // 사냥 — HuntMapId > 0 일 때 창고꾼 · 버리기꾼 · 정리꾼 밖의 더미(사냥꾼). 사냥 맵에 머물며 가장 가까운 몬스터에게 걸어가 친다
+    struct MapHuntMonster
+    {
+        int32_t id     = 0;
+        float   x      = 0.0f;    // 마지막으로 들은 자리 — 걷는 중이면 MapHuntPos 가 들은 뒤 지난 시간만큼 앞으로 민다
+        float   y      = 0.0f;    //   (섹터 묶음은 걷기 시작 · 멈춤에만 오고 걷는 동안엔 안 온다)
+        int64_t atMs   = 0;       // 위 자리를 들은 시각
+        int32_t speed  = 0;       // 등장 엔트리의 속도(타일/초)
+        uint8_t dir    = 0;       // Direction (1=UP ~ 4=RIGHT)
+        bool    moving = false;
+    };
+    bool IsMapHunter(const MMOStressConfig& config) const;
+    void MapHuntOnArrive(StatsLocal& stats, const MMOStressConfig& config);   // S2C_ZONE_INFO 마다 — 도착은 늘 이것이 먼저 온다(PlayerPlacement.cpp NotifyArrival)
+    void MapHuntAddEntry(const CreatePlayerEntry& e, int64_t nowMs);
+    void MapHuntCreateBatch(const char* packet, int64_t nowMs);
+    void MapHuntDeleteBatch(const char* packet);
+    void MapHuntSectorUpdates(const char* packet, int64_t nowMs);
+    void MapHuntMoved(int32_t id, float x, float y, int dir, int moving, int64_t nowMs);   // dir · moving 이 -1 이면 그대로 둔다(SYNC_POSITION 은 자리만 싣는다)
+    void MapHuntRemove(int32_t id);
+    void MapHuntOnDeath(StatsLocal& stats, const char* packet, int64_t nowMs);
+    MapHuntMonster* MapHuntFind(int32_t id);
+    void MapHuntPos(const MapHuntMonster& m, int64_t nowMs, float& x, float& y) const;
+    bool MapHuntTick(StatsLocal& stats, const MMOStressConfig& config, int64_t nowMs);   // true = 이번 틱 할 일을 정했다(아래 무작위 굴림을 안 한다)
+    void MapHuntSkipTarget(StatsLocal& stats, int64_t nowMs);
+    void ClearMapHuntMonsters();
+    void ClearMapHuntSession();
+
     // 사냥 — 사냥꾼만. 공격은 답을 안 기다린다(쿨타임 안은 서버가 말없이 버린다 · 결과는 피해 패킷으로만 본다) · 줍기는 한 번에 하나
     void HandleHuntEntry(StatsLocal& stats, const MMOStressConfig& config, const CreatePlayerEntry& e);
     void HandleHuntDeleteBatch(const char* packet);
@@ -351,6 +378,9 @@ private:
     void SendEnterGame(StatsLocal& stats);
     void SendChat(StatsLocal& stats, int64_t nowMs);
     void SendZoneChange(StatsLocal& stats, int targetMapId);
+    void SendCommand(StatsLocal& stats, const char* text);   // '/' 명령 — 채팅으로 가지만 방송되지 않아 RTT 측정을 무장하지 않는다
+    void SendAttack(StatsLocal& stats, int32_t targetId);
+    void SendMapHuntPickup(StatsLocal& stats);
     void SendWhisper(StatsLocal& stats, const MMOStressConfig& config);
 
     // 패킷 크기 테이블
@@ -461,6 +491,27 @@ private:
         bool               gotGround = false;                // 줍기 — 내가 주웠다고 땅에서 사라짐
         int64_t            sentMs    = 0;
     } _srPending;
+
+    // 사냥 — 접속마다 새로(ClearMapHuntSession). 사냥꾼이 아니면 아무것도 안 채운다
+    std::vector<MapHuntMonster> _mapHuntMonsters;        // 보이는 산 몬스터 — 한 맵에 수십이라 벡터를 훑는다
+    std::vector<uint8_t>     _mapHuntBucket;          // 번호 아래 10비트 칸마다 그 칸의 몬스터 수 — 섹터 묶음 엔트리(대부분 사람)를 1바이트 읽기로 거른다. 첫 등장 때 만든다
+    int32_t     _mapHuntTargetId       = 0;
+    float       _mapHuntBestDist       = 0.0f;   // 지금 대상에게 가장 가까웠던 거리 — 이보다 가까워져야 「다가감」
+    int64_t     _mapHuntProgressMs     = 0;      // 마지막으로 다가간(또는 닿아 있던) 시각
+    int         _mapHuntMissStreak     = 0;      // 맞힘(DAMAGE) 없이 연달아 친 수
+    int32_t     _mapHuntSkipId         = 0;      // 잠시 제쳐 둔 몬스터(하나만 기억)
+    int64_t     _mapHuntSkipUntilMs    = 0;
+    int32_t     _mapHuntLastAttackedId = 0;      // 마지막으로 친 몬스터 — 곁에서 죽으면 줍는다
+    int64_t     _mapHuntLastAttackMs   = 0;
+    int64_t     _mapHuntPickupAtMs     = 0;      // 0 = 줍기 없음
+    int64_t     _mapHuntAdminAskMs     = 0;      // 0 = 아직 운영자 켜기를 안 보냄
+    bool        _mapHuntAdmin          = false;  // S2C_ADMIN_LOGIN_OK 를 받았다
+    int64_t     _mapHuntZoneRetryMs    = 0;      // 존 이동을 다시 보내도 되는 시각
+    bool        _mapHuntVisited        = false;  // 이번 접속에서 사냥 맵에 들어간 적 있다 — 다음 도착은 재진입
+    bool        _mapHuntDead           = false;
+    int64_t     _mapHuntDeadMs         = 0;
+    int32_t     _mapHuntJob            = 0;      // 내 직업(S2C_MY_JOB) — 원거리 직업이 되기 전엔 안 친다
+    int64_t     _mapHuntJobRetryMs     = 0;      // 이 시각이 되면 직업 바꾸기를 (다시) 보낸다
 
     // 사냥 — 더미 QA 용. 앞 넷은 다시 붙어도 이어진다 · 나머지는 접속마다 새로(ClearHuntSession)
     bool        _huntWorker      = false;

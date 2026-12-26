@@ -1,0 +1,37 @@
+{
+  "comment": "T15 새 것이 죽음 — 끝 코드 3",
+  "defaults": {
+    "control": {
+      "load": 100
+    },
+    "required": {
+      "throughput": {
+        "value": 100,
+        "limit": 100,
+        "ok": true
+      },
+      "ticks": {
+        "value": 10,
+        "limit": 10,
+        "ok": true
+      },
+      "loss": {
+        "value": 0,
+        "limit": 0,
+        "ok": true
+      },
+      "latency": {
+        "value": 5,
+        "limit": 50,
+        "ok": true
+      }
+    },
+    "passed": {
+      "steps": 10
+    },
+    "end": "die",
+    "primary": 900,
+    "secondary": 450,
+    "exit_code": 3
+  }
+}

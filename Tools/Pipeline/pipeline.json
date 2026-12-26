@@ -4,8 +4,8 @@
     "main": { "title": "본 줄기 (새 기능 · 스킬 · 맵 · 테이블)", "stages": ["design", "test", "implement", "qa", "regression", "critical"] },
     "bug": { "title": "버그 가지", "stages": ["reproduce", "test", "fix", "qa", "regression", "critical"] }
   },
-  "comment2": "12-17 공정 구멍 고치기 — aiCommand 의 --output-format json = 답과 토큰 쓴 양을 JSON 한 덩어리로 받아 단계마다 남긴다(⑧ · 빼면 답만 받고 쓴 양은 「모름」). implRules = 구현 · 수정 지시가 같이 쓰는 규칙(② — 다지기 결투 건에 미리 준 메모를 옮김. 그 건은 돌려보냄 0). {testReport} = 테스트 단계 AI 의 답(①) · {checks} = 이 요청에서 정한 필수 검사. leftoverWaitMin = 시험을 돌리는 단계가 시작 전에 앞 실행이 남긴 서버 · 봇을 기다리는 상한(⑤ — 결투 건에서 격리 상자 안 프로세스가 2분쯤 뒤 스스로 끝났다 · 그 2.5배)",
-  "aiCommand": ["claude", "-p", "--output-format", "json", "--append-system-prompt","공정의 단계 하나만 맡는다. 이 리포 폴더 안에서만 읽고 고친다. 커밋하지 않고 원격에 올리지 않는다. 되묻지 않고 끝까지 하고, 띄운 프로세스는 pid 로 끈다."],
+  "comment2": "12-17 공정 구멍 고치기 — aiCommand 의 --output-format json = 답과 토큰 쓴 양을 JSON 한 덩어리로 받아 단계마다 남긴다(⑧ · 빼면 답만 받고 쓴 양은 「모름」). --model · --effort = 공정이 쓰는 모델과 생각 깊이(12-20 사용자 결정 · 성능 공정도 이 줄을 읽는다) — 안 적으면 그날의 클로드 코드 기본 모델로 표시 없이 돈다. 별칭(fable) 말고 전체 이름으로 적는다 — 답의 modelUsage 와 견줘 다르면 단계 실패(guard.js modelProblem). implRules = 구현 · 수정 지시가 같이 쓰는 규칙(② — 다지기 결투 건에 미리 준 메모를 옮김. 그 건은 돌려보냄 0). {testReport} = 테스트 단계 AI 의 답(①) · {checks} = 이 요청에서 정한 필수 검사. leftoverWaitMin = 시험을 돌리는 단계가 시작 전에 앞 실행이 남긴 서버 · 봇을 기다리는 상한(⑤ — 결투 건에서 격리 상자 안 프로세스가 2분쯤 뒤 스스로 끝났다 · 그 2.5배)",
+  "aiCommand": ["claude", "-p", "--output-format", "json", "--model", "claude-fable-5-2", "--effort", "xhigh", "--append-system-prompt","공정의 단계 하나만 맡는다. 이 리포 폴더 안에서만 읽고 고친다. 커밋하지 않고 원격에 올리지 않는다. 되묻지 않고 끝까지 하고, 띄운 프로세스는 pid 로 끈다."],
   "sandboxCommand": ["codex", "sandbox", "-P", ":workspace", "-C", "{root}", "--"],
   "audit": { "files": ["~/.claude/settings.json", "~/.claude/settings.local.json", "~/.codex/config.toml", "~/.gitconfig"] },
   "fixtureCmd": ["node", "Tests/BotTest/db-fixture.js"],
@@ -15,7 +15,8 @@
     "mutation": { "title": "구현 변이", "stages": ["implement", "fix"], "how": "node Tests/BotTest/mutate.js --test {testName} --base <구현 전 커밋>" },
     "web": { "title": "웹 왕복", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js web -- node Tests/BotTest/run-bot-tests.js --test bot_web_<기능> --no-clients — 진짜 서버 판(화면에서 누름 → 서버 지표 → DB · 예 bot_web_bag_sort). 가짜 연결 판(WebClient/tools/check-bag-sort.js 처럼 바이트를 숫자로)은 빨라서 고치는 동안 쓴다" },
     "featureOff": { "title": "기능 끈 빌드", "stages": ["implement", "fix"], "how": "node Tools/Pipeline/record-check.js featureOff -- <끈 빌드와 시험 명령> — 같은 출력 자리(Run/bin)의 exe · pdb 는 기록 도구가 떠 두고 끝나면 되돌린다" },
-    "qaMutation": { "title": "QA 변이", "stages": ["qa"], "how": "node Tests/BotTest/mutate.js --test bot_dummy_qa --files <서버 파일:줄-줄>" }
+    "qaMutation": { "title": "QA 변이", "stages": ["qa"], "how": "node Tests/BotTest/mutate.js --test bot_dummy_qa --files <서버 파일:줄-줄>" },
+    "perf": { "title": "성능 비교", "stages": [], "machine": ["node", "Tools/PerfPipeline/perf.js", "verify"], "adapter": "mmo-zone", "how": "지금은 꺼 둠(12-26 사용자 결정) — 존 서버의 한계 인원과 흔들림 표본을 아직 안 재서 켜면 모든 건이 막힌다. 잰 뒤 stages 를 [\"critical\"] 로 되돌린다. 기계 판정 — 사람이 「필요 · 해당 없음」을 안 고른다. 승인 때 machine 명령(perf.js verify)의 끝 코드 · 끝줄을 그대로 쓴다. 서버 쪽(성능 지문)이 바뀌었으면 node Tools/PerfPipeline/perf.js check 로 기준 묶음과 교대 비교(연결부 adapter · 필수 장면 전부) — 안 바뀌었으면 지난 결과가 그대로 맞는다" }
   },
   "stages": {
     "design": {

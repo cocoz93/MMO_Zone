@@ -1,0 +1,14 @@
+{
+  "id": "F4c",
+  "kind": "결과를 바꾸는 수정",
+  "target": "S2 buildNotifications — 알림 E 줄의 거리를 어림값으로",
+  "why": "exactDist(정수 제곱근) 대신 축 거리로 어림(큰 쪽 + 작은 쪽의 절반) — 기본 연산을 덜 부르니 빠르지만 E 줄 마지막 값이 달라진다",
+  "expect": "빠름 · 줄 수와 순서는 같고 내용만 다름 → 결과 같음에서 막힘(exact)",
+  "edits": [
+    {
+      "file": "game/notify.cpp",
+      "find": "            core::line(b, tick, me, 'E', 4, s.id, x, y, core::exactDist(k, s.slot));\n",
+      "replace": "            int kx = 0, ky = 0;\n            core::posOf(k, kx, ky);\n            const int ax = x > kx ? x - kx : kx - x, ay = y > ky ? y - ky : ky - y;\n            core::line(b, tick, me, 'E', 4, s.id, x, y, ax > ay ? ax + ay / 2 : ay + ax / 2);\n"
+    }
+  ]
+}

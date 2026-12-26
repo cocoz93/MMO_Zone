@@ -1,0 +1,4 @@
+{
+  "comment": "끝 코드 0 인데 보고를 안 씀 — 「못 읽음」(0 으로 읽지 않는다)",
+  "defaults": { "primary": 1000, "secondary": 500, "passed": { "steps": 10 }, "end": "noreport" }
+}

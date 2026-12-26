@@ -233,6 +233,37 @@ private:
         ss << "mmo_dummy_sort_trades_total{step=\"cancelled\"} " << _stats.sortTradesCancelled.load(std::memory_order_relaxed) << "\n\n";
         WriteCounter(ss, "mmo_dummy_sort_trade_unexpected_total", "Trade packets that differ from what the sort workers expected", _stats.sortTradeUnexpected);
 
+        // ── 사냥 — HuntMapId > 0 일 때만 오른다. 공격 보냄과 맞힘을 나란히 내보내 「보냈는데 안 맞는다」를 가른다 ──
+        WriteCounter(ss, "mmo_dummy_map_hunt_admin_ask_total", "Admin-on requests (/gm twice) the hunters sent, once per connection", _stats.mapHuntAdminAsk);
+        WriteCounter(ss, "mmo_dummy_map_hunt_admin_on_total", "Admin-on answers (S2C_ADMIN_LOGIN_OK) the hunters received", _stats.mapHuntAdminOn);
+        WriteCounter(ss, "mmo_dummy_map_hunt_enter_total", "First arrivals in the hunt map per connection", _stats.mapHuntEnter);
+        WriteCounter(ss, "mmo_dummy_map_hunt_reenter_total", "Arrivals in the hunt map again within the same connection (after dying in town etc.)", _stats.mapHuntReenter);
+        WriteCounter(ss, "mmo_dummy_map_hunt_attack_total", "Total attacks the hunters sent", _stats.mapHuntAttackSent);
+        WriteCounter(ss, "mmo_dummy_map_hunt_attack_hit_total", "Damage packets whose attacker was the hunter itself", _stats.mapHuntAttackHit);
+        WriteCounter(ss, "mmo_dummy_map_hunt_hit_person_total", "Hits whose victim was not a known monster, i.e. another dummy (hunters use the ranged job, so this should be 0)", _stats.mapHuntHitPerson);
+        WriteCounter(ss, "mmo_dummy_map_hunt_target_skip_total", "Targets set aside for a while (could not reach, or missed in a row)", _stats.mapHuntTargetSkip);
+        WriteCounter(ss, "mmo_dummy_map_hunt_monster_death_seen_total", "Deaths of known monsters, counted by every hunter that saw them", _stats.mapHuntMonsterDeathSeen);
+        WriteCounter(ss, "mmo_dummy_map_hunt_self_death_total", "Deaths of the hunters themselves", _stats.mapHuntSelfDeath);
+        WriteCounter(ss, "mmo_dummy_map_hunt_pickup_total", "Pickups sent after a monster the hunter attacked died nearby", _stats.mapHuntPickupSent);
+        {
+            static constexpr const char* PICKUP_REASONS[MMOStats::PICKUP_FAIL_SLOTS] = { "dead", "no_item", "not_owner", "tab_full", "money_full" };   // PickupFail 순서 · 위 버리기꾼 줍기와 같은 이름
+            ss << "# HELP mmo_dummy_map_hunt_pickup_rejected_total Hunter pickup rejections received, by reason\n";
+            ss << "# TYPE mmo_dummy_map_hunt_pickup_rejected_total counter\n";
+            for (int i = 0; i < MMOStats::PICKUP_FAIL_SLOTS; ++i)
+                ss << "mmo_dummy_map_hunt_pickup_rejected_total{reason=\"" << PICKUP_REASONS[i] << "\"} " << _stats.mapHuntPickupRejected[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+        }
+        {
+            // MSG_S2C_ZONE_CHANGE_FAIL::reason 순서(Protocol.h) — 6~10 은 채널 바꾸기 전용이라 존 이동에선 안 와야 한다
+            static constexpr const char* REASONS[MMOStats::ZONE_CHANGE_FAIL_SLOTS] = {
+                "no_map", "full", "same_channel", "admin_only", "portal_far", "no_portal", "busy", "dead", "room_map", "save_fail", "unreachable" };
+            ss << "# HELP mmo_dummy_zone_change_fail_reason_total ZoneChange failures received, by reason (all dummies)\n";
+            ss << "# TYPE mmo_dummy_zone_change_fail_reason_total counter\n";
+            for (int i = 0; i < MMOStats::ZONE_CHANGE_FAIL_SLOTS; ++i)
+                ss << "mmo_dummy_zone_change_fail_reason_total{reason=\"" << REASONS[i] << "\"} " << _stats.zoneChangeFailReason[i].load(std::memory_order_relaxed) << "\n";
+            ss << "\n";
+        }
+
         // ── 사냥 — 존 mmo_drop_rolls · mmo_monster_deaths · mmo_exp_granted* · mmo_ground_items* 와 대조하는 더미 쪽 장부(사냥꾼만 센다) ──
         ss << "# HELP mmo_dummy_hunt_workers Dummies acting as hunters\n";
         ss << "# TYPE mmo_dummy_hunt_workers gauge\n";
