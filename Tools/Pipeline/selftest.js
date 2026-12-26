@@ -547,6 +547,21 @@ const why = (f, key, c) => `${f.st(key).status}${c && !c.ok ? ' · ' + c.body.er
   check(f.st('test').status === 'ready' && f.st('test').log.includes('자동 시작 못 함'), 'AI 실제 호출 · 시험 이름 없이 설계 승인 → 테스트를 시작 못 하고 까닭 남김', by(f) + ' · ' + f.st('test').log.slice(0, 80));
 
   // ── 성능 검사(perf — 기계 판정 · 주요 테스트 단계) — 화면 서버가 perf.js verify 의 끝 코드 · 끝줄을 그대로 쓴다(사람이 고른 「해당 없음」은 안 먹음)
+  //   리포의 pipeline.json 은 이 검사를 꺼 둔다(stages 가 빔) — 꺼진 채로 한 칸 보고, 가짜 리포에서만 켜서 나머지 칸을 본다
+  {
+    const off = await upTo('critical');
+    await off.run('critical', CRIT);
+    perfVerify({ exit: 1, line: '성능 검사 막힘 — 꺼 두면 안 불림' });
+    const calls = perfCalls();
+    c = await off.approve('critical');
+    check(c.ok && off.st('critical').approved && perfCalls() === calls, '[perf] 꺼 둠(리포 기본값) → verify 를 안 부르고 주요 테스트 승인', why(off, 'critical', c));
+    perfVerify(null);
+    await down();
+    const pj = path.join(ROOT, 'Tools/Pipeline/pipeline.json'), def = JSON.parse(fs.readFileSync(pj, 'utf8'));
+    def.checks.perf.stages = ['critical'];
+    fs.writeFileSync(pj, JSON.stringify(def, null, 2));
+    await up();
+  }
   {
     const d = await Flow.make();
     await d.name('bot_mail', CELL);

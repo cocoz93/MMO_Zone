@@ -135,7 +135,8 @@ function setChecks(r, checks) {
 }
 
 // 지시 글 채우기 — {implRules}(구현 · 수정 공통 규칙 · ②)를 먼저 펴고, 그 안의 자리까지 한 번에 채운다. 넣은 값(요청 · 설계)은 다시 훑지 않는다
-const checksText = r => Object.entries(DEF.checks).map(([k, d]) => {
+// 단계를 안 적은 검사(stages 가 빔 = 꺼 둠)는 지시 글에도 화면에도 안 낸다
+const checksText = r => Object.entries(DEF.checks).filter(([, d]) => d.stages.length).map(([k, d]) => {
   const c = r.checks[k];
   return `- ${d.title}: ` + (c.need === true ? `필요 — ${d.how.replace(/\{testName\}/g, () => r.testName)}` :c.need === false ? `해당 없음(${c.why})` : '안 정함');
 }).join('\n');
